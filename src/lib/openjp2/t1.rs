@@ -1,0 +1,2956 @@
+use super::*;
+use core::mem::size_of;
+use core::ptr;
+
+// Translation scaffold for OpenJPEG core module `t1`.
+
+type opj_flag_t = OPJ_UINT32;
+
+const OPJ_FALSE: OPJ_BOOL = 0;
+const OPJ_TRUE: OPJ_BOOL = 1;
+
+const T1_NMSEDEC_BITS: u32 = 7;
+const T1_NMSEDEC_FRACBITS: i32 = T1_NMSEDEC_BITS as i32 - 1;
+
+const T1_CTXNO_ZC: u32 = 0;
+const T1_NUMCTXS_ZC: u32 = 9;
+const T1_NUMCTXS_SC: u32 = 5;
+const T1_CTXNO_SC: u32 = T1_CTXNO_ZC + T1_NUMCTXS_ZC;
+const T1_CTXNO_MAG: u32 = T1_CTXNO_SC + T1_NUMCTXS_SC;
+const T1_CTXNO_AGG: u32 = 17;
+const T1_CTXNO_UNI: u32 = 18;
+
+const T1_TYPE_RAW: OPJ_BYTE = 1;
+const T1_TYPE_MQ: OPJ_BYTE = 0;
+const OPJ_COMMON_CBLK_DATA_EXTRA: u32 = 2;
+const OPJ_TLS_KEY_T1: i32 = 0;
+
+const T1_SIGMA_0: u32 = 1 << 0;
+const T1_SIGMA_1: u32 = 1 << 1;
+const T1_SIGMA_2: u32 = 1 << 2;
+const T1_SIGMA_3: u32 = 1 << 3;
+const T1_SIGMA_4: u32 = 1 << 4;
+const T1_SIGMA_5: u32 = 1 << 5;
+const T1_SIGMA_6: u32 = 1 << 6;
+const T1_SIGMA_7: u32 = 1 << 7;
+const T1_SIGMA_8: u32 = 1 << 8;
+const T1_SIGMA_10: u32 = 1 << 10;
+const T1_SIGMA_13: u32 = 1 << 13;
+const T1_SIGMA_15: u32 = 1 << 15;
+const T1_SIGMA_16: u32 = 1 << 16;
+const T1_SIGMA_17: u32 = 1 << 17;
+const T1_CHI_0_I: u32 = 18;
+const T1_CHI_1_I: u32 = 19;
+const T1_MU_0: u32 = 1 << 20;
+const T1_PI_0: u32 = 1 << 21;
+const T1_CHI_2_I: u32 = 22;
+const T1_PI_1: u32 = 1 << 24;
+const T1_PI_2: u32 = 1 << 27;
+const T1_PI_3: u32 = 1 << 30;
+const T1_CHI_5_I: u32 = 31;
+
+const T1_SIGMA_THIS: u32 = T1_SIGMA_4;
+const T1_SIGMA_NEIGHBOURS: u32 = T1_SIGMA_0
+    | T1_SIGMA_1
+    | T1_SIGMA_2
+    | T1_SIGMA_3
+    | T1_SIGMA_5
+    | T1_SIGMA_6
+    | T1_SIGMA_7
+    | T1_SIGMA_8;
+const T1_CHI_THIS_I: u32 = T1_CHI_1_I;
+const T1_MU_THIS: u32 = T1_MU_0;
+const T1_PI_THIS: u32 = T1_PI_0;
+
+const J2K_CCP_CBLKSTY_LAZY: u32 = 0x01;
+const J2K_CCP_CBLKSTY_RESET: u32 = 0x02;
+const J2K_CCP_CBLKSTY_TERMALL: u32 = 0x04;
+const J2K_CCP_CBLKSTY_VSC: u32 = 0x08;
+const J2K_CCP_CBLKSTY_PTERM: u32 = 0x10;
+const J2K_CCP_CBLKSTY_SEGSYM: u32 = 0x20;
+const J2K_CCP_CBLKSTY_HT: u32 = 0x40;
+
+const LUT_CTXNO_SC: [OPJ_BYTE; 256] = [
+    0x9, 0x9, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0xc, 0xc, 0xd, 0xb, 0xc, 0xc, 0xd, 0xb, 0x9, 0x9, 0xa,
+    0xa, 0x9, 0x9, 0xa, 0xa, 0xc, 0xc, 0xb, 0xd, 0xc, 0xc, 0xb, 0xd, 0xc, 0xc, 0xd, 0xd, 0xc, 0xc,
+    0xb, 0xb, 0xc, 0x9, 0xd, 0xa, 0x9, 0xc, 0xa, 0xb, 0xc, 0xc, 0xb, 0xb, 0xc, 0xc, 0xd, 0xd, 0xc,
+    0x9, 0xb, 0xa, 0x9, 0xc, 0xa, 0xd, 0x9, 0x9, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0xc, 0xc, 0xd, 0xb,
+    0xc, 0xc, 0xd, 0xb, 0x9, 0x9, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0xc, 0xc, 0xb, 0xd, 0xc, 0xc, 0xb,
+    0xd, 0xc, 0xc, 0xd, 0xd, 0xc, 0xc, 0xb, 0xb, 0xc, 0x9, 0xd, 0xa, 0x9, 0xc, 0xa, 0xb, 0xc, 0xc,
+    0xb, 0xb, 0xc, 0xc, 0xd, 0xd, 0xc, 0x9, 0xb, 0xa, 0x9, 0xc, 0xa, 0xd, 0xa, 0xa, 0xa, 0xa, 0xa,
+    0xa, 0xa, 0xa, 0xd, 0xb, 0xd, 0xb, 0xd, 0xb, 0xd, 0xb, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0x9, 0x9,
+    0xd, 0xb, 0xc, 0xc, 0xd, 0xb, 0xc, 0xc, 0xd, 0xd, 0xd, 0xd, 0xb, 0xb, 0xb, 0xb, 0xd, 0xa, 0xd,
+    0xa, 0xa, 0xb, 0xa, 0xb, 0xd, 0xd, 0xc, 0xc, 0xb, 0xb, 0xc, 0xc, 0xd, 0xa, 0xc, 0x9, 0xa, 0xb,
+    0x9, 0xc, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0x9, 0x9, 0xb, 0xd, 0xc, 0xc, 0xb, 0xd, 0xc, 0xc, 0xa,
+    0xa, 0xa, 0xa, 0xa, 0xa, 0xa, 0xa, 0xb, 0xd, 0xb, 0xd, 0xb, 0xd, 0xb, 0xd, 0xb, 0xb, 0xc, 0xc,
+    0xd, 0xd, 0xc, 0xc, 0xb, 0xa, 0xc, 0x9, 0xa, 0xd, 0x9, 0xc, 0xb, 0xb, 0xb, 0xb, 0xd, 0xd, 0xd,
+    0xd, 0xb, 0xa, 0xb, 0xa, 0xa, 0xd, 0xa, 0xd,
+];
+
+const LUT_SPB: [OPJ_BYTE; 256] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1,
+    0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1,
+    0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 1, 1, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1,
+    0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1,
+    1, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1,
+    0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1,
+];
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct opj_t1 {
+    /// C type: `opj_mqc_t`
+    pub mqc: mqc::opj_mqc,
+    /// C type: `OPJ_INT32 *`
+    pub data: *mut OPJ_INT32,
+    /// C type: `opj_flag_t *`
+    pub flags: *mut opj_flag_t,
+    /// C type: `OPJ_UINT32`
+    pub w: u32,
+    /// C type: `OPJ_UINT32`
+    pub h: u32,
+    /// C type: `OPJ_UINT32`
+    pub datasize: u32,
+    /// C type: `OPJ_UINT32`
+    pub flagssize: u32,
+    /// C type: `OPJ_BOOL`
+    pub encoder: i32,
+    /// C type: `OPJ_BOOL`
+    pub mustuse_cblkdatabuffer: i32,
+    /// C type: `OPJ_BYTE *`
+    pub cblkdatabuffer: *mut core::ffi::c_void,
+    /// C type: `OPJ_UINT32`
+    pub cblkdatabuffersize: u32,
+}
+
+/// Original C function: `opj_t1_getctxno_zc` (openjpeg/src/lib/openjp2/t1.c:254).
+pub unsafe fn opj_t1_getctxno_zc(mqc: *mut mqc::opj_mqc, f: u32) -> OPJ_BYTE {
+    let mut orient = (*mqc).lut_ctxno_zc_orient as usize as u32;
+    if orient == 1 {
+        orient = 2;
+    } else if orient == 2 {
+        orient = 1;
+    }
+
+    let mut h = ((f & T1_SIGMA_3) != 0) as u32 + ((f & T1_SIGMA_5) != 0) as u32;
+    let mut v = ((f & T1_SIGMA_1) != 0) as u32 + ((f & T1_SIGMA_7) != 0) as u32;
+    let d = ((f & T1_SIGMA_0) != 0) as u32
+        + ((f & T1_SIGMA_2) != 0) as u32
+        + ((f & T1_SIGMA_8) != 0) as u32
+        + ((f & T1_SIGMA_6) != 0) as u32;
+
+    let n = if orient == 3 {
+        let hv = h + v;
+        if d == 0 {
+            if hv == 0 {
+                0
+            } else if hv == 1 {
+                1
+            } else {
+                2
+            }
+        } else if d == 1 {
+            if hv == 0 {
+                3
+            } else if hv == 1 {
+                4
+            } else {
+                5
+            }
+        } else if d == 2 {
+            if hv == 0 {
+                6
+            } else {
+                7
+            }
+        } else {
+            8
+        }
+    } else {
+        if orient == 2 {
+            core::mem::swap(&mut h, &mut v);
+        }
+        if h == 0 {
+            if v == 0 {
+                if d == 0 {
+                    0
+                } else if d == 1 {
+                    1
+                } else {
+                    2
+                }
+            } else if v == 1 {
+                3
+            } else {
+                4
+            }
+        } else if h == 1 {
+            if v == 0 {
+                if d == 0 {
+                    5
+                } else {
+                    6
+                }
+            } else {
+                7
+            }
+        } else {
+            8
+        }
+    };
+    (T1_CTXNO_ZC + n) as OPJ_BYTE
+}
+
+/// Original C function: `opj_t1_getctxtno_sc_or_spb_index` (openjpeg/src/lib/openjp2/t1.c:259).
+pub unsafe fn opj_t1_getctxtno_sc_or_spb_index(f_x: u32, pf_x: u32, nf_x: u32, ci: u32) -> u32 {
+    let mut lu = (f_x >> (ci * 3)) & (T1_SIGMA_1 | T1_SIGMA_3 | T1_SIGMA_5 | T1_SIGMA_7);
+
+    lu |= (pf_x >> (T1_CHI_THIS_I + (ci * 3))) & (1 << 0);
+    lu |= (nf_x >> (T1_CHI_THIS_I - 2 + (ci * 3))) & (1 << 2);
+    if ci == 0 {
+        lu |= (f_x >> (T1_CHI_0_I - 4)) & (1 << 4);
+    } else {
+        lu |= (f_x >> (T1_CHI_1_I - 4 + ((ci - 1) * 3))) & (1 << 4);
+    }
+    lu |= (f_x >> (T1_CHI_2_I - 6 + (ci * 3))) & (1 << 6);
+    lu
+}
+
+/// Original C function: `opj_t1_getctxno_sc` (openjpeg/src/lib/openjp2/t1.c:289).
+pub unsafe fn opj_t1_getctxno_sc(lu: u32) -> OPJ_BYTE {
+    LUT_CTXNO_SC[lu as usize]
+}
+
+/// Original C function: `opj_t1_getctxno_mag` (openjpeg/src/lib/openjp2/t1.c:294).
+pub unsafe fn opj_t1_getctxno_mag(f: u32) -> u32 {
+    let tmp = if (f & T1_SIGMA_NEIGHBOURS) != 0 {
+        T1_CTXNO_MAG + 1
+    } else {
+        T1_CTXNO_MAG
+    };
+    if (f & T1_MU_0) != 0 {
+        T1_CTXNO_MAG + 2
+    } else {
+        tmp
+    }
+}
+
+/// Original C function: `opj_t1_getspb` (openjpeg/src/lib/openjp2/t1.c:301).
+pub unsafe fn opj_t1_getspb(lu: u32) -> OPJ_BYTE {
+    LUT_SPB[lu as usize]
+}
+
+/// Original C function: `opj_t1_getnmsedec_sig` (openjpeg/src/lib/openjp2/t1.c:306).
+pub unsafe fn opj_t1_getnmsedec_sig(x: u32, bitpos: u32) -> i16 {
+    let i = if bitpos > 0 {
+        (x >> bitpos) & ((1 << T1_NMSEDEC_BITS) - 1)
+    } else {
+        x & ((1 << T1_NMSEDEC_BITS) - 1)
+    };
+    let t = (i as f64) / (1u32 << T1_NMSEDEC_FRACBITS) as f64;
+    let u = t;
+    let v = if bitpos > 0 { t - 1.5 } else { 0.0 };
+    let val = (((u * u - v * v) * (1u32 << T1_NMSEDEC_FRACBITS) as f64 + 0.5).floor()
+        / (1u32 << T1_NMSEDEC_FRACBITS) as f64)
+        * 8192.0;
+    (val as i32).max(0) as i16
+}
+
+/// Original C function: `opj_t1_getnmsedec_ref` (openjpeg/src/lib/openjp2/t1.c:315).
+pub unsafe fn opj_t1_getnmsedec_ref(x: u32, bitpos: u32) -> i16 {
+    let i = if bitpos > 0 {
+        (x >> bitpos) & ((1 << T1_NMSEDEC_BITS) - 1)
+    } else {
+        x & ((1 << T1_NMSEDEC_BITS) - 1)
+    };
+    let t = (i as f64) / (1u32 << T1_NMSEDEC_FRACBITS) as f64;
+    let u = t - 1.0;
+    let v = if bitpos > 0 {
+        if (i & (1 << (T1_NMSEDEC_BITS - 1))) != 0 {
+            t - 1.5
+        } else {
+            t - 0.5
+        }
+    } else {
+        0.0
+    };
+    let val = (((u * u - v * v) * (1u32 << T1_NMSEDEC_FRACBITS) as f64 + 0.5).floor()
+        / (1u32 << T1_NMSEDEC_FRACBITS) as f64)
+        * 8192.0;
+    (val as i32).max(0) as i16
+}
+
+/// Original C function: `opj_t1_update_flags` (openjpeg/src/lib/openjp2/t1.c:353).
+pub unsafe fn opj_t1_update_flags(flagsp: *mut opj_flag_t, ci: u32, s: u32, stride: u32, vsc: u32) {
+    (*flagsp.offset(-1)) |= T1_SIGMA_5 << (3 * ci);
+    *flagsp |= ((s << T1_CHI_1_I) | T1_SIGMA_4) << (3 * ci);
+    (*flagsp.offset(1)) |= T1_SIGMA_3 << (3 * ci);
+
+    if ci == 0 && vsc == 0 {
+        let north = flagsp.offset(-(stride as isize));
+        *north |= (s << T1_CHI_5_I) | T1_SIGMA_16;
+        (*north.offset(-1)) |= T1_SIGMA_17;
+        (*north.offset(1)) |= T1_SIGMA_15;
+    }
+
+    if ci == 3 {
+        let south = flagsp.add(stride as usize);
+        *south |= (s << T1_CHI_0_I) | T1_SIGMA_1;
+        (*south.offset(-1)) |= T1_SIGMA_2;
+        (*south.offset(1)) |= T1_SIGMA_0;
+    }
+}
+
+/// Original C function: `opj_t1_dec_sigpass_step_raw` (openjpeg/src/lib/openjp2/t1.c:412).
+pub unsafe fn opj_t1_dec_sigpass_step_raw(
+    t1: *mut opj_t1,
+    flagsp: *mut opj_flag_t,
+    datap: *mut OPJ_INT32,
+    oneplushalf: i32,
+    vsc: u32,
+    ci: u32,
+) {
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let flags = *flagsp;
+
+    if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0
+        && (flags & (T1_SIGMA_NEIGHBOURS << (ci * 3))) != 0
+    {
+        if mqc::opj_mqc_raw_decode(mqc) != 0 {
+            let v = mqc::opj_mqc_raw_decode(mqc);
+            *datap = if v != 0 { -oneplushalf } else { oneplushalf };
+            opj_t1_update_flags(flagsp, ci, v, (*t1).w + 2, vsc);
+        }
+        *flagsp |= T1_PI_THIS << (ci * 3);
+    }
+}
+
+/// Original C function: `opj_t1_dec_sigpass_step_mqc` (openjpeg/src/lib/openjp2/t1.c:462).
+pub unsafe fn opj_t1_dec_sigpass_step_mqc(
+    t1: *mut opj_t1,
+    flagsp: *mut opj_flag_t,
+    datap: *mut OPJ_INT32,
+    oneplushalf: i32,
+    ci: u32,
+    flags_stride: u32,
+    vsc: u32,
+) {
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let flags = *flagsp;
+
+    if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0
+        && (flags & (T1_SIGMA_NEIGHBOURS << (ci * 3))) != 0
+    {
+        let ctxt1 = opj_t1_getctxno_zc(mqc, flags >> (ci * 3));
+        (*mqc).curctx = ctxt1 as usize;
+        let mut v = mqc::opj_mqc_decode(mqc);
+        if v != 0 {
+            let lu =
+                opj_t1_getctxtno_sc_or_spb_index(flags, *flagsp.offset(-1), *flagsp.add(1), ci);
+            let ctxt2 = opj_t1_getctxno_sc(lu);
+            let spb = opj_t1_getspb(lu);
+            (*mqc).curctx = ctxt2 as usize;
+            v = mqc::opj_mqc_decode(mqc) ^ spb as u32;
+            *datap = if v != 0 { -oneplushalf } else { oneplushalf };
+            opj_t1_update_flags(flagsp, ci, v, flags_stride, vsc);
+        }
+        *flagsp |= T1_PI_THIS << (ci * 3);
+    }
+}
+
+/// Original C function: `opj_t1_enc_sigpass` (openjpeg/src/lib/openjp2/t1.c:479).
+pub unsafe fn opj_t1_enc_sigpass(
+    t1: *mut opj_t1,
+    bpno: i32,
+    nmsedec: *mut OPJ_INT32,
+    type_: u8,
+    cblksty: u32,
+) {
+    let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
+    let mut f = (*t1).flags.add(((*t1).w + 2 + 1) as usize);
+    let extra = 2usize;
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut datap = (*t1).data;
+
+    *nmsedec = 0;
+    let mut k = 0;
+    while k < ((*t1).h & !3) {
+        let w = (*t1).w;
+        let mut i = 0;
+        while i < w {
+            if *f != 0 {
+                let mut ci = 0;
+                while ci < 4 {
+                    let vsc = if ci == 0 {
+                        cblksty & J2K_CCP_CBLKSTY_VSC
+                    } else {
+                        0
+                    };
+                    let flags = *f;
+                    if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0
+                        && (flags & (T1_SIGMA_NEIGHBOURS << (ci * 3))) != 0
+                    {
+                        let ctxt1 = opj_t1_getctxno_zc(mqc, flags >> (ci * 3));
+                        (*mqc).curctx = ctxt1 as usize;
+                        let mut v = (((*datap.add(ci as usize) as u32) & 0x7fff_ffff) & one as u32
+                            != 0) as u32;
+                        if type_ == T1_TYPE_RAW {
+                            mqc::opj_mqc_bypass_enc(mqc, v);
+                        } else {
+                            mqc::opj_mqc_encode(mqc, v);
+                        }
+                        if v != 0 {
+                            let lu = opj_t1_getctxtno_sc_or_spb_index(
+                                *f,
+                                *f.offset(-1),
+                                *f.offset(1),
+                                ci,
+                            );
+                            let ctxt2 = opj_t1_getctxno_sc(lu);
+                            v = ((*datap.add(ci as usize) as u32) >> 31) & 1;
+                            *nmsedec += opj_t1_getnmsedec_sig(
+                                (*datap.add(ci as usize) as u32) & 0x7fff_ffff,
+                                bpno as u32,
+                            ) as i32;
+                            (*mqc).curctx = ctxt2 as usize;
+                            if type_ == T1_TYPE_RAW {
+                                mqc::opj_mqc_bypass_enc(mqc, v);
+                            } else {
+                                let spb = opj_t1_getspb(lu);
+                                mqc::opj_mqc_encode(mqc, v ^ spb as u32);
+                            }
+                            opj_t1_update_flags(f, ci, v, (*t1).w + 2, vsc);
+                        }
+                        *f |= T1_PI_THIS << (ci * 3);
+                    }
+                    ci += 1;
+                }
+            }
+            f = f.add(1);
+            datap = datap.add(4);
+            i += 1;
+        }
+        f = f.add(extra);
+        k += 4;
+    }
+
+    if k < (*t1).h {
+        let mut i = 0;
+        while i < (*t1).w {
+            if *f == 0 {
+                datap = datap.add(((*t1).h - k) as usize);
+            } else {
+                let mut j = k;
+                while j < (*t1).h {
+                    let ci = j - k;
+                    let vsc = (j == k && (cblksty & J2K_CCP_CBLKSTY_VSC) != 0) as u32;
+                    let flags = *f;
+                    if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0
+                        && (flags & (T1_SIGMA_NEIGHBOURS << (ci * 3))) != 0
+                    {
+                        let ctxt1 = opj_t1_getctxno_zc(mqc, flags >> (ci * 3));
+                        (*mqc).curctx = ctxt1 as usize;
+                        let mut v = (((*datap as u32) & 0x7fff_ffff) & one as u32 != 0) as u32;
+                        if type_ == T1_TYPE_RAW {
+                            mqc::opj_mqc_bypass_enc(mqc, v);
+                        } else {
+                            mqc::opj_mqc_encode(mqc, v);
+                        }
+                        if v != 0 {
+                            let lu = opj_t1_getctxtno_sc_or_spb_index(
+                                *f,
+                                *f.offset(-1),
+                                *f.offset(1),
+                                ci,
+                            );
+                            let ctxt2 = opj_t1_getctxno_sc(lu);
+                            v = ((*datap as u32) >> 31) & 1;
+                            *nmsedec +=
+                                opj_t1_getnmsedec_sig((*datap as u32) & 0x7fff_ffff, bpno as u32)
+                                    as i32;
+                            (*mqc).curctx = ctxt2 as usize;
+                            if type_ == T1_TYPE_RAW {
+                                mqc::opj_mqc_bypass_enc(mqc, v);
+                            } else {
+                                let spb = opj_t1_getspb(lu);
+                                mqc::opj_mqc_encode(mqc, v ^ spb as u32);
+                            }
+                            opj_t1_update_flags(f, ci, v, (*t1).w + 2, vsc);
+                        }
+                        *f |= T1_PI_THIS << (ci * 3);
+                    }
+                    datap = datap.add(1);
+                    j += 1;
+                }
+            }
+            f = f.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_sigpass_raw` (openjpeg/src/lib/openjp2/t1.c:582).
+pub unsafe fn opj_t1_dec_sigpass_raw(t1: *mut opj_t1, bpno: i32, cblksty: i32) {
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add(((*t1).w + 2 + 1) as usize);
+    let l_w = (*t1).w;
+    let mut k = 0;
+    while k < ((*t1).h & !3) {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp != 0 {
+                opj_t1_dec_sigpass_step_raw(
+                    t1,
+                    flagsp,
+                    data,
+                    oneplushalf,
+                    (cblksty as u32) & J2K_CCP_CBLKSTY_VSC,
+                    0,
+                );
+                opj_t1_dec_sigpass_step_raw(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    OPJ_FALSE as u32,
+                    1,
+                );
+                opj_t1_dec_sigpass_step_raw(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    OPJ_FALSE as u32,
+                    2,
+                );
+                opj_t1_dec_sigpass_step_raw(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    OPJ_FALSE as u32,
+                    3,
+                );
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+    if k < (*t1).h {
+        let mut i = 0;
+        while i < l_w {
+            let mut j = 0;
+            while j < (*t1).h - k {
+                opj_t1_dec_sigpass_step_raw(
+                    t1,
+                    flagsp,
+                    data.add((j * l_w) as usize),
+                    oneplushalf,
+                    (cblksty as u32) & J2K_CCP_CBLKSTY_VSC,
+                    j,
+                );
+                j += 1;
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_sigpass_mqc_64x64_novsc` (openjpeg/src/lib/openjp2/t1.c:690).
+pub unsafe fn opj_t1_dec_sigpass_mqc_64x64_novsc(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let l_w = 64u32;
+    let flags_stride = 66u32;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mut k = 0;
+    while k < 64 {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp != 0 {
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data,
+                    oneplushalf,
+                    0,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    1,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    2,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    3,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+}
+
+/// Original C function: `opj_t1_dec_sigpass_mqc_64x64_vsc` (openjpeg/src/lib/openjp2/t1.c:697).
+pub unsafe fn opj_t1_dec_sigpass_mqc_64x64_vsc(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let l_w = 64u32;
+    let flags_stride = 66u32;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mut k = 0;
+    while k < 64 {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp != 0 {
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data,
+                    oneplushalf,
+                    0,
+                    flags_stride,
+                    OPJ_TRUE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    1,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    2,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    3,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+}
+
+/// Original C function: `opj_t1_dec_sigpass_mqc_generic_novsc` (openjpeg/src/lib/openjp2/t1.c:704).
+pub unsafe fn opj_t1_dec_sigpass_mqc_generic_novsc(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let l_w = (*t1).w;
+    let h = (*t1).h;
+    let flags_stride = (*t1).w + 2;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mut k = 0;
+    while k < (h & !3) {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp != 0 {
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data,
+                    oneplushalf,
+                    0,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    1,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    2,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    3,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+    if k < h {
+        let mut i = 0;
+        while i < l_w {
+            let mut j = 0;
+            while j < h - k {
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((j * l_w) as usize),
+                    oneplushalf,
+                    j,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                j += 1;
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_sigpass_mqc_generic_vsc` (openjpeg/src/lib/openjp2/t1.c:712).
+pub unsafe fn opj_t1_dec_sigpass_mqc_generic_vsc(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let l_w = (*t1).w;
+    let h = (*t1).h;
+    let flags_stride = (*t1).w + 2;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mut k = 0;
+    while k < (h & !3) {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp != 0 {
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data,
+                    oneplushalf,
+                    0,
+                    flags_stride,
+                    OPJ_TRUE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    1,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    2,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    3,
+                    flags_stride,
+                    OPJ_FALSE as u32,
+                );
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+    if k < h {
+        let mut i = 0;
+        while i < l_w {
+            let mut j = 0;
+            while j < h - k {
+                opj_t1_dec_sigpass_step_mqc(
+                    t1,
+                    flagsp,
+                    data.add((j * l_w) as usize),
+                    oneplushalf,
+                    j,
+                    flags_stride,
+                    OPJ_TRUE as u32,
+                );
+                j += 1;
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_sigpass_mqc` (openjpeg/src/lib/openjp2/t1.c:720).
+pub unsafe fn opj_t1_dec_sigpass_mqc(t1: OpjStubField, bpno: i32, cblksty: i32) {
+    let t1_ptr = t1 as *mut opj_t1;
+    if (*t1_ptr).w == 64 && (*t1_ptr).h == 64 {
+        if (cblksty as u32 & J2K_CCP_CBLKSTY_VSC) != 0 {
+            opj_t1_dec_sigpass_mqc_64x64_vsc(t1, bpno);
+        } else {
+            opj_t1_dec_sigpass_mqc_64x64_novsc(t1, bpno);
+        }
+    } else if (cblksty as u32 & J2K_CCP_CBLKSTY_VSC) != 0 {
+        opj_t1_dec_sigpass_mqc_generic_vsc(t1, bpno);
+    } else {
+        opj_t1_dec_sigpass_mqc_generic_novsc(t1, bpno);
+    }
+}
+
+/// Original C function: `opj_t1_dec_refpass_step_raw` (openjpeg/src/lib/openjp2/t1.c:767).
+pub unsafe fn opj_t1_dec_refpass_step_raw(
+    t1: *mut opj_t1,
+    flagsp: *mut opj_flag_t,
+    datap: *mut OPJ_INT32,
+    poshalf: i32,
+    ci: u32,
+) {
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+
+    if (*flagsp & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == (T1_SIGMA_THIS << (ci * 3)) {
+        let v = mqc::opj_mqc_raw_decode(mqc);
+        *datap += if (v ^ (*datap < 0) as u32) != 0 {
+            poshalf
+        } else {
+            -poshalf
+        };
+        *flagsp |= T1_MU_THIS << (ci * 3);
+    }
+}
+
+/// Original C function: `opj_t1_dec_refpass_step_mqc` (openjpeg/src/lib/openjp2/t1.c:799).
+pub unsafe fn opj_t1_dec_refpass_step_mqc(
+    t1: *mut opj_t1,
+    flagsp: *mut opj_flag_t,
+    datap: *mut OPJ_INT32,
+    poshalf: i32,
+    ci: u32,
+) {
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let flags = *flagsp;
+
+    if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == (T1_SIGMA_THIS << (ci * 3)) {
+        let ctxt = opj_t1_getctxno_mag(flags >> (ci * 3));
+        (*mqc).curctx = ctxt as usize;
+        let v = mqc::opj_mqc_decode(mqc);
+        *datap += if (v ^ (*datap < 0) as u32) != 0 {
+            poshalf
+        } else {
+            -poshalf
+        };
+        *flagsp |= T1_MU_THIS << (ci * 3);
+    }
+}
+
+/// Original C function: `opj_t1_enc_refpass` (openjpeg/src/lib/openjp2/t1.c:814).
+pub unsafe fn opj_t1_enc_refpass(t1: *mut opj_t1, bpno: i32, nmsedec: *mut OPJ_INT32, type_: u8) {
+    let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
+    let mut f = (*t1).flags.add(((*t1).w + 2 + 1) as usize);
+    let extra = 2usize;
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut datap = (*t1).data;
+
+    *nmsedec = 0;
+    let mut k = 0;
+    while k < ((*t1).h & !3) {
+        let mut i = 0;
+        while i < (*t1).w {
+            let flags = *f;
+            let mut flags_updated = flags;
+            if (flags & (T1_SIGMA_4 | T1_SIGMA_7 | T1_SIGMA_10 | T1_SIGMA_13)) != 0
+                && (flags & (T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3))
+                    != (T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3)
+            {
+                let mut ci = 0;
+                while ci < 4 {
+                    if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3)))
+                        == (T1_SIGMA_THIS << (ci * 3))
+                    {
+                        let shift_flags = flags >> (ci * 3);
+                        let ctxt = opj_t1_getctxno_mag(shift_flags);
+                        let abs_data = (*datap.add(ci as usize) as u32) & 0x7fff_ffff;
+                        *nmsedec += opj_t1_getnmsedec_ref(abs_data, bpno as u32) as i32;
+                        let v = ((abs_data & one as u32) != 0) as u32;
+                        (*mqc).curctx = ctxt as usize;
+                        if type_ == T1_TYPE_RAW {
+                            mqc::opj_mqc_bypass_enc(mqc, v);
+                        } else {
+                            mqc::opj_mqc_encode(mqc, v);
+                        }
+                        flags_updated |= T1_MU_THIS << (ci * 3);
+                    }
+                    ci += 1;
+                }
+                *f = flags_updated;
+            }
+            f = f.add(1);
+            datap = datap.add(4);
+            i += 1;
+        }
+        f = f.add(extra);
+        k += 4;
+    }
+
+    if k < (*t1).h {
+        let remaining_lines = (*t1).h - k;
+        let mut i = 0;
+        while i < (*t1).w {
+            if (*f & (T1_SIGMA_4 | T1_SIGMA_7 | T1_SIGMA_10 | T1_SIGMA_13)) == 0 {
+                datap = datap.add(remaining_lines as usize);
+            } else {
+                let mut j = 0;
+                while j < remaining_lines {
+                    if (*f & ((T1_SIGMA_THIS | T1_PI_THIS) << (j * 3)))
+                        == (T1_SIGMA_THIS << (j * 3))
+                    {
+                        let shift_flags = *f >> (j * 3);
+                        let ctxt = opj_t1_getctxno_mag(shift_flags);
+                        let abs_data = (*datap as u32) & 0x7fff_ffff;
+                        *nmsedec += opj_t1_getnmsedec_ref(abs_data, bpno as u32) as i32;
+                        let v = ((abs_data & one as u32) != 0) as u32;
+                        (*mqc).curctx = ctxt as usize;
+                        if type_ == T1_TYPE_RAW {
+                            mqc::opj_mqc_bypass_enc(mqc, v);
+                        } else {
+                            mqc::opj_mqc_encode(mqc, v);
+                        }
+                        *f |= T1_MU_THIS << (j * 3);
+                    }
+                    datap = datap.add(1);
+                    j += 1;
+                }
+            }
+            f = f.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_refpass_raw` (openjpeg/src/lib/openjp2/t1.c:925).
+pub unsafe fn opj_t1_dec_refpass_raw(t1: *mut opj_t1, bpno: i32) {
+    let one = 1 << bpno;
+    let poshalf = one >> 1;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add(((*t1).w + 2 + 1) as usize);
+    let l_w = (*t1).w;
+    let mut k = 0;
+    while k < ((*t1).h & !3) {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp != 0 {
+                opj_t1_dec_refpass_step_raw(t1, flagsp, data, poshalf, 0);
+                opj_t1_dec_refpass_step_raw(t1, flagsp, data.add(l_w as usize), poshalf, 1);
+                opj_t1_dec_refpass_step_raw(t1, flagsp, data.add((2 * l_w) as usize), poshalf, 2);
+                opj_t1_dec_refpass_step_raw(t1, flagsp, data.add((3 * l_w) as usize), poshalf, 3);
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+    if k < (*t1).h {
+        let mut i = 0;
+        while i < l_w {
+            let mut j = 0;
+            while j < (*t1).h - k {
+                opj_t1_dec_refpass_step_raw(t1, flagsp, data.add((j * l_w) as usize), poshalf, j);
+                j += 1;
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_refpass_mqc_64x64` (openjpeg/src/lib/openjp2/t1.c:1023).
+pub unsafe fn opj_t1_dec_refpass_mqc_64x64(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let poshalf = one >> 1;
+    let l_w = 64u32;
+    let flags_stride = 66u32;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mut k = 0;
+    while k < 64 {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp != 0 {
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data, poshalf, 0);
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data.add(l_w as usize), poshalf, 1);
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data.add((2 * l_w) as usize), poshalf, 2);
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data.add((3 * l_w) as usize), poshalf, 3);
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+}
+
+/// Original C function: `opj_t1_dec_refpass_mqc_generic` (openjpeg/src/lib/openjp2/t1.c:1030).
+pub unsafe fn opj_t1_dec_refpass_mqc_generic(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let poshalf = one >> 1;
+    let l_w = (*t1).w;
+    let h = (*t1).h;
+    let flags_stride = (*t1).w + 2;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mut k = 0;
+    while k < (h & !3) {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp != 0 {
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data, poshalf, 0);
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data.add(l_w as usize), poshalf, 1);
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data.add((2 * l_w) as usize), poshalf, 2);
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data.add((3 * l_w) as usize), poshalf, 3);
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+    if k < h {
+        let mut i = 0;
+        while i < l_w {
+            let mut j = 0;
+            while j < h - k {
+                opj_t1_dec_refpass_step_mqc(t1, flagsp, data.add((j * l_w) as usize), poshalf, j);
+                j += 1;
+            }
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_refpass_mqc` (openjpeg/src/lib/openjp2/t1.c:1037).
+pub unsafe fn opj_t1_dec_refpass_mqc(t1: OpjStubField, bpno: i32) {
+    let t1_ptr = t1 as *mut opj_t1;
+    if (*t1_ptr).w == 64 && (*t1_ptr).h == 64 {
+        opj_t1_dec_refpass_mqc_64x64(t1, bpno);
+    } else {
+        opj_t1_dec_refpass_mqc_generic(t1, bpno);
+    }
+}
+
+/// Original C function: `opj_t1_dec_clnpass_step` (openjpeg/src/lib/openjp2/t1.c:1146).
+pub unsafe fn opj_t1_dec_clnpass_step(
+    t1: *mut opj_t1,
+    flagsp: *mut opj_flag_t,
+    datap: *mut OPJ_INT32,
+    oneplushalf: i32,
+    ci: u32,
+    vsc: u32,
+) {
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let flags = *flagsp;
+
+    if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0 {
+        let ctxt1 = opj_t1_getctxno_zc(mqc, flags >> (ci * 3));
+        (*mqc).curctx = ctxt1 as usize;
+        let mut v = mqc::opj_mqc_decode(mqc);
+        if v != 0 {
+            let lu =
+                opj_t1_getctxtno_sc_or_spb_index(flags, *flagsp.offset(-1), *flagsp.add(1), ci);
+            (*mqc).curctx = opj_t1_getctxno_sc(lu) as usize;
+            v = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+            *datap = if v != 0 { -oneplushalf } else { oneplushalf };
+            opj_t1_update_flags(flagsp, ci, v, (*t1).w + 2, vsc);
+        }
+    }
+}
+
+/// Original C function: `opj_t1_enc_clnpass` (openjpeg/src/lib/openjp2/t1.c:1163).
+pub unsafe fn opj_t1_enc_clnpass(
+    t1: *mut opj_t1,
+    bpno: i32,
+    nmsedec: *mut OPJ_INT32,
+    cblksty: u32,
+) {
+    let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut datap = (*t1).data;
+    let mut f = (*t1).flags.add(((*t1).w + 2 + 1) as usize);
+    let extra = 2usize;
+    let check =
+        T1_SIGMA_4 | T1_SIGMA_7 | T1_SIGMA_10 | T1_SIGMA_13 | T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3;
+
+    *nmsedec = 0;
+    let mut k = 0;
+    while k < ((*t1).h & !3) {
+        let mut i = 0;
+        while i < (*t1).w {
+            let agg = (*f == 0) as u32;
+            let mut runlen = 0;
+            if agg != 0 {
+                while runlen < 4 {
+                    if (((*datap.add(runlen as usize) as u32) & 0x7fff_ffff) & one as u32) != 0 {
+                        break;
+                    }
+                    runlen += 1;
+                }
+                (*mqc).curctx = T1_CTXNO_AGG as usize;
+                mqc::opj_mqc_encode(mqc, (runlen != 4) as u32);
+                if runlen == 4 {
+                    datap = datap.add(4);
+                    f = f.add(1);
+                    i += 1;
+                    continue;
+                }
+                (*mqc).curctx = T1_CTXNO_UNI as usize;
+                mqc::opj_mqc_encode(mqc, runlen >> 1);
+                mqc::opj_mqc_encode(mqc, runlen & 1);
+            }
+
+            if (*f & check) == check {
+                if runlen == 0 {
+                    *f &= !(T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3);
+                } else if runlen == 1 {
+                    *f &= !(T1_PI_1 | T1_PI_2 | T1_PI_3);
+                } else if runlen == 2 {
+                    *f &= !(T1_PI_2 | T1_PI_3);
+                } else if runlen == 3 {
+                    *f &= !T1_PI_3;
+                }
+            } else {
+                let mut ci = runlen;
+                while ci < 4 {
+                    let mut goto_partial = OPJ_FALSE;
+                    if agg != 0 && ci == runlen {
+                        goto_partial = OPJ_TRUE;
+                    } else if (*f & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0 {
+                        let ctxt1 = opj_t1_getctxno_zc(mqc, *f >> (ci * 3));
+                        (*mqc).curctx = ctxt1 as usize;
+                        let v = (((*datap.add(ci as usize) as u32) & 0x7fff_ffff) & one as u32 != 0)
+                            as u32;
+                        mqc::opj_mqc_encode(mqc, v);
+                        if v != 0 {
+                            goto_partial = OPJ_TRUE;
+                        }
+                    }
+                    if goto_partial != 0 {
+                        let lu =
+                            opj_t1_getctxtno_sc_or_spb_index(*f, *f.offset(-1), *f.offset(1), ci);
+                        *nmsedec += opj_t1_getnmsedec_sig(
+                            (*datap.add(ci as usize) as u32) & 0x7fff_ffff,
+                            bpno as u32,
+                        ) as i32;
+                        let ctxt2 = opj_t1_getctxno_sc(lu);
+                        (*mqc).curctx = ctxt2 as usize;
+                        let v = ((*datap.add(ci as usize) as u32) >> 31) & 1;
+                        let spb = opj_t1_getspb(lu);
+                        mqc::opj_mqc_encode(mqc, v ^ spb as u32);
+                        let vsc = ((cblksty & J2K_CCP_CBLKSTY_VSC) != 0 && ci == 0) as u32;
+                        opj_t1_update_flags(f, ci, v, (*t1).w + 2, vsc);
+                    }
+                    *f &= !(T1_PI_THIS << (3 * ci));
+                    ci += 1;
+                }
+            }
+            datap = datap.add(4);
+            f = f.add(1);
+            i += 1;
+        }
+        f = f.add(extra);
+        k += 4;
+    }
+
+    if k < (*t1).h {
+        let runlen = 0;
+        let agg = 0;
+        let mut i = 0;
+        while i < (*t1).w {
+            let lim = (*t1).h - k;
+            if (*f & check) == check {
+                *f &= !(T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3);
+            } else {
+                let mut ci = runlen;
+                while ci < lim {
+                    let mut goto_partial = OPJ_FALSE;
+                    if agg != 0 && ci == runlen {
+                        goto_partial = OPJ_TRUE;
+                    } else if (*f & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0 {
+                        let ctxt1 = opj_t1_getctxno_zc(mqc, *f >> (ci * 3));
+                        (*mqc).curctx = ctxt1 as usize;
+                        let v = (((*datap.add(ci as usize) as u32) & 0x7fff_ffff) & one as u32 != 0)
+                            as u32;
+                        mqc::opj_mqc_encode(mqc, v);
+                        if v != 0 {
+                            goto_partial = OPJ_TRUE;
+                        }
+                    }
+                    if goto_partial != 0 {
+                        let lu =
+                            opj_t1_getctxtno_sc_or_spb_index(*f, *f.offset(-1), *f.offset(1), ci);
+                        *nmsedec += opj_t1_getnmsedec_sig(
+                            (*datap.add(ci as usize) as u32) & 0x7fff_ffff,
+                            bpno as u32,
+                        ) as i32;
+                        let ctxt2 = opj_t1_getctxno_sc(lu);
+                        (*mqc).curctx = ctxt2 as usize;
+                        let v = ((*datap.add(ci as usize) as u32) >> 31) & 1;
+                        let spb = opj_t1_getspb(lu);
+                        mqc::opj_mqc_encode(mqc, v ^ spb as u32);
+                        let vsc = ((cblksty & J2K_CCP_CBLKSTY_VSC) != 0 && ci == 0) as u32;
+                        opj_t1_update_flags(f, ci, v, (*t1).w + 2, vsc);
+                    }
+                    *f &= !(T1_PI_THIS << (3 * ci));
+                    ci += 1;
+                }
+            }
+            datap = datap.add(lim as usize);
+            f = f.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_clnpass_check_segsym` (openjpeg/src/lib/openjp2/t1.c:1343).
+pub unsafe fn opj_t1_dec_clnpass_check_segsym(t1: OpjStubField, cblksty: i32) {
+    if (cblksty as u32 & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
+        let t1 = t1 as *mut opj_t1;
+        let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+        (*mqc).curctx = T1_CTXNO_UNI as usize;
+        let mut v = mqc::opj_mqc_decode(mqc);
+        let mut v2 = mqc::opj_mqc_decode(mqc);
+        v = (v << 1) | v2;
+        v2 = mqc::opj_mqc_decode(mqc);
+        v = (v << 1) | v2;
+        v2 = mqc::opj_mqc_decode(mqc);
+        let _ = (v << 1) | v2;
+    }
+}
+
+/// Original C function: `opj_t1_dec_clnpass_64x64_novsc` (openjpeg/src/lib/openjp2/t1.c:1364).
+pub unsafe fn opj_t1_dec_clnpass_64x64_novsc(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let l_w = 64u32;
+    let flags_stride = 66u32;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut k = 0;
+    while k < 64 {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp == 0 {
+                (*mqc).curctx = T1_CTXNO_AGG as usize;
+                if mqc::opj_mqc_decode(mqc) != 0 {
+                    (*mqc).curctx = T1_CTXNO_UNI as usize;
+                    let mut runlen = mqc::opj_mqc_decode(mqc);
+                    let v = mqc::opj_mqc_decode(mqc);
+                    runlen = (runlen << 1) | v;
+                    let mut partial = OPJ_TRUE;
+                    let mut ci = runlen;
+                    while ci < 4 {
+                        if partial == 0 {
+                            let ctxt1 = opj_t1_getctxno_zc(mqc, *flagsp >> (ci * 3));
+                            (*mqc).curctx = ctxt1 as usize;
+                            if mqc::opj_mqc_decode(mqc) == 0 {
+                                ci += 1;
+                                continue;
+                            }
+                        }
+                        let lu = opj_t1_getctxtno_sc_or_spb_index(
+                            *flagsp,
+                            *flagsp.offset(-1),
+                            *flagsp.add(1),
+                            ci,
+                        );
+                        (*mqc).curctx = opj_t1_getctxno_sc(lu) as usize;
+                        let sign = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+                        *data.add((ci * l_w) as usize) =
+                            if sign != 0 { -oneplushalf } else { oneplushalf };
+                        opj_t1_update_flags(flagsp, ci, sign, flags_stride, OPJ_FALSE as u32);
+                        partial = OPJ_FALSE;
+                        ci += 1;
+                    }
+                }
+            } else {
+                opj_t1_dec_clnpass_step(t1, flagsp, data, oneplushalf, 0, OPJ_FALSE as u32);
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    1,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    2,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    3,
+                    OPJ_FALSE as u32,
+                );
+            }
+            *flagsp &= !(T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3);
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+}
+
+/// Original C function: `opj_t1_dec_clnpass_64x64_vsc` (openjpeg/src/lib/openjp2/t1.c:1371).
+pub unsafe fn opj_t1_dec_clnpass_64x64_vsc(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let l_w = 64u32;
+    let flags_stride = 66u32;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut k = 0;
+    while k < 64 {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp == 0 {
+                (*mqc).curctx = T1_CTXNO_AGG as usize;
+                if mqc::opj_mqc_decode(mqc) != 0 {
+                    (*mqc).curctx = T1_CTXNO_UNI as usize;
+                    let mut runlen = mqc::opj_mqc_decode(mqc);
+                    let v = mqc::opj_mqc_decode(mqc);
+                    runlen = (runlen << 1) | v;
+                    let mut partial = OPJ_TRUE;
+                    let mut ci = runlen;
+                    while ci < 4 {
+                        if partial == 0 {
+                            let ctxt1 = opj_t1_getctxno_zc(mqc, *flagsp >> (ci * 3));
+                            (*mqc).curctx = ctxt1 as usize;
+                            if mqc::opj_mqc_decode(mqc) == 0 {
+                                ci += 1;
+                                continue;
+                            }
+                        }
+                        let lu = opj_t1_getctxtno_sc_or_spb_index(
+                            *flagsp,
+                            *flagsp.offset(-1),
+                            *flagsp.add(1),
+                            ci,
+                        );
+                        (*mqc).curctx = opj_t1_getctxno_sc(lu) as usize;
+                        let sign = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+                        *data.add((ci * l_w) as usize) =
+                            if sign != 0 { -oneplushalf } else { oneplushalf };
+                        let vsc = (ci == 0) as u32;
+                        opj_t1_update_flags(flagsp, ci, sign, flags_stride, vsc);
+                        partial = OPJ_FALSE;
+                        ci += 1;
+                    }
+                }
+            } else {
+                opj_t1_dec_clnpass_step(t1, flagsp, data, oneplushalf, 0, OPJ_TRUE as u32);
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    1,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    2,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    3,
+                    OPJ_FALSE as u32,
+                );
+            }
+            *flagsp &= !(T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3);
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+}
+
+/// Original C function: `opj_t1_dec_clnpass_generic_novsc` (openjpeg/src/lib/openjp2/t1.c:1378).
+pub unsafe fn opj_t1_dec_clnpass_generic_novsc(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let l_w = (*t1).w;
+    let h = (*t1).h;
+    let flags_stride = (*t1).w + 2;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut k = 0;
+    while k < (h & !3) {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp == 0 {
+                (*mqc).curctx = T1_CTXNO_AGG as usize;
+                if mqc::opj_mqc_decode(mqc) != 0 {
+                    (*mqc).curctx = T1_CTXNO_UNI as usize;
+                    let mut runlen = mqc::opj_mqc_decode(mqc);
+                    let v = mqc::opj_mqc_decode(mqc);
+                    runlen = (runlen << 1) | v;
+                    let mut partial = OPJ_TRUE;
+                    let mut ci = runlen;
+                    while ci < 4 {
+                        if partial == 0 {
+                            let ctxt1 = opj_t1_getctxno_zc(mqc, *flagsp >> (ci * 3));
+                            (*mqc).curctx = ctxt1 as usize;
+                            if mqc::opj_mqc_decode(mqc) == 0 {
+                                ci += 1;
+                                continue;
+                            }
+                        }
+                        let lu = opj_t1_getctxtno_sc_or_spb_index(
+                            *flagsp,
+                            *flagsp.offset(-1),
+                            *flagsp.add(1),
+                            ci,
+                        );
+                        (*mqc).curctx = opj_t1_getctxno_sc(lu) as usize;
+                        let sign = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+                        *data.add((ci * l_w) as usize) =
+                            if sign != 0 { -oneplushalf } else { oneplushalf };
+                        opj_t1_update_flags(flagsp, ci, sign, flags_stride, OPJ_FALSE as u32);
+                        partial = OPJ_FALSE;
+                        ci += 1;
+                    }
+                }
+            } else {
+                opj_t1_dec_clnpass_step(t1, flagsp, data, oneplushalf, 0, OPJ_FALSE as u32);
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    1,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    2,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    3,
+                    OPJ_FALSE as u32,
+                );
+            }
+            *flagsp &= !(T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3);
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+    if k < h {
+        let mut i = 0;
+        while i < l_w {
+            let mut j = 0;
+            while j < h - k {
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((j * l_w) as usize),
+                    oneplushalf,
+                    j,
+                    OPJ_FALSE as u32,
+                );
+                j += 1;
+            }
+            *flagsp &= !(T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3);
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_clnpass_generic_vsc` (openjpeg/src/lib/openjp2/t1.c:1386).
+pub unsafe fn opj_t1_dec_clnpass_generic_vsc(t1: OpjStubField, bpno: i32) {
+    let t1 = t1 as *mut opj_t1;
+    let one = 1 << bpno;
+    let half = one >> 1;
+    let oneplushalf = one | half;
+    let l_w = (*t1).w;
+    let h = (*t1).h;
+    let flags_stride = (*t1).w + 2;
+    let mut data = (*t1).data;
+    let mut flagsp = (*t1).flags.add((flags_stride + 1) as usize);
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut k = 0;
+    while k < (h & !3) {
+        let mut i = 0;
+        while i < l_w {
+            if *flagsp == 0 {
+                (*mqc).curctx = T1_CTXNO_AGG as usize;
+                if mqc::opj_mqc_decode(mqc) != 0 {
+                    (*mqc).curctx = T1_CTXNO_UNI as usize;
+                    let mut runlen = mqc::opj_mqc_decode(mqc);
+                    let v = mqc::opj_mqc_decode(mqc);
+                    runlen = (runlen << 1) | v;
+                    let mut partial = OPJ_TRUE;
+                    let mut ci = runlen;
+                    while ci < 4 {
+                        if partial == 0 {
+                            let ctxt1 = opj_t1_getctxno_zc(mqc, *flagsp >> (ci * 3));
+                            (*mqc).curctx = ctxt1 as usize;
+                            if mqc::opj_mqc_decode(mqc) == 0 {
+                                ci += 1;
+                                continue;
+                            }
+                        }
+                        let lu = opj_t1_getctxtno_sc_or_spb_index(
+                            *flagsp,
+                            *flagsp.offset(-1),
+                            *flagsp.add(1),
+                            ci,
+                        );
+                        (*mqc).curctx = opj_t1_getctxno_sc(lu) as usize;
+                        let sign = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+                        *data.add((ci * l_w) as usize) =
+                            if sign != 0 { -oneplushalf } else { oneplushalf };
+                        let vsc = (ci == 0) as u32;
+                        opj_t1_update_flags(flagsp, ci, sign, flags_stride, vsc);
+                        partial = OPJ_FALSE;
+                        ci += 1;
+                    }
+                }
+            } else {
+                opj_t1_dec_clnpass_step(t1, flagsp, data, oneplushalf, 0, OPJ_TRUE as u32);
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add(l_w as usize),
+                    oneplushalf,
+                    1,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((2 * l_w) as usize),
+                    oneplushalf,
+                    2,
+                    OPJ_FALSE as u32,
+                );
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((3 * l_w) as usize),
+                    oneplushalf,
+                    3,
+                    OPJ_FALSE as u32,
+                );
+            }
+            *flagsp &= !(T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3);
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+        flagsp = flagsp.add(2);
+        data = data.add((3 * l_w) as usize);
+        k += 4;
+    }
+    if k < h {
+        let mut i = 0;
+        while i < l_w {
+            let mut j = 0;
+            while j < h - k {
+                opj_t1_dec_clnpass_step(
+                    t1,
+                    flagsp,
+                    data.add((j * l_w) as usize),
+                    oneplushalf,
+                    j,
+                    OPJ_TRUE as u32,
+                );
+                j += 1;
+            }
+            *flagsp &= !(T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3);
+            flagsp = flagsp.add(1);
+            data = data.add(1);
+            i += 1;
+        }
+    }
+}
+
+/// Original C function: `opj_t1_dec_clnpass` (openjpeg/src/lib/openjp2/t1.c:1394).
+pub unsafe fn opj_t1_dec_clnpass(t1: OpjStubField, bpno: i32, cblksty: i32) {
+    let t1_ptr = t1 as *mut opj_t1;
+    if (*t1_ptr).w == 64 && (*t1_ptr).h == 64 {
+        if (cblksty as u32 & J2K_CCP_CBLKSTY_VSC) != 0 {
+            opj_t1_dec_clnpass_64x64_vsc(t1, bpno);
+        } else {
+            opj_t1_dec_clnpass_64x64_novsc(t1, bpno);
+        }
+    } else if (cblksty as u32 & J2K_CCP_CBLKSTY_VSC) != 0 {
+        opj_t1_dec_clnpass_generic_vsc(t1, bpno);
+    } else {
+        opj_t1_dec_clnpass_generic_novsc(t1, bpno);
+    }
+    opj_t1_dec_clnpass_check_segsym(t1, cblksty);
+}
+
+/// Original C function: `opj_t1_getwmsedec` (openjpeg/src/lib/openjp2/t1.c:1416).
+pub unsafe fn opj_t1_getwmsedec(
+    nmsedec: i32,
+    compno: u32,
+    level: u32,
+    orient: u32,
+    bpno: i32,
+    qmfbid: u32,
+    mut stepsize: f64,
+    numcomps: u32,
+    mct_norms: *const OPJ_FLOAT64,
+    mct_numcomps: u32,
+) -> f64 {
+    let mut w1 = 1.0;
+    let w2;
+    let _ = numcomps;
+
+    if !mct_norms.is_null() && compno < mct_numcomps {
+        w1 = *mct_norms.add(compno as usize);
+    }
+
+    if qmfbid == 1 {
+        w2 = dwt::opj_dwt_getnorm(level, orient);
+    } else {
+        let log2_gain = if orient == 0 {
+            0
+        } else if orient == 3 {
+            2
+        } else {
+            1
+        };
+        w2 = dwt::opj_dwt_getnorm_real(level, orient);
+        stepsize /= (1 << log2_gain) as f64;
+    }
+
+    let mut wmsedec = w1 * w2 * stepsize * (1 << bpno) as f64;
+    wmsedec *= wmsedec * nmsedec as f64 / 8192.0;
+    wmsedec
+}
+
+/// Original C function: `opj_t1_allocate_buffers` (openjpeg/src/lib/openjp2/t1.c:1451).
+pub unsafe fn opj_t1_allocate_buffers_line_1451(t1: *mut opj_t1, w: u32, h: u32) -> i32 {
+    assert!(w <= 1024);
+    assert!(h <= 1024);
+    assert!(w * h <= 4096);
+
+    let datasize = w * h;
+    if datasize > (*t1).datasize {
+        opj_malloc::opj_aligned_free((*t1).data as OpjStubField);
+        (*t1).data = opj_malloc::opj_aligned_malloc(datasize as usize * size_of::<OPJ_INT32>())
+            as *mut OPJ_INT32;
+        if (*t1).data.is_null() {
+            return OPJ_FALSE;
+        }
+        (*t1).datasize = datasize;
+    }
+    if !(*t1).data.is_null() {
+        ptr::write_bytes((*t1).data, 0, datasize as usize);
+    }
+
+    let flags_stride = w + 2;
+    let flags_height = (h + 3) / 4;
+    let flagssize = (flags_height + 2) * flags_stride;
+
+    if flagssize > (*t1).flagssize {
+        opj_malloc::opj_aligned_free((*t1).flags as OpjStubField);
+        (*t1).flags = opj_malloc::opj_aligned_malloc(flagssize as usize * size_of::<opj_flag_t>())
+            as *mut opj_flag_t;
+        if (*t1).flags.is_null() {
+            return OPJ_FALSE;
+        }
+    }
+    (*t1).flagssize = flagssize;
+    ptr::write_bytes((*t1).flags, 0, flagssize as usize);
+
+    let mut p = (*t1).flags;
+    let mut x = 0;
+    while x < flags_stride {
+        *p = T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3;
+        p = p.add(1);
+        x += 1;
+    }
+
+    p = (*t1)
+        .flags
+        .add(((flags_height + 1) * flags_stride) as usize);
+    x = 0;
+    while x < flags_stride {
+        *p = T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3;
+        p = p.add(1);
+        x += 1;
+    }
+
+    if h % 4 != 0 {
+        let mut v = 0;
+        p = (*t1).flags.add((flags_height * flags_stride) as usize);
+        if h % 4 == 1 {
+            v |= T1_PI_1 | T1_PI_2 | T1_PI_3;
+        } else if h % 4 == 2 {
+            v |= T1_PI_2 | T1_PI_3;
+        } else if h % 4 == 3 {
+            v |= T1_PI_3;
+        }
+        x = 0;
+        while x < flags_stride {
+            *p = v;
+            p = p.add(1);
+            x += 1;
+        }
+    }
+
+    (*t1).w = w;
+    (*t1).h = h;
+    OPJ_TRUE
+}
+
+/// Original C function: `opj_t1_create` (openjpeg/src/lib/openjp2/t1.c:1550).
+pub unsafe fn opj_t1_create(is_encoder: i32) -> *mut opj_t1 {
+    let l_t1 = opj_malloc::opj_calloc(1, size_of::<opj_t1>()) as *mut opj_t1;
+    if l_t1.is_null() {
+        return ptr::null_mut();
+    }
+    (*l_t1).encoder = is_encoder;
+    l_t1
+}
+
+/// Original C function: `opj_t1_destroy` (openjpeg/src/lib/openjp2/t1.c:1570).
+pub unsafe fn opj_t1_destroy(p_t1: *mut opj_t1) {
+    if p_t1.is_null() {
+        return;
+    }
+
+    if !(*p_t1).data.is_null() {
+        opj_malloc::opj_aligned_free((*p_t1).data as OpjStubField);
+        (*p_t1).data = ptr::null_mut();
+    }
+
+    if !(*p_t1).flags.is_null() {
+        opj_malloc::opj_aligned_free((*p_t1).flags as OpjStubField);
+        (*p_t1).flags = ptr::null_mut();
+    }
+
+    opj_malloc::opj_free((*p_t1).cblkdatabuffer as OpjStubField);
+    opj_malloc::opj_free(p_t1 as OpjStubField);
+}
+
+/// Original C function: `opj_t1_destroy_wrapper` (openjpeg/src/lib/openjp2/t1.c:1605).
+pub unsafe fn opj_t1_destroy_wrapper(t1: *mut core::ffi::c_void) {
+    opj_t1_destroy(t1 as *mut opj_t1);
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct opj_t1_cblk_encode_processing_job {
+    /// C type: `OPJ_UINT32`
+    pub compno: OPJ_UINT32,
+    /// C type: `OPJ_UINT32`
+    pub resno: OPJ_UINT32,
+    /// C type: `opj_tcd_cblk_enc_t *`
+    pub cblk: *mut tcd::opj_tcd_cblk_enc,
+    /// C type: `opj_tcd_tile_t *`
+    pub tile: *mut tcd::opj_tcd_tile,
+    /// C type: `opj_tcd_band_t *`
+    pub band: *mut tcd::opj_tcd_band,
+    /// C type: `opj_tcd_tilecomp_t *`
+    pub tilec: *mut tcd::opj_tcd_tilecomp,
+    /// C type: `opj_tccp_t *`
+    pub tccp: *mut j2k::opj_tccp,
+    /// C type: `const OPJ_FLOAT64 *`
+    pub mct_norms: *const OPJ_FLOAT64,
+    /// C type: `OPJ_UINT32`
+    pub mct_numcomps: OPJ_UINT32,
+    /// C type: `volatile OPJ_BOOL *`
+    pub pret: *mut OPJ_BOOL,
+    /// C type: `opj_mutex_t *`
+    pub mutex: OpjStubField,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct opj_t1_cblk_decode_processing_job {
+    /// C type: `OPJ_BOOL`
+    pub whole_tile_decoding: OPJ_BOOL,
+    /// C type: `OPJ_UINT32`
+    pub resno: OPJ_UINT32,
+    /// C type: `opj_tcd_cblk_dec_t *`
+    pub cblk: *mut tcd::opj_tcd_cblk_dec,
+    /// C type: `opj_tcd_band_t *`
+    pub band: *mut tcd::opj_tcd_band,
+    /// C type: `opj_tcd_tilecomp_t *`
+    pub tilec: *mut tcd::opj_tcd_tilecomp,
+    /// C type: `opj_tccp_t *`
+    pub tccp: *mut j2k::opj_tccp,
+    /// C type: `OPJ_BOOL`
+    pub mustuse_cblkdatabuffer: OPJ_BOOL,
+    /// C type: `volatile OPJ_BOOL *`
+    pub pret: *mut OPJ_BOOL,
+    /// C type: `opj_event_mgr_t *`
+    pub p_manager: OpjStubField,
+    /// C type: `opj_mutex_t *`
+    pub p_manager_mutex: OpjStubField,
+    /// C type: `OPJ_BOOL`
+    pub check_pterm: OPJ_BOOL,
+}
+
+/// Original C function: `opj_t1_clbl_decode_processor` (openjpeg/src/lib/openjp2/t1.c:1610).
+pub unsafe fn opj_t1_clbl_decode_processor(user_data: OpjStubField, tls: OpjStubField) {
+    let job = user_data as *mut opj_t1_cblk_decode_processing_job;
+    let cblk = (*job).cblk;
+
+    if (*job).whole_tile_decoding == 0 {
+        let cblk_w = ((*cblk).x1 - (*cblk).x0) as OPJ_UINT32;
+        let cblk_h = ((*cblk).y1 - (*cblk).y0) as OPJ_UINT32;
+        (*cblk).decoded_data = opj_malloc::opj_aligned_malloc(
+            core::mem::size_of::<OPJ_INT32>() * cblk_w as usize * cblk_h as usize,
+        ) as *mut OPJ_INT32;
+        if (*cblk).decoded_data.is_null() {
+            if (*job).p_manager_mutex != 0 {
+                thread::opj_mutex_lock((*job).p_manager_mutex);
+            }
+            event::opj_event_msg(
+                (*job).p_manager as *mut event::opj_event_mgr,
+                event::EVT_ERROR,
+                c"Cannot allocate cblk->decoded_data\n".as_ptr(),
+            );
+            if (*job).p_manager_mutex != 0 {
+                thread::opj_mutex_unlock((*job).p_manager_mutex);
+            }
+            *(*job).pret = OPJ_FALSE;
+            opj_malloc::opj_free(job as OpjStubField);
+            return;
+        }
+        ptr::write_bytes(
+            (*cblk).decoded_data,
+            0,
+            (cblk_w as usize).wrapping_mul(cblk_h as usize),
+        );
+    } else if !(*cblk).decoded_data.is_null() {
+        opj_malloc::opj_aligned_free((*cblk).decoded_data as OpjStubField);
+        (*cblk).decoded_data = ptr::null_mut();
+    }
+
+    let resno = (*job).resno;
+    let band = (*job).band;
+    let tilec = (*job).tilec;
+    let tccp = (*job).tccp;
+    let tile_w = ((*(*tilec)
+        .resolutions
+        .add((*tilec).minimum_num_resolutions as usize - 1))
+    .x1 - (*(*tilec)
+        .resolutions
+        .add((*tilec).minimum_num_resolutions as usize - 1))
+    .x0) as OPJ_UINT32;
+
+    if *(*job).pret == 0 {
+        opj_malloc::opj_free(job as OpjStubField);
+        return;
+    }
+
+    let mut t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1) as *mut opj_t1;
+    if t1.is_null() {
+        t1 = opj_t1_create(OPJ_FALSE);
+        if t1.is_null() {
+            event::opj_event_msg(
+                (*job).p_manager as *mut event::opj_event_mgr,
+                event::EVT_ERROR,
+                c"Cannot allocate Tier 1 handle\n".as_ptr(),
+            );
+            *(*job).pret = OPJ_FALSE;
+            opj_malloc::opj_free(job as OpjStubField);
+            return;
+        }
+        if thread::opj_tls_set(
+            tls,
+            OPJ_TLS_KEY_T1,
+            t1 as OpjStubField,
+            opj_t1_destroy_wrapper as OpjStubField,
+        ) == 0
+        {
+            event::opj_event_msg(
+                (*job).p_manager as *mut event::opj_event_mgr,
+                event::EVT_ERROR,
+                c"Unable to set t1 handle as TLS\n".as_ptr(),
+            );
+            opj_t1_destroy(t1);
+            *(*job).pret = OPJ_FALSE;
+            opj_malloc::opj_free(job as OpjStubField);
+            return;
+        }
+    }
+    (*t1).mustuse_cblkdatabuffer = (*job).mustuse_cblkdatabuffer;
+
+    let decode_ok = if ((*tccp).cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
+        ht_dec::opj_t1_ht_decode_cblk(
+            t1 as OpjStubField,
+            cblk as OpjStubField,
+            (*band).bandno,
+            (*tccp).roishift as OPJ_UINT32,
+            (*tccp).cblksty,
+            (*job).p_manager,
+            (*job).p_manager_mutex,
+            (*job).check_pterm,
+        )
+    } else {
+        opj_t1_decode_cblk(
+            t1 as OpjStubField,
+            cblk as OpjStubField,
+            (*band).bandno,
+            (*tccp).roishift as OPJ_UINT32,
+            (*tccp).cblksty,
+            (*job).p_manager,
+            (*job).p_manager_mutex,
+            (*job).check_pterm,
+        )
+    };
+    if decode_ok == OPJ_FALSE {
+        *(*job).pret = OPJ_FALSE;
+        opj_malloc::opj_free(job as OpjStubField);
+        return;
+    }
+
+    let mut x = (*cblk).x0 - (*band).x0;
+    let mut y = (*cblk).y0 - (*band).y0;
+    if ((*band).bandno & 1) != 0 {
+        let pres = (*tilec).resolutions.add(resno as usize - 1);
+        x += (*pres).x1 - (*pres).x0;
+    }
+    if ((*band).bandno & 2) != 0 {
+        let pres = (*tilec).resolutions.add(resno as usize - 1);
+        y += (*pres).y1 - (*pres).y0;
+    }
+
+    let mut datap = if !(*cblk).decoded_data.is_null() {
+        (*cblk).decoded_data
+    } else {
+        (*t1).data
+    };
+    let cblk_w = (*t1).w;
+    let cblk_h = (*t1).h;
+
+    if (*tccp).roishift != 0 {
+        if (*tccp).roishift >= 31 {
+            let mut j = 0;
+            while j < cblk_h {
+                let mut i = 0;
+                while i < cblk_w {
+                    *datap.add((j * cblk_w + i) as usize) = 0;
+                    i += 1;
+                }
+                j += 1;
+            }
+        } else {
+            let thresh: OPJ_INT32 = 1 << (*tccp).roishift;
+            let mut j = 0;
+            while j < cblk_h {
+                let mut i = 0;
+                while i < cblk_w {
+                    let p = datap.add((j * cblk_w + i) as usize);
+                    let val = *p;
+                    let mut mag = val.abs();
+                    if mag >= thresh {
+                        mag >>= (*tccp).roishift;
+                        *p = if val < 0 { -mag } else { mag };
+                    }
+                    i += 1;
+                }
+                j += 1;
+            }
+        }
+    }
+
+    debug_assert!(!(*cblk).decoded_data.is_null() || !(*tilec).data.is_null());
+
+    if !(*cblk).decoded_data.is_null() {
+        let cblk_size = cblk_w * cblk_h;
+        if (*tccp).qmfbid == 1 {
+            let mut i = 0;
+            while i < cblk_size {
+                *datap.add(i as usize) /= 2;
+                i += 1;
+            }
+        } else {
+            let stepsize = 0.5f32 * (*band).stepsize;
+            let mut i = 0;
+            while i < cblk_size {
+                let tmp: OPJ_FLOAT32 = (*datap.add(i as usize) as OPJ_FLOAT32) * stepsize;
+                ptr::copy_nonoverlapping(
+                    &tmp as *const OPJ_FLOAT32 as *const u8,
+                    datap.add(i as usize) as *mut u8,
+                    core::mem::size_of::<OPJ_FLOAT32>(),
+                );
+                i += 1;
+            }
+        }
+    } else if (*tccp).qmfbid == 1 {
+        let tiledp = (*tilec).data.add(
+            (y as usize)
+                .wrapping_mul(tile_w as usize)
+                .wrapping_add(x as usize),
+        );
+        let mut j = 0;
+        while j < cblk_h {
+            let mut i = 0;
+            while i < cblk_w {
+                let tmp = *datap.add((j * cblk_w + i) as usize);
+                *tiledp.add(
+                    (j as usize)
+                        .wrapping_mul(tile_w as usize)
+                        .wrapping_add(i as usize),
+                ) = tmp / 2;
+                i += 1;
+            }
+            j += 1;
+        }
+    } else {
+        let stepsize = 0.5f32 * (*band).stepsize;
+        let mut tiledp = (*tilec).data.add(
+            (y as usize)
+                .wrapping_mul(tile_w as usize)
+                .wrapping_add(x as usize),
+        ) as *mut OPJ_FLOAT32;
+        let mut j = 0;
+        while j < cblk_h {
+            let mut tiledp2 = tiledp;
+            let mut i = 0;
+            while i < cblk_w {
+                *tiledp2 = (*datap as OPJ_FLOAT32) * stepsize;
+                datap = datap.add(1);
+                tiledp2 = tiledp2.add(1);
+                i += 1;
+            }
+            tiledp = tiledp.add(tile_w as usize);
+            j += 1;
+        }
+    }
+
+    opj_malloc::opj_free(job as OpjStubField);
+}
+
+/// Original C function: `opj_t1_decode_cblks` (openjpeg/src/lib/openjp2/t1.c:1872).
+pub unsafe fn opj_t1_decode_cblks(
+    tcd: OpjStubField,
+    pret: *mut OPJ_BOOL,
+    tilec: OpjStubField,
+    tccp: OpjStubField,
+    p_manager: OpjStubField,
+    p_manager_mutex: OpjStubField,
+    check_pterm: i32,
+) {
+    let tcd = tcd as *mut tcd::opj_tcd;
+    let tilec = tilec as *mut tcd::opj_tcd_tilecomp;
+    let tccp = tccp as *mut j2k::opj_tccp;
+    let tp = (*tcd).thread_pool;
+
+    let mut resno = 0;
+    while resno < (*tilec).minimum_num_resolutions {
+        let res = (*tilec).resolutions.add(resno as usize);
+        let mut bandno = 0;
+        while bandno < (*res).numbands {
+            let band = (*res).bands.as_mut_ptr().add(bandno as usize);
+            let mut precno = 0;
+            while precno < (*res).pw * (*res).ph {
+                let precinct = (*band).precincts.add(precno as usize);
+
+                if tcd::opj_tcd_is_subband_area_of_interest(
+                    tcd as OpjStubField,
+                    (*tilec).compno,
+                    resno,
+                    (*band).bandno,
+                    (*precinct).x0 as OPJ_UINT32,
+                    (*precinct).y0 as OPJ_UINT32,
+                    (*precinct).x1 as OPJ_UINT32,
+                    (*precinct).y1 as OPJ_UINT32,
+                ) == 0
+                {
+                    let mut cblkno = 0;
+                    while cblkno < (*precinct).cw * (*precinct).ch {
+                        let cblk =
+                            ((*precinct).cblks as *mut tcd::opj_tcd_cblk_dec).add(cblkno as usize);
+                        if !(*cblk).decoded_data.is_null() {
+                            opj_malloc::opj_aligned_free((*cblk).decoded_data as OpjStubField);
+                            (*cblk).decoded_data = ptr::null_mut();
+                        }
+                        cblkno += 1;
+                    }
+                    precno += 1;
+                    continue;
+                }
+
+                let mut cblkno = 0;
+                while cblkno < (*precinct).cw * (*precinct).ch {
+                    let cblk =
+                        ((*precinct).cblks as *mut tcd::opj_tcd_cblk_dec).add(cblkno as usize);
+                    if tcd::opj_tcd_is_subband_area_of_interest(
+                        tcd as OpjStubField,
+                        (*tilec).compno,
+                        resno,
+                        (*band).bandno,
+                        (*cblk).x0 as OPJ_UINT32,
+                        (*cblk).y0 as OPJ_UINT32,
+                        (*cblk).x1 as OPJ_UINT32,
+                        (*cblk).y1 as OPJ_UINT32,
+                    ) == 0
+                    {
+                        if !(*cblk).decoded_data.is_null() {
+                            opj_malloc::opj_aligned_free((*cblk).decoded_data as OpjStubField);
+                            (*cblk).decoded_data = ptr::null_mut();
+                        }
+                        cblkno += 1;
+                        continue;
+                    }
+
+                    if (*tcd).whole_tile_decoding == 0 {
+                        let cblk_w = ((*cblk).x1 - (*cblk).x0) as OPJ_UINT32;
+                        let cblk_h = ((*cblk).y1 - (*cblk).y0) as OPJ_UINT32;
+                        if !(*cblk).decoded_data.is_null() {
+                            cblkno += 1;
+                            continue;
+                        }
+                        if cblk_w == 0 || cblk_h == 0 {
+                            cblkno += 1;
+                            continue;
+                        }
+                    }
+
+                    let job = opj_malloc::opj_calloc(
+                        1,
+                        core::mem::size_of::<opj_t1_cblk_decode_processing_job>(),
+                    ) as *mut opj_t1_cblk_decode_processing_job;
+                    if job.is_null() {
+                        *pret = OPJ_FALSE;
+                        return;
+                    }
+                    (*job).whole_tile_decoding = (*tcd).whole_tile_decoding as OPJ_BOOL;
+                    (*job).resno = resno;
+                    (*job).cblk = cblk;
+                    (*job).band = band;
+                    (*job).tilec = tilec;
+                    (*job).tccp = tccp;
+                    (*job).pret = pret;
+                    (*job).p_manager_mutex = p_manager_mutex;
+                    (*job).p_manager = p_manager;
+                    (*job).check_pterm = check_pterm;
+                    (*job).mustuse_cblkdatabuffer =
+                        (thread::opj_thread_pool_get_thread_count(tp) > 1) as OPJ_BOOL;
+                    thread::opj_thread_pool_submit_job(
+                        tp,
+                        opj_t1_clbl_decode_processor as OpjStubField,
+                        job as OpjStubField,
+                    );
+                    if *pret == 0 {
+                        return;
+                    }
+                    cblkno += 1;
+                }
+                precno += 1;
+            }
+            bandno += 1;
+        }
+        resno += 1;
+    }
+}
+
+/// Original C function: `opj_t1_decode_cblk` (openjpeg/src/lib/openjp2/t1.c:1998).
+pub unsafe fn opj_t1_decode_cblk(
+    t1: OpjStubField,
+    cblk: OpjStubField,
+    orient: u32,
+    roishift: u32,
+    cblksty: u32,
+    p_manager: OpjStubField,
+    p_manager_mutex: OpjStubField,
+    check_pterm: i32,
+) -> i32 {
+    let t1 = t1 as *mut opj_t1;
+    let cblk = cblk as *mut tcd::opj_tcd_cblk_dec;
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut bpno_plus_one: OPJ_INT32;
+    let mut passtype: OPJ_UINT32;
+    let mut cblkdata: *mut OPJ_BYTE = ptr::null_mut();
+    let mut cblkdataindex: OPJ_UINT32 = 0;
+    let mut type_: OPJ_BYTE = T1_TYPE_MQ;
+    let mut original_t1_data: *mut OPJ_INT32 = ptr::null_mut();
+
+    (*mqc).lut_ctxno_zc_orient = orient as usize as *const OPJ_BYTE;
+
+    if opj_t1_allocate_buffers_line_1451(
+        t1,
+        ((*cblk).x1 - (*cblk).x0) as OPJ_UINT32,
+        ((*cblk).y1 - (*cblk).y0) as OPJ_UINT32,
+    ) == 0
+    {
+        return OPJ_FALSE;
+    }
+
+    bpno_plus_one = (roishift + (*cblk).numbps) as OPJ_INT32;
+    if bpno_plus_one >= 31 {
+        if p_manager_mutex != 0 {
+            thread::opj_mutex_lock(p_manager_mutex);
+        }
+        event::opj_event_msg(
+            p_manager as *mut event::opj_event_mgr,
+            event::EVT_WARNING as OPJ_INT32,
+            b"opj_t1_decode_cblk(): unsupported bpno_plus_one >= 31\n\0".as_ptr() as *const i8,
+        );
+        if p_manager_mutex != 0 {
+            thread::opj_mutex_unlock(p_manager_mutex);
+        }
+        return OPJ_FALSE;
+    }
+    passtype = 2;
+
+    mqc::opj_mqc_resetstates(mqc);
+    mqc::opj_mqc_setstate(mqc, T1_CTXNO_UNI, 0, 46);
+    mqc::opj_mqc_setstate(mqc, T1_CTXNO_AGG, 0, 3);
+    mqc::opj_mqc_setstate(mqc, T1_CTXNO_ZC, 0, 4);
+
+    if (*cblk).corrupted != 0 {
+        debug_assert!((*cblk).numchunks == 0);
+        return OPJ_TRUE;
+    }
+
+    if (*cblk).numchunks > 1 || ((*t1).mustuse_cblkdatabuffer != 0 && (*cblk).numchunks > 0) {
+        let mut cblk_len: OPJ_UINT32 = 0;
+        let mut i = 0;
+        while i < (*cblk).numchunks {
+            cblk_len = cblk_len.wrapping_add((*(*cblk).chunks.add(i as usize)).len);
+            i += 1;
+        }
+
+        if cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA > (*t1).cblkdatabuffersize {
+            let new_size = cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA;
+            cblkdata =
+                opj_malloc::opj_realloc((*t1).cblkdatabuffer as OpjStubField, new_size as usize)
+                    as *mut OPJ_BYTE;
+            if cblkdata.is_null() {
+                return OPJ_FALSE;
+            }
+            (*t1).cblkdatabuffer = cblkdata as *mut core::ffi::c_void;
+            ptr::write_bytes(
+                cblkdata.add(cblk_len as usize),
+                0,
+                OPJ_COMMON_CBLK_DATA_EXTRA as usize,
+            );
+            (*t1).cblkdatabuffersize = new_size;
+        }
+
+        cblkdata = (*t1).cblkdatabuffer as *mut OPJ_BYTE;
+        cblk_len = 0;
+        i = 0;
+        while i < (*cblk).numchunks {
+            let chunk = (*cblk).chunks.add(i as usize);
+            ptr::copy_nonoverlapping(
+                (*chunk).data,
+                cblkdata.add(cblk_len as usize),
+                (*chunk).len as usize,
+            );
+            cblk_len = cblk_len.wrapping_add((*chunk).len);
+            i += 1;
+        }
+    } else if (*cblk).numchunks == 1 {
+        cblkdata = (*(*cblk).chunks).data;
+    } else {
+        return OPJ_TRUE;
+    }
+
+    if !(*cblk).decoded_data.is_null() {
+        original_t1_data = (*t1).data;
+        (*t1).data = (*cblk).decoded_data;
+    }
+
+    let mut segno = 0;
+    while segno < (*cblk).real_num_segs {
+        let seg = (*cblk).segs.add(segno as usize);
+        type_ = if bpno_plus_one <= (*cblk).numbps as OPJ_INT32 - 4
+            && passtype < 2
+            && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
+        {
+            T1_TYPE_RAW
+        } else {
+            T1_TYPE_MQ
+        };
+
+        if type_ == T1_TYPE_RAW {
+            mqc::opj_mqc_raw_init_dec(
+                mqc,
+                cblkdata.add(cblkdataindex as usize),
+                (*seg).len,
+                OPJ_COMMON_CBLK_DATA_EXTRA,
+            );
+        } else {
+            mqc::opj_mqc_init_dec(
+                mqc,
+                cblkdata.add(cblkdataindex as usize),
+                (*seg).len,
+                OPJ_COMMON_CBLK_DATA_EXTRA,
+            );
+        }
+        cblkdataindex = cblkdataindex.wrapping_add((*seg).len);
+
+        let mut passno = 0;
+        while passno < (*seg).real_num_passes && bpno_plus_one >= 1 {
+            if passtype == 0 {
+                if type_ == T1_TYPE_RAW {
+                    opj_t1_dec_sigpass_raw(t1, bpno_plus_one, cblksty as OPJ_INT32);
+                } else {
+                    opj_t1_dec_sigpass_mqc(t1 as OpjStubField, bpno_plus_one, cblksty as OPJ_INT32);
+                }
+            } else if passtype == 1 {
+                if type_ == T1_TYPE_RAW {
+                    opj_t1_dec_refpass_raw(t1, bpno_plus_one);
+                } else {
+                    opj_t1_dec_refpass_mqc(t1 as OpjStubField, bpno_plus_one);
+                }
+            } else {
+                opj_t1_dec_clnpass(t1 as OpjStubField, bpno_plus_one, cblksty as OPJ_INT32);
+            }
+
+            if (cblksty & J2K_CCP_CBLKSTY_RESET) != 0 && type_ == T1_TYPE_MQ {
+                mqc::opj_mqc_resetstates(mqc);
+                mqc::opj_mqc_setstate(mqc, T1_CTXNO_UNI, 0, 46);
+                mqc::opj_mqc_setstate(mqc, T1_CTXNO_AGG, 0, 3);
+                mqc::opj_mqc_setstate(mqc, T1_CTXNO_ZC, 0, 4);
+            }
+            passtype += 1;
+            if passtype == 3 {
+                passtype = 0;
+                bpno_plus_one -= 1;
+            }
+            passno += 1;
+        }
+
+        mqc::opq_mqc_finish_dec(mqc);
+        segno += 1;
+    }
+
+    if check_pterm != 0 {
+        if (*mqc).bp.add(2) < (*mqc).end {
+            if p_manager_mutex != 0 {
+                thread::opj_mutex_lock(p_manager_mutex);
+            }
+            event::opj_event_msg(
+                p_manager as *mut event::opj_event_mgr,
+                event::EVT_WARNING as OPJ_INT32,
+                b"PTERM check failure: remaining bytes in code block\n\0".as_ptr() as *const i8,
+            );
+            if p_manager_mutex != 0 {
+                thread::opj_mutex_unlock(p_manager_mutex);
+            }
+        } else if (*mqc).end_of_byte_stream_counter > 2 {
+            if p_manager_mutex != 0 {
+                thread::opj_mutex_lock(p_manager_mutex);
+            }
+            event::opj_event_msg(
+                p_manager as *mut event::opj_event_mgr,
+                event::EVT_WARNING as OPJ_INT32,
+                b"PTERM check failure: synthesized markers read\n\0".as_ptr() as *const i8,
+            );
+            if p_manager_mutex != 0 {
+                thread::opj_mutex_unlock(p_manager_mutex);
+            }
+        }
+    }
+
+    if !(*cblk).decoded_data.is_null() {
+        (*t1).data = original_t1_data;
+    }
+
+    OPJ_TRUE
+}
+
+/// Original C function: `opj_t1_cblk_encode_processor` (openjpeg/src/lib/openjp2/t1.c:2206).
+pub unsafe fn opj_t1_cblk_encode_processor(user_data: OpjStubField, tls: OpjStubField) {
+    let job = user_data as *mut opj_t1_cblk_encode_processing_job;
+    let cblk = (*job).cblk;
+    let band = (*job).band;
+    let tilec = (*job).tilec;
+    let tccp = (*job).tccp;
+    let resno = (*job).resno;
+    let mut t1: *mut opj_t1;
+    let tile_w = ((*tilec).x1 - (*tilec).x0) as OPJ_UINT32;
+    let mut x = (*cblk).x0 - (*band).x0;
+    let mut y = (*cblk).y0 - (*band).y0;
+
+    if *(*job).pret == 0 {
+        opj_malloc::opj_free(job as OpjStubField);
+        return;
+    }
+
+    t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1) as *mut opj_t1;
+    if t1.is_null() {
+        t1 = opj_t1_create(OPJ_TRUE);
+        thread::opj_tls_set(
+            tls,
+            OPJ_TLS_KEY_T1,
+            t1 as OpjStubField,
+            opj_t1_destroy_wrapper as OpjStubField,
+        );
+    }
+
+    if ((*band).bandno & 1) != 0 {
+        let pres = (*tilec).resolutions.add(resno as usize - 1);
+        x += (*pres).x1 - (*pres).x0;
+    }
+    if ((*band).bandno & 2) != 0 {
+        let pres = (*tilec).resolutions.add(resno as usize - 1);
+        y += (*pres).y1 - (*pres).y0;
+    }
+
+    if opj_t1_allocate_buffers_line_1451(
+        t1,
+        ((*cblk).x1 - (*cblk).x0) as OPJ_UINT32,
+        ((*cblk).y1 - (*cblk).y0) as OPJ_UINT32,
+    ) == 0
+    {
+        *(*job).pret = OPJ_FALSE;
+        opj_malloc::opj_free(job as OpjStubField);
+        return;
+    }
+
+    let cblk_w = (*t1).w;
+    let cblk_h = (*t1).h;
+    let tiledp = (*tilec).data.add(
+        (y as usize)
+            .wrapping_mul(tile_w as usize)
+            .wrapping_add(x as usize),
+    );
+
+    if (*tccp).qmfbid == 1 {
+        let tiledp_u = tiledp as *mut OPJ_UINT32;
+        let mut t1data = (*t1).data as *mut OPJ_UINT32;
+        let mut j: OPJ_UINT32 = 0;
+        while j < (cblk_h & !3u32) {
+            let mut i: OPJ_UINT32 = 0;
+            while i < cblk_w {
+                *t1data.add(0) =
+                    *tiledp_u.add(((j + 0) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
+                *t1data.add(1) =
+                    *tiledp_u.add(((j + 1) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
+                *t1data.add(2) =
+                    *tiledp_u.add(((j + 2) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
+                *t1data.add(3) =
+                    *tiledp_u.add(((j + 3) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
+                t1data = t1data.add(4);
+                i += 1;
+            }
+            j += 4;
+        }
+        if j < cblk_h {
+            let mut i: OPJ_UINT32 = 0;
+            while i < cblk_w {
+                let mut k = j;
+                while k < cblk_h {
+                    *t1data = *tiledp_u.add((k * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
+                    t1data = t1data.add(1);
+                    k += 1;
+                }
+                i += 1;
+            }
+        }
+    } else {
+        let tiledp_f = tiledp as *mut OPJ_FLOAT32;
+        let mut t1data = (*t1).data;
+        let mut j: OPJ_UINT32 = 0;
+        while j < (cblk_h & !3u32) {
+            let mut i: OPJ_UINT32 = 0;
+            while i < cblk_w {
+                *t1data.add(0) = opj_includes::opj_lrintf(
+                    (*tiledp_f.add(((j + 0) * tile_w + i) as usize) / (*band).stepsize)
+                        * (1 << T1_NMSEDEC_FRACBITS) as OPJ_FLOAT32,
+                ) as OPJ_INT32;
+                *t1data.add(1) = opj_includes::opj_lrintf(
+                    (*tiledp_f.add(((j + 1) * tile_w + i) as usize) / (*band).stepsize)
+                        * (1 << T1_NMSEDEC_FRACBITS) as OPJ_FLOAT32,
+                ) as OPJ_INT32;
+                *t1data.add(2) = opj_includes::opj_lrintf(
+                    (*tiledp_f.add(((j + 2) * tile_w + i) as usize) / (*band).stepsize)
+                        * (1 << T1_NMSEDEC_FRACBITS) as OPJ_FLOAT32,
+                ) as OPJ_INT32;
+                *t1data.add(3) = opj_includes::opj_lrintf(
+                    (*tiledp_f.add(((j + 3) * tile_w + i) as usize) / (*band).stepsize)
+                        * (1 << T1_NMSEDEC_FRACBITS) as OPJ_FLOAT32,
+                ) as OPJ_INT32;
+                t1data = t1data.add(4);
+                i += 1;
+            }
+            j += 4;
+        }
+        if j < cblk_h {
+            let mut i: OPJ_UINT32 = 0;
+            while i < cblk_w {
+                let mut k = j;
+                while k < cblk_h {
+                    *t1data = opj_includes::opj_lrintf(
+                        (*tiledp_f.add((k * tile_w + i) as usize) / (*band).stepsize)
+                            * (1 << T1_NMSEDEC_FRACBITS) as OPJ_FLOAT32,
+                    ) as OPJ_INT32;
+                    t1data = t1data.add(1);
+                    k += 1;
+                }
+                i += 1;
+            }
+        }
+    }
+
+    let cumwmsedec = opj_t1_encode_cblk(
+        t1 as OpjStubField,
+        cblk as OpjStubField,
+        (*band).bandno,
+        (*job).compno,
+        (*tilec).numresolutions - 1 - resno,
+        (*tccp).qmfbid,
+        (*band).stepsize as OPJ_FLOAT64,
+        (*tccp).cblksty,
+        (*(*job).tile).numcomps,
+        (*job).mct_norms,
+        (*job).mct_numcomps,
+    );
+    if (*job).mutex != 0 {
+        thread::opj_mutex_lock((*job).mutex);
+    }
+    (*(*job).tile).distotile += cumwmsedec;
+    if (*job).mutex != 0 {
+        thread::opj_mutex_unlock((*job).mutex);
+    }
+
+    opj_malloc::opj_free(job as OpjStubField);
+}
+
+/// Original C function: `opj_t1_encode_cblks` (openjpeg/src/lib/openjp2/t1.c:2452).
+pub unsafe fn opj_t1_encode_cblks(
+    tcd: OpjStubField,
+    tile: OpjStubField,
+    tcp: OpjStubField,
+    mct_norms: *const OPJ_FLOAT64,
+    mct_numcomps: u32,
+) -> i32 {
+    let tcd = tcd as *mut tcd::opj_tcd;
+    let tile = tile as *mut tcd::opj_tcd_tile;
+    let tcp = tcp as *mut j2k::opj_tcp;
+    let mut ret: OPJ_BOOL = OPJ_TRUE;
+    let tp = (*tcd).thread_pool;
+    let mutex = thread::opj_mutex_create(());
+
+    (*tile).distotile = 0.0;
+
+    'end: {
+        let mut compno: OPJ_UINT32 = 0;
+        while compno < (*tile).numcomps {
+            let tilec = (*tile).comps.add(compno as usize);
+            let tccp = ((*tcp).tccps as *mut j2k::opj_tccp).add(compno as usize);
+
+            let mut resno: OPJ_UINT32 = 0;
+            while resno < (*tilec).numresolutions {
+                let res = (*tilec).resolutions.add(resno as usize);
+
+                let mut bandno: OPJ_UINT32 = 0;
+                while bandno < (*res).numbands {
+                    let band = (*res).bands.as_mut_ptr().add(bandno as usize);
+                    if tcd::opj_tcd_is_band_empty(band as OpjStubField) != 0 {
+                        bandno += 1;
+                        continue;
+                    }
+
+                    let mut precno: OPJ_UINT32 = 0;
+                    while precno < (*res).pw * (*res).ph {
+                        let prc = (*band).precincts.add(precno as usize);
+
+                        let mut cblkno: OPJ_UINT32 = 0;
+                        while cblkno < (*prc).cw * (*prc).ch {
+                            let cblk =
+                                ((*prc).cblks as *mut tcd::opj_tcd_cblk_enc).add(cblkno as usize);
+                            let job = opj_malloc::opj_calloc(
+                                1,
+                                core::mem::size_of::<opj_t1_cblk_encode_processing_job>(),
+                            )
+                                as *mut opj_t1_cblk_encode_processing_job;
+                            if job.is_null() {
+                                ret = OPJ_FALSE;
+                                break 'end;
+                            }
+                            (*job).compno = compno;
+                            (*job).tile = tile;
+                            (*job).resno = resno;
+                            (*job).cblk = cblk;
+                            (*job).band = band;
+                            (*job).tilec = tilec;
+                            (*job).tccp = tccp;
+                            (*job).mct_norms = mct_norms;
+                            (*job).mct_numcomps = mct_numcomps;
+                            (*job).pret = &mut ret;
+                            (*job).mutex = mutex;
+                            thread::opj_thread_pool_submit_job(
+                                tp,
+                                opj_t1_cblk_encode_processor as OpjStubField,
+                                job as OpjStubField,
+                            );
+
+                            cblkno += 1;
+                        }
+                        precno += 1;
+                    }
+                    bandno += 1;
+                }
+                resno += 1;
+            }
+            compno += 1;
+        }
+    }
+
+    thread::opj_thread_pool_wait_completion((*tcd).thread_pool, 0);
+    if mutex != 0 {
+        thread::opj_mutex_destroy(mutex);
+    }
+
+    ret
+}
+
+/// Original C function: `opj_t1_enc_is_term_pass` (openjpeg/src/lib/openjp2/t1.c:2522).
+pub unsafe fn opj_t1_enc_is_term_pass(
+    cblk: *mut tcd::opj_tcd_cblk_enc,
+    cblksty: u32,
+    bpno: i32,
+    passtype: u32,
+) -> i32 {
+    if passtype == 2 && bpno == 0 {
+        return OPJ_TRUE;
+    }
+
+    if (cblksty & J2K_CCP_CBLKSTY_TERMALL) != 0 {
+        return OPJ_TRUE;
+    }
+
+    if (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0 {
+        if bpno == (*cblk).numbps as i32 - 4 && passtype == 2 {
+            return OPJ_TRUE;
+        }
+        if bpno < (*cblk).numbps as i32 - 4 && passtype > 0 {
+            return OPJ_TRUE;
+        }
+    }
+
+    OPJ_FALSE
+}
+
+/// Original C function: `opj_t1_encode_cblk` (openjpeg/src/lib/openjp2/t1.c:2552).
+pub unsafe fn opj_t1_encode_cblk(
+    t1: OpjStubField,
+    cblk: OpjStubField,
+    orient: u32,
+    compno: u32,
+    level: u32,
+    qmfbid: u32,
+    stepsize: f64,
+    cblksty: u32,
+    numcomps: u32,
+    mct_norms: *const OPJ_FLOAT64,
+    mct_numcomps: u32,
+) -> f64 {
+    let t1 = t1 as *mut opj_t1;
+    let cblk = cblk as *mut tcd::opj_tcd_cblk_enc;
+    let mut cumwmsedec: OPJ_FLOAT64 = 0.0;
+    let mqc = &mut (*t1).mqc as *mut mqc::opj_mqc;
+    let mut passno: OPJ_UINT32;
+    let mut bpno: OPJ_INT32;
+    let mut passtype: OPJ_UINT32;
+    let mut nmsedec: OPJ_INT32 = 0;
+    let mut max: OPJ_INT32;
+    let mut type_: OPJ_BYTE = T1_TYPE_MQ;
+    let mut datap: *mut OPJ_INT32;
+
+    (*mqc).lut_ctxno_zc_orient = orient as usize as *const OPJ_BYTE;
+
+    max = 0;
+    datap = (*t1).data;
+    let mut j: OPJ_UINT32 = 0;
+    while j < (*t1).h {
+        let w = (*t1).w;
+        let mut i: OPJ_UINT32 = 0;
+        while i < w {
+            let mut tmp = *datap;
+            if tmp < 0 {
+                if tmp == OPJ_INT32::MIN {
+                    tmp = OPJ_INT32::MIN + 1;
+                }
+                max = opj_intmath::opj_int_max(max, -tmp);
+                let tmp_unsigned = ((-tmp as OPJ_UINT32) | 0x8000_0000u32) as OPJ_UINT32;
+                core::ptr::copy_nonoverlapping(
+                    &tmp_unsigned as *const OPJ_UINT32 as *const u8,
+                    datap as *mut u8,
+                    core::mem::size_of::<OPJ_INT32>(),
+                );
+            } else {
+                max = opj_intmath::opj_int_max(max, tmp);
+            }
+            datap = datap.add(1);
+            i += 1;
+        }
+        j += 1;
+    }
+
+    (*cblk).numbps = if max != 0 {
+        (opj_intmath::opj_int_floorlog2(max) + 1 - T1_NMSEDEC_FRACBITS) as OPJ_UINT32
+    } else {
+        0
+    };
+    if (*cblk).numbps == 0 {
+        (*cblk).totalpasses = 0;
+        return cumwmsedec;
+    }
+
+    bpno = (*cblk).numbps as OPJ_INT32 - 1;
+    passtype = 2;
+
+    mqc::opj_mqc_resetstates(mqc);
+    mqc::opj_mqc_setstate(mqc, T1_CTXNO_UNI, 0, 46);
+    mqc::opj_mqc_setstate(mqc, T1_CTXNO_AGG, 0, 3);
+    mqc::opj_mqc_setstate(mqc, T1_CTXNO_ZC, 0, 4);
+    mqc::opj_mqc_init_enc(mqc, (*cblk).data);
+
+    passno = 0;
+    while bpno >= 0 {
+        let pass = (*cblk).passes.add(passno as usize);
+        type_ = if bpno < (*cblk).numbps as OPJ_INT32 - 4
+            && passtype < 2
+            && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
+        {
+            T1_TYPE_RAW
+        } else {
+            T1_TYPE_MQ
+        };
+
+        if passno > 0 && (*(*cblk).passes.add(passno as usize - 1)).term != 0 {
+            if type_ == T1_TYPE_RAW {
+                mqc::opj_mqc_bypass_init_enc(mqc);
+            } else {
+                mqc::opj_mqc_restart_init_enc(mqc);
+            }
+        }
+
+        if passtype == 0 {
+            opj_t1_enc_sigpass(t1, bpno, &mut nmsedec, type_, cblksty);
+        } else if passtype == 1 {
+            opj_t1_enc_refpass(t1, bpno, &mut nmsedec, type_);
+        } else {
+            opj_t1_enc_clnpass(t1, bpno, &mut nmsedec, cblksty);
+            if (cblksty & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
+                mqc::opj_mqc_segmark_enc(mqc);
+            }
+        }
+
+        let tempwmsedec = opj_t1_getwmsedec(
+            nmsedec,
+            compno,
+            level,
+            orient,
+            bpno,
+            qmfbid,
+            stepsize,
+            numcomps,
+            mct_norms,
+            mct_numcomps,
+        );
+        cumwmsedec += tempwmsedec;
+        (*pass).distortiondec = cumwmsedec;
+
+        if opj_t1_enc_is_term_pass(cblk, cblksty, bpno, passtype) != 0 {
+            if type_ == T1_TYPE_RAW {
+                mqc::opj_mqc_bypass_flush_enc(mqc, (cblksty & J2K_CCP_CBLKSTY_PTERM) as OPJ_BOOL);
+            } else if (cblksty & J2K_CCP_CBLKSTY_PTERM) != 0 {
+                mqc::opj_mqc_erterm_enc(mqc);
+            } else {
+                mqc::opj_mqc_flush(mqc);
+            }
+            (*pass).term = 1;
+            (*pass).rate = mqc::opj_mqc_numbytes(mqc);
+        } else {
+            let rate_extra_bytes = if type_ == T1_TYPE_RAW {
+                mqc::opj_mqc_bypass_get_extra_bytes(
+                    mqc,
+                    (cblksty & J2K_CCP_CBLKSTY_PTERM) as OPJ_BOOL,
+                )
+            } else {
+                3
+            };
+            (*pass).term = 0;
+            (*pass).rate = mqc::opj_mqc_numbytes(mqc).wrapping_add(rate_extra_bytes);
+        }
+
+        passtype += 1;
+        if passtype == 3 {
+            passtype = 0;
+            bpno -= 1;
+        }
+
+        if (cblksty & J2K_CCP_CBLKSTY_RESET) != 0 {
+            mqc::opj_mqc_reset_enc(mqc);
+        }
+
+        passno += 1;
+    }
+
+    (*cblk).totalpasses = passno;
+
+    if (*cblk).totalpasses != 0 {
+        let mut last_pass_rate = mqc::opj_mqc_numbytes(mqc);
+        passno = (*cblk).totalpasses;
+        while passno > 0 {
+            passno -= 1;
+            let pass = (*cblk).passes.add(passno as usize);
+            if (*pass).rate > last_pass_rate {
+                (*pass).rate = last_pass_rate;
+            } else {
+                last_pass_rate = (*pass).rate;
+            }
+        }
+    }
+
+    passno = 0;
+    while passno < (*cblk).totalpasses {
+        let pass = (*cblk).passes.add(passno as usize);
+        debug_assert!((*pass).rate > 0);
+        if *(*cblk).data.add((*pass).rate as usize - 1) == 0xff {
+            (*pass).rate -= 1;
+        }
+        (*pass).len = (*pass).rate
+            - if passno == 0 {
+                0
+            } else {
+                (*(*cblk).passes.add(passno as usize - 1)).rate
+            };
+        passno += 1;
+    }
+
+    cumwmsedec
+}
