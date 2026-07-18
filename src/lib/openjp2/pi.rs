@@ -1,4 +1,4 @@
-use super::*;
+use super::{event, j2k, openjpeg, opj_intmath, t2};
 use core::mem::size_of;
 use core::ptr;
 use core::ptr::NonNull;
@@ -92,235 +92,245 @@ pub struct PiIterator {
 }
 
 /// Original C function: `opj_pi_next_lrcp` (openjpeg/src/lib/openjp2/pi.c:237).
-pub unsafe fn opj_pi_next_lrcp(pi: *mut PiIterator) -> bool {
+///
+/// # Safety
+///
+/// `pi` must reference a live packet iterator whose component, resolution, and
+/// include raw views still point into their backing vectors.
+pub unsafe fn opj_pi_next_lrcp(pi: &mut PiIterator) -> bool {
     let mut index: u32;
 
-    if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
         event::opj_event_msg(
-            (*pi)
-                .manager
+            pi.manager
                 .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
             event::EventKind::Error,
-            b"opj_pi_next_lrcp(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
+            c"opj_pi_next_lrcp(): invalid compno0/compno1\n",
         );
         return false;
     }
 
-    if !(*pi).first {
-        (*pi).precno = (*pi).precno.wrapping_add(1);
+    if !pi.first {
+        pi.precno = pi.precno.wrapping_add(1);
     } else {
-        (*pi).first = false;
+        pi.first = false;
     }
 
-    while (*pi).layno < (*pi).poc.layno1 {
-        while (*pi).resno < (*pi).poc.resno1 {
-            while (*pi).compno < (*pi).poc.compno1 {
-                let comp = (*pi).comps.add((*pi).compno as usize);
-                if (*pi).resno >= (*comp).numresolutions {
-                    (*pi).compno = (*pi).compno.wrapping_add(1);
-                    (*pi).precno = (*pi).poc.precno0;
+    while pi.layno < pi.poc.layno1 {
+        while pi.resno < pi.poc.resno1 {
+            while pi.compno < pi.poc.compno1 {
+                let comp = pi.comps.add(pi.compno as usize);
+                if pi.resno >= (*comp).numresolutions {
+                    pi.compno = pi.compno.wrapping_add(1);
+                    pi.precno = pi.poc.precno0;
                     continue;
                 }
-                let res = (*comp).resolutions.add((*pi).resno as usize);
-                if (*pi).tp_on == 0 {
-                    (*pi).poc.precno1 = (*res).pw.wrapping_mul((*res).ph);
+                let res = (*comp).resolutions.add(pi.resno as usize);
+                if pi.tp_on == 0 {
+                    pi.poc.precno1 = (*res).pw.wrapping_mul((*res).ph);
                 }
-                while (*pi).precno < (*pi).poc.precno1 {
-                    index = (*pi).layno * (*pi).step_l
-                        + (*pi).resno * (*pi).step_r
-                        + (*pi).compno * (*pi).step_c
-                        + (*pi).precno * (*pi).step_p;
-                    if index >= (*pi).include_size {
+                while pi.precno < pi.poc.precno1 {
+                    index = pi.layno * pi.step_l
+                        + pi.resno * pi.step_r
+                        + pi.compno * pi.step_c
+                        + pi.precno * pi.step_p;
+                    if index >= pi.include_size {
                         event::opj_event_msg(
-                            (*pi)
-                                .manager
+                            pi.manager
                                 .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
                             event::EventKind::Error,
-                            b"Invalid access to pi->include\0".as_ptr() as *const i8,
+                            c"Invalid access to pi->include",
                         );
                         return false;
                     }
-                    if *(*pi).include.add(index as usize) == 0 {
-                        *(*pi).include.add(index as usize) = 1;
+                    if *pi.include.add(index as usize) == 0 {
+                        *pi.include.add(index as usize) = 1;
                         return true;
                     }
-                    (*pi).precno = (*pi).precno.wrapping_add(1);
+                    pi.precno = pi.precno.wrapping_add(1);
                 }
-                (*pi).compno = (*pi).compno.wrapping_add(1);
-                (*pi).precno = (*pi).poc.precno0;
+                pi.compno = pi.compno.wrapping_add(1);
+                pi.precno = pi.poc.precno0;
             }
-            (*pi).resno = (*pi).resno.wrapping_add(1);
-            (*pi).compno = (*pi).poc.compno0;
+            pi.resno = pi.resno.wrapping_add(1);
+            pi.compno = pi.poc.compno0;
         }
-        (*pi).layno = (*pi).layno.wrapping_add(1);
-        (*pi).resno = (*pi).poc.resno0;
+        pi.layno = pi.layno.wrapping_add(1);
+        pi.resno = pi.poc.resno0;
     }
 
     false
 }
 
 /// Original C function: `opj_pi_next_rlcp` (openjpeg/src/lib/openjp2/pi.c:297).
-pub unsafe fn opj_pi_next_rlcp(pi: *mut PiIterator) -> bool {
+///
+/// # Safety
+///
+/// `pi` must reference a live packet iterator whose component, resolution, and
+/// include raw views still point into their backing vectors.
+pub unsafe fn opj_pi_next_rlcp(pi: &mut PiIterator) -> bool {
     let mut index: u32;
 
-    if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
         event::opj_event_msg(
-            (*pi)
-                .manager
+            pi.manager
                 .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
             event::EventKind::Error,
-            b"opj_pi_next_rlcp(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
+            c"opj_pi_next_rlcp(): invalid compno0/compno1\n",
         );
         return false;
     }
 
-    if !(*pi).first {
-        (*pi).precno = (*pi).precno.wrapping_add(1);
+    if !pi.first {
+        pi.precno = pi.precno.wrapping_add(1);
     } else {
-        (*pi).first = false;
+        pi.first = false;
     }
 
-    while (*pi).resno < (*pi).poc.resno1 {
-        while (*pi).layno < (*pi).poc.layno1 {
-            while (*pi).compno < (*pi).poc.compno1 {
-                let comp = (*pi).comps.add((*pi).compno as usize);
-                if (*pi).resno >= (*comp).numresolutions {
-                    (*pi).compno = (*pi).compno.wrapping_add(1);
-                    (*pi).precno = (*pi).poc.precno0;
+    while pi.resno < pi.poc.resno1 {
+        while pi.layno < pi.poc.layno1 {
+            while pi.compno < pi.poc.compno1 {
+                let comp = pi.comps.add(pi.compno as usize);
+                if pi.resno >= (*comp).numresolutions {
+                    pi.compno = pi.compno.wrapping_add(1);
+                    pi.precno = pi.poc.precno0;
                     continue;
                 }
-                let res = (*comp).resolutions.add((*pi).resno as usize);
-                if (*pi).tp_on == 0 {
-                    (*pi).poc.precno1 = (*res).pw.wrapping_mul((*res).ph);
+                let res = (*comp).resolutions.add(pi.resno as usize);
+                if pi.tp_on == 0 {
+                    pi.poc.precno1 = (*res).pw.wrapping_mul((*res).ph);
                 }
-                while (*pi).precno < (*pi).poc.precno1 {
-                    index = (*pi).layno * (*pi).step_l
-                        + (*pi).resno * (*pi).step_r
-                        + (*pi).compno * (*pi).step_c
-                        + (*pi).precno * (*pi).step_p;
-                    if index >= (*pi).include_size {
+                while pi.precno < pi.poc.precno1 {
+                    index = pi.layno * pi.step_l
+                        + pi.resno * pi.step_r
+                        + pi.compno * pi.step_c
+                        + pi.precno * pi.step_p;
+                    if index >= pi.include_size {
                         event::opj_event_msg(
-                            (*pi)
-                                .manager
+                            pi.manager
                                 .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
                             event::EventKind::Error,
-                            b"Invalid access to pi->include\0".as_ptr() as *const i8,
+                            c"Invalid access to pi->include",
                         );
                         return false;
                     }
-                    if *(*pi).include.add(index as usize) == 0 {
-                        *(*pi).include.add(index as usize) = 1;
+                    if *pi.include.add(index as usize) == 0 {
+                        *pi.include.add(index as usize) = 1;
                         return true;
                     }
-                    (*pi).precno = (*pi).precno.wrapping_add(1);
+                    pi.precno = pi.precno.wrapping_add(1);
                 }
-                (*pi).compno = (*pi).compno.wrapping_add(1);
-                (*pi).precno = (*pi).poc.precno0;
+                pi.compno = pi.compno.wrapping_add(1);
+                pi.precno = pi.poc.precno0;
             }
-            (*pi).layno = (*pi).layno.wrapping_add(1);
-            (*pi).compno = (*pi).poc.compno0;
+            pi.layno = pi.layno.wrapping_add(1);
+            pi.compno = pi.poc.compno0;
         }
-        (*pi).resno = (*pi).resno.wrapping_add(1);
-        (*pi).layno = (*pi).poc.layno0;
+        pi.resno = pi.resno.wrapping_add(1);
+        pi.layno = pi.poc.layno0;
     }
 
     false
 }
 
 /// Original C function: `opj_pi_next_rpcl` (openjpeg/src/lib/openjp2/pi.c:350).
-pub unsafe fn opj_pi_next_rpcl(pi: *mut PiIterator) -> bool {
+///
+/// # Safety
+///
+/// `pi` must reference a live packet iterator whose component, resolution, and
+/// include raw views still point into their backing vectors.
+pub unsafe fn opj_pi_next_rpcl(pi: &mut PiIterator) -> bool {
     let mut index: u32;
 
-    if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
         event::opj_event_msg(
-            (*pi)
-                .manager
+            pi.manager
                 .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
             event::EventKind::Error,
-            b"opj_pi_next_rpcl(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
+            c"opj_pi_next_rpcl(): invalid compno0/compno1\n",
         );
         return false;
     }
 
-    if (*pi).first {
-        (*pi).first = false;
-        (*pi).dx = 0;
-        (*pi).dy = 0;
+    if pi.first {
+        pi.first = false;
+        pi.dx = 0;
+        pi.dy = 0;
         let mut compno = 0;
-        while compno < (*pi).numcomps {
-            let comp = (*pi).comps.add(compno as usize);
+        while compno < pi.numcomps {
+            let comp = pi.comps.add(compno as usize);
             let mut resno = 0;
             while resno < (*comp).numresolutions {
                 let res = (*comp).resolutions.add(resno as usize);
                 let shift = (*res).pdx + (*comp).numresolutions - 1 - resno;
                 if shift < 32 && (*comp).dx <= u32::MAX / (1u32 << shift) {
                     let dx = (*comp).dx * (1u32 << shift);
-                    (*pi).dx = if (*pi).dx == 0 {
+                    pi.dx = if pi.dx == 0 {
                         dx
                     } else {
-                        opj_intmath::opj_uint_min((*pi).dx, dx)
+                        opj_intmath::opj_uint_min(pi.dx, dx)
                     };
                 }
                 let shift = (*res).pdy + (*comp).numresolutions - 1 - resno;
                 if shift < 32 && (*comp).dy <= u32::MAX / (1u32 << shift) {
                     let dy = (*comp).dy * (1u32 << shift);
-                    (*pi).dy = if (*pi).dy == 0 {
+                    pi.dy = if pi.dy == 0 {
                         dy
                     } else {
-                        opj_intmath::opj_uint_min((*pi).dy, dy)
+                        opj_intmath::opj_uint_min(pi.dy, dy)
                     };
                 }
                 resno += 1;
             }
             compno += 1;
         }
-        if (*pi).dx == 0 || (*pi).dy == 0 {
+        if pi.dx == 0 || pi.dy == 0 {
             return false;
         }
     } else {
-        (*pi).layno = (*pi).layno.wrapping_add(1);
+        pi.layno = pi.layno.wrapping_add(1);
     }
 
-    if (*pi).tp_on == 0 {
-        (*pi).poc.ty0 = (*pi).ty0;
-        (*pi).poc.tx0 = (*pi).tx0;
-        (*pi).poc.ty1 = (*pi).ty1;
-        (*pi).poc.tx1 = (*pi).tx1;
+    if pi.tp_on == 0 {
+        pi.poc.ty0 = pi.ty0;
+        pi.poc.tx0 = pi.tx0;
+        pi.poc.ty1 = pi.ty1;
+        pi.poc.tx1 = pi.tx1;
     }
 
-    while (*pi).resno < (*pi).poc.resno1 {
-        while (*pi).y < (*pi).poc.ty1 {
-            while (*pi).x < (*pi).poc.tx1 {
-                while (*pi).compno < (*pi).poc.compno1 {
-                    let comp = (*pi).comps.add((*pi).compno as usize);
-                    if (*pi).resno >= (*comp).numresolutions {
-                        (*pi).compno = (*pi).compno.wrapping_add(1);
+    while pi.resno < pi.poc.resno1 {
+        while pi.y < pi.poc.ty1 {
+            while pi.x < pi.poc.tx1 {
+                while pi.compno < pi.poc.compno1 {
+                    let comp = pi.comps.add(pi.compno as usize);
+                    if pi.resno >= (*comp).numresolutions {
+                        pi.compno = pi.compno.wrapping_add(1);
                         continue;
                     }
-                    let res = (*comp).resolutions.add((*pi).resno as usize);
-                    let levelno = (*comp).numresolutions - 1 - (*pi).resno;
+                    let res = (*comp).resolutions.add(pi.resno as usize);
+                    let levelno = (*comp).numresolutions - 1 - pi.resno;
 
                     if ((((*comp).dx as u64) << levelno) >> levelno) as u32 != (*comp).dx
                         || ((((*comp).dy as u64) << levelno) >> levelno) as u32 != (*comp).dy
                     {
-                        (*pi).compno = (*pi).compno.wrapping_add(1);
+                        pi.compno = pi.compno.wrapping_add(1);
                         continue;
                     }
 
                     let trx0 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).tx0 as u64,
+                        pi.tx0 as u64,
                         ((*comp).dx as u64) << levelno,
                     );
                     let try0 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).ty0 as u64,
+                        pi.ty0 as u64,
                         ((*comp).dy as u64) << levelno,
                     );
                     let trx1 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).tx1 as u64,
+                        pi.tx1 as u64,
                         ((*comp).dx as u64) << levelno,
                     );
                     let try1 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).ty1 as u64,
+                        pi.ty1 as u64,
                         ((*comp).dy as u64) << levelno,
                     );
                     let rpx = (*res).pdx + levelno;
@@ -329,177 +339,176 @@ pub unsafe fn opj_pi_next_rpcl(pi: *mut PiIterator) -> bool {
                     if ((((*comp).dx as u64) << rpx) >> rpx) as u32 != (*comp).dx
                         || ((((*comp).dy as u64) << rpy) >> rpy) as u32 != (*comp).dy
                     {
-                        (*pi).compno = (*pi).compno.wrapping_add(1);
+                        pi.compno = pi.compno.wrapping_add(1);
                         continue;
                     }
-                    if !(((*pi).y as u64 % (((*comp).dy as u64) << rpy) == 0)
-                        || ((*pi).y == (*pi).ty0
-                            && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
+                    if !((pi.y as u64 % (((*comp).dy as u64) << rpy) == 0)
+                        || (pi.y == pi.ty0 && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
                     {
-                        (*pi).compno = (*pi).compno.wrapping_add(1);
+                        pi.compno = pi.compno.wrapping_add(1);
                         continue;
                     }
-                    if !(((*pi).x as u64 % (((*comp).dx as u64) << rpx) == 0)
-                        || ((*pi).x == (*pi).tx0
-                            && (((trx0 as u64) << levelno) % (1u64 << rpx)) != 0))
+                    if !((pi.x as u64 % (((*comp).dx as u64) << rpx) == 0)
+                        || (pi.x == pi.tx0 && (((trx0 as u64) << levelno) % (1u64 << rpx)) != 0))
                     {
-                        (*pi).compno = (*pi).compno.wrapping_add(1);
+                        pi.compno = pi.compno.wrapping_add(1);
                         continue;
                     }
                     if (*res).pw == 0 || (*res).ph == 0 || trx0 == trx1 || try0 == try1 {
-                        (*pi).compno = (*pi).compno.wrapping_add(1);
+                        pi.compno = pi.compno.wrapping_add(1);
                         continue;
                     }
 
                     let prci = opj_intmath::opj_uint_floordivpow2(
                         opj_intmath::opj_uint64_ceildiv_res_uint32(
-                            (*pi).x as u64,
+                            pi.x as u64,
                             ((*comp).dx as u64) << levelno,
                         ),
                         (*res).pdx,
                     ) - opj_intmath::opj_uint_floordivpow2(trx0, (*res).pdx);
                     let prcj = opj_intmath::opj_uint_floordivpow2(
                         opj_intmath::opj_uint64_ceildiv_res_uint32(
-                            (*pi).y as u64,
+                            pi.y as u64,
                             ((*comp).dy as u64) << levelno,
                         ),
                         (*res).pdy,
                     ) - opj_intmath::opj_uint_floordivpow2(try0, (*res).pdy);
-                    (*pi).precno = prci + prcj * (*res).pw;
-                    while (*pi).layno < (*pi).poc.layno1 {
-                        index = (*pi).layno * (*pi).step_l
-                            + (*pi).resno * (*pi).step_r
-                            + (*pi).compno * (*pi).step_c
-                            + (*pi).precno * (*pi).step_p;
-                        if index >= (*pi).include_size {
+                    pi.precno = prci + prcj * (*res).pw;
+                    while pi.layno < pi.poc.layno1 {
+                        index = pi.layno * pi.step_l
+                            + pi.resno * pi.step_r
+                            + pi.compno * pi.step_c
+                            + pi.precno * pi.step_p;
+                        if index >= pi.include_size {
                             event::opj_event_msg(
-                                (*pi)
-                                    .manager
+                                pi.manager
                                     .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
                                 event::EventKind::Error,
-                                b"Invalid access to pi->include\0".as_ptr() as *const i8,
+                                c"Invalid access to pi->include",
                             );
                             return false;
                         }
-                        if *(*pi).include.add(index as usize) == 0 {
-                            *(*pi).include.add(index as usize) = 1;
+                        if *pi.include.add(index as usize) == 0 {
+                            *pi.include.add(index as usize) = 1;
                             return true;
                         }
-                        (*pi).layno = (*pi).layno.wrapping_add(1);
+                        pi.layno = pi.layno.wrapping_add(1);
                     }
-                    (*pi).layno = (*pi).poc.layno0;
-                    (*pi).compno = (*pi).compno.wrapping_add(1);
+                    pi.layno = pi.poc.layno0;
+                    pi.compno = pi.compno.wrapping_add(1);
                 }
-                (*pi).compno = (*pi).poc.compno0;
-                (*pi).x = (*pi).x.wrapping_add((*pi).dx - ((*pi).x % (*pi).dx));
+                pi.compno = pi.poc.compno0;
+                pi.x = pi.x.wrapping_add(pi.dx - (pi.x % pi.dx));
             }
-            (*pi).x = (*pi).poc.tx0;
-            (*pi).y = (*pi).y.wrapping_add((*pi).dy - ((*pi).y % (*pi).dy));
+            pi.x = pi.poc.tx0;
+            pi.y = pi.y.wrapping_add(pi.dy - (pi.y % pi.dy));
         }
-        (*pi).y = (*pi).poc.ty0;
-        (*pi).resno = (*pi).resno.wrapping_add(1);
+        pi.y = pi.poc.ty0;
+        pi.resno = pi.resno.wrapping_add(1);
     }
 
     false
 }
 
 /// Original C function: `opj_pi_next_pcrl` (openjpeg/src/lib/openjp2/pi.c:485).
-pub unsafe fn opj_pi_next_pcrl(pi: *mut PiIterator) -> bool {
+///
+/// # Safety
+///
+/// `pi` must reference a live packet iterator whose component, resolution, and
+/// include raw views still point into their backing vectors.
+pub unsafe fn opj_pi_next_pcrl(pi: &mut PiIterator) -> bool {
     let mut index: u32;
     let mut skip_current = 0;
 
-    if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
         event::opj_event_msg(
-            (*pi)
-                .manager
+            pi.manager
                 .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
             event::EventKind::Error,
-            b"opj_pi_next_pcrl(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
+            c"opj_pi_next_pcrl(): invalid compno0/compno1\n",
         );
         return false;
     }
 
-    if !(*pi).first {
+    if !pi.first {
         skip_current = 1;
     } else {
-        (*pi).first = false;
-        (*pi).dx = 0;
-        (*pi).dy = 0;
+        pi.first = false;
+        pi.dx = 0;
+        pi.dy = 0;
         let mut compno = 0u32;
-        while compno < (*pi).numcomps {
-            let comp = (*pi).comps.add(compno as usize);
+        while compno < pi.numcomps {
+            let comp = pi.comps.add(compno as usize);
             let mut resno = 0u32;
             while resno < (*comp).numresolutions {
                 let res = (*comp).resolutions.add(resno as usize);
                 let shift_x = (*res).pdx + (*comp).numresolutions - 1 - resno;
                 if shift_x < 32 && (*comp).dx <= u32::MAX / (1u32 << shift_x) {
                     let dx = (*comp).dx * (1u32 << shift_x);
-                    (*pi).dx = if (*pi).dx == 0 {
+                    pi.dx = if pi.dx == 0 {
                         dx
                     } else {
-                        opj_intmath::opj_uint_min((*pi).dx, dx)
+                        opj_intmath::opj_uint_min(pi.dx, dx)
                     };
                 }
                 let shift_y = (*res).pdy + (*comp).numresolutions - 1 - resno;
                 if shift_y < 32 && (*comp).dy <= u32::MAX / (1u32 << shift_y) {
                     let dy = (*comp).dy * (1u32 << shift_y);
-                    (*pi).dy = if (*pi).dy == 0 {
+                    pi.dy = if pi.dy == 0 {
                         dy
                     } else {
-                        opj_intmath::opj_uint_min((*pi).dy, dy)
+                        opj_intmath::opj_uint_min(pi.dy, dy)
                     };
                 }
                 resno += 1;
             }
             compno += 1;
         }
-        if (*pi).dx == 0 || (*pi).dy == 0 {
+        if pi.dx == 0 || pi.dy == 0 {
             return false;
         }
-        if (*pi).tp_on == 0 {
-            (*pi).poc.ty0 = (*pi).ty0;
-            (*pi).poc.tx0 = (*pi).tx0;
-            (*pi).poc.ty1 = (*pi).ty1;
-            (*pi).poc.tx1 = (*pi).tx1;
+        if pi.tp_on == 0 {
+            pi.poc.ty0 = pi.ty0;
+            pi.poc.tx0 = pi.tx0;
+            pi.poc.ty1 = pi.ty1;
+            pi.poc.tx1 = pi.tx1;
         }
-        (*pi).y = (*pi).poc.ty0;
-        (*pi).x = (*pi).poc.tx0;
-        (*pi).compno = (*pi).poc.compno0;
-        (*pi).resno = (*pi).poc.resno0;
-        (*pi).layno = (*pi).poc.layno0;
+        pi.y = pi.poc.ty0;
+        pi.x = pi.poc.tx0;
+        pi.compno = pi.poc.compno0;
+        pi.resno = pi.poc.resno0;
+        pi.layno = pi.poc.layno0;
     }
 
-    while (*pi).y < (*pi).poc.ty1 {
-        while (*pi).x < (*pi).poc.tx1 {
-            while (*pi).compno < (*pi).poc.compno1 {
-                let comp = (*pi).comps.add((*pi).compno as usize);
-                while (*pi).resno
-                    < opj_intmath::opj_uint_min((*pi).poc.resno1, (*comp).numresolutions)
-                {
-                    let res = (*comp).resolutions.add((*pi).resno as usize);
-                    let levelno = (*comp).numresolutions - 1 - (*pi).resno;
+    while pi.y < pi.poc.ty1 {
+        while pi.x < pi.poc.tx1 {
+            while pi.compno < pi.poc.compno1 {
+                let comp = pi.comps.add(pi.compno as usize);
+                while pi.resno < opj_intmath::opj_uint_min(pi.poc.resno1, (*comp).numresolutions) {
+                    let res = (*comp).resolutions.add(pi.resno as usize);
+                    let levelno = (*comp).numresolutions - 1 - pi.resno;
 
                     if ((((*comp).dx as u64) << levelno) >> levelno) as u32 != (*comp).dx
                         || ((((*comp).dy as u64) << levelno) >> levelno) as u32 != (*comp).dy
                     {
-                        (*pi).resno = (*pi).resno.wrapping_add(1);
+                        pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
 
                     let trx0 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).tx0 as u64,
+                        pi.tx0 as u64,
                         ((*comp).dx as u64) << levelno,
                     );
                     let try0 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).ty0 as u64,
+                        pi.ty0 as u64,
                         ((*comp).dy as u64) << levelno,
                     );
                     let trx1 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).tx1 as u64,
+                        pi.tx1 as u64,
                         ((*comp).dx as u64) << levelno,
                     );
                     let try1 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).ty1 as u64,
+                        pi.ty1 as u64,
                         ((*comp).dy as u64) << levelno,
                     );
                     let rpx = (*res).pdx + levelno;
@@ -508,173 +517,172 @@ pub unsafe fn opj_pi_next_pcrl(pi: *mut PiIterator) -> bool {
                     if ((((*comp).dx as u64) << rpx) >> rpx) as u32 != (*comp).dx
                         || ((((*comp).dy as u64) << rpy) >> rpy) as u32 != (*comp).dy
                     {
-                        (*pi).resno = (*pi).resno.wrapping_add(1);
+                        pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
 
-                    if !(((*pi).y as u64 % (((*comp).dy as u64) << rpy) == 0)
-                        || ((*pi).y == (*pi).ty0
-                            && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
+                    if !((pi.y as u64 % (((*comp).dy as u64) << rpy) == 0)
+                        || (pi.y == pi.ty0 && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
                     {
-                        (*pi).resno = (*pi).resno.wrapping_add(1);
+                        pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
-                    if !(((*pi).x as u64 % (((*comp).dx as u64) << rpx) == 0)
-                        || ((*pi).x == (*pi).tx0
-                            && (((trx0 as u64) << levelno) % (1u64 << rpx)) != 0))
+                    if !((pi.x as u64 % (((*comp).dx as u64) << rpx) == 0)
+                        || (pi.x == pi.tx0 && (((trx0 as u64) << levelno) % (1u64 << rpx)) != 0))
                     {
-                        (*pi).resno = (*pi).resno.wrapping_add(1);
+                        pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
                     if (*res).pw == 0 || (*res).ph == 0 || trx0 == trx1 || try0 == try1 {
-                        (*pi).resno = (*pi).resno.wrapping_add(1);
+                        pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
 
                     let prci = opj_intmath::opj_uint_floordivpow2(
                         opj_intmath::opj_uint64_ceildiv_res_uint32(
-                            (*pi).x as u64,
+                            pi.x as u64,
                             ((*comp).dx as u64) << levelno,
                         ),
                         (*res).pdx,
                     ) - opj_intmath::opj_uint_floordivpow2(trx0, (*res).pdx);
                     let prcj = opj_intmath::opj_uint_floordivpow2(
                         opj_intmath::opj_uint64_ceildiv_res_uint32(
-                            (*pi).y as u64,
+                            pi.y as u64,
                             ((*comp).dy as u64) << levelno,
                         ),
                         (*res).pdy,
                     ) - opj_intmath::opj_uint_floordivpow2(try0, (*res).pdy);
-                    (*pi).precno = prci + prcj * (*res).pw;
+                    pi.precno = prci + prcj * (*res).pw;
 
-                    while (*pi).layno < (*pi).poc.layno1 {
+                    while pi.layno < pi.poc.layno1 {
                         if skip_current != 0 {
                             skip_current = 0;
-                            (*pi).layno = (*pi).layno.wrapping_add(1);
+                            pi.layno = pi.layno.wrapping_add(1);
                             continue;
                         }
-                        index = (*pi).layno * (*pi).step_l
-                            + (*pi).resno * (*pi).step_r
-                            + (*pi).compno * (*pi).step_c
-                            + (*pi).precno * (*pi).step_p;
-                        if index >= (*pi).include_size {
+                        index = pi.layno * pi.step_l
+                            + pi.resno * pi.step_r
+                            + pi.compno * pi.step_c
+                            + pi.precno * pi.step_p;
+                        if index >= pi.include_size {
                             event::opj_event_msg(
-                                (*pi)
-                                    .manager
+                                pi.manager
                                     .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
                                 event::EventKind::Error,
-                                b"Invalid access to pi->include\0".as_ptr() as *const i8,
+                                c"Invalid access to pi->include",
                             );
                             return false;
                         }
-                        if *(*pi).include.add(index as usize) == 0 {
-                            *(*pi).include.add(index as usize) = 1;
+                        if *pi.include.add(index as usize) == 0 {
+                            *pi.include.add(index as usize) = 1;
                             return true;
                         }
-                        (*pi).layno = (*pi).layno.wrapping_add(1);
+                        pi.layno = pi.layno.wrapping_add(1);
                     }
-                    (*pi).layno = (*pi).poc.layno0;
-                    (*pi).resno = (*pi).resno.wrapping_add(1);
+                    pi.layno = pi.poc.layno0;
+                    pi.resno = pi.resno.wrapping_add(1);
                 }
-                (*pi).resno = (*pi).poc.resno0;
-                (*pi).compno = (*pi).compno.wrapping_add(1);
+                pi.resno = pi.poc.resno0;
+                pi.compno = pi.compno.wrapping_add(1);
             }
-            (*pi).compno = (*pi).poc.compno0;
-            (*pi).x = (*pi).x.wrapping_add((*pi).dx - ((*pi).x % (*pi).dx));
+            pi.compno = pi.poc.compno0;
+            pi.x = pi.x.wrapping_add(pi.dx - (pi.x % pi.dx));
         }
-        (*pi).x = (*pi).poc.tx0;
-        (*pi).y = (*pi).y.wrapping_add((*pi).dy - ((*pi).y % (*pi).dy));
+        pi.x = pi.poc.tx0;
+        pi.y = pi.y.wrapping_add(pi.dy - (pi.y % pi.dy));
     }
 
     false
 }
 
 /// Original C function: `opj_pi_next_cprl` (openjpeg/src/lib/openjp2/pi.c:619).
-pub unsafe fn opj_pi_next_cprl(pi: *mut PiIterator) -> bool {
+///
+/// # Safety
+///
+/// `pi` must reference a live packet iterator whose component, resolution, and
+/// include raw views still point into their backing vectors.
+pub unsafe fn opj_pi_next_cprl(pi: &mut PiIterator) -> bool {
     let mut index: u32;
 
-    if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
         event::opj_event_msg(
-            (*pi)
-                .manager
+            pi.manager
                 .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
             event::EventKind::Error,
-            b"opj_pi_next_cprl(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
+            c"opj_pi_next_cprl(): invalid compno0/compno1\n",
         );
         return false;
     }
 
-    if !(*pi).first {
-        (*pi).layno = (*pi).layno.wrapping_add(1);
+    if !pi.first {
+        pi.layno = pi.layno.wrapping_add(1);
     } else {
-        (*pi).first = false;
+        pi.first = false;
     }
 
-    while (*pi).compno < (*pi).poc.compno1 {
-        let comp = (*pi).comps.add((*pi).compno as usize);
-        if (*pi).dx == 0 || (*pi).dy == 0 {
-            (*pi).dx = 0;
-            (*pi).dy = 0;
+    while pi.compno < pi.poc.compno1 {
+        let comp = pi.comps.add(pi.compno as usize);
+        if pi.dx == 0 || pi.dy == 0 {
+            pi.dx = 0;
+            pi.dy = 0;
             let mut resno = 0;
             while resno < (*comp).numresolutions {
                 let res = (*comp).resolutions.add(resno as usize);
                 let shift = (*res).pdx + (*comp).numresolutions - 1 - resno;
                 if shift < 32 && (*comp).dx <= u32::MAX / (1u32 << shift) {
                     let dx = (*comp).dx * (1u32 << shift);
-                    (*pi).dx = if (*pi).dx == 0 {
+                    pi.dx = if pi.dx == 0 {
                         dx
                     } else {
-                        opj_intmath::opj_uint_min((*pi).dx, dx)
+                        opj_intmath::opj_uint_min(pi.dx, dx)
                     };
                 }
                 let shift = (*res).pdy + (*comp).numresolutions - 1 - resno;
                 if shift < 32 && (*comp).dy <= u32::MAX / (1u32 << shift) {
                     let dy = (*comp).dy * (1u32 << shift);
-                    (*pi).dy = if (*pi).dy == 0 {
+                    pi.dy = if pi.dy == 0 {
                         dy
                     } else {
-                        opj_intmath::opj_uint_min((*pi).dy, dy)
+                        opj_intmath::opj_uint_min(pi.dy, dy)
                     };
                 }
                 resno += 1;
             }
-            if (*pi).dx == 0 || (*pi).dy == 0 {
+            if pi.dx == 0 || pi.dy == 0 {
                 return false;
             }
         }
-        if (*pi).tp_on == 0 {
-            (*pi).poc.ty0 = (*pi).ty0;
-            (*pi).poc.tx0 = (*pi).tx0;
-            (*pi).poc.ty1 = (*pi).ty1;
-            (*pi).poc.tx1 = (*pi).tx1;
+        if pi.tp_on == 0 {
+            pi.poc.ty0 = pi.ty0;
+            pi.poc.tx0 = pi.tx0;
+            pi.poc.ty1 = pi.ty1;
+            pi.poc.tx1 = pi.tx1;
         }
-        while (*pi).y < (*pi).poc.ty1 {
-            while (*pi).x < (*pi).poc.tx1 {
-                while (*pi).resno
-                    < opj_intmath::opj_uint_min((*pi).poc.resno1, (*comp).numresolutions)
-                {
-                    let res = (*comp).resolutions.add((*pi).resno as usize);
-                    let levelno = (*comp).numresolutions - 1 - (*pi).resno;
+        while pi.y < pi.poc.ty1 {
+            while pi.x < pi.poc.tx1 {
+                while pi.resno < opj_intmath::opj_uint_min(pi.poc.resno1, (*comp).numresolutions) {
+                    let res = (*comp).resolutions.add(pi.resno as usize);
+                    let levelno = (*comp).numresolutions - 1 - pi.resno;
                     if ((((*comp).dx as u64) << levelno) >> levelno) as u32 != (*comp).dx
                         || ((((*comp).dy as u64) << levelno) >> levelno) as u32 != (*comp).dy
                     {
-                        (*pi).resno = (*pi).resno.wrapping_add(1);
+                        pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
                     let trx0 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).tx0 as u64,
+                        pi.tx0 as u64,
                         ((*comp).dx as u64) << levelno,
                     );
                     let try0 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).ty0 as u64,
+                        pi.ty0 as u64,
                         ((*comp).dy as u64) << levelno,
                     );
                     let trx1 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).tx1 as u64,
+                        pi.tx1 as u64,
                         ((*comp).dx as u64) << levelno,
                     );
                     let try1 = opj_intmath::opj_uint64_ceildiv_res_uint32(
-                        (*pi).ty1 as u64,
+                        pi.ty1 as u64,
                         ((*comp).dy as u64) << levelno,
                     );
                     let rpx = (*res).pdx + levelno;
@@ -682,72 +690,70 @@ pub unsafe fn opj_pi_next_cprl(pi: *mut PiIterator) -> bool {
                     if ((((*comp).dx as u64) << rpx) >> rpx) as u32 != (*comp).dx
                         || ((((*comp).dy as u64) << rpy) >> rpy) as u32 != (*comp).dy
                     {
-                        (*pi).resno = (*pi).resno.wrapping_add(1);
+                        pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
-                    if !(((*pi).y as u64 % (((*comp).dy as u64) << rpy) == 0)
-                        || ((*pi).y == (*pi).ty0
-                            && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
-                        || !(((*pi).x as u64 % (((*comp).dx as u64) << rpx) == 0)
-                            || ((*pi).x == (*pi).tx0
+                    if !((pi.y as u64 % (((*comp).dy as u64) << rpy) == 0)
+                        || (pi.y == pi.ty0 && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
+                        || !((pi.x as u64 % (((*comp).dx as u64) << rpx) == 0)
+                            || (pi.x == pi.tx0
                                 && (((trx0 as u64) << levelno) % (1u64 << rpx)) != 0))
                         || (*res).pw == 0
                         || (*res).ph == 0
                         || trx0 == trx1
                         || try0 == try1
                     {
-                        (*pi).resno = (*pi).resno.wrapping_add(1);
+                        pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
                     let prci = opj_intmath::opj_uint_floordivpow2(
                         opj_intmath::opj_uint64_ceildiv_res_uint32(
-                            (*pi).x as u64,
+                            pi.x as u64,
                             ((*comp).dx as u64) << levelno,
                         ),
                         (*res).pdx,
                     ) - opj_intmath::opj_uint_floordivpow2(trx0, (*res).pdx);
                     let prcj = opj_intmath::opj_uint_floordivpow2(
                         opj_intmath::opj_uint64_ceildiv_res_uint32(
-                            (*pi).y as u64,
+                            pi.y as u64,
                             ((*comp).dy as u64) << levelno,
                         ),
                         (*res).pdy,
                     ) - opj_intmath::opj_uint_floordivpow2(try0, (*res).pdy);
-                    (*pi).precno = prci + prcj * (*res).pw;
-                    while (*pi).layno < (*pi).poc.layno1 {
-                        index = (*pi).layno * (*pi).step_l
-                            + (*pi).resno * (*pi).step_r
-                            + (*pi).compno * (*pi).step_c
-                            + (*pi).precno * (*pi).step_p;
-                        if index >= (*pi).include_size {
+                    pi.precno = prci + prcj * (*res).pw;
+                    while pi.layno < pi.poc.layno1 {
+                        index = pi.layno * pi.step_l
+                            + pi.resno * pi.step_r
+                            + pi.compno * pi.step_c
+                            + pi.precno * pi.step_p;
+                        if index >= pi.include_size {
                             event::opj_event_msg(
-                                (*pi)
-                                    .manager
+                                pi.manager
                                     .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
                                 event::EventKind::Error,
-                                b"Invalid access to pi->include\0".as_ptr() as *const i8,
+                                c"Invalid access to pi->include",
                             );
                             return false;
                         }
-                        if *(*pi).include.add(index as usize) == 0 {
-                            *(*pi).include.add(index as usize) = 1;
+                        if *pi.include.add(index as usize) == 0 {
+                            *pi.include.add(index as usize) = 1;
                             return true;
                         }
-                        (*pi).layno = (*pi).layno.wrapping_add(1);
+                        pi.layno = pi.layno.wrapping_add(1);
                     }
-                    (*pi).layno = (*pi).poc.layno0;
-                    (*pi).resno = (*pi).resno.wrapping_add(1);
+                    pi.layno = pi.poc.layno0;
+                    pi.resno = pi.resno.wrapping_add(1);
                 }
-                (*pi).resno = (*pi).poc.resno0;
-                (*pi).x = (*pi).x.wrapping_add((*pi).dx - ((*pi).x % (*pi).dx));
+                pi.resno = pi.poc.resno0;
+                pi.x = pi.x.wrapping_add(pi.dx - (pi.x % pi.dx));
             }
-            (*pi).x = (*pi).poc.tx0;
-            (*pi).y = (*pi).y.wrapping_add((*pi).dy - ((*pi).y % (*pi).dy));
+            pi.x = pi.poc.tx0;
+            pi.y = pi.y.wrapping_add(pi.dy - (pi.y % pi.dy));
         }
-        (*pi).y = (*pi).poc.ty0;
-        (*pi).compno = (*pi).compno.wrapping_add(1);
-        (*pi).dx = 0;
-        (*pi).dy = 0;
+        pi.y = pi.poc.ty0;
+        pi.compno = pi.compno.wrapping_add(1);
+        pi.dx = 0;
+        pi.dy = 0;
     }
 
     false
@@ -1527,7 +1533,6 @@ pub unsafe fn opj_pi_create_encode(
                 }
                 i -= 1;
             }
-            incr_top = 1;
         } else {
             let mut i = tppos;
             while i >= 0 {
@@ -1753,8 +1758,13 @@ pub unsafe fn opj_pi_update_encoding_parameters(
 }
 
 /// Original C function: `opj_pi_next` (openjpeg/src/lib/openjp2/pi.c:2124).
-pub unsafe fn opj_pi_next(pi: *mut PiIterator) -> bool {
-    match (*pi).poc.prg {
+///
+/// # Safety
+///
+/// `pi` must reference a live packet iterator whose component, resolution, and
+/// include raw views still point into their backing vectors.
+pub unsafe fn opj_pi_next(pi: &mut PiIterator) -> bool {
+    match pi.poc.prg {
         Lrcp => opj_pi_next_lrcp(pi),
         Rlcp => opj_pi_next_rlcp(pi),
         Rpcl => opj_pi_next_rpcl(pi),

@@ -1,9 +1,11 @@
-use super::*;
+use super::{cio, event};
 
 // Translation scaffold for OpenJPEG core module `function_list`.
 
 const OPJ_VALIDATION_SIZE: usize = 10;
 
+// Still unsafe because registered J2K/JP2 procedures currently dereference raw
+// codec, stream, and event-manager pointers at their module boundaries.
 pub type Procedure<C> = unsafe fn(*mut C, *mut cio::Stream, *mut event::opj_event_mgr) -> bool;
 
 #[derive(Clone, Debug)]

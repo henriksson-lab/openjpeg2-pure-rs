@@ -1,6 +1,6 @@
-use super::*;
+use super::{cio, event, j2k, jp2};
 use core::mem::size_of;
-use core::ptr;
+use core::ptr::{self, NonNull};
 use std::io::Write;
 
 // Translation scaffold for OpenJPEG core module `openjpeg`.
@@ -34,6 +34,43 @@ pub struct opj_codec_private {
     pub codec: CodecPayload,
     pub m_event_mgr: event::opj_event_mgr,
     pub is_decompressor: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenJpegError {
+    CompressionFailed,
+    DecodeAreaFailed,
+    DecodeTileFailed,
+    DecompressionFailed,
+    DecodedComponentsFailed,
+    DecodeFailed,
+    EncodeFailed,
+    ExtraOptionsFailed,
+    InvalidMctInput,
+    InvalidTileData,
+    InvalidThreadCount,
+    EncoderSetupFailed,
+    HeaderReadFailed,
+    MissingCodec,
+    NotACompressor,
+    NotADecompressor,
+    TileHeaderReadFailed,
+    ResolutionFactorFailed,
+    ThreadSetupFailed,
+    UnsupportedColorTransforms,
+    WriteTileFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileHeader {
+    pub tile_index: u32,
+    pub data_size: u32,
+    pub tile_x0: Option<i32>,
+    pub tile_y0: Option<i32>,
+    pub tile_x1: Option<i32>,
+    pub tile_y1: Option<i32>,
+    pub nb_comps: Option<u32>,
+    pub should_go_on: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -345,7 +382,25 @@ pub struct opj_dparameters {
 
 impl Default for opj_dparameters {
     fn default() -> Self {
-        unsafe { core::mem::zeroed() }
+        Self {
+            cp_reduce: 0,
+            cp_layer: 0,
+            infile: [0; OPJ_PATH_LEN],
+            outfile: [0; OPJ_PATH_LEN],
+            decod_format: 0,
+            cod_format: 0,
+            da_x0: 0,
+            da_x1: 0,
+            da_y0: 0,
+            da_y1: 0,
+            m_verbose: false,
+            tile_index: 0,
+            nb_tile_to_decode: 0,
+            jpwl_correct: false,
+            jpwl_exp_comps: 0,
+            jpwl_max_tiles: 0,
+            flags: 0,
+        }
     }
 }
 
@@ -632,7 +687,22 @@ pub struct opj_tccp_info {
 
 impl Default for opj_tccp_info {
     fn default() -> Self {
-        unsafe { core::mem::zeroed() }
+        Self {
+            compno: 0,
+            csty: 0,
+            numresolutions: 0,
+            cblkw: 0,
+            cblkh: 0,
+            cblksty: 0,
+            qmfbid: 0,
+            qntsty: 0,
+            stepsizes_mant: [0; OPJ_J2K_MAXBANDS],
+            stepsizes_expn: [0; OPJ_J2K_MAXBANDS],
+            numgbits: 0,
+            roishift: 0,
+            prcw: [0; OPJ_J2K_MAXRLVLS],
+            prch: [0; OPJ_J2K_MAXRLVLS],
+        }
     }
 }
 
@@ -746,883 +816,1005 @@ pub struct opj_jp2_index {
 }
 
 /// Original C function: `opj_set_info_handler` (openjpeg/src/lib/openjp2/openjpeg.c:44).
-pub unsafe fn opj_set_info_handler(
-    p_codec: &mut opj_codec_private,
-    handler: Option<event::EventHandler>,
-) -> bool {
-    let l_codec = p_codec;
-
-    l_codec
+pub fn opj_set_info_handler(p_codec: &mut opj_codec_private, handler: Option<event::EventHandler>) {
+    p_codec
         .m_event_mgr
         .set_handler(event::EventKind::Info, handler);
-
-    true
 }
 
 /// Original C function: `opj_set_warning_handler` (openjpeg/src/lib/openjp2/openjpeg.c:59).
-pub unsafe fn opj_set_warning_handler(
+pub fn opj_set_warning_handler(
     p_codec: &mut opj_codec_private,
     handler: Option<event::EventHandler>,
-) -> bool {
-    let l_codec = p_codec;
-
-    l_codec
+) {
+    p_codec
         .m_event_mgr
         .set_handler(event::EventKind::Warning, handler);
-
-    true
 }
 
 /// Original C function: `opj_set_error_handler` (openjpeg/src/lib/openjp2/openjpeg.c:74).
-pub unsafe fn opj_set_error_handler(
+pub fn opj_set_error_handler(
     p_codec: &mut opj_codec_private,
     handler: Option<event::EventHandler>,
-) -> bool {
-    let l_codec = p_codec;
-
-    l_codec
+) {
+    p_codec
         .m_event_mgr
         .set_handler(event::EventKind::Error, handler);
-
-    true
 }
 
 /// Original C function: `opj_read_from_file` (openjpeg/src/lib/openjp2/openjpeg.c:91).
-pub unsafe fn opj_read_from_file() -> usize {
+pub fn opj_read_from_file() -> usize {
     usize::MAX
 }
 
 /// Original C function: `opj_get_data_length_from_file` (openjpeg/src/lib/openjp2/openjpeg.c:99).
-pub unsafe fn opj_get_data_length_from_file() -> u64 {
+pub fn opj_get_data_length_from_file() -> u64 {
     0
 }
 
 /// Original C function: `opj_write_from_file` (openjpeg/src/lib/openjp2/openjpeg.c:111).
-pub unsafe fn opj_write_from_file() -> usize {
+pub fn opj_write_from_file() -> usize {
     0
 }
 
 /// Original C function: `opj_skip_from_file` (openjpeg/src/lib/openjp2/openjpeg.c:118).
-pub unsafe fn opj_skip_from_file() -> i64 {
+pub fn opj_skip_from_file() -> i64 {
     -1
 }
 
 /// Original C function: `opj_seek_from_file` (openjpeg/src/lib/openjp2/openjpeg.c:128).
-pub unsafe fn opj_seek_from_file() -> bool {
-    false
+pub fn opj_seek_from_file() -> Result<(), cio::StreamError> {
+    Err(cio::StreamError::MissingCallback)
 }
 
 /// Original C function: `opj_close_from_file` (openjpeg/src/lib/openjp2/openjpeg.c:138).
-pub unsafe fn opj_close_from_file() {}
+pub fn opj_close_from_file() {}
 
 /// Original C function: `DllMain` (openjpeg/src/lib/openjp2/openjpeg.c:152).
-pub unsafe fn dll_main() -> bool {
-    true
-}
+pub fn dll_main() {}
 
 /// Original C function: `opj_set_default_decoder_parameters` (openjpeg/src/lib/openjp2/openjpeg.c:387).
-pub unsafe fn opj_set_default_decoder_parameters(parameters: *mut opj_dparameters) {
-    if !parameters.is_null() {
-        ptr::write_bytes(parameters, 0, 1);
-        (*parameters).cp_layer = 0;
-        (*parameters).cp_reduce = 0;
-        (*parameters).decod_format = -1;
-        (*parameters).cod_format = -1;
-        (*parameters).flags = 0;
-        (*parameters).jpwl_correct = false;
-        (*parameters).jpwl_exp_comps = JPWL_EXPECTED_COMPONENTS;
-        (*parameters).jpwl_max_tiles = JPWL_MAXIMUM_TILES;
-    }
+pub fn opj_set_default_decoder_parameters(parameters: &mut opj_dparameters) {
+    *parameters = opj_dparameters {
+        cp_layer: 0,
+        cp_reduce: 0,
+        decod_format: -1,
+        cod_format: -1,
+        flags: 0,
+        jpwl_correct: false,
+        jpwl_exp_comps: JPWL_EXPECTED_COMPONENTS,
+        jpwl_max_tiles: JPWL_MAXIMUM_TILES,
+        ..Default::default()
+    };
 }
 
 /// Original C function: `opj_codec_set_threads` (openjpeg/src/lib/openjp2/openjpeg.c:410).
-pub unsafe fn opj_codec_set_threads(p_codec: &mut opj_codec_private, num_threads: i32) -> bool {
-    if num_threads >= 0 {
-        let l_codec = p_codec;
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => return j2k::opj_j2k_set_threads(j2k, num_threads as u32),
-            CodecPayload::Jp2(jp2) => return jp2::opj_jp2_set_threads(jp2, num_threads as u32),
-            CodecPayload::None => {}
-        }
+pub fn opj_codec_set_threads(
+    p_codec: &mut opj_codec_private,
+    num_threads: i32,
+) -> Result<(), OpenJpegError> {
+    if num_threads < 0 {
+        return Err(OpenJpegError::InvalidThreadCount);
     }
-    false
+
+    match p_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            j2k::opj_j2k_set_threads(&mut *j2k, num_threads as u32)
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            jp2::opj_jp2_set_threads(&mut *jp2, num_threads as u32)
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    }
+    .map_err(|_| OpenJpegError::ThreadSetupFailed)
 }
 
 /// Original C function: `opj_setup_decoder` (openjpeg/src/lib/openjp2/openjpeg.c:421).
-pub unsafe fn opj_setup_decoder(
+pub fn opj_setup_decoder(
     p_codec: &mut opj_codec_private,
-    parameters: *mut opj_dparameters,
-) -> bool {
-    if !parameters.is_null() {
-        let l_codec = p_codec;
-
-        if !l_codec.is_decompressor {
-            l_codec.m_event_mgr.emit_cstr(
-                event::EventKind::Error,
-                b"Codec provided to the opj_setup_decoder function is not a decompressor handler.\n\0"
-                    .as_ptr() as *const i8,
-            );
-            return false;
-        }
-
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                j2k::opj_j2k_setup_decoder(j2k, parameters);
-                return true;
-            }
-            CodecPayload::Jp2(jp2) => {
-                jp2::opj_jp2_setup_decoder(jp2, parameters);
-                return true;
-            }
-            CodecPayload::None => {}
-        }
-    }
-    false
-}
-
-/// Original C function: `opj_decoder_set_strict_mode` (openjpeg/src/lib/openjp2/openjpeg.c:441).
-pub unsafe fn opj_decoder_set_strict_mode(p_codec: &mut opj_codec_private, strict: bool) -> bool {
+    parameters: &opj_dparameters,
+) -> Result<(), OpenJpegError> {
     let l_codec = p_codec;
 
     if !l_codec.is_decompressor {
         l_codec.m_event_mgr.emit_cstr(
             event::EventKind::Error,
-            b"Codec provided to the opj_decoder_set_strict_mode function is not a decompressor handler.\n\0"
-                .as_ptr() as *const i8,
+            c"Codec provided to the opj_setup_decoder function is not a decompressor handler.\n",
         );
-        return false;
+        return Err(OpenJpegError::NotADecompressor);
     }
 
     match l_codec.codec {
-        CodecPayload::J2k(j2k) => {
-            j2k::opj_j2k_decoder_set_strict_mode(j2k, strict);
-            return true;
-        }
-        CodecPayload::Jp2(jp2) => {
-            jp2::opj_jp2_decoder_set_strict_mode(jp2, strict);
-            return true;
-        }
-        CodecPayload::None => {}
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            j2k::opj_j2k_setup_decoder(j2k, parameters);
+            Ok(())
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            jp2::opj_jp2_setup_decoder(jp2, parameters);
+            Ok(())
+        },
+        CodecPayload::None => Err(OpenJpegError::MissingCodec),
     }
-    false
 }
 
-/// Original C function: `opj_read_header` (openjpeg/src/lib/openjp2/openjpeg.c:461).
-pub unsafe fn opj_read_header(
-    p_stream: *mut cio::Stream,
+/// Original C function: `opj_decoder_set_strict_mode` (openjpeg/src/lib/openjp2/openjpeg.c:441).
+pub fn opj_decoder_set_strict_mode(
     p_codec: &mut opj_codec_private,
-    p_image: *mut *mut opj_image,
-) -> bool {
-    if !p_stream.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
-
-        if !l_codec.is_decompressor {
-            l_codec.m_event_mgr.emit_cstr(
-                event::EventKind::Error,
-                b"Codec provided to the opj_read_header function is not a decompressor handler.\n\0"
-                    .as_ptr() as *const i8,
-            );
-            return false;
-        }
-
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                return j2k::opj_j2k_read_header(l_stream, j2k, p_image, &mut l_codec.m_event_mgr);
-            }
-            CodecPayload::Jp2(jp2) => {
-                return jp2::opj_jp2_read_header(l_stream, jp2, p_image, &mut l_codec.m_event_mgr);
-            }
-            CodecPayload::None => {}
-        }
-    }
-
-    false
-}
-
-/// Original C function: `opj_set_decoded_components` (openjpeg/src/lib/openjp2/openjpeg.c:485).
-pub unsafe fn opj_set_decoded_components(
-    p_codec: &mut opj_codec_private,
-    numcomps: u32,
-    comps_indices: *const u32,
-    apply_color_transforms: bool,
-) -> bool {
+    strict: bool,
+) -> Result<(), OpenJpegError> {
     let l_codec = p_codec;
 
     if !l_codec.is_decompressor {
         l_codec.m_event_mgr.emit_cstr(
             event::EventKind::Error,
-            b"Codec provided to the opj_set_decoded_components function is not a decompressor handler.\n\0"
-                .as_ptr() as *const i8,
+            c"Codec provided to the opj_decoder_set_strict_mode function is not a decompressor handler.\n",
         );
-        return false;
+        return Err(OpenJpegError::NotADecompressor);
+    }
+
+    match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            j2k::opj_j2k_decoder_set_strict_mode(j2k, strict);
+            Ok(())
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            jp2::opj_jp2_decoder_set_strict_mode(jp2, strict);
+            Ok(())
+        },
+        CodecPayload::None => Err(OpenJpegError::MissingCodec),
+    }
+}
+
+/// Original C function: `opj_read_header` (openjpeg/src/lib/openjp2/openjpeg.c:461).
+pub fn opj_read_header(
+    p_stream: &mut cio::Stream,
+    p_codec: &mut opj_codec_private,
+) -> Result<Option<NonNull<opj_image>>, OpenJpegError> {
+    let l_codec = p_codec;
+
+    if !l_codec.is_decompressor {
+        l_codec.m_event_mgr.emit_cstr(
+            event::EventKind::Error,
+            c"Codec provided to the opj_read_header function is not a decompressor handler.\n",
+        );
+        return Err(OpenJpegError::NotADecompressor);
+    }
+
+    let mut image = ptr::null_mut();
+    let read = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; stream and image-output pointer
+            // are converted only for the remaining translated J2K boundary.
+            j2k::opj_j2k_read_header(
+                p_stream as *mut cio::Stream,
+                j2k,
+                &mut image,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; stream and image-output pointer
+            // are converted only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_read_header(
+                p_stream as *mut cio::Stream,
+                jp2,
+                &mut image,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    if read {
+        Ok(NonNull::new(image))
+    } else {
+        Err(OpenJpegError::HeaderReadFailed)
+    }
+}
+
+/// Original C function: `opj_set_decoded_components` (openjpeg/src/lib/openjp2/openjpeg.c:485).
+pub fn opj_set_decoded_components(
+    p_codec: &mut opj_codec_private,
+    comps_indices: &[u32],
+    apply_color_transforms: bool,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
+
+    if !l_codec.is_decompressor {
+        l_codec.m_event_mgr.emit_cstr(
+            event::EventKind::Error,
+            c"Codec provided to the opj_set_decoded_components function is not a decompressor handler.\n",
+        );
+        return Err(OpenJpegError::NotADecompressor);
     }
 
     if apply_color_transforms {
         l_codec.m_event_mgr.emit_cstr(
             event::EventKind::Error,
-            b"apply_color_transforms = true is not supported.\n\0".as_ptr() as *const i8,
+            c"apply_color_transforms = true is not supported.\n",
         );
-        return false;
+        return Err(OpenJpegError::UnsupportedColorTransforms);
     }
 
-    match l_codec.codec {
-        CodecPayload::J2k(j2k) => {
-            return j2k::opj_j2k_set_decoded_components(
+    let numcomps =
+        u32::try_from(comps_indices.len()).map_err(|_| OpenJpegError::DecodedComponentsFailed)?;
+    let set = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the component-index slice is
+            // converted only for the remaining translated J2K boundary.
+            j2k::opj_j2k_set_decoded_components(
                 j2k,
                 numcomps,
-                comps_indices,
+                comps_indices.as_ptr(),
                 &mut l_codec.m_event_mgr,
-            );
-        }
-        CodecPayload::Jp2(jp2) => {
-            return jp2::opj_jp2_set_decoded_components(
+            )
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the component-index slice is
+            // converted only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_set_decoded_components(
                 jp2,
                 numcomps,
-                comps_indices,
+                comps_indices.as_ptr(),
                 &mut l_codec.m_event_mgr,
-            );
-        }
-        CodecPayload::None => {}
-    }
-    false
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    set.then_some(())
+        .ok_or(OpenJpegError::DecodedComponentsFailed)
 }
 
 /// Original C function: `opj_decode` (openjpeg/src/lib/openjp2/openjpeg.c:514).
-pub unsafe fn opj_decode(
+pub fn opj_decode(
     p_codec: &mut opj_codec_private,
-    p_stream: *mut cio::Stream,
-    p_image: *mut opj_image,
-) -> bool {
-    if !p_stream.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
+    p_stream: &mut cio::Stream,
+    p_image: &mut opj_image,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
 
-        if !l_codec.is_decompressor {
-            return false;
-        }
-
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                return j2k::opj_j2k_decode(j2k, l_stream, p_image, &mut l_codec.m_event_mgr);
-            }
-            CodecPayload::Jp2(jp2) => {
-                return jp2::opj_jp2_decode(jp2, l_stream, p_image, &mut l_codec.m_event_mgr);
-            }
-            CodecPayload::None => {}
-        }
+    if !l_codec.is_decompressor {
+        return Err(OpenJpegError::NotADecompressor);
     }
 
-    false
+    let decoded = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; stream/image references are
+            // converted only for the remaining translated J2K boundary.
+            j2k::opj_j2k_decode(
+                j2k,
+                p_stream as *mut cio::Stream,
+                p_image as *mut opj_image,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; stream/image references are
+            // converted only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_decode(
+                jp2,
+                p_stream as *mut cio::Stream,
+                p_image as *mut opj_image,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    decoded.then_some(()).ok_or(OpenJpegError::DecodeFailed)
 }
 
 /// Original C function: `opj_set_decode_area` (openjpeg/src/lib/openjp2/openjpeg.c:535).
-pub unsafe fn opj_set_decode_area(
+pub fn opj_set_decode_area(
     p_codec: &mut opj_codec_private,
-    p_image: *mut opj_image,
+    p_image: &mut opj_image,
     p_start_x: i32,
     p_start_y: i32,
     p_end_x: i32,
     p_end_y: i32,
-) -> bool {
+) -> Result<(), OpenJpegError> {
     let l_codec = p_codec;
 
     if !l_codec.is_decompressor {
-        return false;
+        return Err(OpenJpegError::NotADecompressor);
     }
 
-    match l_codec.codec {
-        CodecPayload::J2k(j2k) => {
-            return j2k::opj_j2k_set_decode_area(
+    let set = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the image reference is
+            // converted only for the remaining translated J2K boundary.
+            j2k::opj_j2k_set_decode_area(
                 j2k,
-                p_image,
+                p_image as *mut opj_image,
                 p_start_x,
                 p_start_y,
                 p_end_x,
                 p_end_y,
                 &mut l_codec.m_event_mgr,
-            );
-        }
-        CodecPayload::Jp2(jp2) => {
-            return jp2::opj_jp2_set_decode_area(
+            )
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the image reference is
+            // converted only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_set_decode_area(
                 jp2,
-                p_image,
+                p_image as *mut opj_image,
                 p_start_x,
                 p_start_y,
                 p_end_x,
                 p_end_y,
                 &mut l_codec.m_event_mgr,
-            );
-        }
-        CodecPayload::None => {}
-    }
-    false
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    set.then_some(()).ok_or(OpenJpegError::DecodeAreaFailed)
 }
 
 /// Original C function: `opj_read_tile_header` (openjpeg/src/lib/openjp2/openjpeg.c:558).
-pub unsafe fn opj_read_tile_header(
+pub fn opj_read_tile_header(
     p_codec: &mut opj_codec_private,
-    p_stream: *mut cio::Stream,
-    p_tile_index: *mut u32,
-    p_data_size: *mut u32,
-    p_tile_x0: *mut i32,
-    p_tile_y0: *mut i32,
-    p_tile_x1: *mut i32,
-    p_tile_y1: *mut i32,
-    p_nb_comps: *mut u32,
-    p_should_go_on: *mut bool,
-) -> bool {
-    if !p_stream.is_null() && !p_data_size.is_null() && !p_tile_index.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
+    p_stream: &mut cio::Stream,
+) -> Result<TileHeader, OpenJpegError> {
+    let l_codec = p_codec;
 
-        if !l_codec.is_decompressor {
-            return false;
-        }
-
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                let mut go_on = 0;
-                let result = j2k::opj_j2k_read_tile_header(
-                    j2k,
-                    p_tile_index,
-                    p_data_size,
-                    p_tile_x0,
-                    p_tile_y0,
-                    p_tile_x1,
-                    p_tile_y1,
-                    p_nb_comps,
-                    &mut go_on,
-                    l_stream,
-                    &mut l_codec.m_event_mgr,
-                );
-                if !p_should_go_on.is_null() {
-                    *p_should_go_on = go_on != 0;
-                }
-                return result;
-            }
-            CodecPayload::Jp2(jp2) => {
-                return jp2::opj_jp2_read_tile_header(
-                    jp2,
-                    p_tile_index,
-                    p_data_size,
-                    p_tile_x0,
-                    p_tile_y0,
-                    p_tile_x1,
-                    p_tile_y1,
-                    p_nb_comps,
-                    p_should_go_on,
-                    l_stream,
-                    &mut l_codec.m_event_mgr,
-                );
-            }
-            CodecPayload::None => {}
-        }
+    if !l_codec.is_decompressor {
+        return Err(OpenJpegError::NotADecompressor);
     }
-    false
+
+    let mut tile_index = 0;
+    let mut data_size = 0;
+    let mut tile_x0 = 0;
+    let mut tile_y0 = 0;
+    let mut tile_x1 = 0;
+    let mut tile_y1 = 0;
+    let mut nb_comps = 0;
+    let mut should_go_on = false;
+
+    let read = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; stack output slots and the stream
+            // reference are converted only for the remaining translated J2K boundary.
+            let mut go_on = 0;
+            let result = j2k::opj_j2k_read_tile_header(
+                j2k,
+                &mut tile_index,
+                &mut data_size,
+                &mut tile_x0,
+                &mut tile_y0,
+                &mut tile_x1,
+                &mut tile_y1,
+                &mut nb_comps,
+                &mut go_on,
+                p_stream as *mut cio::Stream,
+                &mut l_codec.m_event_mgr,
+            );
+            should_go_on = go_on != 0;
+            result
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; stack output slots and the stream
+            // reference are converted only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_read_tile_header(
+                jp2,
+                &mut tile_index,
+                &mut data_size,
+                &mut tile_x0,
+                &mut tile_y0,
+                &mut tile_x1,
+                &mut tile_y1,
+                &mut nb_comps,
+                &mut should_go_on,
+                p_stream as *mut cio::Stream,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    if read {
+        Ok(TileHeader {
+            tile_index,
+            data_size,
+            tile_x0: Some(tile_x0),
+            tile_y0: Some(tile_y0),
+            tile_x1: Some(tile_x1),
+            tile_y1: Some(tile_y1),
+            nb_comps: Some(nb_comps),
+            should_go_on,
+        })
+    } else {
+        Err(OpenJpegError::TileHeaderReadFailed)
+    }
 }
 
 /// Original C function: `opj_decode_tile_data` (openjpeg/src/lib/openjp2/openjpeg.c:589).
-pub unsafe fn opj_decode_tile_data(
+pub fn opj_decode_tile_data(
     p_codec: &mut opj_codec_private,
     p_tile_index: u32,
-    p_data: *mut u8,
-    p_data_size: u32,
-    p_stream: *mut cio::Stream,
-) -> bool {
-    if !p_data.is_null() && !p_stream.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
+    p_data: &mut [u8],
+    p_stream: &mut cio::Stream,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
 
-        if !l_codec.is_decompressor {
-            return false;
-        }
-
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                return j2k::opj_j2k_decode_tile(
-                    j2k,
-                    p_tile_index,
-                    p_data,
-                    p_data_size,
-                    l_stream,
-                    &mut l_codec.m_event_mgr,
-                );
-            }
-            CodecPayload::Jp2(jp2) => {
-                return jp2::opj_jp2_decode_tile(
-                    jp2,
-                    p_tile_index,
-                    p_data,
-                    p_data_size,
-                    l_stream,
-                    &mut l_codec.m_event_mgr,
-                );
-            }
-            CodecPayload::None => {}
-        }
+    if !l_codec.is_decompressor {
+        return Err(OpenJpegError::NotADecompressor);
     }
-    false
+    let p_data_size = u32::try_from(p_data.len()).map_err(|_| OpenJpegError::InvalidTileData)?;
+
+    let decoded = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; data/stream references are
+            // converted only for the remaining translated J2K boundary.
+            j2k::opj_j2k_decode_tile(
+                j2k,
+                p_tile_index,
+                p_data.as_mut_ptr(),
+                p_data_size,
+                p_stream as *mut cio::Stream,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; data/stream references are
+            // converted only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_decode_tile(
+                jp2,
+                p_tile_index,
+                p_data.as_mut_ptr(),
+                p_data_size,
+                p_stream as *mut cio::Stream,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    decoded.then_some(()).ok_or(OpenJpegError::DecodeTileFailed)
 }
 
 /// Original C function: `opj_get_decoded_tile` (openjpeg/src/lib/openjp2/openjpeg.c:615).
-pub unsafe fn opj_get_decoded_tile(
+pub fn opj_get_decoded_tile(
     p_codec: &mut opj_codec_private,
-    p_stream: *mut cio::Stream,
-    p_image: *mut opj_image,
+    p_stream: &mut cio::Stream,
+    p_image: &mut opj_image,
     tile_index: u32,
-) -> bool {
-    if !p_stream.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
 
-        if !l_codec.is_decompressor {
-            return false;
-        }
-
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                return j2k::opj_j2k_get_tile(
-                    j2k,
-                    l_stream,
-                    p_image,
-                    &mut l_codec.m_event_mgr,
-                    tile_index,
-                );
-            }
-            CodecPayload::Jp2(jp2) => {
-                return jp2::opj_jp2_get_tile(
-                    jp2,
-                    l_stream,
-                    p_image,
-                    &mut l_codec.m_event_mgr,
-                    tile_index,
-                );
-            }
-            CodecPayload::None => {}
-        }
+    if !l_codec.is_decompressor {
+        return Err(OpenJpegError::NotADecompressor);
     }
 
-    false
+    let decoded = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; stream/image references are
+            // converted only for the remaining translated J2K boundary.
+            j2k::opj_j2k_get_tile(
+                j2k,
+                p_stream as *mut cio::Stream,
+                p_image as *mut opj_image,
+                &mut l_codec.m_event_mgr,
+                tile_index,
+            )
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; stream/image references are
+            // converted only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_get_tile(
+                jp2,
+                p_stream as *mut cio::Stream,
+                p_image as *mut opj_image,
+                &mut l_codec.m_event_mgr,
+                tile_index,
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    decoded.then_some(()).ok_or(OpenJpegError::DecodeTileFailed)
 }
 
 /// Original C function: `opj_set_decoded_resolution_factor` (openjpeg/src/lib/openjp2/openjpeg.c:639).
-pub unsafe fn opj_set_decoded_resolution_factor(
+pub fn opj_set_decoded_resolution_factor(
     p_codec: &mut opj_codec_private,
     res_factor: u32,
-) -> bool {
+) -> Result<(), OpenJpegError> {
     let l_codec = p_codec;
 
-    match l_codec.codec {
-        CodecPayload::J2k(j2k) => {
-            return j2k::opj_j2k_set_decoded_resolution_factor(
-                j2k,
-                res_factor,
-                &mut l_codec.m_event_mgr,
-            );
-        }
-        CodecPayload::Jp2(jp2) => {
-            return jp2::opj_jp2_set_decoded_resolution_factor(
-                jp2,
-                res_factor,
-                &mut l_codec.m_event_mgr,
-            );
-        }
-        CodecPayload::None => {}
-    }
-    false
+    let set = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            j2k::opj_j2k_set_decoded_resolution_factor(j2k, res_factor, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            jp2::opj_jp2_set_decoded_resolution_factor(jp2, res_factor, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    set.then_some(())
+        .ok_or(OpenJpegError::ResolutionFactorFailed)
 }
 
 /// Original C function: `opj_set_default_encoder_parameters` (openjpeg/src/lib/openjp2/openjpeg.c:771).
-pub unsafe fn opj_set_default_encoder_parameters(parameters: *mut opj_cparameters) {
-    if !parameters.is_null() {
-        *parameters = opj_cparameters::default();
-        (*parameters).cp_cinema = OPJ_OFF;
-        (*parameters).rsiz = OPJ_PROFILE_NONE;
-        (*parameters).max_comp_size = 0;
-        (*parameters).numresolution = OPJ_COMP_PARAM_DEFAULT_NUMRESOLUTION;
-        (*parameters).cp_rsiz = OPJ_STD_RSIZ;
-        (*parameters).cblockw_init = OPJ_COMP_PARAM_DEFAULT_CBLOCKW;
-        (*parameters).cblockh_init = OPJ_COMP_PARAM_DEFAULT_CBLOCKH;
-        (*parameters).prog_order = opj_prog_order::Lrcp;
-        (*parameters).roi_compno = -1;
-        (*parameters).subsampling_dx = 1;
-        (*parameters).subsampling_dy = 1;
-        (*parameters).tp_on = 0;
-        (*parameters).decod_format = -1;
-        (*parameters).cod_format = -1;
-        (*parameters).tcp_rates[0] = 0.0;
-        (*parameters).tcp_numlayers = 0;
-        (*parameters).cp_disto_alloc = false;
-        (*parameters).cp_fixed_alloc = false;
-        (*parameters).cp_fixed_quality = false;
-        (*parameters).jpip_on = false;
-        (*parameters).jpwl_epc_on = false;
-        (*parameters).jpwl_hprot_mh = -1;
+pub fn opj_set_default_encoder_parameters(parameters: &mut opj_cparameters) {
+    *parameters = opj_cparameters::default();
+    parameters.cp_cinema = OPJ_OFF;
+    parameters.rsiz = OPJ_PROFILE_NONE;
+    parameters.max_comp_size = 0;
+    parameters.numresolution = OPJ_COMP_PARAM_DEFAULT_NUMRESOLUTION;
+    parameters.cp_rsiz = OPJ_STD_RSIZ;
+    parameters.cblockw_init = OPJ_COMP_PARAM_DEFAULT_CBLOCKW;
+    parameters.cblockh_init = OPJ_COMP_PARAM_DEFAULT_CBLOCKH;
+    parameters.prog_order = opj_prog_order::Lrcp;
+    parameters.roi_compno = -1;
+    parameters.subsampling_dx = 1;
+    parameters.subsampling_dy = 1;
+    parameters.tp_on = 0;
+    parameters.decod_format = -1;
+    parameters.cod_format = -1;
+    parameters.tcp_rates[0] = 0.0;
+    parameters.tcp_numlayers = 0;
+    parameters.cp_disto_alloc = false;
+    parameters.cp_fixed_alloc = false;
+    parameters.cp_fixed_quality = false;
+    parameters.jpip_on = false;
+    parameters.jpwl_epc_on = false;
+    parameters.jpwl_hprot_mh = -1;
 
-        let mut i = 0usize;
-        while i < JPWL_MAX_NO_TILESPECS {
-            (*parameters).jpwl_hprot_tph_tileno[i] = -1;
-            (*parameters).jpwl_hprot_tph[i] = 0;
-            i += 1;
-        }
+    let mut i = 0usize;
+    while i < JPWL_MAX_NO_TILESPECS {
+        parameters.jpwl_hprot_tph_tileno[i] = -1;
+        parameters.jpwl_hprot_tph[i] = 0;
+        i += 1;
+    }
 
-        i = 0;
-        while i < JPWL_MAX_NO_PACKSPECS {
-            (*parameters).jpwl_pprot_tileno[i] = -1;
-            (*parameters).jpwl_pprot_packno[i] = -1;
-            (*parameters).jpwl_pprot[i] = 0;
-            i += 1;
-        }
+    i = 0;
+    while i < JPWL_MAX_NO_PACKSPECS {
+        parameters.jpwl_pprot_tileno[i] = -1;
+        parameters.jpwl_pprot_packno[i] = -1;
+        parameters.jpwl_pprot[i] = 0;
+        i += 1;
+    }
 
-        (*parameters).jpwl_sens_size = 0;
-        (*parameters).jpwl_sens_addr = 0;
-        (*parameters).jpwl_sens_range = 0;
-        (*parameters).jpwl_sens_mh = -1;
+    parameters.jpwl_sens_size = 0;
+    parameters.jpwl_sens_addr = 0;
+    parameters.jpwl_sens_range = 0;
+    parameters.jpwl_sens_mh = -1;
 
-        i = 0;
-        while i < JPWL_MAX_NO_TILESPECS {
-            (*parameters).jpwl_sens_tph_tileno[i] = -1;
-            (*parameters).jpwl_sens_tph[i] = -1;
-            i += 1;
-        }
+    i = 0;
+    while i < JPWL_MAX_NO_TILESPECS {
+        parameters.jpwl_sens_tph_tileno[i] = -1;
+        parameters.jpwl_sens_tph[i] = -1;
+        i += 1;
     }
 }
 
 /// Original C function: `opj_setup_encoder` (openjpeg/src/lib/openjp2/openjpeg.c:832).
-pub unsafe fn opj_setup_encoder(
+pub fn opj_setup_encoder(
     p_codec: &mut opj_codec_private,
-    parameters: *mut opj_cparameters,
-    p_image: *mut opj_image,
-) -> bool {
-    if !parameters.is_null() && !p_image.is_null() {
-        let l_codec = p_codec;
+    parameters: &mut opj_cparameters,
+    p_image: &opj_image,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
 
-        if !l_codec.is_decompressor {
-            match l_codec.codec {
-                CodecPayload::J2k(j2k) => {
-                    return j2k::opj_j2k_setup_encoder(
-                        j2k,
-                        parameters,
-                        p_image,
-                        &mut l_codec.m_event_mgr,
-                    );
-                }
-                CodecPayload::Jp2(jp2) => {
-                    return jp2::opj_jp2_setup_encoder(
-                        jp2,
-                        parameters,
-                        p_image,
-                        &mut l_codec.m_event_mgr,
-                    );
-                }
-                CodecPayload::None => {}
-            }
-        }
+    if l_codec.is_decompressor {
+        return Err(OpenJpegError::NotACompressor);
     }
 
-    false
+    let encoder_setup_succeeded = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            j2k::opj_j2k_setup_encoder(j2k, parameters, p_image, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private` until destruction.
+            jp2::opj_jp2_setup_encoder(jp2, parameters, p_image, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    encoder_setup_succeeded
+        .then_some(())
+        .ok_or(OpenJpegError::EncoderSetupFailed)
 }
 
 /// Original C function: `opj_encoder_set_extra_options` (openjpeg/src/lib/openjp2/openjpeg.c:852).
-pub unsafe fn opj_encoder_set_extra_options(
+pub fn opj_encoder_set_extra_options(
     p_codec: &mut opj_codec_private,
-    options: *const *const i8,
-) -> bool {
+    options: Option<NonNull<*const i8>>,
+) -> Result<(), OpenJpegError> {
     let l_codec = p_codec;
 
-    if !l_codec.is_decompressor {
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                return j2k::opj_j2k_encoder_set_extra_options(
-                    j2k,
-                    options,
-                    &mut l_codec.m_event_mgr,
-                );
-            }
-            CodecPayload::Jp2(jp2) => {
-                return jp2::opj_jp2_encoder_set_extra_options(
-                    jp2,
-                    options,
-                    &mut l_codec.m_event_mgr,
-                );
-            }
-            CodecPayload::None => {}
-        }
+    if l_codec.is_decompressor {
+        return Err(OpenJpegError::NotACompressor);
     }
 
-    false
+    let options = options.map_or(ptr::null(), |options| options.as_ptr());
+    let applied = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; `options` is still a
+            // transitional null-terminated C string pointer array.
+            j2k::opj_j2k_encoder_set_extra_options(j2k, options, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; `options` is still a
+            // transitional null-terminated C string pointer array.
+            jp2::opj_jp2_encoder_set_extra_options(jp2, options, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    applied
+        .then_some(())
+        .ok_or(OpenJpegError::ExtraOptionsFailed)
 }
 
 /// Original C function: `opj_start_compress` (openjpeg/src/lib/openjp2/openjpeg.c:871).
-pub unsafe fn opj_start_compress(
+pub fn opj_start_compress(
     p_codec: &mut opj_codec_private,
-    p_image: *mut opj_image,
-    p_stream: *mut cio::Stream,
-) -> bool {
-    if !p_stream.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
+    p_image: &mut opj_image,
+    p_stream: &mut cio::Stream,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
 
-        if !l_codec.is_decompressor {
-            match l_codec.codec {
-                CodecPayload::J2k(j2k) => {
-                    return j2k::opj_j2k_start_compress(
-                        j2k,
-                        l_stream,
-                        p_image,
-                        &mut l_codec.m_event_mgr,
-                    );
-                }
-                CodecPayload::Jp2(jp2) => {
-                    return jp2::opj_jp2_start_compress(
-                        jp2,
-                        l_stream,
-                        p_image,
-                        &mut l_codec.m_event_mgr,
-                    );
-                }
-                CodecPayload::None => {}
-            }
-        }
+    if l_codec.is_decompressor {
+        return Err(OpenJpegError::NotACompressor);
     }
 
-    false
+    let started = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; references are converted to raw
+            // pointers only for the remaining translated J2K boundary.
+            j2k::opj_j2k_start_compress(
+                j2k,
+                p_stream as *mut cio::Stream,
+                p_image as *mut opj_image,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; references are converted to raw
+            // pointers only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_start_compress(
+                jp2,
+                p_stream as *mut cio::Stream,
+                p_image as *mut opj_image,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    started
+        .then_some(())
+        .ok_or(OpenJpegError::CompressionFailed)
 }
 
 /// Original C function: `opj_encode` (openjpeg/src/lib/openjp2/openjpeg.c:890).
-pub unsafe fn opj_encode(p_info: &mut opj_codec_private, p_stream: *mut cio::Stream) -> bool {
-    if !p_stream.is_null() {
-        let l_codec = p_info;
-        let l_stream = p_stream;
+pub fn opj_encode(
+    p_info: &mut opj_codec_private,
+    p_stream: &mut cio::Stream,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_info;
 
-        if !l_codec.is_decompressor {
-            match l_codec.codec {
-                CodecPayload::J2k(j2k) => {
-                    return j2k::opj_j2k_encode(j2k, l_stream, &mut l_codec.m_event_mgr);
-                }
-                CodecPayload::Jp2(jp2) => {
-                    return jp2::opj_jp2_encode(jp2, l_stream, &mut l_codec.m_event_mgr);
-                }
-                CodecPayload::None => {}
-            }
-        }
+    if l_codec.is_decompressor {
+        return Err(OpenJpegError::NotACompressor);
     }
 
-    false
+    let encoded = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the stream reference is converted
+            // only for the remaining translated J2K boundary.
+            j2k::opj_j2k_encode(j2k, p_stream as *mut cio::Stream, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the stream reference is converted
+            // only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_encode(jp2, p_stream as *mut cio::Stream, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    encoded.then_some(()).ok_or(OpenJpegError::EncodeFailed)
 }
 
 /// Original C function: `opj_end_compress` (openjpeg/src/lib/openjp2/openjpeg.c:907).
-pub unsafe fn opj_end_compress(
+pub fn opj_end_compress(
     p_codec: &mut opj_codec_private,
-    p_stream: *mut cio::Stream,
-) -> bool {
-    if !p_stream.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
+    p_stream: &mut cio::Stream,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
 
-        if !l_codec.is_decompressor {
-            match l_codec.codec {
-                CodecPayload::J2k(j2k) => {
-                    return j2k::opj_j2k_end_compress(j2k, l_stream, &mut l_codec.m_event_mgr);
-                }
-                CodecPayload::Jp2(jp2) => {
-                    return jp2::opj_jp2_end_compress(jp2, l_stream, &mut l_codec.m_event_mgr);
-                }
-                CodecPayload::None => {}
-            }
-        }
+    if l_codec.is_decompressor {
+        return Err(OpenJpegError::NotACompressor);
     }
-    false
+
+    let ended = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the stream reference is converted
+            // only for the remaining translated J2K boundary.
+            j2k::opj_j2k_end_compress(j2k, p_stream as *mut cio::Stream, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the stream reference is converted
+            // only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_end_compress(jp2, p_stream as *mut cio::Stream, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    ended.then_some(()).ok_or(OpenJpegError::CompressionFailed)
 }
 
 /// Original C function: `opj_end_decompress` (openjpeg/src/lib/openjp2/openjpeg.c:924).
-pub unsafe fn opj_end_decompress(
+pub fn opj_end_decompress(
     p_codec: &mut opj_codec_private,
-    p_stream: *mut cio::Stream,
-) -> bool {
-    if !p_stream.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
+    p_stream: &mut cio::Stream,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
 
-        if !l_codec.is_decompressor {
-            return false;
-        }
-
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                return j2k::opj_j2k_end_decompress(j2k, l_stream, &mut l_codec.m_event_mgr);
-            }
-            CodecPayload::Jp2(jp2) => {
-                return jp2::opj_jp2_end_decompress(jp2, l_stream, &mut l_codec.m_event_mgr);
-            }
-            CodecPayload::None => {}
-        }
+    if !l_codec.is_decompressor {
+        return Err(OpenJpegError::NotADecompressor);
     }
 
-    false
+    let ended = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the stream reference is converted
+            // only for the remaining translated J2K boundary.
+            j2k::opj_j2k_end_decompress(j2k, p_stream as *mut cio::Stream, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; the stream reference is converted
+            // only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_end_decompress(jp2, p_stream as *mut cio::Stream, &mut l_codec.m_event_mgr)
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    ended
+        .then_some(())
+        .ok_or(OpenJpegError::DecompressionFailed)
 }
 
 /// Original C function: `opj_set_MCT` (openjpeg/src/lib/openjp2/openjpeg.c:944).
-pub unsafe fn opj_set_mct(
-    parameters: *mut opj_cparameters,
-    p_encoding_matrix: *const f32,
-    p_dc_shift: *const i32,
+pub fn opj_set_mct(
+    parameters: &mut opj_cparameters,
+    p_encoding_matrix: &[f32],
+    p_dc_shift: &[i32],
     p_nb_comp: u32,
-) -> bool {
-    let l_matrix_size = p_nb_comp
-        .wrapping_mul(p_nb_comp)
-        .wrapping_mul(size_of::<f32>() as u32);
-    let l_dc_shift_size = p_nb_comp.wrapping_mul(size_of::<i32>() as u32);
-    let l_mct_total_size = l_matrix_size.wrapping_add(l_dc_shift_size);
-
-    if (u32::from((*parameters).rsiz) & u32::from(OPJ_PROFILE_PART2)) != 0 {
-        (*parameters).rsiz |= OPJ_EXTENSION_MCT;
-    } else {
-        (*parameters).rsiz = OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT;
+) -> Result<(), OpenJpegError> {
+    let nb_comp = p_nb_comp as usize;
+    let matrix_values = nb_comp
+        .checked_mul(nb_comp)
+        .ok_or(OpenJpegError::InvalidMctInput)?;
+    if p_encoding_matrix.len() < matrix_values || p_dc_shift.len() < nb_comp {
+        return Err(OpenJpegError::InvalidMctInput);
     }
-    (*parameters).irreversible = true;
 
-    (*parameters).tcp_mct = 2;
-    (*parameters)
-        .mct_data_storage
-        .resize(l_mct_total_size as usize, 0);
-    (*parameters).mct_data = (*parameters).mct_data_storage.as_mut_ptr();
+    let l_matrix_size = matrix_values
+        .checked_mul(size_of::<f32>())
+        .ok_or(OpenJpegError::InvalidMctInput)?;
+    let l_dc_shift_size = nb_comp
+        .checked_mul(size_of::<i32>())
+        .ok_or(OpenJpegError::InvalidMctInput)?;
+    let l_mct_total_size = l_matrix_size
+        .checked_add(l_dc_shift_size)
+        .ok_or(OpenJpegError::InvalidMctInput)?;
 
-    ptr::copy_nonoverlapping(
-        p_encoding_matrix as *const u8,
-        (*parameters).mct_data,
-        l_matrix_size as usize,
-    );
-    ptr::copy_nonoverlapping(
-        p_dc_shift as *const u8,
-        ((*parameters).mct_data).add(l_matrix_size as usize),
-        l_dc_shift_size as usize,
-    );
+    if (u32::from(parameters.rsiz) & u32::from(OPJ_PROFILE_PART2)) != 0 {
+        parameters.rsiz |= OPJ_EXTENSION_MCT;
+    } else {
+        parameters.rsiz = OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT;
+    }
+    parameters.irreversible = true;
 
-    true
+    parameters.tcp_mct = 2;
+    parameters.mct_data_storage.resize(l_mct_total_size, 0);
+    parameters.mct_data = parameters.mct_data_storage.as_mut_ptr();
+
+    let matrix_bytes = unsafe {
+        // Safety: `p_encoding_matrix` has at least `matrix_values` initialized
+        // `f32` entries; this preserves the original byte-for-byte MCT storage
+        // layout expected by the remaining encoder setup boundary.
+        core::slice::from_raw_parts(p_encoding_matrix.as_ptr() as *const u8, l_matrix_size)
+    };
+    let dc_shift_bytes = unsafe {
+        // Safety: `p_dc_shift` has at least `nb_comp` initialized `i32` entries;
+        // this preserves the original byte-for-byte MCT storage layout.
+        core::slice::from_raw_parts(p_dc_shift.as_ptr() as *const u8, l_dc_shift_size)
+    };
+    parameters.mct_data_storage[..l_matrix_size].copy_from_slice(matrix_bytes);
+    parameters.mct_data_storage[l_matrix_size..l_mct_total_size].copy_from_slice(dc_shift_bytes);
+
+    Ok(())
 }
 
 /// Original C function: `opj_write_tile` (openjpeg/src/lib/openjp2/openjpeg.c:974).
-pub unsafe fn opj_write_tile(
+pub fn opj_write_tile(
     p_codec: &mut opj_codec_private,
     p_tile_index: u32,
-    p_data: *mut u8,
-    p_data_size: u32,
-    p_stream: *mut cio::Stream,
-) -> bool {
-    if !p_stream.is_null() && !p_data.is_null() {
-        let l_codec = p_codec;
-        let l_stream = p_stream;
+    p_data: &mut [u8],
+    p_stream: &mut cio::Stream,
+) -> Result<(), OpenJpegError> {
+    let l_codec = p_codec;
 
-        if l_codec.is_decompressor {
-            return false;
-        }
-
-        match l_codec.codec {
-            CodecPayload::J2k(j2k) => {
-                return j2k::opj_j2k_write_tile(
-                    j2k,
-                    p_tile_index,
-                    p_data,
-                    p_data_size,
-                    l_stream,
-                    &mut l_codec.m_event_mgr,
-                );
-            }
-            CodecPayload::Jp2(jp2) => {
-                return jp2::opj_jp2_write_tile(
-                    jp2,
-                    p_tile_index,
-                    p_data,
-                    p_data_size,
-                    l_stream,
-                    &mut l_codec.m_event_mgr,
-                );
-            }
-            CodecPayload::None => {}
-        }
+    if l_codec.is_decompressor {
+        return Err(OpenJpegError::NotACompressor);
     }
+    let p_data_size = u32::try_from(p_data.len()).map_err(|_| OpenJpegError::InvalidTileData)?;
 
-    false
+    let written = match l_codec.codec {
+        CodecPayload::J2k(j2k) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; data/stream references are
+            // converted only for the remaining translated J2K boundary.
+            j2k::opj_j2k_write_tile(
+                j2k,
+                p_tile_index,
+                p_data.as_mut_ptr(),
+                p_data_size,
+                p_stream as *mut cio::Stream,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::Jp2(jp2) => unsafe {
+            // Safety: codec payloads are created by the OpenJPEG constructors and
+            // remain owned by `opj_codec_private`; data/stream references are
+            // converted only for the remaining translated JP2 boundary.
+            jp2::opj_jp2_write_tile(
+                jp2,
+                p_tile_index,
+                p_data.as_mut_ptr(),
+                p_data_size,
+                p_stream as *mut cio::Stream,
+                &mut l_codec.m_event_mgr,
+            )
+        },
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+
+    written.then_some(()).ok_or(OpenJpegError::WriteTileFailed)
 }
 
 /// Original C function: `opj_destroy_codec` (openjpeg/src/lib/openjp2/openjpeg.c:1001).
-pub unsafe fn opj_destroy_codec(mut p_codec: Box<opj_codec_private>) {
-    match p_codec.codec {
-        CodecPayload::J2k(j2k) => j2k::opj_j2k_destroy(j2k),
-        CodecPayload::Jp2(jp2) => jp2::opj_jp2_destroy(jp2),
-        CodecPayload::None => {}
+pub fn opj_destroy_codec(mut p_codec: Box<opj_codec_private>) {
+    unsafe {
+        // Safety: codec payloads are created by the OpenJPEG constructors and
+        // remain uniquely owned by this `Box<opj_codec_private>` until destroy.
+        match p_codec.codec {
+            CodecPayload::J2k(j2k) => j2k::opj_j2k_destroy(j2k),
+            CodecPayload::Jp2(jp2) => jp2::opj_jp2_destroy(jp2),
+            CodecPayload::None => {}
+        }
     }
 
     p_codec.codec = CodecPayload::None;
 }
 
 /// Original C function: `opj_dump_codec` (openjpeg/src/lib/openjp2/openjpeg.c:1019).
-pub unsafe fn opj_dump_codec(
+pub fn opj_dump_codec(
     p_codec: &mut opj_codec_private,
     info_flag: i32,
     output_stream: &mut dyn Write,
 ) {
     let l_codec = p_codec;
 
-    match l_codec.codec {
-        CodecPayload::J2k(j2k) => j2k::j2k_dump(j2k, info_flag, output_stream),
-        CodecPayload::Jp2(jp2) => jp2::jp2_dump(jp2, info_flag, output_stream),
-        CodecPayload::None => {}
+    unsafe {
+        // Safety: codec payloads are created by the OpenJPEG constructors and
+        // remain owned by `opj_codec_private`; `output_stream` is a live Rust
+        // writer borrowed for the duration of the dump call.
+        match l_codec.codec {
+            CodecPayload::J2k(j2k) => j2k::j2k_dump(j2k, info_flag, output_stream),
+            CodecPayload::Jp2(jp2) => jp2::jp2_dump(jp2, info_flag, output_stream),
+            CodecPayload::None => {}
+        }
     }
 }
 
 /// Original C function: `opj_get_cstr_info` (openjpeg/src/lib/openjp2/openjpeg.c:1035).
-pub unsafe fn opj_get_cstr_info(p_codec: &mut opj_codec_private) -> *mut opj_codestream_info_v2 {
+pub fn opj_get_cstr_info(
+    p_codec: &mut opj_codec_private,
+) -> Option<NonNull<opj_codestream_info_v2>> {
     let l_codec = p_codec;
 
-    match l_codec.codec {
-        CodecPayload::J2k(j2k) => return j2k::j2k_get_cstr_info(j2k),
-        CodecPayload::Jp2(jp2) => return jp2::jp2_get_cstr_info(jp2),
-        CodecPayload::None => {}
-    }
+    let cstr_info = unsafe {
+        // Safety: codec payloads are created by the OpenJPEG constructors and
+        // remain owned by `opj_codec_private`; the returned codestream-info
+        // pointer, when present, is owned by the caller.
+        match l_codec.codec {
+            CodecPayload::J2k(j2k) => j2k::j2k_get_cstr_info(j2k),
+            CodecPayload::Jp2(jp2) => jp2::jp2_get_cstr_info(jp2),
+            CodecPayload::None => ptr::null_mut(),
+        }
+    };
 
-    ptr::null_mut()
+    NonNull::new(cstr_info)
 }
 
 /// Original C function: `opj_destroy_cstr_info` (openjpeg/src/lib/openjp2/openjpeg.c:1046).
-pub unsafe fn opj_destroy_cstr_info(cstr_info: *mut *mut opj_codestream_info_v2) {
-    if !cstr_info.is_null() {
-        if !(*cstr_info).is_null() {
-            (*(*cstr_info))
-                .m_default_tile_info
-                .tccp_info_storage
-                .clear();
-            (*(*cstr_info)).m_default_tile_info.tccp_info = ptr::null_mut();
-        }
-
-        if !(*cstr_info).is_null() && !(*(*cstr_info)).tile_info.is_null() {
-            /* FIXME not used for the moment */
-        }
-
-        drop(Box::from_raw(*cstr_info));
-        *cstr_info = ptr::null_mut();
+pub fn opj_destroy_cstr_info(cstr_info: NonNull<opj_codestream_info_v2>) {
+    unsafe {
+        // Safety: `cstr_info` must be an owning pointer returned by
+        // `opj_get_cstr_info`; consuming `NonNull` avoids the old nullable
+        // double-pointer clearing API.
+        let mut cstr_info = Box::from_raw(cstr_info.as_ptr());
+        cstr_info.m_default_tile_info.tccp_info_storage.clear();
+        cstr_info.m_default_tile_info.tccp_info = ptr::null_mut();
+        if !cstr_info.tile_info.is_null() { /* FIXME not used for the moment */ }
     }
 }
 
 /// Original C function: `opj_get_cstr_index` (openjpeg/src/lib/openjp2/openjpeg.c:1064).
-pub unsafe fn opj_get_cstr_index(p_codec: &mut opj_codec_private) -> *mut opj_codestream_index {
+pub fn opj_get_cstr_index(
+    p_codec: &mut opj_codec_private,
+) -> Option<NonNull<opj_codestream_index>> {
     let l_codec = p_codec;
 
-    match l_codec.codec {
-        CodecPayload::J2k(j2k) => return j2k::j2k_get_cstr_index(j2k),
-        CodecPayload::Jp2(jp2) => return jp2::jp2_get_cstr_index(jp2),
-        CodecPayload::None => {}
-    }
+    let cstr_index = unsafe {
+        // Safety: codec payloads are created by the OpenJPEG constructors and
+        // remain owned by `opj_codec_private`; the returned codestream-index
+        // pointer, when present, is owned by the caller.
+        match l_codec.codec {
+            CodecPayload::J2k(j2k) => j2k::j2k_get_cstr_index(j2k),
+            CodecPayload::Jp2(jp2) => jp2::jp2_get_cstr_index(jp2),
+            CodecPayload::None => ptr::null_mut(),
+        }
+    };
 
-    ptr::null_mut()
+    NonNull::new(cstr_index)
 }
 
 /// Original C function: `opj_destroy_cstr_index` (openjpeg/src/lib/openjp2/openjpeg.c:1074).
-pub unsafe fn opj_destroy_cstr_index(p_cstr_index: *mut *mut opj_codestream_index) {
-    if !p_cstr_index.is_null() && !(*p_cstr_index).is_null() {
-        j2k::j2k_destroy_cstr_index(*p_cstr_index);
-        *p_cstr_index = ptr::null_mut();
+pub fn opj_destroy_cstr_index(p_cstr_index: NonNull<opj_codestream_index>) {
+    unsafe {
+        // Safety: `p_cstr_index` must be an owning pointer returned by
+        // `opj_get_cstr_index`; consuming `NonNull` avoids the old nullable
+        // double-pointer clearing API.
+        j2k::j2k_destroy_cstr_index(p_cstr_index.as_ptr());
     }
 }

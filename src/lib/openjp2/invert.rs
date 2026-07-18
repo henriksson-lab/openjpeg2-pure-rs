@@ -1,210 +1,158 @@
-use super::*;
-use core::mem::size_of;
-use core::ptr;
-
 // Translation scaffold for OpenJPEG core module `invert`.
 
-/// Original C function: `opj_matrix_inversion_f` (openjpeg/src/lib/openjp2/invert.c:70).
-pub unsafe fn opj_matrix_inversion_f(
-    p_src_matrix: *mut f32,
-    p_dest_matrix: *mut f32,
-    nb_compo: u32,
-) -> bool {
-    let mut l_permutations_storage = vec![0u32; nb_compo as usize];
-    let mut l_double_data_storage = vec![0.0f32; 3usize.wrapping_mul(nb_compo as usize)];
-    let l_permutations = l_permutations_storage.as_mut_ptr();
-    let l_double_data = l_double_data_storage.as_mut_ptr();
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InvertError {
+    SingularMatrix,
+}
 
-    if !opj_lup_decompose(p_src_matrix, l_permutations, l_double_data, nb_compo) {
-        return false;
+/// Original C function: `opj_matrix_inversion_f` (openjpeg/src/lib/openjp2/invert.c:70).
+pub fn opj_matrix_inversion_f(
+    p_src_matrix: &mut [f32],
+    p_dest_matrix: &mut [f32],
+    nb_compo: usize,
+) -> Result<(), InvertError> {
+    let matrix_len = nb_compo * nb_compo;
+    assert!(p_src_matrix.len() >= matrix_len);
+    assert!(p_dest_matrix.len() >= matrix_len);
+
+    let mut l_permutations_storage = vec![0usize; nb_compo];
+    let mut l_double_data_storage = vec![0.0f32; 3usize.wrapping_mul(nb_compo)];
+    {
+        let (l_swap_area, _) = l_double_data_storage.split_at_mut(nb_compo);
+        opj_lup_decompose(
+            p_src_matrix,
+            &mut l_permutations_storage,
+            l_swap_area,
+            nb_compo,
+        )?;
     }
+
+    let (l_src_temp, l_remaining_data) = l_double_data_storage.split_at_mut(nb_compo);
+    let (l_dest_temp, l_swap_area) = l_remaining_data.split_at_mut(nb_compo);
 
     opj_lup_invert(
         p_src_matrix,
         p_dest_matrix,
         nb_compo,
-        l_permutations,
-        l_double_data,
-        l_double_data.add(nb_compo as usize),
-        l_double_data.add((2 * nb_compo) as usize),
+        &l_permutations_storage,
+        l_src_temp,
+        l_dest_temp,
+        l_swap_area,
     );
 
-    true
+    Ok(())
 }
 
 /// Original C function: `opj_lupDecompose` (openjpeg/src/lib/openjp2/invert.c:107).
-pub unsafe fn opj_lup_decompose(
-    matrix: *mut f32,
-    permutations: *mut u32,
-    p_swap_area: *mut f32,
-    nb_compo: u32,
-) -> bool {
-    let mut tmp_permutations = permutations;
-    let mut k2: u32 = 0;
-    let mut l_tmp_matrix = matrix;
-    let l_last_colum = nb_compo - 1;
-    let l_swap_size = nb_compo.wrapping_mul(size_of::<f32>() as u32);
-    let mut offset: u32 = 1;
-    let mut l_stride = nb_compo - 1;
+pub fn opj_lup_decompose(
+    matrix: &mut [f32],
+    permutations: &mut [usize],
+    p_swap_area: &mut [f32],
+    nb_compo: usize,
+) -> Result<(), InvertError> {
+    let matrix_len = nb_compo * nb_compo;
+    assert!(matrix.len() >= matrix_len);
+    assert!(permutations.len() >= nb_compo);
+    assert!(p_swap_area.len() >= nb_compo);
 
-    let mut i: u32 = 0;
-    while i < nb_compo {
-        *tmp_permutations = i;
-        tmp_permutations = tmp_permutations.add(1);
-        i += 1;
+    for (i, permutation) in permutations.iter_mut().take(nb_compo).enumerate() {
+        *permutation = i;
     }
 
-    tmp_permutations = permutations;
-    let mut k: u32 = 0;
-    while k < l_last_colum {
+    for k in 0..nb_compo.saturating_sub(1) {
         let mut p = 0.0f32;
-        let mut l_column_matrix = l_tmp_matrix.add(k as usize);
+        let mut k2 = k;
 
-        i = k;
-        while i < nb_compo {
-            let temp = if *l_column_matrix > 0.0 {
-                *l_column_matrix
-            } else {
-                -*l_column_matrix
-            };
+        for i in k..nb_compo {
+            let value = matrix[i * nb_compo + k];
+            let temp = value.abs();
             if temp > p {
                 p = temp;
                 k2 = i;
             }
-            l_column_matrix = l_column_matrix.add(nb_compo as usize);
-            i += 1;
         }
 
         if p == 0.0 {
-            return false;
+            return Err(InvertError::SingularMatrix);
         }
 
         if k2 != k {
-            let dst_permutations = tmp_permutations.add((k2 - k) as usize);
-            let t = *tmp_permutations;
-            *tmp_permutations = *dst_permutations;
-            *dst_permutations = t;
+            permutations.swap(k, k2);
 
-            l_column_matrix = l_tmp_matrix.add(((k2 - k) * nb_compo) as usize);
-            ptr::copy_nonoverlapping(l_column_matrix, p_swap_area, nb_compo as usize);
-            ptr::copy(l_tmp_matrix, l_column_matrix, nb_compo as usize);
-            ptr::copy_nonoverlapping(p_swap_area, l_tmp_matrix, nb_compo as usize);
-            let _ = l_swap_size;
+            let current_row = k * nb_compo;
+            let pivot_row = k2 * nb_compo;
+            p_swap_area[..nb_compo].copy_from_slice(&matrix[pivot_row..pivot_row + nb_compo]);
+            matrix.copy_within(current_row..current_row + nb_compo, pivot_row);
+            matrix[current_row..current_row + nb_compo].copy_from_slice(&p_swap_area[..nb_compo]);
         }
 
-        let mut l_dest_matrix = l_tmp_matrix.add(k as usize);
-        l_column_matrix = l_dest_matrix.add(nb_compo as usize);
-        let temp = *l_dest_matrix;
-        l_dest_matrix = l_dest_matrix.add(1);
+        let temp = matrix[k * nb_compo + k];
+        for i in (k + 1)..nb_compo {
+            p = matrix[i * nb_compo + k] / temp;
+            matrix[i * nb_compo + k] = p;
 
-        i = offset;
-        while i < nb_compo {
-            p = *l_column_matrix / temp;
-            *l_column_matrix = p;
-            l_column_matrix = l_column_matrix.add(1);
-
-            let mut j = offset;
-            while j < nb_compo {
-                *l_column_matrix -= p * *l_dest_matrix;
-                l_column_matrix = l_column_matrix.add(1);
-                l_dest_matrix = l_dest_matrix.add(1);
-                j += 1;
+            for j in (k + 1)..nb_compo {
+                matrix[i * nb_compo + j] -= p * matrix[k * nb_compo + j];
             }
-            l_dest_matrix = l_dest_matrix.sub(l_stride as usize);
-            l_column_matrix = l_column_matrix.add(k as usize);
-            i += 1;
         }
-
-        offset += 1;
-        l_stride -= 1;
-        l_tmp_matrix = l_tmp_matrix.add(nb_compo as usize);
-        tmp_permutations = tmp_permutations.add(1);
-        k += 1;
     }
-    true
+    Ok(())
 }
 
 /// Original C function: `opj_lupSolve` (openjpeg/src/lib/openjp2/invert.c:208).
-pub unsafe fn opj_lup_solve(
-    p_result: *mut f32,
-    p_matrix: *mut f32,
-    p_vector: *mut f32,
-    p_permutations: *mut u32,
-    nb_compo: u32,
-    p_intermediate_data: *mut f32,
+pub fn opj_lup_solve(
+    p_result: &mut [f32],
+    p_matrix: &[f32],
+    p_vector: &[f32],
+    p_permutations: &[usize],
+    nb_compo: usize,
+    p_intermediate_data: &mut [f32],
 ) {
-    let l_stride = nb_compo + 1;
-    let mut l_line_matrix = p_matrix;
-    let mut l_begin_ptr = p_result.add((nb_compo - 1) as usize);
-    let mut l_intermediate_ptr = p_intermediate_data;
-    let mut l_generated_data = p_intermediate_data.add((nb_compo - 1) as usize);
-    let mut l_current_permutation_ptr = p_permutations;
+    let matrix_len = nb_compo * nb_compo;
+    assert!(p_result.len() >= nb_compo);
+    assert!(p_matrix.len() >= matrix_len);
+    assert!(p_vector.len() >= nb_compo);
+    assert!(p_permutations.len() >= nb_compo);
+    assert!(p_intermediate_data.len() >= nb_compo);
 
-    let mut i: u32 = 0;
-    while i < nb_compo {
+    for i in 0..nb_compo {
         let mut sum = 0.0f32;
-        let mut l_current_ptr = p_intermediate_data;
-        let mut l_tmp_matrix = l_line_matrix;
-        let mut j: u32 = 1;
-        while j <= i {
-            sum += *l_tmp_matrix * *l_current_ptr;
-            l_tmp_matrix = l_tmp_matrix.add(1);
-            l_current_ptr = l_current_ptr.add(1);
-            j += 1;
+        for j in 0..i {
+            sum += p_matrix[i * nb_compo + j] * p_intermediate_data[j];
         }
-        *l_intermediate_ptr = *p_vector.add(*l_current_permutation_ptr as usize) - sum;
-        l_intermediate_ptr = l_intermediate_ptr.add(1);
-        l_current_permutation_ptr = l_current_permutation_ptr.add(1);
-        l_line_matrix = l_line_matrix.add(nb_compo as usize);
-        i += 1;
+        p_intermediate_data[i] = p_vector[p_permutations[i]] - sum;
     }
 
-    l_line_matrix = p_matrix.add((nb_compo * nb_compo - 1) as usize);
-    let mut l_dest_ptr = p_result.add(nb_compo as usize);
-
-    assert!(nb_compo != 0);
-    let mut k = nb_compo as i32 - 1;
-    while k != -1 {
+    for k in (0..nb_compo).rev() {
         let mut sum = 0.0f32;
-        let mut l_tmp_matrix = l_line_matrix;
-        let u = *l_tmp_matrix;
-        l_tmp_matrix = l_tmp_matrix.add(1);
-        let mut l_current_ptr = l_dest_ptr;
-        l_dest_ptr = l_dest_ptr.sub(1);
-        let mut j = (k + 1) as u32;
-        while j < nb_compo {
-            sum += *l_tmp_matrix * *l_current_ptr;
-            l_tmp_matrix = l_tmp_matrix.add(1);
-            l_current_ptr = l_current_ptr.add(1);
-            j += 1;
+        for j in (k + 1)..nb_compo {
+            sum += p_matrix[k * nb_compo + j] * p_result[j];
         }
-        *l_begin_ptr = (*l_generated_data - sum) / u;
-        l_begin_ptr = l_begin_ptr.sub(1);
-        l_generated_data = l_generated_data.sub(1);
-        l_line_matrix = l_line_matrix.sub(l_stride as usize);
-        k -= 1;
+        p_result[k] = (p_intermediate_data[k] - sum) / p_matrix[k * nb_compo + k];
     }
 }
 
 /// Original C function: `opj_lupInvert` (openjpeg/src/lib/openjp2/invert.c:269).
-pub unsafe fn opj_lup_invert(
-    p_src_matrix: *mut f32,
-    p_dest_matrix: *mut f32,
-    nb_compo: u32,
-    p_permutations: *mut u32,
-    p_src_temp: *mut f32,
-    p_dest_temp: *mut f32,
-    p_swap_area: *mut f32,
+pub fn opj_lup_invert(
+    p_src_matrix: &[f32],
+    p_dest_matrix: &mut [f32],
+    nb_compo: usize,
+    p_permutations: &[usize],
+    p_src_temp: &mut [f32],
+    p_dest_temp: &mut [f32],
+    p_swap_area: &mut [f32],
 ) {
-    let mut l_line_matrix = p_dest_matrix;
-    let l_swap_size = nb_compo.wrapping_mul(size_of::<f32>() as u32);
+    let matrix_len = nb_compo * nb_compo;
+    assert!(p_src_matrix.len() >= matrix_len);
+    assert!(p_dest_matrix.len() >= matrix_len);
+    assert!(p_permutations.len() >= nb_compo);
+    assert!(p_src_temp.len() >= nb_compo);
+    assert!(p_dest_temp.len() >= nb_compo);
+    assert!(p_swap_area.len() >= nb_compo);
 
-    let mut j: u32 = 0;
-    while j < nb_compo {
-        let mut l_current_ptr = l_line_matrix;
-        l_line_matrix = l_line_matrix.add(1);
-        ptr::write_bytes(p_src_temp as *mut u8, 0, l_swap_size as usize);
-        *p_src_temp.add(j as usize) = 1.0;
+    for j in 0..nb_compo {
+        p_src_temp[..nb_compo].fill(0.0);
+        p_src_temp[j] = 1.0;
         opj_lup_solve(
             p_dest_temp,
             p_src_matrix,
@@ -214,12 +162,8 @@ pub unsafe fn opj_lup_invert(
             p_swap_area,
         );
 
-        let mut i: u32 = 0;
-        while i < nb_compo {
-            *l_current_ptr = *p_dest_temp.add(i as usize);
-            l_current_ptr = l_current_ptr.add(nb_compo as usize);
-            i += 1;
+        for i in 0..nb_compo {
+            p_dest_matrix[i * nb_compo + j] = p_dest_temp[i];
         }
-        j += 1;
     }
 }

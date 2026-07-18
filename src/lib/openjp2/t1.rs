@@ -1,4 +1,4 @@
-use super::*;
+use super::{dwt, event, ht_dec, j2k, mqc, opj_includes, opj_intmath, tcd, thread};
 use core::mem::size_of;
 use core::ptr;
 use core::ptr::NonNull;
@@ -22,6 +22,12 @@ const T1_TYPE_RAW: u8 = 1;
 const T1_TYPE_MQ: u8 = 0;
 const OPJ_COMMON_CBLK_DATA_EXTRA: u32 = 2;
 const OPJ_TLS_KEY_T1: i32 = 0;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum T1DecodeError {
+    UnsupportedBitPlane,
+    CodeBlockDecodeFailed,
+}
 
 const T1_SIGMA_0: u32 = 1 << 0;
 const T1_SIGMA_1: u32 = 1 << 1;
@@ -125,8 +131,8 @@ pub struct T1 {
 }
 
 /// Original C function: `opj_t1_getctxno_zc` (openjpeg/src/lib/openjp2/t1.c:254).
-pub unsafe fn opj_t1_getctxno_zc(mqc: &mqc::Mqc, f: u32) -> u8 {
-    let mut orient = mqc.lut_ctxno_zc_orient as usize as u32;
+pub fn opj_t1_getctxno_zc(mqc: &mqc::Mqc, f: u32) -> u8 {
+    let mut orient = mqc.lut_ctxno_zc_orient;
     if orient == 1 {
         orient = 2;
     } else if orient == 2 {
@@ -203,7 +209,7 @@ pub unsafe fn opj_t1_getctxno_zc(mqc: &mqc::Mqc, f: u32) -> u8 {
 }
 
 /// Original C function: `opj_t1_getctxtno_sc_or_spb_index` (openjpeg/src/lib/openjp2/t1.c:259).
-pub unsafe fn opj_t1_getctxtno_sc_or_spb_index(f_x: u32, pf_x: u32, nf_x: u32, ci: u32) -> u32 {
+pub fn opj_t1_getctxtno_sc_or_spb_index(f_x: u32, pf_x: u32, nf_x: u32, ci: u32) -> u32 {
     let mut lu = (f_x >> (ci * 3)) & (T1_SIGMA_1 | T1_SIGMA_3 | T1_SIGMA_5 | T1_SIGMA_7);
 
     lu |= (pf_x >> (T1_CHI_THIS_I + (ci * 3))) & (1 << 0);
@@ -218,12 +224,12 @@ pub unsafe fn opj_t1_getctxtno_sc_or_spb_index(f_x: u32, pf_x: u32, nf_x: u32, c
 }
 
 /// Original C function: `opj_t1_getctxno_sc` (openjpeg/src/lib/openjp2/t1.c:289).
-pub unsafe fn opj_t1_getctxno_sc(lu: u32) -> u8 {
+pub fn opj_t1_getctxno_sc(lu: u32) -> u8 {
     LUT_CTXNO_SC[lu as usize]
 }
 
 /// Original C function: `opj_t1_getctxno_mag` (openjpeg/src/lib/openjp2/t1.c:294).
-pub unsafe fn opj_t1_getctxno_mag(f: u32) -> u32 {
+pub fn opj_t1_getctxno_mag(f: u32) -> u32 {
     let tmp = if (f & T1_SIGMA_NEIGHBOURS) != 0 {
         T1_CTXNO_MAG + 1
     } else {
@@ -237,12 +243,12 @@ pub unsafe fn opj_t1_getctxno_mag(f: u32) -> u32 {
 }
 
 /// Original C function: `opj_t1_getspb` (openjpeg/src/lib/openjp2/t1.c:301).
-pub unsafe fn opj_t1_getspb(lu: u32) -> u8 {
+pub fn opj_t1_getspb(lu: u32) -> u8 {
     LUT_SPB[lu as usize]
 }
 
 /// Original C function: `opj_t1_getnmsedec_sig` (openjpeg/src/lib/openjp2/t1.c:306).
-pub unsafe fn opj_t1_getnmsedec_sig(x: u32, bitpos: u32) -> i16 {
+pub fn opj_t1_getnmsedec_sig(x: u32, bitpos: u32) -> i16 {
     let i = if bitpos > 0 {
         (x >> bitpos) & ((1 << T1_NMSEDEC_BITS) - 1)
     } else {
@@ -258,7 +264,7 @@ pub unsafe fn opj_t1_getnmsedec_sig(x: u32, bitpos: u32) -> i16 {
 }
 
 /// Original C function: `opj_t1_getnmsedec_ref` (openjpeg/src/lib/openjp2/t1.c:315).
-pub unsafe fn opj_t1_getnmsedec_ref(x: u32, bitpos: u32) -> i16 {
+pub fn opj_t1_getnmsedec_ref(x: u32, bitpos: u32) -> i16 {
     let i = if bitpos > 0 {
         (x >> bitpos) & ((1 << T1_NMSEDEC_BITS) - 1)
     } else {
@@ -1684,7 +1690,7 @@ pub unsafe fn opj_t1_getwmsedec(
 }
 
 /// Original C function: `opj_t1_allocate_buffers` (openjpeg/src/lib/openjp2/t1.c:1451).
-pub unsafe fn opj_t1_allocate_buffers_line_1451(t1: &mut T1, w: u32, h: u32) -> bool {
+pub fn opj_t1_allocate_buffers_line_1451(t1: &mut T1, w: u32, h: u32) {
     assert!(w <= 1024);
     assert!(h <= 1024);
     assert!(w * h <= 4096);
@@ -1709,25 +1715,15 @@ pub unsafe fn opj_t1_allocate_buffers_line_1451(t1: &mut T1, w: u32, h: u32) -> 
     t1.flags_storage[..flagssize as usize].fill(0);
     t1.flags = t1.flags_storage.as_mut_ptr();
 
-    let mut p = t1.flags;
-    let mut x = 0;
-    while x < flags_stride {
-        *p = T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3;
-        p = p.add(1);
-        x += 1;
-    }
-
-    p = t1.flags.add(((flags_height + 1) * flags_stride) as usize);
-    x = 0;
-    while x < flags_stride {
-        *p = T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3;
-        p = p.add(1);
-        x += 1;
-    }
+    let flags_stride = flags_stride as usize;
+    let flags_height = flags_height as usize;
+    let border = T1_PI_0 | T1_PI_1 | T1_PI_2 | T1_PI_3;
+    t1.flags_storage[..flags_stride].fill(border);
+    let bottom_row = (flags_height + 1) * flags_stride;
+    t1.flags_storage[bottom_row..bottom_row + flags_stride].fill(border);
 
     if h % 4 != 0 {
         let mut v = 0;
-        p = t1.flags.add((flags_height * flags_stride) as usize);
         if h % 4 == 1 {
             v |= T1_PI_1 | T1_PI_2 | T1_PI_3;
         } else if h % 4 == 2 {
@@ -1735,21 +1731,16 @@ pub unsafe fn opj_t1_allocate_buffers_line_1451(t1: &mut T1, w: u32, h: u32) -> 
         } else if h % 4 == 3 {
             v |= T1_PI_3;
         }
-        x = 0;
-        while x < flags_stride {
-            *p = v;
-            p = p.add(1);
-            x += 1;
-        }
+        let last_data_row = flags_height * flags_stride;
+        t1.flags_storage[last_data_row..last_data_row + flags_stride].fill(v);
     }
 
     t1.w = w;
     t1.h = h;
-    true
 }
 
 /// Original C function: `opj_t1_create` (openjpeg/src/lib/openjp2/t1.c:1550).
-pub unsafe fn opj_t1_create(is_encoder: bool) -> Box<T1> {
+pub fn opj_t1_create(is_encoder: bool) -> Box<T1> {
     Box::new(T1 {
         encoder: is_encoder,
         ..Default::default()
@@ -1811,7 +1802,7 @@ pub struct T1CblkDecodeProcessingJob {
 /// Original C function: `opj_t1_clbl_decode_processor` (openjpeg/src/lib/openjp2/t1.c:1610).
 pub unsafe fn opj_t1_clbl_decode_processor(
     payload: thread::ThreadJobPayload,
-    tls: *mut thread::RustTls,
+    tls: &mut thread::RustTls,
 ) {
     let thread::ThreadJobPayload::T1Decode(job) = payload else {
         panic!("unexpected thread job payload for opj_t1_clbl_decode_processor");
@@ -1848,26 +1839,26 @@ pub unsafe fn opj_t1_clbl_decode_processor(
         return;
     }
 
-    let mut t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1);
-    if t1.is_null() {
+    if thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).is_none() {
         let new_t1 = opj_t1_create(false);
-        if !thread::opj_tls_set(tls, OPJ_TLS_KEY_T1, new_t1) {
+        if thread::opj_tls_set(tls, OPJ_TLS_KEY_T1, new_t1).is_err() {
             event::opj_event_msg(
                 (*job)
                     .p_manager
                     .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
                 event::EventKind::Error,
-                c"Unable to set t1 handle as TLS\n".as_ptr(),
+                c"Unable to set t1 handle as TLS\n",
             );
             *(*job).pret = false;
             return;
         }
-        t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1);
     }
+    let t1 =
+        thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).expect("T1 TLS was just initialized") as *mut T1;
     (*t1).mustuse_cblkdatabuffer = (*job).mustuse_cblkdatabuffer;
 
-    let decode_ok = if ((*tccp).cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
-        ht_dec::opj_t1_ht_decode_cblk(
+    let decode_result = if ((*tccp).cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
+        if ht_dec::opj_t1_ht_decode_cblk(
             t1,
             cblk,
             (*band).bandno,
@@ -1876,7 +1867,11 @@ pub unsafe fn opj_t1_clbl_decode_processor(
             (*job).p_manager,
             (*job).p_manager_mutex,
             (*job).check_pterm,
-        )
+        ) {
+            Ok(())
+        } else {
+            Err(T1DecodeError::CodeBlockDecodeFailed)
+        }
     } else {
         opj_t1_decode_cblk(
             t1,
@@ -1889,7 +1884,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
             (*job).check_pterm,
         )
     };
-    if !decode_ok {
+    if decode_result.is_err() {
         *(*job).pret = false;
         return;
     }
@@ -2103,14 +2098,16 @@ pub unsafe fn opj_t1_decode_cblks(
                         band,
                         tilec,
                         tccp,
-                        mustuse_cblkdatabuffer: thread::opj_thread_pool_get_thread_count(tp) > 1,
+                        mustuse_cblkdatabuffer: thread::opj_thread_pool_get_thread_count(
+                            tp.map(|tp| tp.as_ref()),
+                        ) > 1,
                         pret,
                         p_manager,
                         p_manager_mutex,
                         check_pterm,
                     });
-                    thread::opj_thread_pool_submit_job(
-                        tp,
+                    let _ = thread::opj_thread_pool_submit_job(
+                        tp.map(|mut tp| tp.as_mut()),
                         opj_t1_clbl_decode_processor,
                         thread::ThreadJobPayload::T1Decode(job),
                     );
@@ -2137,25 +2134,22 @@ pub unsafe fn opj_t1_decode_cblk(
     p_manager: Option<NonNull<event::EventManager>>,
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
-) -> bool {
+) -> Result<(), T1DecodeError> {
     let p_manager = p_manager.map_or(ptr::null_mut(), |manager| manager.as_ptr());
     let mqc = &mut (*t1).mqc;
     let mut bpno_plus_one: i32;
     let mut passtype: u32;
-    let mut cblkdata: *mut u8 = ptr::null_mut();
+    let cblkdata: *mut u8;
     let mut cblkdataindex: u32 = 0;
-    let mut type_: u8 = T1_TYPE_MQ;
     let mut original_t1_data: *mut i32 = ptr::null_mut();
 
-    mqc.lut_ctxno_zc_orient = orient as usize as *const u8;
+    mqc.lut_ctxno_zc_orient = orient;
 
-    if !opj_t1_allocate_buffers_line_1451(
+    opj_t1_allocate_buffers_line_1451(
         &mut *t1,
         ((*cblk).x1 - (*cblk).x0) as u32,
         ((*cblk).y1 - (*cblk).y0) as u32,
-    ) {
-        return false;
-    }
+    );
 
     bpno_plus_one = (roishift + (*cblk).numbps) as i32;
     if bpno_plus_one >= 31 {
@@ -2165,12 +2159,12 @@ pub unsafe fn opj_t1_decode_cblk(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Warning,
-            b"opj_t1_decode_cblk(): unsupported bpno_plus_one >= 31\n\0".as_ptr() as *const i8,
+            c"opj_t1_decode_cblk(): unsupported bpno_plus_one >= 31\n",
         );
         if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        return false;
+        return Err(T1DecodeError::UnsupportedBitPlane);
     }
     passtype = 2;
 
@@ -2181,7 +2175,7 @@ pub unsafe fn opj_t1_decode_cblk(
 
     if (*cblk).corrupted {
         debug_assert!((*cblk).numchunks == 0);
-        return true;
+        return Ok(());
     }
 
     if (*cblk).numchunks > 1 || ((*t1).mustuse_cblkdatabuffer && (*cblk).numchunks > 0) {
@@ -2195,9 +2189,9 @@ pub unsafe fn opj_t1_decode_cblk(
         if cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA > (*t1).cblkdatabuffersize {
             let new_size = cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA;
             (*t1).cblkdatabuffer.resize(new_size as usize, 0);
-            cblkdata = (*t1).cblkdatabuffer.as_mut_ptr();
+            let cblkdata_storage = (*t1).cblkdatabuffer.as_mut_ptr();
             ptr::write_bytes(
-                cblkdata.add(cblk_len as usize),
+                cblkdata_storage.add(cblk_len as usize),
                 0,
                 OPJ_COMMON_CBLK_DATA_EXTRA as usize,
             );
@@ -2220,7 +2214,7 @@ pub unsafe fn opj_t1_decode_cblk(
     } else if (*cblk).numchunks == 1 {
         cblkdata = (*(*cblk).chunks).data;
     } else {
-        return true;
+        return Ok(());
     }
 
     if !(*cblk).decoded_data.is_null() {
@@ -2228,10 +2222,11 @@ pub unsafe fn opj_t1_decode_cblk(
         (*t1).data = (*cblk).decoded_data;
     }
 
+    let mut pterm_has_remaining_bytes = false;
     let mut segno = 0;
     while segno < (*cblk).real_num_segs {
         let seg = (*cblk).segs.add(segno as usize);
-        type_ = if bpno_plus_one <= (*cblk).numbps as i32 - 4
+        let type_ = if bpno_plus_one <= (*cblk).numbps as i32 - 4
             && passtype < 2
             && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
         {
@@ -2240,20 +2235,14 @@ pub unsafe fn opj_t1_decode_cblk(
             T1_TYPE_MQ
         };
 
+        let segment_buffer = core::slice::from_raw_parts_mut(
+            cblkdata.add(cblkdataindex as usize),
+            ((*seg).len + OPJ_COMMON_CBLK_DATA_EXTRA) as usize,
+        );
         if type_ == T1_TYPE_RAW {
-            mqc::opj_mqc_raw_init_dec(
-                mqc,
-                cblkdata.add(cblkdataindex as usize),
-                (*seg).len,
-                OPJ_COMMON_CBLK_DATA_EXTRA,
-            );
+            mqc::opj_mqc_raw_init_dec(mqc, segment_buffer, (*seg).len);
         } else {
-            mqc::opj_mqc_init_dec(
-                mqc,
-                cblkdata.add(cblkdataindex as usize),
-                (*seg).len,
-                OPJ_COMMON_CBLK_DATA_EXTRA,
-            );
+            mqc::opj_mqc_init_dec(mqc, segment_buffer, (*seg).len);
         }
         cblkdataindex = cblkdataindex.wrapping_add((*seg).len);
 
@@ -2289,19 +2278,21 @@ pub unsafe fn opj_t1_decode_cblk(
             passno += 1;
         }
 
-        mqc::opq_mqc_finish_dec(mqc);
+        let segment_end = segment_buffer.as_ptr() as usize + (*seg).len as usize;
+        pterm_has_remaining_bytes = (mqc.bp as usize).wrapping_add(2) < segment_end;
+        mqc::opq_mqc_finish_dec(mqc, segment_buffer, (*seg).len);
         segno += 1;
     }
 
     if check_pterm {
-        if mqc.bp.add(2) < mqc.end {
+        if pterm_has_remaining_bytes {
             if p_manager_mutex.is_some() {
                 thread::opj_mutex_lock(p_manager_mutex);
             }
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Warning,
-                b"PTERM check failure: remaining bytes in code block\n\0".as_ptr() as *const i8,
+                c"PTERM check failure: remaining bytes in code block\n",
             );
             if p_manager_mutex.is_some() {
                 thread::opj_mutex_unlock(p_manager_mutex);
@@ -2313,7 +2304,7 @@ pub unsafe fn opj_t1_decode_cblk(
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Warning,
-                b"PTERM check failure: synthesized markers read\n\0".as_ptr() as *const i8,
+                c"PTERM check failure: synthesized markers read\n",
             );
             if p_manager_mutex.is_some() {
                 thread::opj_mutex_unlock(p_manager_mutex);
@@ -2325,13 +2316,13 @@ pub unsafe fn opj_t1_decode_cblk(
         (*t1).data = original_t1_data;
     }
 
-    true
+    Ok(())
 }
 
 /// Original C function: `opj_t1_cblk_encode_processor` (openjpeg/src/lib/openjp2/t1.c:2206).
 pub unsafe fn opj_t1_cblk_encode_processor(
     payload: thread::ThreadJobPayload,
-    tls: *mut thread::RustTls,
+    tls: &mut thread::RustTls,
 ) {
     let thread::ThreadJobPayload::T1Encode(job) = payload else {
         panic!("unexpected thread job payload for opj_t1_cblk_encode_processor");
@@ -2341,7 +2332,6 @@ pub unsafe fn opj_t1_cblk_encode_processor(
     let tilec = (*job).tilec;
     let tccp = (*job).tccp;
     let resno = (*job).resno;
-    let mut t1: *mut T1;
     let tile_w = ((*tilec).x1 - (*tilec).x0) as u32;
     let mut x = (*cblk).x0 - (*band).x0;
     let mut y = (*cblk).y0 - (*band).y0;
@@ -2350,15 +2340,15 @@ pub unsafe fn opj_t1_cblk_encode_processor(
         return;
     }
 
-    t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1);
-    if t1.is_null() {
+    if thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).is_none() {
         let new_t1 = opj_t1_create(true);
-        if !thread::opj_tls_set(tls, OPJ_TLS_KEY_T1, new_t1) {
+        if thread::opj_tls_set(tls, OPJ_TLS_KEY_T1, new_t1).is_err() {
             *(*job).pret = false;
             return;
         }
-        t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1);
     }
+    let t1 =
+        thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).expect("T1 TLS was just initialized") as *mut T1;
 
     if ((*band).bandno & 1) != 0 {
         let pres = (*tilec).resolutions.add(resno as usize - 1);
@@ -2369,14 +2359,11 @@ pub unsafe fn opj_t1_cblk_encode_processor(
         y += (*pres).y1 - (*pres).y0;
     }
 
-    if !opj_t1_allocate_buffers_line_1451(
+    opj_t1_allocate_buffers_line_1451(
         &mut *t1,
         ((*cblk).x1 - (*cblk).x0) as u32,
         ((*cblk).y1 - (*cblk).y0) as u32,
-    ) {
-        *(*job).pret = false;
-        return;
-    }
+    );
 
     let cblk_w = (*t1).w;
     let cblk_h = (*t1).h;
@@ -2511,7 +2498,7 @@ pub unsafe fn opj_t1_encode_cblks(
             let mut bandno: u32 = 0;
             while bandno < (*res).numbands {
                 let band = (*res).bands.as_mut_ptr().add(bandno as usize);
-                if tcd::opj_tcd_is_band_empty(band) {
+                if tcd::opj_tcd_is_band_empty(&*band) {
                     bandno += 1;
                     continue;
                 }
@@ -2539,8 +2526,8 @@ pub unsafe fn opj_t1_encode_cblks(
                             pret: &mut ret,
                             mutex,
                         });
-                        thread::opj_thread_pool_submit_job(
-                            tp,
+                        let _ = thread::opj_thread_pool_submit_job(
+                            tp.map(|mut tp| tp.as_mut()),
                             opj_t1_cblk_encode_processor,
                             thread::ThreadJobPayload::T1Encode(job),
                         );
@@ -2556,7 +2543,7 @@ pub unsafe fn opj_t1_encode_cblks(
         compno += 1;
     }
 
-    thread::opj_thread_pool_wait_completion((*tcd).thread_pool, 0);
+    thread::opj_thread_pool_wait_completion((*tcd).thread_pool.map(|tp| tp.as_ref()), 0);
     if mutex.is_some() {
         thread::opj_mutex_destroy(mutex);
     }
@@ -2612,10 +2599,9 @@ pub unsafe fn opj_t1_encode_cblk(
     let mut passtype: u32;
     let mut nmsedec: i32 = 0;
     let mut max: i32;
-    let mut type_: u8 = T1_TYPE_MQ;
     let mut datap: *mut i32;
 
-    mqc.lut_ctxno_zc_orient = orient as usize as *const u8;
+    mqc.lut_ctxno_zc_orient = orient;
 
     max = 0;
     datap = (*t1).data;
@@ -2662,12 +2648,12 @@ pub unsafe fn opj_t1_encode_cblk(
     mqc::opj_mqc_setstate(mqc, T1_CTXNO_UNI, 0, 46);
     mqc::opj_mqc_setstate(mqc, T1_CTXNO_AGG, 0, 3);
     mqc::opj_mqc_setstate(mqc, T1_CTXNO_ZC, 0, 4);
-    mqc::opj_mqc_init_enc(mqc, (*cblk).data);
+    mqc::opj_mqc_init_enc(mqc, &mut (*cblk).data_storage, 1);
 
     passno = 0;
     while bpno >= 0 {
         let pass = (*cblk).passes.add(passno as usize);
-        type_ = if bpno < (*cblk).numbps as i32 - 4
+        let type_ = if bpno < (*cblk).numbps as i32 - 4
             && passtype < 2
             && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
         {

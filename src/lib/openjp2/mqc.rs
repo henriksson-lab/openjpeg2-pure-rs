@@ -1,5 +1,3 @@
-use super::*;
-
 // Translation scaffold for OpenJPEG core module `mqc`.
 
 const MQC_NUMCTXS: usize = 19;
@@ -36,14 +34,11 @@ pub struct Mqc {
     pub bp: *mut u8,
     /// C type: `u8 *`
     pub start: *mut u8,
-    /// C type: `u8 *`
-    pub end: *mut u8,
     /// C type: `opj_mqc_state_t *`
     pub ctxs: [usize; MQC_NUMCTXS],
     /// C type: `opj_mqc_state_t *`
     pub curctx: usize,
-    /// C type: `u8 *`
-    pub lut_ctxno_zc_orient: *const u8,
+    pub lut_ctxno_zc_orient: u32,
     /// C type: `u8[]`
     pub backup: [u8; OPJ_COMMON_CBLK_DATA_EXTRA],
 }
@@ -616,7 +611,7 @@ static MQC_STATES: [MqcState; 94] = [
 ];
 
 /// Original C function: `opj_mqc_setbits` (openjpeg/src/lib/openjp2/mqc.c:164).
-pub unsafe fn opj_mqc_setbits(mqc: &mut Mqc) {
+pub fn opj_mqc_setbits(mqc: &mut Mqc) {
     let tempc = mqc.c + mqc.a;
     mqc.c |= 0xffff;
     if mqc.c >= tempc {
@@ -625,23 +620,31 @@ pub unsafe fn opj_mqc_setbits(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_numbytes` (openjpeg/src/lib/openjp2/mqc.c:179).
-pub unsafe fn opj_mqc_numbytes(mqc: &Mqc) -> u32 {
-    mqc.bp.offset_from(mqc.start) as u32
+pub fn opj_mqc_numbytes(mqc: &Mqc) -> u32 {
+    (mqc.bp as usize).wrapping_sub(mqc.start as usize) as u32
 }
 
 /// Original C function: `opj_mqc_init_enc` (openjpeg/src/lib/openjp2/mqc.c:188).
-pub unsafe fn opj_mqc_init_enc(mqc: &mut Mqc, bp: *mut u8) {
+pub fn opj_mqc_init_enc(mqc: &mut Mqc, buffer: &mut [u8], start_offset: usize) {
+    assert!(start_offset > 0);
+    assert!(start_offset < buffer.len());
+    let bp = unsafe { buffer.as_mut_ptr().add(start_offset) };
     mqc.curctx = 0;
     mqc.a = 0x8000;
     mqc.c = 0;
-    mqc.bp = bp.sub(1);
+    mqc.bp = unsafe { bp.sub(1) };
     mqc.ct = 12;
-    debug_assert!(*mqc.bp != 0xff);
+    debug_assert!(buffer[start_offset - 1] != 0xff);
     mqc.start = bp;
     mqc.end_of_byte_stream_counter = 0;
 }
 
 /// Original C function: `opj_mqc_flush` (openjpeg/src/lib/openjp2/mqc.c:212).
+///
+/// # Safety
+///
+/// `mqc` must have been initialized with a live writable MQC byte buffer whose
+/// cursor fields remain inside the allocation for all bytes emitted here.
 pub unsafe fn opj_mqc_flush(mqc: &mut Mqc) {
     opj_mqc_setbits(mqc);
     mqc.c <<= mqc.ct;
@@ -655,6 +658,11 @@ pub unsafe fn opj_mqc_flush(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_bypass_init_enc` (openjpeg/src/lib/openjp2/mqc.c:229).
+///
+/// # Safety
+///
+/// `mqc` must have been initialized for encoding and its cursor must still have
+/// the one-byte pre-start sentinel required by the translated MQC code.
 pub unsafe fn opj_mqc_bypass_init_enc(mqc: &mut Mqc) {
     debug_assert!(mqc.bp >= mqc.start);
     mqc.c = 0;
@@ -663,6 +671,11 @@ pub unsafe fn opj_mqc_bypass_init_enc(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_bypass_enc` (openjpeg/src/lib/openjp2/mqc.c:247).
+///
+/// # Safety
+///
+/// `mqc` must reference a live writable MQC byte buffer large enough for the
+/// emitted bypass byte and any cursor advance.
 pub unsafe fn opj_mqc_bypass_enc(mqc: &mut Mqc, d: u32) {
     if mqc.ct == BYPASS_CT_INIT {
         mqc.ct = 8;
@@ -681,6 +694,10 @@ pub unsafe fn opj_mqc_bypass_enc(mqc: &mut Mqc, d: u32) {
 }
 
 /// Original C function: `opj_mqc_bypass_get_extra_bytes` (openjpeg/src/lib/openjp2/mqc.c:266).
+///
+/// # Safety
+///
+/// `mqc.bp` must point into a live MQC buffer with the previous byte readable.
 pub unsafe fn opj_mqc_bypass_get_extra_bytes(mqc: &Mqc, erterm: bool) -> u32 {
     if mqc.ct < 7 || (mqc.ct == 7 && (erterm || *mqc.bp.sub(1) != 0xff)) {
         1
@@ -690,6 +707,11 @@ pub unsafe fn opj_mqc_bypass_get_extra_bytes(mqc: &Mqc, erterm: bool) -> u32 {
 }
 
 /// Original C function: `opj_mqc_bypass_flush_enc` (openjpeg/src/lib/openjp2/mqc.c:272).
+///
+/// # Safety
+///
+/// `mqc` must reference a live writable MQC byte buffer with the translated
+/// previous-byte sentinel readable and enough capacity for final bypass bytes.
 pub unsafe fn opj_mqc_bypass_flush_enc(mqc: &mut Mqc, erterm: bool) {
     if mqc.ct < 7 || (mqc.ct == 7 && (erterm || *mqc.bp.sub(1) != 0xff)) {
         let mut bit_value: u8 = 0;
@@ -711,7 +733,7 @@ pub unsafe fn opj_mqc_bypass_flush_enc(mqc: &mut Mqc, erterm: bool) {
 }
 
 /// Original C function: `opj_mqc_reset_enc` (openjpeg/src/lib/openjp2/mqc.c:310).
-pub unsafe fn opj_mqc_reset_enc(mqc: &mut Mqc) {
+pub fn opj_mqc_reset_enc(mqc: &mut Mqc) {
     opj_mqc_resetstates(mqc);
     opj_mqc_setstate(mqc, T1_CTXNO_UNI, 0, 46);
     opj_mqc_setstate(mqc, T1_CTXNO_AGG, 0, 3);
@@ -719,6 +741,11 @@ pub unsafe fn opj_mqc_reset_enc(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_restart_enc` (openjpeg/src/lib/openjp2/mqc.c:319).
+///
+/// # Safety
+///
+/// `mqc` must reference a live writable MQC byte buffer large enough for the
+/// restart bytes emitted through `opj_mqc_byteout`.
 pub unsafe fn opj_mqc_restart_enc(mqc: &mut Mqc) -> u32 {
     let correction = 1;
     let mut n = 27 - 15 - mqc.ct as i32;
@@ -734,6 +761,11 @@ pub unsafe fn opj_mqc_restart_enc(mqc: &mut Mqc) -> u32 {
 }
 
 /// Original C function: `opj_mqc_restart_init_enc` (openjpeg/src/lib/openjp2/mqc.c:337).
+///
+/// # Safety
+///
+/// `mqc` must have been initialized for encoding and its cursor must have the
+/// one-byte pre-start sentinel readable.
 pub unsafe fn opj_mqc_restart_init_enc(mqc: &mut Mqc) {
     mqc.a = 0x8000;
     mqc.c = 0;
@@ -747,6 +779,11 @@ pub unsafe fn opj_mqc_restart_init_enc(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_erterm_enc` (openjpeg/src/lib/openjp2/mqc.c:357).
+///
+/// # Safety
+///
+/// `mqc` must reference a live writable MQC byte buffer large enough for all
+/// termination bytes emitted through `opj_mqc_byteout`.
 pub unsafe fn opj_mqc_erterm_enc(mqc: &mut Mqc) {
     let mut k = 11 - mqc.ct as i32 + 1;
 
@@ -763,6 +800,11 @@ pub unsafe fn opj_mqc_erterm_enc(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_codemps` (openjpeg/src/lib/openjp2/mqc.c:377).
+///
+/// # Safety
+///
+/// `mqc` must reference a live writable MQC byte buffer when renormalization
+/// emits bytes through `opj_mqc_byteout`.
 pub unsafe fn opj_mqc_codemps(mqc: &mut Mqc) {
     let curctx = mqc.curctx;
     let mut a = mqc.a;
@@ -802,6 +844,11 @@ pub unsafe fn opj_mqc_codemps(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_codelps` (openjpeg/src/lib/openjp2/mqc.c:386).
+///
+/// # Safety
+///
+/// `mqc` must reference a live writable MQC byte buffer when renormalization
+/// emits bytes through `opj_mqc_byteout`.
 pub unsafe fn opj_mqc_codelps(mqc: &mut Mqc) {
     let curctx = mqc.curctx;
     let mut a = mqc.a;
@@ -837,6 +884,10 @@ pub unsafe fn opj_mqc_codelps(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_encode` (openjpeg/src/lib/openjp2/mqc.c:396).
+///
+/// # Safety
+///
+/// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
 pub unsafe fn opj_mqc_encode(mqc: &mut Mqc, d: u32) {
     if MQC_STATES[mqc.ctxs[mqc.curctx]].mps == d {
         opj_mqc_codemps(mqc);
@@ -846,6 +897,10 @@ pub unsafe fn opj_mqc_encode(mqc: &mut Mqc, d: u32) {
 }
 
 /// Original C function: `opj_mqc_segmark_enc` (openjpeg/src/lib/openjp2/mqc.c:405).
+///
+/// # Safety
+///
+/// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
 pub unsafe fn opj_mqc_segmark_enc(mqc: &mut Mqc) {
     mqc.curctx = 18;
 
@@ -855,72 +910,66 @@ pub unsafe fn opj_mqc_segmark_enc(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_init_dec_common` (openjpeg/src/lib/openjp2/mqc.c:415).
-pub unsafe fn opj_mqc_init_dec_common(
-    mqc: &mut Mqc,
-    bp: *mut u8,
-    len: u32,
-    extra_writable_bytes: u32,
-) {
-    debug_assert!(extra_writable_bytes as usize >= OPJ_COMMON_CBLK_DATA_EXTRA);
+pub fn opj_mqc_init_dec_common(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
+    assert!(buffer.len() >= len as usize + OPJ_COMMON_CBLK_DATA_EXTRA);
+    let bp = buffer.as_mut_ptr();
     mqc.start = bp;
-    mqc.end = bp.add(len as usize);
-    mqc.backup[0] = *mqc.end;
-    mqc.backup[1] = *mqc.end.add(1);
-    *mqc.end = 0xff;
-    *mqc.end.add(1) = 0xff;
+    mqc.backup[0] = buffer[len as usize];
+    mqc.backup[1] = buffer[len as usize + 1];
+    buffer[len as usize] = 0xff;
+    buffer[len as usize + 1] = 0xff;
     mqc.bp = bp;
 }
 
 /// Original C function: `opj_mqc_init_dec` (openjpeg/src/lib/openjp2/mqc.c:434).
-pub unsafe fn opj_mqc_init_dec(mqc: &mut Mqc, bp: *mut u8, len: u32, extra_writable_bytes: u32) {
-    opj_mqc_init_dec_common(mqc, bp, len, extra_writable_bytes);
+pub fn opj_mqc_init_dec(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
+    opj_mqc_init_dec_common(mqc, buffer, len);
     mqc.curctx = 0;
     mqc.end_of_byte_stream_counter = 0;
     if len == 0 {
         mqc.c = 0xff << 16;
     } else {
-        mqc.c = (*mqc.bp as u32) << 16;
+        mqc.c = (buffer[0] as u32) << 16;
     }
 
-    opj_mqc_bytein(mqc);
+    unsafe {
+        opj_mqc_bytein(mqc);
+    }
     mqc.c <<= 7;
     mqc.ct -= 7;
     mqc.a = 0x8000;
 }
 
 /// Original C function: `opj_mqc_raw_init_dec` (openjpeg/src/lib/openjp2/mqc.c:458).
-pub unsafe fn opj_mqc_raw_init_dec(
-    mqc: &mut Mqc,
-    bp: *mut u8,
-    len: u32,
-    extra_writable_bytes: u32,
-) {
-    opj_mqc_init_dec_common(mqc, bp, len, extra_writable_bytes);
+pub fn opj_mqc_raw_init_dec(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
+    opj_mqc_init_dec_common(mqc, buffer, len);
     mqc.c = 0;
     mqc.ct = 0;
 }
 
 /// Original C function: `opq_mqc_finish_dec` (openjpeg/src/lib/openjp2/mqc.c:467).
-pub unsafe fn opq_mqc_finish_dec(mqc: &mut Mqc) {
-    *mqc.end = mqc.backup[0];
-    *mqc.end.add(1) = mqc.backup[1];
+pub fn opq_mqc_finish_dec(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
+    assert!(buffer.len() >= len as usize + OPJ_COMMON_CBLK_DATA_EXTRA);
+    buffer[len as usize] = mqc.backup[0];
+    buffer[len as usize + 1] = mqc.backup[1];
 }
 
 /// Original C function: `opj_mqc_resetstates` (openjpeg/src/lib/openjp2/mqc.c:473).
-pub unsafe fn opj_mqc_resetstates(mqc: &mut Mqc) {
-    let mut i = 0;
-    while i < MQC_NUMCTXS {
-        mqc.ctxs[i] = 0;
-        i += 1;
-    }
+pub fn opj_mqc_resetstates(mqc: &mut Mqc) {
+    mqc.ctxs.fill(0);
 }
 
 /// Original C function: `opj_mqc_setstate` (openjpeg/src/lib/openjp2/mqc.c:481).
-pub unsafe fn opj_mqc_setstate(mqc: &mut Mqc, ctxno: u32, msb: u32, prob: i32) {
+pub fn opj_mqc_setstate(mqc: &mut Mqc, ctxno: u32, msb: u32, prob: i32) {
     mqc.ctxs[ctxno as usize] = (msb + ((prob as u32) << 1)) as usize;
 }
 
 /// Original C function: `opj_mqc_byteout` (openjpeg/src/lib/openjp2/mqc.c:487).
+///
+/// # Safety
+///
+/// `mqc` must reference a live writable MQC byte buffer with any translated
+/// sentinel byte readable and enough room for cursor advancement.
 pub unsafe fn opj_mqc_byteout(mqc: &mut Mqc) {
     debug_assert!(mqc.bp >= mqc.start.sub(1));
     if *mqc.bp == 0xff {
@@ -951,6 +1000,11 @@ pub unsafe fn opj_mqc_byteout(mqc: &mut Mqc) {
 }
 
 /// Original C function: `opj_mqc_raw_decode` (openjpeg/src/lib/openjp2/mqc_inl.h:74).
+///
+/// # Safety
+///
+/// `mqc` must be initialized for raw decoding and its byte cursor must remain
+/// inside the readable decode buffer plus the temporary 0xff tail bytes.
 pub unsafe fn opj_mqc_raw_decode(mqc: &mut Mqc) -> u32 {
     let d;
     if mqc.ct == 0 {
@@ -976,6 +1030,11 @@ pub unsafe fn opj_mqc_raw_decode(mqc: &mut Mqc) -> u32 {
 }
 
 /// Original C function: `opj_mqc_bytein` (openjpeg/src/lib/openjp2/mqc_inl.h:175).
+///
+/// # Safety
+///
+/// `mqc` must be initialized for decoding and `bp + 1` must be readable, either
+/// in the original input or in the temporary 0xff tail bytes.
 pub unsafe fn opj_mqc_bytein(mqc: &mut Mqc) {
     let l_c = *mqc.bp.add(1) as u32;
     if *mqc.bp == 0xff {
@@ -996,6 +1055,11 @@ pub unsafe fn opj_mqc_bytein(mqc: &mut Mqc) {
 }
 
 /// Original C macro: `opj_mqc_decode` (openjpeg/src/lib/openjp2/mqc_inl.h:193).
+///
+/// # Safety
+///
+/// `mqc` must be initialized for MQ decoding and its byte cursor must remain
+/// inside the readable decode buffer plus the temporary 0xff tail bytes.
 pub unsafe fn opj_mqc_decode(mqc: &mut Mqc) -> u32 {
     let curctx = mqc.curctx;
     let mut a = mqc.a;

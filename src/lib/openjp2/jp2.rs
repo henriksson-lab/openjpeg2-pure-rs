@@ -1,9 +1,13 @@
-use super::*;
-use core::mem::size_of;
+use super::{cio, event, function_list, j2k, openjpeg};
 use core::ptr;
 use std::io::Write;
 
 // Translation scaffold for OpenJPEG core module `jp2`.
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Jp2ProcedureError {
+    ProcedureFailed,
+}
 
 const JP2_JP: u32 = 0x6a50_2020;
 const JP2_FTYP: u32 = 0x6674_7970;
@@ -194,7 +198,7 @@ pub struct opj_jp2_header_handler {
 #[derive(Clone, Debug, Default)]
 pub struct opj_jp2_img_header_writer_handler {
     /// C type: `u8*(*)(...)`
-    pub handler: Option<unsafe fn(*mut opj_jp2) -> Vec<u8>>,
+    pub handler: Option<fn(&opj_jp2) -> Vec<u8>>,
     /// C type: `u8 *`
     pub m_data: Vec<u8>,
     /// C type: `u32`
@@ -215,14 +219,14 @@ pub unsafe fn opj_jp2_read_boxhdr(
     assert!(!p_number_bytes_read.is_null());
     assert!(!p_manager.is_null());
 
-    *p_number_bytes_read =
-        cio::opj_stream_read_data(cio, l_data_header.as_mut_ptr(), 8, p_manager) as u32;
+    *p_number_bytes_read = cio::opj_stream_read_data(&mut *cio, &mut l_data_header[..8], p_manager)
+        .unwrap_or(usize::MAX) as u32;
     if *p_number_bytes_read != 8 {
         return false;
     }
 
-    cio::opj_read_bytes_be(l_data_header.as_ptr(), &mut (*box_).length, 4);
-    cio::opj_read_bytes_be(l_data_header.as_ptr().add(4), &mut (*box_).type_, 4);
+    (*box_).length = cio::opj_read_bytes_be_buf(&l_data_header[..], 4);
+    (*box_).type_ = cio::opj_read_bytes_be_buf(&l_data_header[4..], 4);
 
     if (*box_).length == 0 {
         let bleft = cio::opj_stream_get_number_byte_left(&*cio);
@@ -230,7 +234,7 @@ pub unsafe fn opj_jp2_read_boxhdr(
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Cannot handle box sizes higher than 2^32\n".as_ptr(),
+                c"Cannot handle box sizes higher than 2^32\n",
             );
             return false;
         }
@@ -239,9 +243,9 @@ pub unsafe fn opj_jp2_read_boxhdr(
     }
 
     if (*box_).length == 1 {
-        let mut l_xl_part_size = 0u32;
         let l_nb_bytes_read =
-            cio::opj_stream_read_data(cio, l_data_header.as_mut_ptr(), 8, p_manager) as u32;
+            cio::opj_stream_read_data(&mut *cio, &mut l_data_header[..8], p_manager)
+                .unwrap_or(usize::MAX) as u32;
         if l_nb_bytes_read != 8 {
             if l_nb_bytes_read > 0 {
                 *p_number_bytes_read += l_nb_bytes_read;
@@ -250,16 +254,16 @@ pub unsafe fn opj_jp2_read_boxhdr(
         }
 
         *p_number_bytes_read = 16;
-        cio::opj_read_bytes_be(l_data_header.as_ptr(), &mut l_xl_part_size, 4);
+        let l_xl_part_size = cio::opj_read_bytes_be_buf(&l_data_header[..], 4);
         if l_xl_part_size != 0 {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Cannot handle box sizes higher than 2^32\n".as_ptr(),
+                c"Cannot handle box sizes higher than 2^32\n",
             );
             return false;
         }
-        cio::opj_read_bytes_be(l_data_header.as_ptr().add(4), &mut (*box_).length, 4);
+        (*box_).length = cio::opj_read_bytes_be_buf(&l_data_header[4..], 4);
     }
     true
 }
@@ -273,7 +277,7 @@ pub unsafe fn jp2_write_url(cio: *mut cio::Stream, idx_file: i8) {
 /// Original C function: `opj_jp2_read_ihdr` (openjpeg/src/lib/openjp2/jp2.c:561).
 pub unsafe fn opj_jp2_read_ihdr(
     jp2: *mut opj_jp2,
-    mut p_image_header_data: *mut u8,
+    p_image_header_data: *mut u8,
     p_image_header_size: u32,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
@@ -285,7 +289,7 @@ pub unsafe fn opj_jp2_read_ihdr(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Warning,
-            c"Ignoring ihdr box. First ihdr box already read\n".as_ptr(),
+            c"Ignoring ihdr box. First ihdr box already read\n",
         );
         return true;
     }
@@ -294,23 +298,26 @@ pub unsafe fn opj_jp2_read_ihdr(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Bad image header box (bad size)\n".as_ptr(),
+            c"Bad image header box (bad size)\n",
         );
         return false;
     }
 
-    cio::opj_read_bytes_be(p_image_header_data, &mut (*jp2).h, 4);
-    p_image_header_data = p_image_header_data.add(4);
-    cio::opj_read_bytes_be(p_image_header_data, &mut (*jp2).w, 4);
-    p_image_header_data = p_image_header_data.add(4);
-    cio::opj_read_bytes_be(p_image_header_data, &mut (*jp2).numcomps, 2);
-    p_image_header_data = p_image_header_data.add(2);
+    let p_image_header_data =
+        core::slice::from_raw_parts(p_image_header_data, p_image_header_size as usize);
+    let mut offset = 0usize;
+    (*jp2).h = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 4);
+    offset += 4;
+    (*jp2).w = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 4);
+    offset += 4;
+    (*jp2).numcomps = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 2);
+    offset += 2;
 
     if (*jp2).h < 1 || (*jp2).w < 1 || (*jp2).numcomps < 1 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Wrong values for w, h or numcomps (ihdr)\n".as_ptr(),
+            c"Wrong values for w, h or numcomps (ihdr)\n",
         );
         return false;
     }
@@ -318,7 +325,7 @@ pub unsafe fn opj_jp2_read_ihdr(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Invalid number of components (ihdr)\n".as_ptr(),
+            c"Invalid number of components (ihdr)\n",
         );
         return false;
     }
@@ -328,22 +335,22 @@ pub unsafe fn opj_jp2_read_ihdr(
         .resize((*jp2).numcomps as usize, opj_jp2_comps::default());
     (*jp2).comps = (*jp2).comps_storage.as_mut_ptr();
 
-    cio::opj_read_bytes_be(p_image_header_data, &mut (*jp2).bpc, 1);
-    p_image_header_data = p_image_header_data.add(1);
-    cio::opj_read_bytes_be(p_image_header_data, &mut (*jp2).c, 1);
-    p_image_header_data = p_image_header_data.add(1);
+    (*jp2).bpc = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 1);
+    offset += 1;
+    (*jp2).c = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 1);
+    offset += 1;
 
     if (*jp2).c != 7 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Info,
-            c"JP2 IHDR box: compression type indicates non-conforming JP2 file\n".as_ptr(),
+            c"JP2 IHDR box: compression type indicates non-conforming JP2 file\n",
         );
     }
 
-    cio::opj_read_bytes_be(p_image_header_data, &mut (*jp2).unk_c, 1);
-    p_image_header_data = p_image_header_data.add(1);
-    cio::opj_read_bytes_be(p_image_header_data, &mut (*jp2).ipr, 1);
+    (*jp2).unk_c = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 1);
+    offset += 1;
+    (*jp2).ipr = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 1);
 
     if !(*jp2).j2k.is_null() {
         (*(*jp2).j2k).ihdr_w = (*jp2).w;
@@ -355,50 +362,52 @@ pub unsafe fn opj_jp2_read_ihdr(
 }
 
 /// Original C function: `opj_jp2_write_ihdr` (openjpeg/src/lib/openjp2/jp2.c:636).
-pub unsafe fn opj_jp2_write_ihdr(jp2: *mut opj_jp2) -> Vec<u8> {
-    assert!(!jp2.is_null());
-
+pub fn opj_jp2_write_ihdr(jp2: &opj_jp2) -> Vec<u8> {
     let mut l_ihdr_data = vec![0u8; 22];
-    let mut l_current_ihdr_ptr = l_ihdr_data.as_mut_ptr();
+    let mut offset = 0usize;
 
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, 22, 4);
-    l_current_ihdr_ptr = l_current_ihdr_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, JP2_IHDR, 4);
-    l_current_ihdr_ptr = l_current_ihdr_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, (*jp2).h, 4);
-    l_current_ihdr_ptr = l_current_ihdr_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, (*jp2).w, 4);
-    l_current_ihdr_ptr = l_current_ihdr_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, (*jp2).numcomps, 2);
-    l_current_ihdr_ptr = l_current_ihdr_ptr.add(2);
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, (*jp2).bpc, 1);
-    l_current_ihdr_ptr = l_current_ihdr_ptr.add(1);
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, (*jp2).c, 1);
-    l_current_ihdr_ptr = l_current_ihdr_ptr.add(1);
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, (*jp2).unk_c, 1);
-    l_current_ihdr_ptr = l_current_ihdr_ptr.add(1);
-    cio::opj_write_bytes_be(l_current_ihdr_ptr, (*jp2).ipr, 1);
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], 22, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], JP2_IHDR, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], jp2.h, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], jp2.w, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], jp2.numcomps, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], jp2.bpc, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], jp2.c, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], jp2.unk_c, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut l_ihdr_data[offset..], jp2.ipr, 1);
 
     l_ihdr_data
 }
 
 /// Original C function: `opj_jp2_write_bpcc` (openjpeg/src/lib/openjp2/jp2.c:688).
-pub unsafe fn opj_jp2_write_bpcc(jp2: *mut opj_jp2) -> Vec<u8> {
-    assert!(!jp2.is_null());
+pub fn opj_jp2_write_bpcc(jp2: &opj_jp2) -> Vec<u8> {
+    assert!(jp2.comps_storage.len() >= jp2.numcomps as usize);
 
-    let l_bpcc_size = 8 + (*jp2).numcomps;
+    let l_bpcc_size = 8 + jp2.numcomps;
     let mut l_bpcc_data = vec![0u8; l_bpcc_size as usize];
 
-    let mut l_current_bpcc_ptr = l_bpcc_data.as_mut_ptr();
-    cio::opj_write_bytes_be(l_current_bpcc_ptr, l_bpcc_size, 4);
-    l_current_bpcc_ptr = l_current_bpcc_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_bpcc_ptr, JP2_BPCC, 4);
-    l_current_bpcc_ptr = l_current_bpcc_ptr.add(4);
+    let mut offset = 0usize;
+    cio::opj_write_bytes_be_buf(&mut l_bpcc_data[offset..], l_bpcc_size, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_bpcc_data[offset..], JP2_BPCC, 4);
+    offset += 4;
 
     let mut i = 0u32;
-    while i < (*jp2).numcomps {
-        cio::opj_write_bytes_be(l_current_bpcc_ptr, (*(*jp2).comps.add(i as usize)).bpcc, 1);
-        l_current_bpcc_ptr = l_current_bpcc_ptr.add(1);
+    while i < jp2.numcomps {
+        cio::opj_write_bytes_be_buf(
+            &mut l_bpcc_data[offset..],
+            jp2.comps_storage[i as usize].bpcc,
+            1,
+        );
+        offset += 1;
         i += 1;
     }
 
@@ -408,7 +417,7 @@ pub unsafe fn opj_jp2_write_bpcc(jp2: *mut opj_jp2) -> Vec<u8> {
 /// Original C function: `opj_jp2_read_bpcc` (openjpeg/src/lib/openjp2/jp2.c:727).
 pub unsafe fn opj_jp2_read_bpcc(
     jp2: *mut opj_jp2,
-    mut p_bpc_header_data: *mut u8,
+    p_bpc_header_data: *mut u8,
     p_bpc_header_size: u32,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
@@ -420,7 +429,7 @@ pub unsafe fn opj_jp2_read_bpcc(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Warning,
-            c"A BPCC header box is available although IHDR indicates constant bit depth\n".as_ptr(),
+            c"A BPCC header box is available although IHDR indicates constant bit depth\n",
         );
     }
 
@@ -428,19 +437,17 @@ pub unsafe fn opj_jp2_read_bpcc(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Bad BPCC header box (bad size)\n".as_ptr(),
+            c"Bad BPCC header box (bad size)\n",
         );
         return false;
     }
 
+    let p_bpc_header_data =
+        core::slice::from_raw_parts(p_bpc_header_data, p_bpc_header_size as usize);
     let mut i = 0u32;
     while i < (*jp2).numcomps {
-        cio::opj_read_bytes_be(
-            p_bpc_header_data,
-            &mut (*(*jp2).comps.add(i as usize)).bpcc,
-            1,
-        );
-        p_bpc_header_data = p_bpc_header_data.add(1);
+        (*(*jp2).comps.add(i as usize)).bpcc =
+            cio::opj_read_bytes_be_buf(&p_bpc_header_data[i as usize..], 1);
         i += 1;
     }
 
@@ -448,34 +455,38 @@ pub unsafe fn opj_jp2_read_bpcc(
 }
 
 /// Original C function: `opj_jp2_write_cdef` (openjpeg/src/lib/openjp2/jp2.c:762).
-pub unsafe fn opj_jp2_write_cdef(jp2: *mut opj_jp2) -> Vec<u8> {
-    assert!(!jp2.is_null());
-    assert!(!(*jp2).color.jp2_cdef.is_null());
-    assert!(!(*(*jp2).color.jp2_cdef).info.is_null());
-    assert!((*(*jp2).color.jp2_cdef).n > 0);
+pub fn opj_jp2_write_cdef(jp2: &opj_jp2) -> Vec<u8> {
+    assert!(!jp2.color.jp2_cdef.is_null());
+    let cdef = unsafe {
+        // `jp2_cdef` is still a transitional raw view. Header writing only
+        // reads it after the JP2 setup path has allocated and populated it.
+        &*jp2.color.jp2_cdef
+    };
+    assert!(cdef.n > 0);
+    assert!(cdef.info_storage.len() >= cdef.n as usize);
 
     let mut l_cdef_size = 10u32;
-    l_cdef_size += 6 * (*(*jp2).color.jp2_cdef).n as u32;
+    l_cdef_size += 6 * cdef.n as u32;
 
     let mut l_cdef_data = vec![0u8; l_cdef_size as usize];
 
-    let mut l_current_cdef_ptr = l_cdef_data.as_mut_ptr();
-    cio::opj_write_bytes_be(l_current_cdef_ptr, l_cdef_size, 4);
-    l_current_cdef_ptr = l_current_cdef_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_cdef_ptr, JP2_CDEF, 4);
-    l_current_cdef_ptr = l_current_cdef_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_cdef_ptr, (*(*jp2).color.jp2_cdef).n as u32, 2);
-    l_current_cdef_ptr = l_current_cdef_ptr.add(2);
+    let mut offset = 0usize;
+    cio::opj_write_bytes_be_buf(&mut l_cdef_data[offset..], l_cdef_size, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_cdef_data[offset..], JP2_CDEF, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_cdef_data[offset..], cdef.n as u32, 2);
+    offset += 2;
 
     let mut i = 0u16;
-    while i < (*(*jp2).color.jp2_cdef).n {
-        let info = (*(*jp2).color.jp2_cdef).info.add(i as usize);
-        cio::opj_write_bytes_be(l_current_cdef_ptr, (*info).cn as u32, 2);
-        l_current_cdef_ptr = l_current_cdef_ptr.add(2);
-        cio::opj_write_bytes_be(l_current_cdef_ptr, (*info).typ as u32, 2);
-        l_current_cdef_ptr = l_current_cdef_ptr.add(2);
-        cio::opj_write_bytes_be(l_current_cdef_ptr, (*info).asoc as u32, 2);
-        l_current_cdef_ptr = l_current_cdef_ptr.add(2);
+    while i < cdef.n {
+        let info = &cdef.info_storage[i as usize];
+        cio::opj_write_bytes_be_buf(&mut l_cdef_data[offset..], info.cn as u32, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_cdef_data[offset..], info.typ as u32, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_cdef_data[offset..], info.asoc as u32, 2);
+        offset += 2;
         i += 1;
     }
 
@@ -483,42 +494,44 @@ pub unsafe fn opj_jp2_write_cdef(jp2: *mut opj_jp2) -> Vec<u8> {
 }
 
 /// Original C function: `opj_jp2_write_colr` (openjpeg/src/lib/openjp2/jp2.c:813).
-pub unsafe fn opj_jp2_write_colr(jp2: *mut opj_jp2) -> Vec<u8> {
-    assert!(!jp2.is_null());
-    assert!((*jp2).meth == 1 || (*jp2).meth == 2);
+pub fn opj_jp2_write_colr(jp2: &opj_jp2) -> Vec<u8> {
+    assert!(jp2.meth == 1 || jp2.meth == 2);
 
-    let mut l_colr_size = 11u32;
-    match (*jp2).meth {
-        1 => l_colr_size += 4,
-        2 => l_colr_size += (*jp2).color.icc_profile_len,
-        _ => return Vec::new(),
-    }
+    let l_colr_size = 11u32
+        + match jp2.meth {
+            1 => 4,
+            2 => {
+                assert!(jp2.color.icc_profile_storage.len() >= jp2.color.icc_profile_len as usize);
+                jp2.color.icc_profile_len
+            }
+            _ => unreachable!(),
+        };
 
     let mut l_colr_data = vec![0u8; l_colr_size as usize];
-    let mut l_current_colr_ptr = l_colr_data.as_mut_ptr();
+    let mut offset = 0usize;
 
-    cio::opj_write_bytes_be(l_current_colr_ptr, l_colr_size, 4);
-    l_current_colr_ptr = l_current_colr_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_colr_ptr, JP2_COLR, 4);
-    l_current_colr_ptr = l_current_colr_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_colr_ptr, (*jp2).meth, 1);
-    l_current_colr_ptr = l_current_colr_ptr.add(1);
-    cio::opj_write_bytes_be(l_current_colr_ptr, (*jp2).precedence, 1);
-    l_current_colr_ptr = l_current_colr_ptr.add(1);
-    cio::opj_write_bytes_be(l_current_colr_ptr, (*jp2).approx, 1);
-    l_current_colr_ptr = l_current_colr_ptr.add(1);
+    cio::opj_write_bytes_be_buf(&mut l_colr_data[offset..], l_colr_size, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_colr_data[offset..], JP2_COLR, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_colr_data[offset..], jp2.meth, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut l_colr_data[offset..], jp2.precedence, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut l_colr_data[offset..], jp2.approx, 1);
+    offset += 1;
 
-    if (*jp2).meth == 1 {
-        cio::opj_write_bytes_be(l_current_colr_ptr, (*jp2).enumcs, 4);
-    } else if (*jp2).meth == 2 {
+    if jp2.meth == 1 {
+        cio::opj_write_bytes_be_buf(&mut l_colr_data[offset..], jp2.enumcs, 4);
+    } else {
         let mut i = 0u32;
-        while i < (*jp2).color.icc_profile_len {
-            cio::opj_write_bytes_be(
-                l_current_colr_ptr,
-                *(*jp2).color.icc_profile_buf.add(i as usize) as u32,
+        while i < jp2.color.icc_profile_len {
+            cio::opj_write_bytes_be_buf(
+                &mut l_colr_data[offset..],
+                jp2.color.icc_profile_storage[i as usize] as u32,
                 1,
             );
-            l_current_colr_ptr = l_current_colr_ptr.add(1);
+            offset += 1;
             i += 1;
         }
     }
@@ -553,7 +566,7 @@ pub unsafe fn opj_jp2_check_color(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Invalid component index.\n".as_ptr(),
+                    c"Invalid component index.\n",
                 );
                 return false;
             }
@@ -564,7 +577,7 @@ pub unsafe fn opj_jp2_check_color(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Invalid component index.\n".as_ptr(),
+                    c"Invalid component index.\n",
                 );
                 return false;
             }
@@ -583,7 +596,7 @@ pub unsafe fn opj_jp2_check_color(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Incomplete channel definitions.\n".as_ptr(),
+                    c"Incomplete channel definitions.\n",
                 );
                 return false;
             }
@@ -602,7 +615,7 @@ pub unsafe fn opj_jp2_check_color(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Invalid component index.\n".as_ptr(),
+                    c"Invalid component index.\n",
                 );
                 is_sane = 0;
             }
@@ -616,39 +629,34 @@ pub unsafe fn opj_jp2_check_color(
             let mtyp = (*cmap.add(i as usize)).mtyp;
             let pcol = (*cmap.add(i as usize)).pcol;
             if mtyp != 0 && mtyp != 1 {
-                event::opj_event_msg(
-                    p_manager,
-                    event::EventKind::Error,
-                    c"Invalid cmap mtyp.\n".as_ptr(),
-                );
+                event::opj_event_msg(p_manager, event::EventKind::Error, c"Invalid cmap mtyp.\n");
                 is_sane = 0;
             } else if pcol as u16 >= nr_channels {
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Invalid component/palette index for direct mapping.\n".as_ptr(),
+                    c"Invalid component/palette index for direct mapping.\n",
                 );
                 is_sane = 0;
             } else if pcol_usage[pcol as usize] && mtyp == 1 {
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Component is mapped twice.\n".as_ptr(),
+                    c"Component is mapped twice.\n",
                 );
                 is_sane = 0;
             } else if mtyp == 0 && pcol != 0 {
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Direct use has non-zero pcol.\n".as_ptr(),
+                    c"Direct use has non-zero pcol.\n",
                 );
                 is_sane = 0;
             } else if mtyp == 1 && pcol as u16 != i {
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Implementation limitation: palette pcol should equal channel index.\n"
-                        .as_ptr(),
+                    c"Implementation limitation: palette pcol should equal channel index.\n",
                 );
                 is_sane = 0;
             } else {
@@ -663,7 +671,7 @@ pub unsafe fn opj_jp2_check_color(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Component doesn't have a mapping.\n".as_ptr(),
+                    c"Component doesn't have a mapping.\n",
                 );
                 is_sane = 0;
             }
@@ -678,7 +686,7 @@ pub unsafe fn opj_jp2_check_color(
                     event::opj_event_msg(
                         p_manager,
                         event::EventKind::Warning,
-                        c"Component mapping seems wrong. Trying to correct.\n".as_ptr(),
+                        c"Component mapping seems wrong. Trying to correct.\n",
                     );
                     break;
                 }
@@ -723,7 +731,7 @@ pub unsafe fn opj_jp2_apply_pclr(
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"image component data is NULL in opj_jp2_apply_pclr().\n".as_ptr(),
+                c"image component data is NULL in opj_jp2_apply_pclr().\n",
             );
             return false;
         }
@@ -759,7 +767,7 @@ pub unsafe fn opj_jp2_apply_pclr(
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Memory allocation failure in opj_jp2_apply_pclr().\n".as_ptr(),
+                c"Memory allocation failure in opj_jp2_apply_pclr().\n",
             );
             return false;
         };
@@ -822,11 +830,10 @@ pub unsafe fn opj_jp2_apply_pclr(
 /// Original C function: `opj_jp2_read_pclr` (openjpeg/src/lib/openjp2/jp2.c:1152).
 pub unsafe fn opj_jp2_read_pclr(
     jp2: *mut opj_jp2,
-    mut p_pclr_header_data: *mut u8,
+    p_pclr_header_data: *mut u8,
     p_pclr_header_size: u32,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
-    let orig_header_data = p_pclr_header_data;
     assert!(!p_pclr_header_data.is_null());
     assert!(!jp2.is_null());
     assert!(!p_manager.is_null());
@@ -835,27 +842,30 @@ pub unsafe fn opj_jp2_read_pclr(
         return false;
     }
 
-    let mut l_value = 0u32;
-    cio::opj_read_bytes_be(p_pclr_header_data, &mut l_value, 2);
-    p_pclr_header_data = p_pclr_header_data.add(2);
+    let p_pclr_header_data =
+        core::slice::from_raw_parts(p_pclr_header_data, p_pclr_header_size as usize);
+    let mut offset = 0usize;
+
+    let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 2);
+    offset += 2;
     let nr_entries = l_value as u16;
     if nr_entries == 0 || nr_entries > 1024 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Invalid PCLR box entries\n".as_ptr(),
+            c"Invalid PCLR box entries\n",
         );
         return false;
     }
 
-    cio::opj_read_bytes_be(p_pclr_header_data, &mut l_value, 1);
-    p_pclr_header_data = p_pclr_header_data.add(1);
+    let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 1);
+    offset += 1;
     let nr_channels = l_value as u16;
     if nr_channels == 0 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Invalid PCLR box. Reports 0 palette columns\n".as_ptr(),
+            c"Invalid PCLR box. Reports 0 palette columns\n",
         );
         return false;
     }
@@ -887,8 +897,8 @@ pub unsafe fn opj_jp2_read_pclr(
 
     let mut i = 0u16;
     while i < nr_channels {
-        cio::opj_read_bytes_be(p_pclr_header_data, &mut l_value, 1);
-        p_pclr_header_data = p_pclr_header_data.add(1);
+        let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 1);
+        offset += 1;
         *channel_size.add(i as usize) = ((l_value & 0x7f) + 1) as u8;
         *channel_sign.add(i as usize) = if (l_value & 0x80) != 0 { 1 } else { 0 };
         i += 1;
@@ -900,13 +910,11 @@ pub unsafe fn opj_jp2_read_pclr(
         i = 0;
         while i < nr_channels {
             let bytes_to_read = ((*channel_size.add(i as usize) as u32 + 7) >> 3).min(4);
-            if p_pclr_header_data.offset_from(orig_header_data) as u32 + bytes_to_read
-                > p_pclr_header_size
-            {
+            if offset as u32 + bytes_to_read > p_pclr_header_size {
                 return false;
             }
-            cio::opj_read_bytes_be(p_pclr_header_data, &mut l_value, bytes_to_read);
-            p_pclr_header_data = p_pclr_header_data.add(bytes_to_read as usize);
+            let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], bytes_to_read);
+            offset += bytes_to_read as usize;
             *entry_ptr = l_value;
             entry_ptr = entry_ptr.add(1);
             i += 1;
@@ -920,7 +928,7 @@ pub unsafe fn opj_jp2_read_pclr(
 /// Original C function: `opj_jp2_read_cmap` (openjpeg/src/lib/openjp2/jp2.c:1266).
 pub unsafe fn opj_jp2_read_cmap(
     jp2: *mut opj_jp2,
-    mut p_cmap_header_data: *mut u8,
+    p_cmap_header_data: *mut u8,
     p_cmap_header_size: u32,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
@@ -932,7 +940,7 @@ pub unsafe fn opj_jp2_read_cmap(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Need to read a PCLR box before the CMAP box.\n".as_ptr(),
+            c"Need to read a PCLR box before the CMAP box.\n",
         );
         return false;
     }
@@ -941,7 +949,7 @@ pub unsafe fn opj_jp2_read_cmap(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Only one CMAP box is allowed.\n".as_ptr(),
+            c"Only one CMAP box is allowed.\n",
         );
         return false;
     }
@@ -951,7 +959,7 @@ pub unsafe fn opj_jp2_read_cmap(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Insufficient data for CMAP box.\n".as_ptr(),
+            c"Insufficient data for CMAP box.\n",
         );
         return false;
     }
@@ -961,18 +969,20 @@ pub unsafe fn opj_jp2_read_cmap(
         .resize(nr_channels as usize, opj_jp2_cmap_comp::default());
     let cmap = (*(*jp2).color.jp2_pclr).cmap_storage.as_mut_ptr();
 
+    let p_cmap_header_data =
+        core::slice::from_raw_parts(p_cmap_header_data, p_cmap_header_size as usize);
     let mut i = 0u8;
-    let mut l_value = 0u32;
+    let mut offset = 0usize;
     while i < nr_channels {
-        cio::opj_read_bytes_be(p_cmap_header_data, &mut l_value, 2);
-        p_cmap_header_data = p_cmap_header_data.add(2);
-        (*cmap.add(i as usize)).cmp = l_value as u16;
-        cio::opj_read_bytes_be(p_cmap_header_data, &mut l_value, 1);
-        p_cmap_header_data = p_cmap_header_data.add(1);
-        (*cmap.add(i as usize)).mtyp = l_value as u8;
-        cio::opj_read_bytes_be(p_cmap_header_data, &mut l_value, 1);
-        p_cmap_header_data = p_cmap_header_data.add(1);
-        (*cmap.add(i as usize)).pcol = l_value as u8;
+        (*cmap.add(i as usize)).cmp =
+            cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 2) as u16;
+        offset += 2;
+        (*cmap.add(i as usize)).mtyp =
+            cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 1) as u8;
+        offset += 1;
+        (*cmap.add(i as usize)).pcol =
+            cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 1) as u8;
+        offset += 1;
         i += 1;
     }
 
@@ -999,7 +1009,7 @@ pub unsafe fn opj_jp2_apply_cdef(
             event::opj_event_msg(
                 manager,
                 event::EventKind::Warning,
-                c"opj_jp2_apply_cdef: cn >= numcomps\n".as_ptr(),
+                c"opj_jp2_apply_cdef: cn >= numcomps\n",
             );
             i += 1;
             continue;
@@ -1015,7 +1025,7 @@ pub unsafe fn opj_jp2_apply_cdef(
             event::opj_event_msg(
                 manager,
                 event::EventKind::Warning,
-                c"opj_jp2_apply_cdef: acn >= numcomps\n".as_ptr(),
+                c"opj_jp2_apply_cdef: acn >= numcomps\n",
             );
             i += 1;
             continue;
@@ -1046,7 +1056,7 @@ pub unsafe fn opj_jp2_apply_cdef(
 /// Original C function: `opj_jp2_read_cdef` (openjpeg/src/lib/openjp2/jp2.c:1392).
 pub unsafe fn opj_jp2_read_cdef(
     jp2: *mut opj_jp2,
-    mut p_cdef_header_data: *mut u8,
+    p_cdef_header_data: *mut u8,
     p_cdef_header_size: u32,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
@@ -1062,20 +1072,23 @@ pub unsafe fn opj_jp2_read_cdef(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Insufficient data for CDEF box.\n".as_ptr(),
+            c"Insufficient data for CDEF box.\n",
         );
         return false;
     }
 
-    let mut l_value = 0u32;
-    cio::opj_read_bytes_be(p_cdef_header_data, &mut l_value, 2);
-    p_cdef_header_data = p_cdef_header_data.add(2);
+    let p_cdef_header_data =
+        core::slice::from_raw_parts(p_cdef_header_data, p_cdef_header_size as usize);
+    let mut offset = 0usize;
+
+    let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
+    offset += 2;
 
     if l_value as u16 == 0 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Number of channel description is equal to zero in CDEF box.\n".as_ptr(),
+            c"Number of channel description is equal to zero in CDEF box.\n",
         );
         return false;
     }
@@ -1084,7 +1097,7 @@ pub unsafe fn opj_jp2_read_cdef(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Insufficient data for CDEF box.\n".as_ptr(),
+            c"Insufficient data for CDEF box.\n",
         );
         return false;
     }
@@ -1099,14 +1112,14 @@ pub unsafe fn opj_jp2_read_cdef(
 
     let mut i = 0u16;
     while i < (*(*jp2).color.jp2_cdef).n {
-        cio::opj_read_bytes_be(p_cdef_header_data, &mut l_value, 2);
-        p_cdef_header_data = p_cdef_header_data.add(2);
+        let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
+        offset += 2;
         (*cdef_info.add(i as usize)).cn = l_value as u16;
-        cio::opj_read_bytes_be(p_cdef_header_data, &mut l_value, 2);
-        p_cdef_header_data = p_cdef_header_data.add(2);
+        let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
+        offset += 2;
         (*cdef_info.add(i as usize)).typ = l_value as u16;
-        cio::opj_read_bytes_be(p_cdef_header_data, &mut l_value, 2);
-        p_cdef_header_data = p_cdef_header_data.add(2);
+        let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
+        offset += 2;
         (*cdef_info.add(i as usize)).asoc = l_value as u16;
         i += 1;
     }
@@ -1117,7 +1130,7 @@ pub unsafe fn opj_jp2_read_cdef(
 /// Original C function: `opj_jp2_read_colr` (openjpeg/src/lib/openjp2/jp2.c:1464).
 pub unsafe fn opj_jp2_read_colr(
     jp2: *mut opj_jp2,
-    mut p_colr_header_data: *mut u8,
+    p_colr_header_data: *mut u8,
     p_colr_header_size: u32,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
@@ -1129,7 +1142,7 @@ pub unsafe fn opj_jp2_read_colr(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Bad COLR header box (bad size)\n".as_ptr(),
+            c"Bad COLR header box (bad size)\n",
         );
         return false;
     }
@@ -1138,42 +1151,42 @@ pub unsafe fn opj_jp2_read_colr(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Info,
-            c"Ignoring Colour Specification boxes after the first.\n".as_ptr(),
+            c"Ignoring Colour Specification boxes after the first.\n",
         );
         return true;
     }
 
-    let mut l_value = 0u32;
-    cio::opj_read_bytes_be(p_colr_header_data, &mut (*jp2).meth, 1);
-    p_colr_header_data = p_colr_header_data.add(1);
-    cio::opj_read_bytes_be(p_colr_header_data, &mut (*jp2).precedence, 1);
-    p_colr_header_data = p_colr_header_data.add(1);
-    cio::opj_read_bytes_be(p_colr_header_data, &mut (*jp2).approx, 1);
-    p_colr_header_data = p_colr_header_data.add(1);
+    let p_colr_header_data =
+        core::slice::from_raw_parts(p_colr_header_data, p_colr_header_size as usize);
+    let mut offset = 0usize;
+
+    (*jp2).meth = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
+    offset += 1;
+    (*jp2).precedence = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
+    offset += 1;
+    (*jp2).approx = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
+    offset += 1;
 
     if (*jp2).meth == 1 {
         if p_colr_header_size < 7 {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Bad COLR header box (bad size)\n".as_ptr(),
+                c"Bad COLR header box (bad size)\n",
             );
             return false;
         }
+        (*jp2).enumcs = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+        offset += 4;
         if p_colr_header_size > 7 && (*jp2).enumcs != 14 {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Warning,
-                c"Bad COLR header box (bad size)\n".as_ptr(),
+                c"Bad COLR header box (bad size)\n",
             );
         }
 
-        cio::opj_read_bytes_be(p_colr_header_data, &mut (*jp2).enumcs, 4);
-        p_colr_header_data = p_colr_header_data.add(4);
-
         if (*jp2).enumcs == 14 {
-            (*jp2).color.icc_profile_storage = vec![0u8; 9 * size_of::<u32>()];
-            let cielab = (*jp2).color.icc_profile_storage.as_mut_ptr() as *mut u32;
             let mut rl = 0u32;
             let mut ol = 0u32;
             let mut ra = 0u32;
@@ -1181,62 +1194,57 @@ pub unsafe fn opj_jp2_read_colr(
             let mut rb = 0u32;
             let mut ob = 0u32;
             let mut il = 0x0044_3530u32;
-            *cielab.add(0) = 14;
-            *cielab.add(1) = 0x4445_4600;
 
             if p_colr_header_size == 35 {
-                cio::opj_read_bytes_be(p_colr_header_data, &mut rl, 4);
-                p_colr_header_data = p_colr_header_data.add(4);
-                cio::opj_read_bytes_be(p_colr_header_data, &mut ol, 4);
-                p_colr_header_data = p_colr_header_data.add(4);
-                cio::opj_read_bytes_be(p_colr_header_data, &mut ra, 4);
-                p_colr_header_data = p_colr_header_data.add(4);
-                cio::opj_read_bytes_be(p_colr_header_data, &mut oa, 4);
-                p_colr_header_data = p_colr_header_data.add(4);
-                cio::opj_read_bytes_be(p_colr_header_data, &mut rb, 4);
-                p_colr_header_data = p_colr_header_data.add(4);
-                cio::opj_read_bytes_be(p_colr_header_data, &mut ob, 4);
-                p_colr_header_data = p_colr_header_data.add(4);
-                cio::opj_read_bytes_be(p_colr_header_data, &mut il, 4);
-                *cielab.add(1) = 0;
+                rl = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                ol = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                ra = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                oa = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                rb = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                ob = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                il = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
             } else if p_colr_header_size != 7 {
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Warning,
-                    c"Bad COLR header box (CIELab, bad size)\n".as_ptr(),
+                    c"Bad COLR header box (CIELab, bad size)\n",
                 );
             }
-            *cielab.add(2) = rl;
-            *cielab.add(4) = ra;
-            *cielab.add(6) = rb;
-            *cielab.add(3) = ol;
-            *cielab.add(5) = oa;
-            *cielab.add(7) = ob;
-            *cielab.add(8) = il;
-
-            (*jp2).color.icc_profile_buf = cielab as *mut u8;
+            let def = if p_colr_header_size == 35 {
+                0
+            } else {
+                0x4445_4600
+            };
+            let cielab = [14, def, rl, ol, ra, oa, rb, ob, il];
+            (*jp2).color.icc_profile_storage.clear();
+            for value in cielab {
+                (*jp2)
+                    .color
+                    .icc_profile_storage
+                    .extend_from_slice(&value.to_ne_bytes());
+            }
+            (*jp2).color.icc_profile_buf = (*jp2).color.icc_profile_storage.as_mut_ptr();
             (*jp2).color.icc_profile_len = 0;
         }
         (*jp2).color.jp2_has_colr = 1;
     } else if (*jp2).meth == 2 {
         let icc_len = p_colr_header_size - 3;
         (*jp2).color.icc_profile_len = icc_len;
-        (*jp2).color.icc_profile_storage = vec![0u8; icc_len as usize];
+        (*jp2).color.icc_profile_storage =
+            p_colr_header_data[offset..offset + icc_len as usize].to_vec();
         (*jp2).color.icc_profile_buf = (*jp2).color.icc_profile_storage.as_mut_ptr();
-
-        let mut it_icc_value = 0u32;
-        while it_icc_value < icc_len {
-            cio::opj_read_bytes_be(p_colr_header_data, &mut l_value, 1);
-            p_colr_header_data = p_colr_header_data.add(1);
-            *(*jp2).color.icc_profile_buf.add(it_icc_value as usize) = l_value as u8;
-            it_icc_value += 1;
-        }
         (*jp2).color.jp2_has_colr = 1;
     } else if (*jp2).meth > 2 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Info,
-            c"COLR BOX meth value is not regular; ignoring Colour Specification box.\n".as_ptr(),
+            c"COLR BOX meth value is not regular; ignoring Colour Specification box.\n",
         );
     }
 
@@ -1284,7 +1292,7 @@ pub unsafe fn opj_jp2_decode(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to decode the codestream in the JP2 file\n".as_ptr(),
+            c"Failed to decode the codestream in the JP2 file\n",
         );
         return false;
     }
@@ -1324,19 +1332,19 @@ pub unsafe fn opj_jp2_write_jp2h(
         l_nb_pass += 1;
     }
 
-    cio::opj_write_bytes_be(l_jp2h_data.as_mut_ptr().add(4), JP2_JP2H, 4);
+    cio::opj_write_bytes_be_buf(&mut l_jp2h_data[4..], JP2_JP2H, 4);
 
     let mut i = 0i32;
     while i < l_nb_pass {
         if let Some(handler) = l_writers[i as usize].handler {
-            l_writers[i as usize].m_data = handler(jp2);
+            l_writers[i as usize].m_data = handler(&*jp2);
             l_writers[i as usize].m_size = l_writers[i as usize].m_data.len() as u32;
         }
         if l_writers[i as usize].m_data.is_empty() {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Not enough memory to hold JP2 Header data\n".as_ptr(),
+                c"Not enough memory to hold JP2 Header data\n",
             );
             l_result = false;
             break;
@@ -1349,12 +1357,12 @@ pub unsafe fn opj_jp2_write_jp2h(
         return false;
     }
 
-    cio::opj_write_bytes_be(l_jp2h_data.as_mut_ptr(), l_jp2h_size, 4);
-    if cio::opj_stream_write_data(stream, l_jp2h_data.as_ptr(), 8, p_manager) != 8 {
+    cio::opj_write_bytes_be_buf(&mut l_jp2h_data[..], l_jp2h_size, 4);
+    if cio::opj_stream_write_data(&mut *stream, &l_jp2h_data[..8], p_manager) != Ok(8) {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Stream error while writing JP2 Header box\n".as_ptr(),
+            c"Stream error while writing JP2 Header box\n",
         );
         l_result = false;
     }
@@ -1363,16 +1371,15 @@ pub unsafe fn opj_jp2_write_jp2h(
         i = 0;
         while i < l_nb_pass {
             if cio::opj_stream_write_data(
-                stream,
-                l_writers[i as usize].m_data.as_ptr(),
-                l_writers[i as usize].m_size as usize,
+                &mut *stream,
+                &l_writers[i as usize].m_data[..l_writers[i as usize].m_size as usize],
                 p_manager,
-            ) != l_writers[i as usize].m_size as usize
+            ) != Ok(l_writers[i as usize].m_size as usize)
             {
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Stream error while writing JP2 Header box\n".as_ptr(),
+                    c"Stream error while writing JP2 Header box\n",
                 );
                 l_result = false;
                 break;
@@ -1397,34 +1404,31 @@ pub unsafe fn opj_jp2_write_ftyp(
     let l_ftyp_size = 16 + 4 * (*jp2).numcl;
     let mut l_ftyp_data = vec![0u8; l_ftyp_size as usize];
 
-    let mut l_current_data_ptr = l_ftyp_data.as_mut_ptr();
-    cio::opj_write_bytes_be(l_current_data_ptr, l_ftyp_size, 4);
-    l_current_data_ptr = l_current_data_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_data_ptr, JP2_FTYP, 4);
-    l_current_data_ptr = l_current_data_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_data_ptr, (*jp2).brand, 4);
-    l_current_data_ptr = l_current_data_ptr.add(4);
-    cio::opj_write_bytes_be(l_current_data_ptr, (*jp2).minversion, 4);
-    l_current_data_ptr = l_current_data_ptr.add(4);
+    let mut offset = 0usize;
+    cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], l_ftyp_size, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], JP2_FTYP, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], (*jp2).brand, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], (*jp2).minversion, 4);
+    offset += 4;
 
     let mut i = 0u32;
     while i < (*jp2).numcl {
-        cio::opj_write_bytes_be(l_current_data_ptr, *(*jp2).cl.add(i as usize), 4);
-        l_current_data_ptr = l_current_data_ptr.add(4);
+        cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], *(*jp2).cl.add(i as usize), 4);
+        offset += 4;
         i += 1;
     }
 
-    let l_result = cio::opj_stream_write_data(
-        cio,
-        l_ftyp_data.as_mut_ptr(),
-        l_ftyp_size as usize,
-        p_manager,
-    ) == l_ftyp_size as usize;
+    let l_result =
+        cio::opj_stream_write_data(&mut *cio, &l_ftyp_data[..l_ftyp_size as usize], p_manager)
+            == Ok(l_ftyp_size as usize);
     if !l_result {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Error while writing ftyp data to stream\n".as_ptr(),
+            c"Error while writing ftyp data to stream\n",
         );
     }
 
@@ -1444,34 +1448,34 @@ pub unsafe fn opj_jp2_write_jp2c(
     assert!(cio::opj_stream_has_seek(&*cio));
 
     let j2k_codestream_exit = cio::opj_stream_tell(&*cio);
-    cio::opj_write_bytes_be(
-        l_data_header.as_mut_ptr(),
+    cio::opj_write_bytes_be_buf(
+        &mut l_data_header[..],
         (j2k_codestream_exit - (*jp2).j2k_codestream_offset) as u32,
         4,
     );
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr().add(4), JP2_JP2C, 4);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JP2_JP2C, 4);
 
-    if !cio::opj_stream_seek(&mut *cio, (*jp2).j2k_codestream_offset, p_manager) {
+    if cio::opj_stream_seek(&mut *cio, (*jp2).j2k_codestream_offset, p_manager).is_err() {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
-    if cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 8, p_manager) != 8 {
+    if cio::opj_stream_write_data(&mut *cio, &l_data_header[..8], p_manager) != Ok(8) {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
-    if !cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager) {
+    if cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager).is_err() {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
@@ -1490,19 +1494,19 @@ pub unsafe fn opj_jp2_write_jp(
     assert!(!p_manager.is_null());
     let _ = jp2;
 
-    cio::opj_write_bytes_be(l_signature_data.as_mut_ptr(), 12, 4);
-    cio::opj_write_bytes_be(l_signature_data.as_mut_ptr().add(4), JP2_JP, 4);
-    cio::opj_write_bytes_be(l_signature_data.as_mut_ptr().add(8), 0x0d0a_870a, 4);
+    cio::opj_write_bytes_be_buf(&mut l_signature_data[..], 12, 4);
+    cio::opj_write_bytes_be_buf(&mut l_signature_data[4..], JP2_JP, 4);
+    cio::opj_write_bytes_be_buf(&mut l_signature_data[8..], 0x0d0a_870a, 4);
 
-    cio::opj_stream_write_data(cio, l_signature_data.as_ptr(), 12, p_manager) == 12
+    cio::opj_stream_write_data(&mut *cio, &l_signature_data[..12], p_manager) == Ok(12)
 }
 
 /// Original C function: `opj_jp2_setup_decoder` (openjpeg/src/lib/openjp2/jp2.c:1879).
-pub unsafe fn opj_jp2_setup_decoder(jp2: *mut opj_jp2, parameters: *mut openjpeg::opj_dparameters) {
+pub unsafe fn opj_jp2_setup_decoder(jp2: *mut opj_jp2, parameters: &openjpeg::opj_dparameters) {
     j2k::opj_j2k_setup_decoder((*jp2).j2k as *mut j2k::opj_j2k, parameters);
     (*jp2).color.jp2_has_colr = 0;
     (*jp2).ignore_pclr_cmap_cdef =
-        ((*parameters).flags & OPJ_DPARAMETERS_IGNORE_PCLR_CMAP_CDEF_FLAG) != 0;
+        (parameters.flags & OPJ_DPARAMETERS_IGNORE_PCLR_CMAP_CDEF_FLAG) != 0;
 }
 
 /// Original C function: `opj_jp2_decoder_set_strict_mode` (openjpeg/src/lib/openjp2/jp2.c:1890).
@@ -1511,26 +1515,33 @@ pub unsafe fn opj_jp2_decoder_set_strict_mode(jp2: *mut opj_jp2, strict: bool) {
 }
 
 /// Original C function: `opj_jp2_set_threads` (openjpeg/src/lib/openjp2/jp2.c:1895).
-pub unsafe fn opj_jp2_set_threads(jp2: *mut opj_jp2, num_threads: u32) -> bool {
-    j2k::opj_j2k_set_threads((*jp2).j2k as *mut j2k::opj_j2k, num_threads)
+///
+/// # Safety
+///
+/// `jp2.j2k` must point to the live J2K payload owned by this JP2 codec.
+pub unsafe fn opj_jp2_set_threads(
+    jp2: &mut opj_jp2,
+    num_threads: u32,
+) -> Result<(), j2k::J2kThreadError> {
+    j2k::opj_j2k_set_threads(&mut *((jp2.j2k) as *mut j2k::opj_j2k), num_threads)
 }
 
 /// Original C function: `opj_jp2_setup_encoder` (openjpeg/src/lib/openjp2/jp2.c:1904).
 pub unsafe fn opj_jp2_setup_encoder(
     jp2: *mut opj_jp2,
-    parameters: *mut openjpeg::opj_cparameters,
-    image: *mut openjpeg::opj_image,
+    parameters: &mut openjpeg::opj_cparameters,
+    image: &openjpeg::opj_image,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
-    if jp2.is_null() || parameters.is_null() || image.is_null() {
+    if jp2.is_null() {
         return false;
     }
 
-    if (*image).numcomps < 1 || (*image).numcomps > 16384 {
+    if image.numcomps < 1 || image.numcomps > 16384 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Invalid number of components specified while setting up JP2 encoder\n".as_ptr(),
+            c"Invalid number of components specified while setting up JP2 encoder\n",
         );
         return false;
     }
@@ -1546,20 +1557,20 @@ pub unsafe fn opj_jp2_setup_encoder(
     (*jp2).cl = (*jp2).cl_storage.as_mut_ptr();
     *(*jp2).cl = JP2_JP2;
 
-    (*jp2).numcomps = (*image).numcomps;
+    (*jp2).numcomps = image.numcomps;
     (*jp2)
         .comps_storage
         .resize((*jp2).numcomps as usize, opj_jp2_comps::default());
     (*jp2).comps = (*jp2).comps_storage.as_mut_ptr();
 
-    let comps = (*image).comps as *mut openjpeg::opj_image_comp;
-    (*jp2).h = (*image).y1 - (*image).y0;
-    (*jp2).w = (*image).x1 - (*image).x0;
+    let comps = image.comps as *mut openjpeg::opj_image_comp;
+    (*jp2).h = image.y1 - image.y0;
+    (*jp2).w = image.x1 - image.x0;
     let depth_0 = (*comps).prec - 1;
     let sign = (*comps).sgnd;
     (*jp2).bpc = depth_0 + (sign << 7);
     let mut i = 1u32;
-    while i < (*image).numcomps {
+    while i < image.numcomps {
         let depth = (*comps.add(i as usize)).prec - 1;
         if depth_0 != depth {
             (*jp2).bpc = 255;
@@ -1571,33 +1582,33 @@ pub unsafe fn opj_jp2_setup_encoder(
     (*jp2).ipr = 0;
 
     i = 0;
-    while i < (*image).numcomps {
+    while i < image.numcomps {
         (*(*jp2).comps.add(i as usize)).bpcc =
             (*comps.add(i as usize)).prec - 1 + ((*comps.add(i as usize)).sgnd << 7);
         i += 1;
     }
 
-    if (*image).icc_profile_len != 0 {
+    if image.icc_profile_len != 0 {
         (*jp2).meth = 2;
         (*jp2).enumcs = 0;
-        (*jp2).color.icc_profile_len = (*image).icc_profile_len;
+        (*jp2).color.icc_profile_len = image.icc_profile_len;
         (*jp2).color.icc_profile_storage = core::slice::from_raw_parts(
-            (*image).icc_profile_buf as *const u8,
-            (*image).icc_profile_len as usize,
+            image.icc_profile_buf as *const u8,
+            image.icc_profile_len as usize,
         )
         .to_vec();
         (*jp2).color.icc_profile_buf = (*jp2).color.icc_profile_storage.as_mut_ptr();
     } else {
         (*jp2).meth = 1;
-        if (*image).color_space == openjpeg::opj_color_space::Srgb {
+        if image.color_space == openjpeg::opj_color_space::Srgb {
             (*jp2).enumcs = 16;
-        } else if (*image).color_space == openjpeg::opj_color_space::Gray {
+        } else if image.color_space == openjpeg::opj_color_space::Gray {
             (*jp2).enumcs = 17;
-        } else if (*image).color_space == openjpeg::opj_color_space::Sycc {
+        } else if image.color_space == openjpeg::opj_color_space::Sycc {
             (*jp2).enumcs = 18;
-        } else if (*image).color_space == openjpeg::opj_color_space::EycC {
+        } else if image.color_space == openjpeg::opj_color_space::EycC {
             (*jp2).enumcs = 24;
-        } else if (*image).color_space == openjpeg::opj_color_space::Cmyk {
+        } else if image.color_space == openjpeg::opj_color_space::Cmyk {
             (*jp2).enumcs = 12;
         }
     }
@@ -1605,7 +1616,7 @@ pub unsafe fn opj_jp2_setup_encoder(
     let mut alpha_count = 0u32;
     let mut alpha_channel = 0u32;
     i = 0;
-    while i < (*image).numcomps {
+    while i < image.numcomps {
         if (*comps.add(i as usize)).alpha != 0 {
             alpha_count += 1;
             alpha_channel = i;
@@ -1623,22 +1634,20 @@ pub unsafe fn opj_jp2_setup_encoder(
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Warning,
-                c"Alpha channel specified but unknown enumcs. No cdef box will be created.\n"
-                    .as_ptr(),
+                c"Alpha channel specified but unknown enumcs. No cdef box will be created.\n",
             );
-        } else if (*image).numcomps < color_channels + 1 {
+        } else if image.numcomps < color_channels + 1 {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Warning,
-                c"Alpha channel specified but not enough image components for cdef.\n".as_ptr(),
+                c"Alpha channel specified but not enough image components for cdef.\n",
             );
             alpha_count = 0;
         } else if alpha_channel < color_channels {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Warning,
-                c"Alpha channel position conflicts with color channel. No cdef box will be created.\n"
-                    .as_ptr(),
+                c"Alpha channel position conflicts with color channel. No cdef box will be created.\n",
             );
             alpha_count = 0;
         }
@@ -1646,16 +1655,16 @@ pub unsafe fn opj_jp2_setup_encoder(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Warning,
-            c"Multiple alpha channels specified. No cdef box will be created.\n".as_ptr(),
+            c"Multiple alpha channels specified. No cdef box will be created.\n",
         );
     }
 
     if alpha_count == 1 {
         let mut cdef = Box::new(opj_jp2_cdef::default());
         cdef.info_storage
-            .resize((*image).numcomps as usize, opj_jp2_cdef_info::default());
+            .resize(image.numcomps as usize, opj_jp2_cdef_info::default());
         cdef.info = cdef.info_storage.as_mut_ptr();
-        cdef.n = (*image).numcomps as u16;
+        cdef.n = image.numcomps as u16;
         (*jp2).color.jp2_cdef = Box::into_raw(cdef);
         i = 0;
         while i < color_channels {
@@ -1665,7 +1674,7 @@ pub unsafe fn opj_jp2_setup_encoder(
             (*info).asoc = (i + 1) as u16;
             i += 1;
         }
-        while i < (*image).numcomps {
+        while i < image.numcomps {
             let info = (*(*jp2).color.jp2_cdef).info.add(i as usize);
             (*info).cn = i as u16;
             if (*comps.add(i as usize)).alpha != 0 {
@@ -1681,7 +1690,7 @@ pub unsafe fn opj_jp2_setup_encoder(
 
     (*jp2).precedence = 0;
     (*jp2).approx = 0;
-    (*jp2).jpip_on = (*parameters).jpip_on;
+    (*jp2).jpip_on = parameters.jpip_on;
     true
 }
 
@@ -1701,15 +1710,15 @@ pub unsafe fn opj_jp2_end_decompress(
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
     let jp2_ptr = jp2;
-    if !opj_jp2_setup_end_header_reading(jp2_ptr) {
-        return false;
-    }
-    if !opj_jp2_exec(
+    opj_jp2_setup_end_header_reading(&mut *jp2_ptr);
+    if opj_jp2_exec(
         jp2_ptr,
         (*jp2_ptr).m_procedure_list.as_mut().unwrap(),
         cio,
         p_manager,
-    ) {
+    )
+    .is_err()
+    {
         return false;
     }
     j2k::opj_j2k_end_decompress((*jp2_ptr).j2k, cio, p_manager)
@@ -1722,9 +1731,7 @@ pub unsafe fn opj_jp2_end_compress(
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
     let jp2_ptr = jp2;
-    if !opj_jp2_setup_end_header_writing(jp2_ptr) {
-        return false;
-    }
+    opj_jp2_setup_end_header_writing(&mut *jp2_ptr);
     if !j2k::opj_j2k_end_compress((*jp2_ptr).j2k, cio, p_manager) {
         return false;
     }
@@ -1734,26 +1741,23 @@ pub unsafe fn opj_jp2_end_compress(
         cio,
         p_manager,
     )
+    .is_ok()
 }
 
 /// Original C function: `opj_jp2_setup_end_header_writing` (openjpeg/src/lib/openjp2/jp2.c:2154).
-pub unsafe fn opj_jp2_setup_end_header_writing(jp2: *mut opj_jp2) -> bool {
-    (*jp2)
-        .m_procedure_list
+pub fn opj_jp2_setup_end_header_writing(jp2: &mut opj_jp2) {
+    jp2.m_procedure_list
         .as_mut()
         .unwrap()
         .add(opj_jp2_write_jp2c);
-    true
 }
 
 /// Original C function: `opj_jp2_setup_end_header_reading` (openjpeg/src/lib/openjp2/jp2.c:2189).
-pub unsafe fn opj_jp2_setup_end_header_reading(jp2: *mut opj_jp2) -> bool {
-    (*jp2)
-        .m_procedure_list
+pub fn opj_jp2_setup_end_header_reading(jp2: &mut opj_jp2) {
+    jp2.m_procedure_list
         .as_mut()
         .unwrap()
         .add(opj_jp2_read_header_procedure);
-    true
 }
 
 /// Original C function: `opj_jp2_default_validation` (openjpeg/src/lib/openjp2/jp2.c:2205).
@@ -1803,22 +1807,18 @@ pub unsafe fn opj_jp2_read_header_procedure(
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"bad placed jpeg codestream\n".as_ptr(),
+                c"bad placed jpeg codestream\n",
             );
             return false;
         } else if box_.length == 0 {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Cannot handle box of undefined sizes\n".as_ptr(),
+                c"Cannot handle box of undefined sizes\n",
             );
             return false;
         } else if box_.length < l_nb_bytes_read {
-            event::opj_event_msg(
-                p_manager,
-                event::EventKind::Error,
-                c"invalid box size\n".as_ptr(),
-            );
+            event::opj_event_msg(p_manager, event::EventKind::Error, c"invalid box size\n");
             return false;
         }
 
@@ -1832,19 +1832,20 @@ pub unsafe fn opj_jp2_read_header_procedure(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Warning,
-                    c"Found a misplaced JP2 box outside jp2h box\n".as_ptr(),
+                    c"Found a misplaced JP2 box outside jp2h box\n",
                 );
                 if ((*jp2).jp2_state & JP2_STATE_HEADER) != 0 {
                     handler = l_current_handler_misplaced;
                 } else {
                     (*jp2).jp2_state |= JP2_STATE_UNKNOWN;
-                    if cio::opj_stream_skip(&mut *stream, l_current_data_size as i64, p_manager)
-                        != l_current_data_size as i64
-                    {
+                    if !matches!(
+                        cio::opj_stream_skip(&mut *stream, l_current_data_size as i64, p_manager),
+                        Ok(skip) if skip.bytes == l_current_data_size as i64
+                    ) {
                         event::opj_event_msg(
                             p_manager,
                             event::EventKind::Error,
-                            c"Problem with skipping JPEG2000 box, stream error\n".as_ptr(),
+                            c"Problem with skipping JPEG2000 box, stream error\n",
                         );
                         return false;
                     }
@@ -1855,7 +1856,7 @@ pub unsafe fn opj_jp2_read_header_procedure(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Invalid box size for remaining stream data\n".as_ptr(),
+                    c"Invalid box size for remaining stream data\n",
                 );
                 return false;
             }
@@ -1864,16 +1865,16 @@ pub unsafe fn opj_jp2_read_header_procedure(
                 l_last_data_size = l_current_data_size;
             }
             l_nb_bytes_read = cio::opj_stream_read_data(
-                stream,
-                l_current_data.as_mut_ptr(),
-                l_current_data_size as usize,
+                &mut *stream,
+                &mut l_current_data[..l_current_data_size as usize],
                 p_manager,
-            ) as u32;
+            )
+            .unwrap_or(usize::MAX) as u32;
             if l_nb_bytes_read != l_current_data_size {
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Problem with reading JPEG2000 box, stream error\n".as_ptr(),
+                    c"Problem with reading JPEG2000 box, stream error\n",
                 );
                 return false;
             }
@@ -1891,7 +1892,7 @@ pub unsafe fn opj_jp2_read_header_procedure(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Malformed JP2 file format: first box must be signature box\n".as_ptr(),
+                    c"Malformed JP2 file format: first box must be signature box\n",
                 );
                 return false;
             }
@@ -1899,26 +1900,27 @@ pub unsafe fn opj_jp2_read_header_procedure(
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Malformed JP2 file format: second box must be file type box\n".as_ptr(),
+                    c"Malformed JP2 file format: second box must be file type box\n",
                 );
                 return false;
             }
             (*jp2).jp2_state |= JP2_STATE_UNKNOWN;
-            if cio::opj_stream_skip(&mut *stream, l_current_data_size as i64, p_manager)
-                != l_current_data_size as i64
-            {
+            if !matches!(
+                cio::opj_stream_skip(&mut *stream, l_current_data_size as i64, p_manager),
+                Ok(skip) if skip.bytes == l_current_data_size as i64
+            ) {
                 if ((*jp2).jp2_state & JP2_STATE_CODESTREAM) != 0 {
                     event::opj_event_msg(
                         p_manager,
                         event::EventKind::Warning,
-                        c"Problem with skipping JPEG2000 box, stream error\n".as_ptr(),
+                        c"Problem with skipping JPEG2000 box, stream error\n",
                     );
                     return true;
                 }
                 event::opj_event_msg(
                     p_manager,
                     event::EventKind::Error,
-                    c"Problem with skipping JPEG2000 box, stream error\n".as_ptr(),
+                    c"Problem with skipping JPEG2000 box, stream error\n",
                 );
                 return false;
             }
@@ -1934,16 +1936,18 @@ pub unsafe fn opj_jp2_exec(
     p_procedure_list: &mut function_list::ProcedureList<opj_jp2>,
     stream: *mut cio::Stream,
     p_manager: *mut event::opj_event_mgr,
-) -> bool {
+) -> Result<(), Jp2ProcedureError> {
     let procedures = &p_procedure_list.procedures;
-    let mut l_result = true;
+    let mut result = Ok(());
 
     for procedure in procedures {
-        l_result &= procedure(jp2, stream, p_manager);
+        if !procedure(jp2, stream, p_manager) {
+            result = Err(Jp2ProcedureError::ProcedureFailed);
+        }
     }
 
     p_procedure_list.clear();
-    l_result
+    result
 }
 
 /// Original C function: `opj_jp2_start_compress` (openjpeg/src/lib/openjp2/jp2.c:2459).
@@ -1954,26 +1958,26 @@ pub unsafe fn opj_jp2_start_compress(
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
     let jp2_ptr = jp2;
-    if !opj_jp2_setup_encoding_validation(jp2_ptr) {
-        return false;
-    }
-    if !opj_jp2_exec(
+    opj_jp2_setup_encoding_validation(&mut *jp2_ptr);
+    if opj_jp2_exec(
         jp2_ptr,
         (*jp2_ptr).m_validation_list.as_mut().unwrap(),
         stream,
         p_manager,
-    ) {
+    )
+    .is_err()
+    {
         return false;
     }
-    if !opj_jp2_setup_header_writing(jp2_ptr) {
-        return false;
-    }
-    if !opj_jp2_exec(
+    opj_jp2_setup_header_writing(&mut *jp2_ptr);
+    if opj_jp2_exec(
         jp2_ptr,
         (*jp2_ptr).m_procedure_list.as_mut().unwrap(),
         stream,
         p_manager,
-    ) {
+    )
+    .is_err()
+    {
         return false;
     }
     j2k::opj_j2k_start_compress((*jp2_ptr).j2k, stream, p_image, p_manager)
@@ -2054,7 +2058,7 @@ pub unsafe fn opj_jp2_read_jp(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"The signature box must be the first box in the file.\n".as_ptr(),
+            c"The signature box must be the first box in the file.\n",
         );
         return false;
     }
@@ -2062,18 +2066,18 @@ pub unsafe fn opj_jp2_read_jp(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Error with JP signature Box size\n".as_ptr(),
+            c"Error with JP signature Box size\n",
         );
         return false;
     }
 
-    let mut l_magic_number = 0u32;
-    cio::opj_read_bytes_be(p_header_data, &mut l_magic_number, 4);
+    let p_header_data = core::slice::from_raw_parts(p_header_data, p_header_size as usize);
+    let l_magic_number = cio::opj_read_bytes_be_buf(p_header_data, 4);
     if l_magic_number != 0x0d0a_870a {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Error with JP Signature : bad magic number\n".as_ptr(),
+            c"Error with JP Signature : bad magic number\n",
         );
         return false;
     }
@@ -2085,7 +2089,7 @@ pub unsafe fn opj_jp2_read_jp(
 /// Original C function: `opj_jp2_read_ftyp` (openjpeg/src/lib/openjp2/jp2.c:2586).
 pub unsafe fn opj_jp2_read_ftyp(
     jp2: *mut opj_jp2,
-    mut p_header_data: *mut u8,
+    p_header_data: *mut u8,
     p_header_size: u32,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
@@ -2097,7 +2101,7 @@ pub unsafe fn opj_jp2_read_ftyp(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"The ftyp box must be the second box in the file.\n".as_ptr(),
+            c"The ftyp box must be the second box in the file.\n",
         );
         return false;
     }
@@ -2105,22 +2109,24 @@ pub unsafe fn opj_jp2_read_ftyp(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Error with FTYP signature Box size\n".as_ptr(),
+            c"Error with FTYP signature Box size\n",
         );
         return false;
     }
 
-    cio::opj_read_bytes_be(p_header_data, &mut (*jp2).brand, 4);
-    p_header_data = p_header_data.add(4);
-    cio::opj_read_bytes_be(p_header_data, &mut (*jp2).minversion, 4);
-    p_header_data = p_header_data.add(4);
+    let p_header_data = core::slice::from_raw_parts(p_header_data, p_header_size as usize);
+    let mut offset = 0usize;
+    (*jp2).brand = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    (*jp2).minversion = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
 
     let l_remaining_bytes = p_header_size - 8;
     if (l_remaining_bytes & 0x3) != 0 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Error with FTYP signature Box size\n".as_ptr(),
+            c"Error with FTYP signature Box size\n",
         );
         return false;
     }
@@ -2136,8 +2142,8 @@ pub unsafe fn opj_jp2_read_ftyp(
 
     let mut i = 0u32;
     while i < (*jp2).numcl {
-        cio::opj_read_bytes_be(p_header_data, &mut *(*jp2).cl.add(i as usize), 4);
-        p_header_data = p_header_data.add(4);
+        *(*jp2).cl.add(i as usize) = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
         i += 1;
     }
 
@@ -2152,7 +2158,10 @@ pub unsafe fn opj_jp2_skip_jp2c(
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
     (*jp2).j2k_codestream_offset = cio::opj_stream_tell(&*stream);
-    cio::opj_stream_skip(&mut *stream, 8, p_manager) == 8
+    matches!(
+        cio::opj_stream_skip(&mut *stream, 8, p_manager),
+        Ok(skip) if skip.bytes == 8
+    )
 }
 
 /// Original C function: `opj_jpip_skip_iptr` (openjpeg/src/lib/openjp2/jp2.c:2663).
@@ -2162,19 +2171,22 @@ pub unsafe fn opj_jpip_skip_iptr(
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
     (*jp2).jpip_iptr_offset = cio::opj_stream_tell(&*stream);
-    cio::opj_stream_skip(&mut *stream, 24, p_manager) == 24
+    matches!(
+        cio::opj_stream_skip(&mut *stream, 24, p_manager),
+        Ok(skip) if skip.bytes == 24
+    )
 }
 
 /// Original C function: `opj_jp2_read_jp2h` (openjpeg/src/lib/openjp2/jp2.c:2691).
 pub unsafe fn opj_jp2_read_jp2h(
     jp2: *mut opj_jp2,
-    mut p_header_data: *mut u8,
-    mut p_header_size: u32,
+    p_header_data: *mut u8,
+    p_header_size: u32,
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
     let mut box_ = opj_jp2_box::default();
     let mut l_box_size = 0u32;
-    let mut l_has_ihdr = 0;
+    let mut l_has_ihdr = false;
 
     assert!(!p_header_data.is_null());
     assert!(!jp2.is_null());
@@ -2184,59 +2196,65 @@ pub unsafe fn opj_jp2_read_jp2h(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"The JP2 Header box must be after the file type box.\n".as_ptr(),
+            c"The JP2 Header box must be after the file type box.\n",
         );
         return false;
     }
 
     (*jp2).jp2_img_state = JP2_IMG_STATE_NONE;
-    while p_header_size > 0 {
+    let p_header_data = core::slice::from_raw_parts(p_header_data, p_header_size as usize);
+    let mut offset = 0usize;
+    while offset < p_header_size as usize {
+        let remaining_size = (p_header_size as usize - offset) as u32;
         if !opj_jp2_read_boxhdr_char(
             &mut box_,
-            p_header_data,
+            p_header_data.as_ptr().add(offset) as *mut u8,
             &mut l_box_size,
-            p_header_size,
+            remaining_size,
             p_manager,
         ) {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Stream error while reading JP2 Header box\n".as_ptr(),
+                c"Stream error while reading JP2 Header box\n",
             );
             return false;
         }
-        if box_.length > p_header_size {
+        if box_.length > remaining_size {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Stream error while reading JP2 Header box: box length is inconsistent.\n"
-                    .as_ptr(),
+                c"Stream error while reading JP2 Header box: box length is inconsistent.\n",
             );
             return false;
         }
 
         let l_current_handler = opj_jp2_img_find_handler(box_.type_);
         let l_current_data_size = box_.length - l_box_size;
-        p_header_data = p_header_data.add(l_box_size as usize);
+        let data_offset = offset + l_box_size as usize;
         if let Some(handler) = l_current_handler {
-            if !(handler.handler)(jp2, p_header_data, l_current_data_size, p_manager) {
+            if !(handler.handler)(
+                jp2,
+                p_header_data.as_ptr().add(data_offset) as *mut u8,
+                l_current_data_size,
+                p_manager,
+            ) {
                 return false;
             }
         } else {
             (*jp2).jp2_img_state |= JP2_IMG_STATE_UNKNOWN;
         }
         if box_.type_ == JP2_IHDR {
-            l_has_ihdr = 1;
+            l_has_ihdr = true;
         }
-        p_header_data = p_header_data.add(l_current_data_size as usize);
-        p_header_size -= box_.length;
+        offset += box_.length as usize;
     }
 
-    if l_has_ihdr == 0 {
+    if !l_has_ihdr {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Stream error while reading JP2 Header box: no 'ihdr' box.\n".as_ptr(),
+            c"Stream error while reading JP2 Header box: no 'ihdr' box.\n",
         );
         return false;
     }
@@ -2248,7 +2266,7 @@ pub unsafe fn opj_jp2_read_jp2h(
 /// Original C function: `opj_jp2_read_boxhdr_char` (openjpeg/src/lib/openjp2/jp2.c:2765).
 pub unsafe fn opj_jp2_read_boxhdr_char(
     box_: *mut opj_jp2_box,
-    mut p_data: *mut u8,
+    p_data: *mut u8,
     p_number_bytes_read: *mut u32,
     p_box_max_size: u32,
     p_manager: *mut event::opj_event_mgr,
@@ -2262,49 +2280,46 @@ pub unsafe fn opj_jp2_read_boxhdr_char(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Cannot handle box of less than 8 bytes\n".as_ptr(),
+            c"Cannot handle box of less than 8 bytes\n",
         );
         return false;
     }
 
-    let mut l_value = 0u32;
-    cio::opj_read_bytes_be(p_data, &mut l_value, 4);
-    p_data = p_data.add(4);
-    (*box_).length = l_value;
-    cio::opj_read_bytes_be(p_data, &mut l_value, 4);
-    p_data = p_data.add(4);
-    (*box_).type_ = l_value;
+    let p_data = core::slice::from_raw_parts(p_data, p_box_max_size as usize);
+    let mut offset = 0usize;
+    (*box_).length = cio::opj_read_bytes_be_buf(&p_data[offset..], 4);
+    offset += 4;
+    (*box_).type_ = cio::opj_read_bytes_be_buf(&p_data[offset..], 4);
+    offset += 4;
     *p_number_bytes_read = 8;
 
     if (*box_).length == 1 {
-        let mut l_xl_part_size = 0u32;
         if p_box_max_size < 16 {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Cannot handle XL box of less than 16 bytes\n".as_ptr(),
+                c"Cannot handle XL box of less than 16 bytes\n",
             );
             return false;
         }
-        cio::opj_read_bytes_be(p_data, &mut l_xl_part_size, 4);
-        p_data = p_data.add(4);
+        let l_xl_part_size = cio::opj_read_bytes_be_buf(&p_data[offset..], 4);
+        offset += 4;
         *p_number_bytes_read += 4;
         if l_xl_part_size != 0 {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Cannot handle box sizes higher than 2^32\n".as_ptr(),
+                c"Cannot handle box sizes higher than 2^32\n",
             );
             return false;
         }
-        cio::opj_read_bytes_be(p_data, &mut l_value, 4);
+        (*box_).length = cio::opj_read_bytes_be_buf(&p_data[offset..], 4);
         *p_number_bytes_read += 4;
-        (*box_).length = l_value;
         if (*box_).length == 0 {
             event::opj_event_msg(
                 p_manager,
                 event::EventKind::Error,
-                c"Cannot handle box of undefined sizes\n".as_ptr(),
+                c"Cannot handle box of undefined sizes\n",
             );
             return false;
         }
@@ -2312,7 +2327,7 @@ pub unsafe fn opj_jp2_read_boxhdr_char(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Cannot handle box of undefined sizes\n".as_ptr(),
+            c"Cannot handle box of undefined sizes\n",
         );
         return false;
     }
@@ -2321,7 +2336,7 @@ pub unsafe fn opj_jp2_read_boxhdr_char(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Box length is inconsistent.\n".as_ptr(),
+            c"Box length is inconsistent.\n",
         );
         return false;
     }
@@ -2336,33 +2351,33 @@ pub unsafe fn opj_jp2_read_header(
     p_manager: *mut event::opj_event_mgr,
 ) -> bool {
     let jp2_ptr = jp2;
-    if !opj_jp2_setup_decoding_validation(jp2_ptr) {
-        return false;
-    }
-    if !opj_jp2_setup_header_reading(jp2_ptr) {
-        return false;
-    }
-    if !opj_jp2_exec(
+    opj_jp2_setup_decoding_validation(&mut *jp2_ptr);
+    opj_jp2_setup_header_reading(&mut *jp2_ptr);
+    if opj_jp2_exec(
         jp2_ptr,
         (*jp2_ptr).m_validation_list.as_mut().unwrap(),
         p_stream,
         p_manager,
-    ) {
+    )
+    .is_err()
+    {
         return false;
     }
-    if !opj_jp2_exec(
+    if opj_jp2_exec(
         jp2_ptr,
         (*jp2_ptr).m_procedure_list.as_mut().unwrap(),
         p_stream,
         p_manager,
-    ) {
+    )
+    .is_err()
+    {
         return false;
     }
     if (*jp2_ptr).has_jp2h == 0 {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"JP2H box missing. Required.\n".as_ptr(),
+            c"JP2H box missing. Required.\n",
         );
         return false;
     }
@@ -2370,7 +2385,7 @@ pub unsafe fn opj_jp2_read_header(
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"IHDR box_missing. Required.\n".as_ptr(),
+            c"IHDR box_missing. Required.\n",
         );
         return false;
     }
@@ -2404,61 +2419,47 @@ pub unsafe fn opj_jp2_read_header(
 }
 
 /// Original C function: `opj_jp2_setup_encoding_validation` (openjpeg/src/lib/openjp2/jp2.c:2907).
-pub unsafe fn opj_jp2_setup_encoding_validation(jp2: *mut opj_jp2) -> bool {
-    (*jp2)
-        .m_validation_list
+pub fn opj_jp2_setup_encoding_validation(jp2: &mut opj_jp2) {
+    jp2.m_validation_list
         .as_mut()
         .unwrap()
         .add(opj_jp2_default_validation);
-    true
 }
 
 /// Original C function: `opj_jp2_setup_decoding_validation` (openjpeg/src/lib/openjp2/jp2.c:2923).
-pub unsafe fn opj_jp2_setup_decoding_validation(jp2: *mut opj_jp2) -> bool {
+pub fn opj_jp2_setup_decoding_validation(jp2: &mut opj_jp2) {
     let _ = jp2;
-    true
 }
 
 /// Original C function: `opj_jp2_setup_header_writing` (openjpeg/src/lib/openjp2/jp2.c:2938).
-pub unsafe fn opj_jp2_setup_header_writing(jp2: *mut opj_jp2) -> bool {
-    (*jp2)
-        .m_procedure_list
-        .as_mut()
-        .unwrap()
-        .add(opj_jp2_write_jp);
-    (*jp2)
-        .m_procedure_list
+pub fn opj_jp2_setup_header_writing(jp2: &mut opj_jp2) {
+    jp2.m_procedure_list.as_mut().unwrap().add(opj_jp2_write_jp);
+    jp2.m_procedure_list
         .as_mut()
         .unwrap()
         .add(opj_jp2_write_ftyp);
-    (*jp2)
-        .m_procedure_list
+    jp2.m_procedure_list
         .as_mut()
         .unwrap()
         .add(opj_jp2_write_jp2h);
-    if (*jp2).jpip_on {
-        (*jp2)
-            .m_procedure_list
+    if jp2.jpip_on {
+        jp2.m_procedure_list
             .as_mut()
             .unwrap()
             .add(opj_jpip_skip_iptr);
     }
-    (*jp2)
-        .m_procedure_list
+    jp2.m_procedure_list
         .as_mut()
         .unwrap()
         .add(opj_jp2_skip_jp2c);
-    true
 }
 
 /// Original C function: `opj_jp2_setup_header_reading` (openjpeg/src/lib/openjp2/jp2.c:2973).
-pub unsafe fn opj_jp2_setup_header_reading(jp2: *mut opj_jp2) -> bool {
-    (*jp2)
-        .m_procedure_list
+pub fn opj_jp2_setup_header_reading(jp2: &mut opj_jp2) {
+    jp2.m_procedure_list
         .as_mut()
         .unwrap()
         .add(opj_jp2_read_header_procedure);
-    true
 }
 
 /// Original C function: `opj_jp2_read_tile_header` (openjpeg/src/lib/openjp2/jp2.c:2990).
@@ -2610,13 +2611,13 @@ pub unsafe fn opj_jp2_get_tile(
     event::opj_event_msg(
         p_manager,
         event::EventKind::Warning,
-        c"JP2 boxes after the codestream will not be read by this function.\n".as_ptr(),
+        c"JP2 boxes after the codestream will not be read by this function.\n",
     );
     if !j2k::opj_j2k_get_tile((*p_jp2_ptr).j2k, p_stream, p_image, p_manager, tile_index) {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to decode the codestream in the JP2 file\n".as_ptr(),
+            c"Failed to decode the codestream in the JP2 file\n",
         );
         return false;
     }
@@ -2695,32 +2696,32 @@ pub unsafe fn opj_jpip_write_iptr(
 ) -> bool {
     let mut l_data_header = [0u8; 24];
     let j2k_codestream_exit = cio::opj_stream_tell(&*cio);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), 24, 4);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr().add(4), JPIP_IPTR, 4);
-    cio::opj_write_double_be(l_data_header.as_mut_ptr().add(8), 0.0);
-    cio::opj_write_double_be(l_data_header.as_mut_ptr().add(16), 0.0);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_IPTR, 4);
+    cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
+    cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
-    if !cio::opj_stream_seek(&mut *cio, (*jp2).jpip_iptr_offset, p_manager) {
+    if cio::opj_stream_seek(&mut *cio, (*jp2).jpip_iptr_offset, p_manager).is_err() {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
-    if cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 24, p_manager) != 24 {
+    if cio::opj_stream_write_data(&mut *cio, &l_data_header[..24], p_manager) != Ok(24) {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
-    if !cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager) {
+    if cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager).is_err() {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
@@ -2735,25 +2736,25 @@ pub unsafe fn opj_jpip_write_fidx(
 ) -> bool {
     let _ = jp2;
     let mut l_data_header = [0u8; 24];
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), 24, 4);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr().add(4), JPIP_FIDX, 4);
-    cio::opj_write_double_be(l_data_header.as_mut_ptr().add(8), 0.0);
-    cio::opj_write_double_be(l_data_header.as_mut_ptr().add(16), 0.0);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_FIDX, 4);
+    cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
+    cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
-    if cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 24, p_manager) != 24 {
+    if cio::opj_stream_write_data(&mut *cio, &l_data_header[..24], p_manager) != Ok(24) {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
     let j2k_codestream_exit = cio::opj_stream_tell(&*cio);
-    if !cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager) {
+    if cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager).is_err() {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
@@ -2769,33 +2770,33 @@ pub unsafe fn opj_jpip_write_cidx(
     let _ = jp2;
     let mut l_data_header = [0u8; 24];
     let j2k_codestream_exit = cio::opj_stream_tell(&*cio);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), 24, 4);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr().add(4), JPIP_CIDX, 4);
-    cio::opj_write_double_be(l_data_header.as_mut_ptr().add(8), 0.0);
-    cio::opj_write_double_be(l_data_header.as_mut_ptr().add(16), 0.0);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_CIDX, 4);
+    cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
+    cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
-    if !cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager) {
+    if cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager).is_err() {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
-    if cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 24, p_manager) != 24 {
+    if cio::opj_stream_write_data(&mut *cio, &l_data_header[..24], p_manager) != Ok(24) {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
     let j2k_codestream_exit = cio::opj_stream_tell(&*cio);
-    if !cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager) {
+    if cio::opj_stream_seek(&mut *cio, j2k_codestream_exit, p_manager).is_err() {
         event::opj_event_msg(
             p_manager,
             event::EventKind::Error,
-            c"Failed to seek in the stream.\n".as_ptr(),
+            c"Failed to seek in the stream.\n",
         );
         return false;
     }
@@ -2813,26 +2814,26 @@ pub unsafe fn write_prxy(
 ) {
     let mut l_data_header = [0u8; 8];
     let lenp = cio::opj_stream_tell(&*cio);
-    cio::opj_stream_skip(&mut *cio, 4, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), 0x7072_7879, 4);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 4, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), offset_jp2c as u32, 4);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 4, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), length_jp2c as u32, 4);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr().add(4), JP2_JP2C, 4);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 8, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), 1, 1);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 1, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), offset_idx as u32, 4);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 4, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), length_idx as u32, 4);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr().add(4), JPIP_CIDX, 4);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 8, p_manager);
+    let _ = cio::opj_stream_skip(&mut *cio, 4, p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], 0x7072_7879, 4);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..4], p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], offset_jp2c as u32, 4);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..4], p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], length_jp2c as u32, 4);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JP2_JP2C, 4);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..8], p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], 1, 1);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..1], p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], offset_idx as u32, 4);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..4], p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], length_idx as u32, 4);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_CIDX, 4);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..8], p_manager);
     let len = cio::opj_stream_tell(&*cio) - lenp;
-    cio::opj_stream_seek(&mut *cio, lenp, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), len as u32, 4);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 4, p_manager);
-    cio::opj_stream_seek(&mut *cio, lenp + len, p_manager);
+    let _ = cio::opj_stream_seek(&mut *cio, lenp, p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], len as u32, 4);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..4], p_manager);
+    let _ = cio::opj_stream_seek(&mut *cio, lenp + len, p_manager);
 }
 
 /// Original C function: `write_fidx` (openjpeg/src/lib/openjp2/jp2.c:3401).
@@ -2846,9 +2847,9 @@ pub unsafe fn write_fidx(
 ) -> i32 {
     let mut l_data_header = [0u8; 4];
     let lenp = cio::opj_stream_tell(&*cio);
-    cio::opj_stream_skip(&mut *cio, 4, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), JPIP_FIDX, 4);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 4, p_manager);
+    let _ = cio::opj_stream_skip(&mut *cio, 4, p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], JPIP_FIDX, 4);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..4], p_manager);
     write_prxy(
         offset_jp2c,
         length_jp2c,
@@ -2858,9 +2859,9 @@ pub unsafe fn write_fidx(
         p_manager,
     );
     let len = cio::opj_stream_tell(&*cio) - lenp;
-    cio::opj_stream_seek(&mut *cio, lenp, p_manager);
-    cio::opj_write_bytes_be(l_data_header.as_mut_ptr(), len as u32, 4);
-    cio::opj_stream_write_data(cio, l_data_header.as_ptr(), 4, p_manager);
-    cio::opj_stream_seek(&mut *cio, lenp + len, p_manager);
+    let _ = cio::opj_stream_seek(&mut *cio, lenp, p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], len as u32, 4);
+    let _ = cio::opj_stream_write_data(&mut *cio, &l_data_header[..4], p_manager);
+    let _ = cio::opj_stream_seek(&mut *cio, lenp + len, p_manager);
     len as i32
 }
