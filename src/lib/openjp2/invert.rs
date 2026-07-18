@@ -9,22 +9,14 @@ pub unsafe fn opj_matrix_inversion_f(
     p_src_matrix: *mut f32,
     p_dest_matrix: *mut f32,
     nb_compo: u32,
-) -> i32 {
-    let l_permutation_size = nb_compo.wrapping_mul(size_of::<u32>() as u32);
-    let l_swap_size = nb_compo.wrapping_mul(size_of::<f32>() as u32);
-    let l_total_size = l_permutation_size.wrapping_add(3u32.wrapping_mul(l_swap_size));
+) -> bool {
+    let mut l_permutations_storage = vec![0u32; nb_compo as usize];
+    let mut l_double_data_storage = vec![0.0f32; 3usize.wrapping_mul(nb_compo as usize)];
+    let l_permutations = l_permutations_storage.as_mut_ptr();
+    let l_double_data = l_double_data_storage.as_mut_ptr();
 
-    let l_data = opj_malloc::opj_malloc(l_total_size as usize) as *mut u8;
-    if l_data.is_null() {
-        return 0;
-    }
-    let l_permutations = l_data as *mut u32;
-    let l_double_data = l_data.add(l_permutation_size as usize) as *mut f32;
-    ptr::write_bytes(l_permutations as *mut u8, 0, l_permutation_size as usize);
-
-    if opj_lup_decompose(p_src_matrix, l_permutations, l_double_data, nb_compo) == 0 {
-        opj_malloc::opj_free(l_data as OpjStubField);
-        return 0;
+    if !opj_lup_decompose(p_src_matrix, l_permutations, l_double_data, nb_compo) {
+        return false;
     }
 
     opj_lup_invert(
@@ -36,9 +28,8 @@ pub unsafe fn opj_matrix_inversion_f(
         l_double_data.add(nb_compo as usize),
         l_double_data.add((2 * nb_compo) as usize),
     );
-    opj_malloc::opj_free(l_data as OpjStubField);
 
-    1
+    true
 }
 
 /// Original C function: `opj_lupDecompose` (openjpeg/src/lib/openjp2/invert.c:107).
@@ -47,7 +38,7 @@ pub unsafe fn opj_lup_decompose(
     permutations: *mut u32,
     p_swap_area: *mut f32,
     nb_compo: u32,
-) -> i32 {
+) -> bool {
     let mut tmp_permutations = permutations;
     let mut k2: u32 = 0;
     let mut l_tmp_matrix = matrix;
@@ -85,7 +76,7 @@ pub unsafe fn opj_lup_decompose(
         }
 
         if p == 0.0 {
-            return 0;
+            return false;
         }
 
         if k2 != k {
@@ -130,7 +121,7 @@ pub unsafe fn opj_lup_decompose(
         tmp_permutations = tmp_permutations.add(1);
         k += 1;
     }
-    1
+    true
 }
 
 /// Original C function: `opj_lupSolve` (openjpeg/src/lib/openjp2/invert.c:208).

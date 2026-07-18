@@ -1,21 +1,3 @@
-pub type OpjStubField = usize;
-
-pub type OPJ_BOOL = i32;
-pub type OPJ_BYTE = u8;
-pub type OPJ_SBYTE = i8;
-pub type OPJ_INT8 = i8;
-pub type OPJ_UINT8 = u8;
-pub type OPJ_INT16 = i16;
-pub type OPJ_UINT16 = u16;
-pub type OPJ_INT32 = i32;
-pub type OPJ_UINT32 = u32;
-pub type OPJ_INT64 = i64;
-pub type OPJ_UINT64 = u64;
-pub type OPJ_FLOAT32 = f32;
-pub type OPJ_FLOAT64 = f64;
-pub type OPJ_SIZE_T = usize;
-pub type OPJ_OFF_T = i64;
-
 pub mod bio;
 pub mod cio;
 pub mod dwt;
@@ -30,10 +12,8 @@ pub mod mct;
 pub mod mqc;
 pub mod openjpeg;
 pub mod opj_clock;
-pub mod opj_codec;
 pub mod opj_includes;
 pub mod opj_intmath;
-pub mod opj_malloc;
 pub mod pi;
 pub mod sparse_array;
 pub mod t1;

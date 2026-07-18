@@ -43,112 +43,108 @@ const OPJ_DWT_NORMS_REAL: [[f64; 10]; 4] = [
     ],
 ];
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct dwt_local {
-    /// C type: `OPJ_INT32 *`
+#[derive(Clone, Debug, Default)]
+pub struct DwtLocal {
+    /// C type: `i32 *`
     pub mem: *mut i32,
-    /// C type: `OPJ_INT32`
+    pub mem_storage: Vec<i32>,
+    /// C type: `i32`
     pub dn: i32,
-    /// C type: `OPJ_INT32`
+    /// C type: `i32`
     pub sn: i32,
-    /// C type: `OPJ_INT32`
+    /// C type: `i32`
     pub cas: i32,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct v8dwt_local {
-    /// C type: `opj_v8_t *`
-    pub wavelet: *mut opj_v8_t,
-    /// C type: `OPJ_INT32`
+#[derive(Clone, Debug, Default)]
+pub struct V8DwtLocal {
+    /// C type: `V8 *`
+    pub wavelet: *mut V8,
+    pub wavelet_storage: Vec<V8>,
+    /// C type: `i32`
     pub dn: i32,
-    /// C type: `OPJ_INT32`
+    /// C type: `i32`
     pub sn: i32,
-    /// C type: `OPJ_INT32`
+    /// C type: `i32`
     pub cas: i32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub win_l_x0: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub win_l_x1: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub win_h_x0: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub win_h_x1: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct opj_v8_t {
+pub struct V8 {
     pub f: [f32; NB_ELTS_V8],
 }
 
-pub type opj_encode_and_deinterleave_v_fnptr_type = unsafe fn(
-    *mut core::ffi::c_void,
-    *mut core::ffi::c_void,
-    OPJ_UINT32,
-    OPJ_BOOL,
-    OPJ_UINT32,
-    OPJ_UINT32,
-);
+pub type opj_encode_and_deinterleave_v_fnptr_type =
+    unsafe fn(*mut i32, *mut i32, u32, bool, u32, u32);
 pub type opj_encode_and_deinterleave_h_one_row_fnptr_type =
-    unsafe fn(*mut core::ffi::c_void, *mut core::ffi::c_void, OPJ_UINT32, OPJ_BOOL);
+    unsafe fn(*mut i32, *mut i32, u32, bool);
 
-#[derive(Clone, Copy, Debug)]
-pub struct opj_dwt_encode_h_job {
-    pub h: dwt_local,
-    pub rw: OPJ_UINT32,
-    pub w: OPJ_UINT32,
-    pub tiledp: *mut OPJ_INT32,
-    pub min_j: OPJ_UINT32,
-    pub max_j: OPJ_UINT32,
+#[derive(Debug)]
+pub struct DwtEncodeHJob {
+    pub h: DwtLocal,
+    pub rw: u32,
+    pub w: u32,
+    pub tiledp: *mut i32,
+    pub min_j: u32,
+    pub max_j: u32,
     pub p_function: opj_encode_and_deinterleave_h_one_row_fnptr_type,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct opj_dwt_encode_v_job {
-    pub v: dwt_local,
-    pub rh: OPJ_UINT32,
-    pub w: OPJ_UINT32,
-    pub tiledp: *mut OPJ_INT32,
-    pub min_j: OPJ_UINT32,
-    pub max_j: OPJ_UINT32,
+#[derive(Debug)]
+pub struct DwtEncodeVJob {
+    pub v: DwtLocal,
+    pub rh: u32,
+    pub w: u32,
+    pub tiledp: *mut i32,
+    pub min_j: u32,
+    pub max_j: u32,
     pub p_encode_and_deinterleave_v: opj_encode_and_deinterleave_v_fnptr_type,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct opj_dwt_decode_h_job {
-    pub h: dwt_local,
-    pub rw: OPJ_UINT32,
-    pub w: OPJ_UINT32,
-    pub tiledp: *mut OPJ_INT32,
-    pub min_j: OPJ_UINT32,
-    pub max_j: OPJ_UINT32,
+#[derive(Debug)]
+pub struct DwtDecodeHJob {
+    pub h: DwtLocal,
+    pub rw: u32,
+    pub w: u32,
+    pub tiledp: *mut i32,
+    pub min_j: u32,
+    pub max_j: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct opj_dwt_decode_v_job {
-    pub v: dwt_local,
-    pub rh: OPJ_UINT32,
-    pub w: OPJ_UINT32,
-    pub tiledp: *mut OPJ_INT32,
-    pub min_j: OPJ_UINT32,
-    pub max_j: OPJ_UINT32,
+#[derive(Debug)]
+pub struct DwtDecodeVJob {
+    pub v: DwtLocal,
+    pub rh: u32,
+    pub w: u32,
+    pub tiledp: *mut i32,
+    pub min_j: u32,
+    pub max_j: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct opj_dwt97_decode_h_job {
-    pub h: v8dwt_local,
-    pub rw: OPJ_UINT32,
-    pub w: OPJ_UINT32,
-    pub aj: *mut OPJ_FLOAT32,
-    pub nb_rows: OPJ_UINT32,
+#[derive(Debug)]
+pub struct Dwt97DecodeHJob {
+    pub h: V8DwtLocal,
+    pub rw: u32,
+    pub w: u32,
+    pub aj: *mut f32,
+    pub nb_rows: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct opj_dwt97_decode_v_job {
-    pub v: v8dwt_local,
-    pub rh: OPJ_UINT32,
-    pub w: OPJ_UINT32,
-    pub aj: *mut OPJ_FLOAT32,
-    pub nb_columns: OPJ_UINT32,
+#[derive(Debug)]
+pub struct Dwt97DecodeVJob {
+    pub v: V8DwtLocal,
+    pub rh: u32,
+    pub w: u32,
+    pub aj: *mut f32,
+    pub nb_columns: u32,
 }
 
 /// Original C function: `opj_dwt_deinterleave_h` (openjpeg/src/lib/openjp2/dwt.c:231).
@@ -171,7 +167,7 @@ pub unsafe fn opj_dwt_deinterleave_h(a: *const i32, b: *mut i32, dn: i32, sn: i3
 }
 
 /// Original C function: `opj_dwt_interleave_h` (openjpeg/src/lib/openjp2/dwt.c:258).
-pub unsafe fn opj_dwt_interleave_h(h: *const dwt_local, a: *mut i32) {
+pub unsafe fn opj_dwt_interleave_h(h: *const DwtLocal, a: *mut i32) {
     let h = &*h;
     let mut ai = a;
     let mut bi = h.mem.add(h.cas as usize);
@@ -194,7 +190,7 @@ pub unsafe fn opj_dwt_interleave_h(h: *const dwt_local, a: *mut i32) {
 }
 
 /// Original C function: `opj_dwt_interleave_v` (openjpeg/src/lib/openjp2/dwt.c:279).
-pub unsafe fn opj_dwt_interleave_v(v: *const dwt_local, a: *mut i32, x: i32) {
+pub unsafe fn opj_dwt_interleave_v(v: *const DwtLocal, a: *mut i32, x: i32) {
     let v = &*v;
     let mut ai = a;
     let mut bi = v.mem.add(v.cas as usize);
@@ -280,7 +276,7 @@ pub unsafe fn opj_dwt_decode_1_(a: *mut i32, dn: i32, sn: i32, cas: i32) {
 }
 
 /// Original C function: `opj_dwt_decode_1` (openjpeg/src/lib/openjp2/dwt.c:333).
-pub unsafe fn opj_dwt_decode_1(v: *const dwt_local) {
+pub unsafe fn opj_dwt_decode_1(v: *const DwtLocal) {
     let v = &*v;
     opj_dwt_decode_1_(v.mem, v.dn, v.sn, v.cas);
 }
@@ -389,7 +385,7 @@ pub unsafe fn opj_idwt53_h_cas1(tmp: *mut i32, sn: i32, len: i32, tiledp: *mut i
 }
 
 /// Original C function: `opj_idwt53_h` (openjpeg/src/lib/openjp2/dwt.c:671).
-pub unsafe fn opj_idwt53_h(dwt: *const dwt_local, tiledp: *mut i32) {
+pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
     let dwt = &*dwt;
     let sn = dwt.sn;
     let len = sn + dwt.dn;
@@ -555,7 +551,7 @@ pub unsafe fn opj_idwt3_v_cas1(
 
 /// Original C function: `opj_idwt53_v` (openjpeg/src/lib/openjp2/dwt.c:1099).
 pub unsafe fn opj_idwt53_v(
-    dwt: *const dwt_local,
+    dwt: *const DwtLocal,
     mut tiledp_col: *mut i32,
     stride: usize,
     nb_cols: i32,
@@ -681,8 +677,7 @@ pub unsafe fn opj_dwt_encode_step2(fl: *mut f32, mut fw: *mut f32, end: u32, m: 
 }
 
 /// Original C function: `opj_dwt_encode_1_real` (openjpeg/src/lib/openjp2/dwt.c:1264).
-pub unsafe fn opj_dwt_encode_1_real(a_in: *mut core::ffi::c_void, dn: i32, sn: i32, cas: i32) {
-    let w = a_in as *mut f32;
+pub unsafe fn opj_dwt_encode_1_real(w: *mut f32, dn: i32, sn: i32, cas: i32) {
     assert!(dn + sn > 1);
     let (a, b) = if cas == 0 {
         (0usize, 1usize)
@@ -738,17 +733,15 @@ pub unsafe fn opj_dwt_encode_stepsize(
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_h_one_row` (openjpeg/src/lib/openjp2/dwt.c:1332).
 pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row(
-    row_in: *mut core::ffi::c_void,
-    tmp_in: *mut core::ffi::c_void,
+    row: *mut i32,
+    tmp: *mut i32,
     width: u32,
-    even: i32,
+    even: bool,
 ) {
-    let row = row_in as *mut i32;
-    let tmp = tmp_in as *mut i32;
-    let sn = ((width + if even != 0 { 1 } else { 0 }) >> 1) as i32;
+    let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
     let dn = (width - sn as u32) as i32;
 
-    if even != 0 {
+    if even {
         if width > 1 {
             let mut i = 0;
             while i < sn - 1 {
@@ -805,95 +798,83 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row(
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_h_one_row_real` (openjpeg/src/lib/openjp2/dwt.c:1386).
 pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
-    row_in: *mut core::ffi::c_void,
-    tmp_in: *mut core::ffi::c_void,
+    row_in: *mut i32,
+    tmp_in: *mut i32,
     width: u32,
-    even: i32,
+    even: bool,
 ) {
     let row = row_in as *mut f32;
     let tmp = tmp_in as *mut f32;
-    let sn = ((width + if even != 0 { 1 } else { 0 }) >> 1) as i32;
+    let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
     let dn = (width - sn as u32) as i32;
     if width == 1 {
         return;
     }
     core::ptr::copy_nonoverlapping(row, tmp, width as usize);
-    opj_dwt_encode_1_real(
-        tmp as *mut core::ffi::c_void,
-        dn,
-        sn,
-        if even != 0 { 0 } else { 1 },
-    );
+    opj_dwt_encode_1_real(tmp, dn, sn, if even { 0 } else { 1 });
     opj_dwt_deinterleave_h(
-        tmp as *const i32,
-        row as *mut i32,
+        tmp_in as *const i32,
+        row_in,
         dn,
         sn,
-        if even != 0 { 0 } else { 1 },
+        if even { 0 } else { 1 },
     );
 }
 
 /// Original C function: `opj_dwt_encode_h_func` (openjpeg/src/lib/openjp2/dwt.c:1416).
-pub unsafe fn opj_dwt_encode_h_func(user_data: *mut core::ffi::c_void, tls: OpjStubField) {
+pub unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: *mut thread::RustTls) {
     let _ = tls;
-    let job = user_data as *mut opj_dwt_encode_h_job;
-    let mut j = (*job).min_j;
-    while j < (*job).max_j {
-        let aj = (*job).tiledp.add(j as usize * (*job).w as usize);
-        ((*job).p_function)(
-            aj as *mut core::ffi::c_void,
-            (*job).h.mem as *mut core::ffi::c_void,
-            (*job).rw,
-            if (*job).h.cas == 0 { 1 } else { 0 },
-        );
+    let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt_encode_h_func");
+    };
+    job.h.mem = job.h.mem_storage.as_mut_ptr();
+    let mut j = job.min_j;
+    while j < job.max_j {
+        let aj = job.tiledp.add(j as usize * job.w as usize);
+        (job.p_function)(aj, job.h.mem, job.rw, job.h.cas == 0);
         j += 1;
     }
-
-    opj_malloc::opj_aligned_free((*job).h.mem as OpjStubField);
-    opj_malloc::opj_free(job as OpjStubField);
 }
 
 /// Original C function: `opj_dwt_encode_v_func` (openjpeg/src/lib/openjp2/dwt.c:1443).
-pub unsafe fn opj_dwt_encode_v_func(user_data: *mut core::ffi::c_void, tls: OpjStubField) {
+pub unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: *mut thread::RustTls) {
     let _ = tls;
-    let job = user_data as *mut opj_dwt_encode_v_job;
-    let mut j = (*job).min_j;
-    while j + NB_ELTS_V8 as OPJ_UINT32 - 1 < (*job).max_j {
-        ((*job).p_encode_and_deinterleave_v)(
-            (*job).tiledp.add(j as usize) as *mut core::ffi::c_void,
-            (*job).v.mem as *mut core::ffi::c_void,
-            (*job).rh,
-            if (*job).v.cas == 0 { 1 } else { 0 },
-            (*job).w,
-            NB_ELTS_V8 as OPJ_UINT32,
+    let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt_encode_v_func");
+    };
+    job.v.mem = job.v.mem_storage.as_mut_ptr();
+    let mut j = job.min_j;
+    while j + NB_ELTS_V8 as u32 - 1 < job.max_j {
+        (job.p_encode_and_deinterleave_v)(
+            job.tiledp.add(j as usize),
+            job.v.mem,
+            job.rh,
+            job.v.cas == 0,
+            job.w,
+            NB_ELTS_V8 as u32,
         );
-        j += NB_ELTS_V8 as OPJ_UINT32;
+        j += NB_ELTS_V8 as u32;
     }
-    if j < (*job).max_j {
-        ((*job).p_encode_and_deinterleave_v)(
-            (*job).tiledp.add(j as usize) as *mut core::ffi::c_void,
-            (*job).v.mem as *mut core::ffi::c_void,
-            (*job).rh,
-            if (*job).v.cas == 0 { 1 } else { 0 },
-            (*job).w,
-            (*job).max_j - j,
+    if j < job.max_j {
+        (job.p_encode_and_deinterleave_v)(
+            job.tiledp.add(j as usize),
+            job.v.mem,
+            job.rh,
+            job.v.cas == 0,
+            job.w,
+            job.max_j - j,
         );
     }
-
-    opj_malloc::opj_aligned_free((*job).v.mem as OpjStubField);
-    opj_malloc::opj_free(job as OpjStubField);
 }
 
 /// Original C function: `opj_dwt_fetch_cols_vertical_pass` (openjpeg/src/lib/openjp2/dwt.c:1473).
 pub unsafe fn opj_dwt_fetch_cols_vertical_pass(
-    array_in: *const core::ffi::c_void,
-    tmp_out: *mut core::ffi::c_void,
+    array: *const i32,
+    tmp: *mut i32,
     height: u32,
     stride_width: u32,
     cols: u32,
 ) {
-    let array = array_in as *const i32;
-    let tmp = tmp_out as *mut i32;
     if cols == NB_ELTS_V8 as u32 {
         for k in 0..height {
             core::ptr::copy_nonoverlapping(
@@ -955,21 +936,19 @@ pub unsafe fn opj_dwt_deinterleave_v_cols(
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_v` (openjpeg/src/lib/openjp2/dwt.c:1563).
 pub unsafe fn opj_dwt_encode_and_deinterleave_v(
-    array_in: *mut core::ffi::c_void,
-    tmp_in: *mut core::ffi::c_void,
+    array: *mut i32,
+    tmp: *mut i32,
     height: u32,
-    even: i32,
+    even: bool,
     stride_width: u32,
     cols: u32,
 ) {
-    let array = array_in as *mut i32;
-    let tmp = tmp_in as *mut i32;
-    let sn = (height + if even != 0 { 1 } else { 0 }) >> 1;
+    let sn = (height + if even { 1 } else { 0 }) >> 1;
     let dn = height - sn;
 
-    opj_dwt_fetch_cols_vertical_pass(array_in, tmp_in, height, stride_width, cols);
+    opj_dwt_fetch_cols_vertical_pass(array, tmp, height, stride_width, cols);
 
-    if even != 0 {
+    if even {
         if height > 1 {
             let mut i = 0;
             while i + 1 < sn {
@@ -1064,7 +1043,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v(
         dn as i32,
         sn as i32,
         stride_width,
-        if even != 0 { 0 } else { 1 },
+        if even { 0 } else { 1 },
         cols,
     );
 }
@@ -1107,16 +1086,16 @@ pub unsafe fn opj_v8dwt_encode_step2(fl: *mut f32, mut fw: *mut f32, end: u32, m
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_v_real` (openjpeg/src/lib/openjp2/dwt.c:1873).
 pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
-    array_in: *mut core::ffi::c_void,
-    tmp_in: *mut core::ffi::c_void,
+    array_in: *mut i32,
+    tmp_in: *mut i32,
     height: u32,
-    even: i32,
+    even: bool,
     stride_width: u32,
     cols: u32,
 ) {
     let array = array_in as *mut f32;
     let tmp = tmp_in as *mut f32;
-    let sn = ((height + if even != 0 { 1 } else { 0 }) >> 1) as i32;
+    let sn = ((height + if even { 1 } else { 0 }) >> 1) as i32;
     let dn = (height - sn as u32) as i32;
     if height == 1 {
         return;
@@ -1124,7 +1103,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
 
     opj_dwt_fetch_cols_vertical_pass(array_in, tmp_in, height, stride_width, cols);
 
-    let (a, b) = if even != 0 {
+    let (a, b) = if even {
         (0usize, 1usize)
     } else {
         (1usize, 0usize)
@@ -1166,20 +1145,20 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
         dn,
         sn,
         stride_width,
-        if even != 0 { 0 } else { 1 },
+        if even { 0 } else { 1 },
         cols,
     );
 }
 
 /// Original C function: `opj_dwt_encode_procedure` (openjpeg/src/lib/openjp2/dwt.c:1943).
 pub unsafe fn opj_dwt_encode_procedure(
-    tp: OpjStubField,
+    tp: *mut thread::RustThreadPool,
     tilec: *mut tcd::opj_tcd_tilecomp,
     p_encode_and_deinterleave_v: opj_encode_and_deinterleave_v_fnptr_type,
     p_encode_and_deinterleave_h_one_row: opj_encode_and_deinterleave_h_one_row_fnptr_type,
-) -> i32 {
-    let w = ((*tilec).x1 - (*tilec).x0) as OPJ_UINT32;
-    let mut l = (*tilec).numresolutions as OPJ_INT32 - 1;
+) -> bool {
+    let w = ((*tilec).x1 - (*tilec).x0) as u32;
+    let mut l = (*tilec).numresolutions as i32 - 1;
     let mut l_cur_res = (*tilec).resolutions.add(l as usize);
     let mut l_last_res = l_cur_res.sub(1);
     let num_threads = thread::opj_thread_pool_get_thread_count(tp);
@@ -1187,149 +1166,130 @@ pub unsafe fn opj_dwt_encode_procedure(
 
     let mut l_data_size =
         opj_dwt_max_resolution((*tilec).resolutions, (*tilec).numresolutions) as usize;
-    if l_data_size > usize::MAX / (NB_ELTS_V8 * size_of::<OPJ_INT32>()) {
-        return 0;
+    if l_data_size > usize::MAX / (NB_ELTS_V8 * size_of::<i32>()) {
+        return false;
     }
-    l_data_size *= NB_ELTS_V8 * size_of::<OPJ_INT32>();
-    let bj = opj_malloc::opj_aligned_32_malloc(l_data_size) as *mut OPJ_INT32;
-    if l_data_size != 0 && bj.is_null() {
-        return 0;
-    }
+    l_data_size *= NB_ELTS_V8 * size_of::<i32>();
+    let mut bj_storage = vec![0; l_data_size / size_of::<i32>()];
+    let bj = bj_storage.as_mut_ptr();
 
     while {
         let old = l;
         l -= 1;
         old != 0
     } {
-        let rw = ((*l_cur_res).x1 - (*l_cur_res).x0) as OPJ_UINT32;
-        let rh = ((*l_cur_res).y1 - (*l_cur_res).y0) as OPJ_UINT32;
-        let rw1 = ((*l_last_res).x1 - (*l_last_res).x0) as OPJ_UINT32;
-        let rh1 = ((*l_last_res).y1 - (*l_last_res).y0) as OPJ_UINT32;
+        let rw = ((*l_cur_res).x1 - (*l_cur_res).x0) as u32;
+        let rh = ((*l_cur_res).y1 - (*l_cur_res).y0) as u32;
+        let rw1 = ((*l_last_res).x1 - (*l_last_res).x0) as u32;
+        let rh1 = ((*l_last_res).y1 - (*l_last_res).y0) as u32;
         let cas_row = (*l_cur_res).x0 & 1;
         let cas_col = (*l_cur_res).y0 & 1;
 
-        let mut sn = rh1 as OPJ_INT32;
-        let mut dn = (rh - rh1) as OPJ_INT32;
-        if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as OPJ_UINT32 {
+        let mut sn = rh1 as i32;
+        let mut dn = (rh - rh1) as i32;
+        if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
             let mut j = 0;
-            while j + NB_ELTS_V8 as OPJ_UINT32 - 1 < rw {
+            while j + NB_ELTS_V8 as u32 - 1 < rw {
                 p_encode_and_deinterleave_v(
-                    tiledp.add(j as usize) as *mut core::ffi::c_void,
-                    bj as *mut core::ffi::c_void,
+                    tiledp.add(j as usize),
+                    bj,
                     rh,
-                    (cas_col == 0) as i32,
+                    cas_col == 0,
                     w,
-                    NB_ELTS_V8 as OPJ_UINT32,
+                    NB_ELTS_V8 as u32,
                 );
-                j += NB_ELTS_V8 as OPJ_UINT32;
+                j += NB_ELTS_V8 as u32;
             }
             if j < rw {
                 p_encode_and_deinterleave_v(
-                    tiledp.add(j as usize) as *mut core::ffi::c_void,
-                    bj as *mut core::ffi::c_void,
+                    tiledp.add(j as usize),
+                    bj,
                     rh,
-                    (cas_col == 0) as i32,
+                    cas_col == 0,
                     w,
                     rw - j,
                 );
             }
         } else {
-            let mut num_jobs = num_threads as OPJ_UINT32;
+            let mut num_jobs = num_threads as u32;
             if rw < num_jobs {
                 num_jobs = rw;
             }
-            let step_j = ((rw / num_jobs) / NB_ELTS_V8 as OPJ_UINT32) * NB_ELTS_V8 as OPJ_UINT32;
+            let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
             let mut j = 0;
             while j < num_jobs {
-                let job = opj_malloc::opj_malloc(size_of::<opj_dwt_encode_v_job>())
-                    as *mut opj_dwt_encode_v_job;
-                if job.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_aligned_free(bj as OpjStubField);
-                    return 0;
-                }
-                (*job).v.mem = opj_malloc::opj_aligned_32_malloc(l_data_size) as *mut OPJ_INT32;
-                if (*job).v.mem.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_free(job as OpjStubField);
-                    opj_malloc::opj_aligned_free(bj as OpjStubField);
-                    return 0;
-                }
-                (*job).v.dn = dn;
-                (*job).v.sn = sn;
-                (*job).v.cas = cas_col;
-                (*job).rh = rh;
-                (*job).w = w;
-                (*job).tiledp = tiledp;
-                (*job).min_j = j * step_j;
-                (*job).max_j = if j + 1 == num_jobs {
+                let max_j = if j + 1 == num_jobs {
                     rw
                 } else {
                     (j + 1) * step_j
                 };
-                (*job).p_encode_and_deinterleave_v = p_encode_and_deinterleave_v;
+                let mut job = Box::new(DwtEncodeVJob {
+                    v: DwtLocal {
+                        mem: core::ptr::null_mut(),
+                        mem_storage: vec![0; l_data_size / size_of::<i32>()],
+                        dn,
+                        sn,
+                        cas: cas_col,
+                    },
+                    rh,
+                    w,
+                    tiledp,
+                    min_j: j * step_j,
+                    max_j,
+                    p_encode_and_deinterleave_v,
+                });
+                job.v.mem = job.v.mem_storage.as_mut_ptr();
                 thread::opj_thread_pool_submit_job(
                     tp,
-                    opj_dwt_encode_v_func as OpjStubField,
-                    job as OpjStubField,
+                    opj_dwt_encode_v_func,
+                    thread::ThreadJobPayload::DwtEncodeV(job),
                 );
                 j += 1;
             }
             thread::opj_thread_pool_wait_completion(tp, 0);
         }
 
-        sn = rw1 as OPJ_INT32;
-        dn = (rw - rw1) as OPJ_INT32;
+        sn = rw1 as i32;
+        dn = (rw - rw1) as i32;
         if num_threads <= 1 || rh <= 1 {
             let mut j = 0;
             while j < rh {
                 let aj = tiledp.add(j as usize * w as usize);
-                p_encode_and_deinterleave_h_one_row(
-                    aj as *mut core::ffi::c_void,
-                    bj as *mut core::ffi::c_void,
-                    rw,
-                    if cas_row == 0 { 1 } else { 0 },
-                );
+                p_encode_and_deinterleave_h_one_row(aj, bj, rw, cas_row == 0);
                 j += 1;
             }
         } else {
-            let mut num_jobs = num_threads as OPJ_UINT32;
+            let mut num_jobs = num_threads as u32;
             if rh < num_jobs {
                 num_jobs = rh;
             }
             let step_j = rh / num_jobs;
             let mut j = 0;
             while j < num_jobs {
-                let job = opj_malloc::opj_malloc(size_of::<opj_dwt_encode_h_job>())
-                    as *mut opj_dwt_encode_h_job;
-                if job.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_aligned_free(bj as OpjStubField);
-                    return 0;
-                }
-                (*job).h.mem = opj_malloc::opj_aligned_32_malloc(l_data_size) as *mut OPJ_INT32;
-                if (*job).h.mem.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_free(job as OpjStubField);
-                    opj_malloc::opj_aligned_free(bj as OpjStubField);
-                    return 0;
-                }
-                (*job).h.dn = dn;
-                (*job).h.sn = sn;
-                (*job).h.cas = cas_row;
-                (*job).rw = rw;
-                (*job).w = w;
-                (*job).tiledp = tiledp;
-                (*job).min_j = j * step_j;
-                (*job).max_j = (j + 1) * step_j;
+                let mut max_j = (j + 1) * step_j;
                 if j == num_jobs - 1 {
-                    (*job).max_j = rh;
+                    max_j = rh;
                 }
-                (*job).p_function = p_encode_and_deinterleave_h_one_row;
+                let mut job = Box::new(DwtEncodeHJob {
+                    h: DwtLocal {
+                        mem: core::ptr::null_mut(),
+                        mem_storage: vec![0; l_data_size / size_of::<i32>()],
+                        dn,
+                        sn,
+                        cas: cas_row,
+                    },
+                    rw,
+                    w,
+                    tiledp,
+                    min_j: j * step_j,
+                    max_j,
+                    p_function: p_encode_and_deinterleave_h_one_row,
+                });
+                job.h.mem = job.h.mem_storage.as_mut_ptr();
                 thread::opj_thread_pool_submit_job(
                     tp,
-                    opj_dwt_encode_h_func as OpjStubField,
-                    job as OpjStubField,
+                    opj_dwt_encode_h_func,
+                    thread::ThreadJobPayload::DwtEncodeH(job),
                 );
                 j += 1;
             }
@@ -1340,12 +1300,11 @@ pub unsafe fn opj_dwt_encode_procedure(
         l_last_res = l_last_res.sub(1);
     }
 
-    opj_malloc::opj_aligned_free(bj as OpjStubField);
-    1
+    true
 }
 
 /// Original C function: `opj_dwt_encode` (openjpeg/src/lib/openjp2/dwt.c:2125).
-pub unsafe fn opj_dwt_encode(p_tcd: *mut tcd::opj_tcd, tilec: *mut tcd::opj_tcd_tilecomp) -> i32 {
+pub unsafe fn opj_dwt_encode(p_tcd: *mut tcd::opj_tcd, tilec: *mut tcd::opj_tcd_tilecomp) -> bool {
     opj_dwt_encode_procedure(
         (*p_tcd).thread_pool,
         tilec,
@@ -1359,8 +1318,8 @@ pub unsafe fn opj_dwt_decode(
     p_tcd: *mut tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> i32 {
-    if (*p_tcd).whole_tile_decoding != 0 {
+) -> bool {
+    if (*p_tcd).whole_tile_decoding {
         opj_dwt_decode_tile((*p_tcd).thread_pool, tilec, numres)
     } else {
         opj_dwt_decode_partial_tile(tilec, numres)
@@ -1382,7 +1341,7 @@ pub unsafe fn opj_dwt_getnorm(mut level: u32, orient: u32) -> f64 {
 pub unsafe fn opj_dwt_encode_real(
     p_tcd: *mut tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
-) -> i32 {
+) -> bool {
     opj_dwt_encode_procedure(
         (*p_tcd).thread_pool,
         tilec,
@@ -1452,11 +1411,11 @@ pub unsafe fn opj_dwt_max_resolution(r: *mut tcd::opj_tcd_resolution, mut i: u32
         i != 0
     } {
         r = r.add(1);
-        let mut w = ((*r).x1 - (*r).x0) as OPJ_UINT32;
+        let mut w = ((*r).x1 - (*r).x0) as u32;
         if mr < w {
             mr = w;
         }
-        w = ((*r).y1 - (*r).y0) as OPJ_UINT32;
+        w = ((*r).y1 - (*r).y0) as u32;
         if mr < w {
             mr = w;
         }
@@ -1465,76 +1424,76 @@ pub unsafe fn opj_dwt_max_resolution(r: *mut tcd::opj_tcd_resolution, mut i: u32
 }
 
 /// Original C function: `opj_dwt_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:2242).
-pub unsafe fn opj_dwt_decode_h_func(user_data: *mut core::ffi::c_void, tls: OpjStubField) {
+pub unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: *mut thread::RustTls) {
     let _ = tls;
-    let job = user_data as *mut opj_dwt_decode_h_job;
-    let mut j = (*job).min_j;
-    while j < (*job).max_j {
-        opj_idwt53_h(&(*job).h, (*job).tiledp.add(j as usize * (*job).w as usize));
+    let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt_decode_h_func");
+    };
+    job.h.mem = job.h.mem_storage.as_mut_ptr();
+    let mut j = job.min_j;
+    while j < job.max_j {
+        opj_idwt53_h(&job.h, job.tiledp.add(j as usize * job.w as usize));
         j += 1;
     }
-    opj_malloc::opj_aligned_free((*job).h.mem as OpjStubField);
-    opj_malloc::opj_free(job as OpjStubField);
 }
 
 /// Original C function: `opj_dwt_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:2266).
-pub unsafe fn opj_dwt_decode_v_func(user_data: *mut core::ffi::c_void, tls: OpjStubField) {
+pub unsafe fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, tls: *mut thread::RustTls) {
     let _ = tls;
-    let job = user_data as *mut opj_dwt_decode_v_job;
-    let mut j = (*job).min_j;
-    while j + PARALLEL_COLS_53 as OPJ_UINT32 <= (*job).max_j {
+    let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt_decode_v_func");
+    };
+    job.v.mem = job.v.mem_storage.as_mut_ptr();
+    let mut j = job.min_j;
+    while j + PARALLEL_COLS_53 as u32 <= job.max_j {
         opj_idwt53_v(
-            &(*job).v,
-            (*job).tiledp.add(j as usize),
-            (*job).w as usize,
-            PARALLEL_COLS_53 as OPJ_INT32,
+            &job.v,
+            job.tiledp.add(j as usize),
+            job.w as usize,
+            PARALLEL_COLS_53 as i32,
         );
-        j += PARALLEL_COLS_53 as OPJ_UINT32;
+        j += PARALLEL_COLS_53 as u32;
     }
-    if j < (*job).max_j {
+    if j < job.max_j {
         opj_idwt53_v(
-            &(*job).v,
-            (*job).tiledp.add(j as usize),
-            (*job).w as usize,
-            ((*job).max_j - j) as OPJ_INT32,
+            &job.v,
+            job.tiledp.add(j as usize),
+            job.w as usize,
+            (job.max_j - j) as i32,
         );
     }
-    opj_malloc::opj_aligned_free((*job).v.mem as OpjStubField);
-    opj_malloc::opj_free(job as OpjStubField);
 }
 
 /// Original C function: `opj_dwt_decode_tile` (openjpeg/src/lib/openjp2/dwt.c:2290).
 pub unsafe fn opj_dwt_decode_tile(
-    tp: OpjStubField,
+    tp: *mut thread::RustThreadPool,
     tilec: *mut tcd::opj_tcd_tilecomp,
     mut numres: u32,
-) -> i32 {
-    let mut h = dwt_local::default();
-    let mut v = dwt_local::default();
+) -> bool {
+    let mut h = DwtLocal::default();
+    let mut v = DwtLocal::default();
     let mut tr = (*tilec).resolutions;
-    let mut rw = ((*tr).x1 - (*tr).x0) as OPJ_UINT32;
-    let mut rh = ((*tr).y1 - (*tr).y0) as OPJ_UINT32;
+    let mut rw = ((*tr).x1 - (*tr).x0) as u32;
+    let mut rh = ((*tr).y1 - (*tr).y0) as u32;
     let w = ((*(*tilec)
         .resolutions
         .add((*tilec).minimum_num_resolutions as usize - 1))
     .x1 - (*(*tilec)
         .resolutions
         .add((*tilec).minimum_num_resolutions as usize - 1))
-    .x0) as OPJ_UINT32;
+    .x0) as u32;
 
     if numres == 1 || w == 0 {
-        return 1;
+        return true;
     }
     let num_threads = thread::opj_thread_pool_get_thread_count(tp);
     let mut h_mem_size = opj_dwt_max_resolution(tr, numres) as usize;
-    if h_mem_size > usize::MAX / PARALLEL_COLS_53 / size_of::<OPJ_INT32>() {
-        return 0;
+    if h_mem_size > usize::MAX / PARALLEL_COLS_53 / size_of::<i32>() {
+        return false;
     }
-    h_mem_size *= PARALLEL_COLS_53 * size_of::<OPJ_INT32>();
-    h.mem = opj_malloc::opj_aligned_32_malloc(h_mem_size) as *mut OPJ_INT32;
-    if h.mem.is_null() {
-        return 0;
-    }
+    h_mem_size *= PARALLEL_COLS_53 * size_of::<i32>();
+    h.mem_storage = vec![0; h_mem_size / size_of::<i32>()];
+    h.mem = h.mem_storage.as_mut_ptr();
     v.mem = h.mem;
 
     while {
@@ -1543,11 +1502,11 @@ pub unsafe fn opj_dwt_decode_tile(
     } {
         let tiledp = (*tilec).data;
         tr = tr.add(1);
-        h.sn = rw as OPJ_INT32;
-        v.sn = rh as OPJ_INT32;
-        rw = ((*tr).x1 - (*tr).x0) as OPJ_UINT32;
-        rh = ((*tr).y1 - (*tr).y0) as OPJ_UINT32;
-        h.dn = (rw - h.sn as OPJ_UINT32) as OPJ_INT32;
+        h.sn = rw as i32;
+        v.sn = rh as i32;
+        rw = ((*tr).x1 - (*tr).x0) as u32;
+        rh = ((*tr).y1 - (*tr).y0) as u32;
+        h.dn = (rw - h.sn as u32) as i32;
         h.cas = (*tr).x0 % 2;
 
         if num_threads <= 1 || rh <= 1 {
@@ -1557,117 +1516,103 @@ pub unsafe fn opj_dwt_decode_tile(
                 j += 1;
             }
         } else {
-            let mut num_jobs = num_threads as OPJ_UINT32;
+            let mut num_jobs = num_threads as u32;
             if rh < num_jobs {
                 num_jobs = rh;
             }
             let step_j = rh / num_jobs;
             let mut j = 0;
             while j < num_jobs {
-                let job = opj_malloc::opj_malloc(size_of::<opj_dwt_decode_h_job>())
-                    as *mut opj_dwt_decode_h_job;
-                if job.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_aligned_free(h.mem as OpjStubField);
-                    return 0;
-                }
-                (*job).h = h;
-                (*job).rw = rw;
-                (*job).w = w;
-                (*job).tiledp = tiledp;
-                (*job).min_j = j * step_j;
-                (*job).max_j = (j + 1) * step_j;
+                let mut max_j = (j + 1) * step_j;
                 if j == num_jobs - 1 {
-                    (*job).max_j = rh;
+                    max_j = rh;
                 }
-                (*job).h.mem = opj_malloc::opj_aligned_32_malloc(h_mem_size) as *mut OPJ_INT32;
-                if (*job).h.mem.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_free(job as OpjStubField);
-                    opj_malloc::opj_aligned_free(h.mem as OpjStubField);
-                    return 0;
-                }
+                let mut job = Box::new(DwtDecodeHJob {
+                    h: DwtLocal {
+                        mem: core::ptr::null_mut(),
+                        mem_storage: vec![0; h_mem_size / size_of::<i32>()],
+                        dn: h.dn,
+                        sn: h.sn,
+                        cas: h.cas,
+                    },
+                    rw,
+                    w,
+                    tiledp,
+                    min_j: j * step_j,
+                    max_j,
+                });
+                job.h.mem = job.h.mem_storage.as_mut_ptr();
                 thread::opj_thread_pool_submit_job(
                     tp,
-                    opj_dwt_decode_h_func as OpjStubField,
-                    job as OpjStubField,
+                    opj_dwt_decode_h_func,
+                    thread::ThreadJobPayload::DwtDecodeH(job),
                 );
                 j += 1;
             }
             thread::opj_thread_pool_wait_completion(tp, 0);
         }
 
-        v.dn = (rh - v.sn as OPJ_UINT32) as OPJ_INT32;
+        v.dn = (rh - v.sn as u32) as i32;
         v.cas = (*tr).y0 % 2;
         if num_threads <= 1 || rw <= 1 {
             let mut j = 0;
-            while j + PARALLEL_COLS_53 as OPJ_UINT32 <= rw {
+            while j + PARALLEL_COLS_53 as u32 <= rw {
                 opj_idwt53_v(
                     &v,
                     tiledp.add(j as usize),
                     w as usize,
                     PARALLEL_COLS_53 as i32,
                 );
-                j += PARALLEL_COLS_53 as OPJ_UINT32;
+                j += PARALLEL_COLS_53 as u32;
             }
             if j < rw {
-                opj_idwt53_v(
-                    &v,
-                    tiledp.add(j as usize),
-                    w as usize,
-                    (rw - j) as OPJ_INT32,
-                );
+                opj_idwt53_v(&v, tiledp.add(j as usize), w as usize, (rw - j) as i32);
             }
         } else {
-            let mut num_jobs = num_threads as OPJ_UINT32;
+            let mut num_jobs = num_threads as u32;
             if rw < num_jobs {
                 num_jobs = rw;
             }
             let step_j = rw / num_jobs;
             let mut j = 0;
             while j < num_jobs {
-                let job = opj_malloc::opj_malloc(size_of::<opj_dwt_decode_v_job>())
-                    as *mut opj_dwt_decode_v_job;
-                if job.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_aligned_free(v.mem as OpjStubField);
-                    return 0;
-                }
-                (*job).v = v;
-                (*job).rh = rh;
-                (*job).w = w;
-                (*job).tiledp = tiledp;
-                (*job).min_j = j * step_j;
-                (*job).max_j = (j + 1) * step_j;
+                let mut max_j = (j + 1) * step_j;
                 if j == num_jobs - 1 {
-                    (*job).max_j = rw;
+                    max_j = rw;
                 }
-                (*job).v.mem = opj_malloc::opj_aligned_32_malloc(h_mem_size) as *mut OPJ_INT32;
-                if (*job).v.mem.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_free(job as OpjStubField);
-                    opj_malloc::opj_aligned_free(v.mem as OpjStubField);
-                    return 0;
-                }
+                let mut job = Box::new(DwtDecodeVJob {
+                    v: DwtLocal {
+                        mem: core::ptr::null_mut(),
+                        mem_storage: vec![0; h_mem_size / size_of::<i32>()],
+                        dn: v.dn,
+                        sn: v.sn,
+                        cas: v.cas,
+                    },
+                    rh,
+                    w,
+                    tiledp,
+                    min_j: j * step_j,
+                    max_j,
+                });
+                job.v.mem = job.v.mem_storage.as_mut_ptr();
                 thread::opj_thread_pool_submit_job(
                     tp,
-                    opj_dwt_decode_v_func as OpjStubField,
-                    job as OpjStubField,
+                    opj_dwt_decode_v_func,
+                    thread::ThreadJobPayload::DwtDecodeV(job),
                 );
                 j += 1;
             }
             thread::opj_thread_pool_wait_completion(tp, 0);
         }
     }
-    opj_malloc::opj_aligned_free(h.mem as OpjStubField);
-    1
+    true
 }
 
 /// Original C function: `opj_dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:2454).
 pub unsafe fn opj_dwt_interleave_partial_h(
-    dest: *mut OPJ_INT32,
+    dest: *mut i32,
     cas: i32,
-    sa: OpjStubField,
+    sa: &mut sparse_array::SparseArrayInt32,
     sa_line: u32,
     sn: u32,
     win_l_x0: u32,
@@ -1681,31 +1626,31 @@ pub unsafe fn opj_dwt_interleave_partial_h(
         sa_line,
         win_l_x1,
         sa_line + 1,
-        dest.add(cas as usize + 2 * win_l_x0 as usize) as OpjStubField,
+        dest.add(cas as usize + 2 * win_l_x0 as usize),
         2,
         0,
-        1,
+        true,
     );
-    assert!(ret != 0);
+    assert!(ret);
     ret = sparse_array::opj_sparse_array_int32_read(
         sa,
         sn + win_h_x0,
         sa_line,
         sn + win_h_x1,
         sa_line + 1,
-        dest.add((1 - cas) as usize + 2 * win_h_x0 as usize) as OpjStubField,
+        dest.add((1 - cas) as usize + 2 * win_h_x0 as usize),
         2,
         0,
-        1,
+        true,
     );
-    assert!(ret != 0);
+    assert!(ret);
 }
 
 /// Original C function: `opj_dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:2481).
 pub unsafe fn opj_dwt_interleave_partial_v(
-    dest: *mut OPJ_INT32,
+    dest: *mut i32,
     cas: i32,
-    sa: OpjStubField,
+    sa: &mut sparse_array::SparseArrayInt32,
     sa_col: u32,
     nb_cols: u32,
     sn: u32,
@@ -1720,29 +1665,29 @@ pub unsafe fn opj_dwt_interleave_partial_v(
         win_l_y0,
         sa_col + nb_cols,
         win_l_y1,
-        dest.add(cas as usize * 4 + 2 * 4 * win_l_y0 as usize) as OpjStubField,
+        dest.add(cas as usize * 4 + 2 * 4 * win_l_y0 as usize),
         1,
         2 * 4,
-        1,
+        true,
     );
-    assert!(ret != 0);
+    assert!(ret);
     ret = sparse_array::opj_sparse_array_int32_read(
         sa,
         sa_col,
         sn + win_h_y0,
         sa_col + nb_cols,
         sn + win_h_y1,
-        dest.add((1 - cas) as usize * 4 + 2 * 4 * win_h_y0 as usize) as OpjStubField,
+        dest.add((1 - cas) as usize * 4 + 2 * 4 * win_h_y0 as usize),
         1,
         2 * 4,
-        1,
+        true,
     );
-    assert!(ret != 0);
+    assert!(ret);
 }
 
 /// Original C function: `opj_dwt_decode_partial_1` (openjpeg/src/lib/openjp2/dwt.c:2508).
 pub unsafe fn opj_dwt_decode_partial_1(
-    a: *mut OPJ_INT32,
+    a: *mut i32,
     dn: i32,
     sn: i32,
     cas: i32,
@@ -1869,7 +1814,7 @@ pub unsafe fn opj_dwt_decode_partial_1(
 
 /// Original C function: `opj_dwt_decode_partial_1_parallel` (openjpeg/src/lib/openjp2/dwt.c:2593).
 pub unsafe fn opj_dwt_decode_partial_1_parallel(
-    a: *mut OPJ_INT32,
+    a: *mut i32,
     nb_cols: u32,
     dn: i32,
     sn: i32,
@@ -2091,19 +2036,19 @@ pub unsafe fn opj_dwt_segment_grow(
 pub unsafe fn opj_dwt_init_sparse_array(
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> OpjStubField {
+) -> Option<Box<sparse_array::SparseArrayInt32>> {
     let tr_max = (*tilec).resolutions.add(numres as usize - 1);
-    let w = ((*tr_max).x1 - (*tr_max).x0) as OPJ_UINT32;
-    let h = ((*tr_max).y1 - (*tr_max).y0) as OPJ_UINT32;
+    let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
+    let h = ((*tr_max).y1 - (*tr_max).y0) as u32;
     let sa = sparse_array::opj_sparse_array_int32_create(
         w,
         h,
         opj_intmath::opj_uint_min(w, 64),
         opj_intmath::opj_uint_min(h, 64),
     );
-    if sa == 0 {
-        return 0;
-    }
+    let Some(mut sa) = sa else {
+        return None;
+    };
 
     let mut resno = 0;
     while resno < numres {
@@ -2116,35 +2061,35 @@ pub unsafe fn opj_dwt_init_sparse_array(
                 let precinct = (*band).precincts.add(precno as usize);
                 let mut cblkno = 0;
                 while cblkno < (*precinct).cw * (*precinct).ch {
-                    let cblk =
-                        ((*precinct).cblks as *mut tcd::opj_tcd_cblk_dec).add(cblkno as usize);
+                    let cblk = match (*precinct).cblks {
+                        tcd::TcdCblks::Dec(cblks) => cblks.add(cblkno as usize),
+                        _ => core::ptr::null_mut(),
+                    };
                     if !(*cblk).decoded_data.is_null() {
-                        let mut x = ((*cblk).x0 - (*band).x0) as OPJ_UINT32;
-                        let mut y = ((*cblk).y0 - (*band).y0) as OPJ_UINT32;
-                        let cblk_w = ((*cblk).x1 - (*cblk).x0) as OPJ_UINT32;
-                        let cblk_h = ((*cblk).y1 - (*cblk).y0) as OPJ_UINT32;
+                        let mut x = ((*cblk).x0 - (*band).x0) as u32;
+                        let mut y = ((*cblk).y0 - (*band).y0) as u32;
+                        let cblk_w = ((*cblk).x1 - (*cblk).x0) as u32;
+                        let cblk_h = ((*cblk).y1 - (*cblk).y0) as u32;
                         if ((*band).bandno & 1) != 0 {
                             let pres = (*tilec).resolutions.add(resno as usize - 1);
-                            x += ((*pres).x1 - (*pres).x0) as OPJ_UINT32;
+                            x += ((*pres).x1 - (*pres).x0) as u32;
                         }
                         if ((*band).bandno & 2) != 0 {
                             let pres = (*tilec).resolutions.add(resno as usize - 1);
-                            y += ((*pres).y1 - (*pres).y0) as OPJ_UINT32;
+                            y += ((*pres).y1 - (*pres).y0) as u32;
                         }
-                        if sparse_array::opj_sparse_array_int32_write(
-                            sa,
+                        if !sparse_array::opj_sparse_array_int32_write(
+                            &mut sa,
                             x,
                             y,
                             x + cblk_w,
                             y + cblk_h,
-                            (*cblk).decoded_data as OpjStubField,
+                            (*cblk).decoded_data,
                             1,
                             cblk_w,
-                            1,
-                        ) == 0
-                        {
-                            sparse_array::opj_sparse_array_int32_free(sa);
-                            return 0;
+                            true,
+                        ) {
+                            return None;
                         }
                     }
                     cblkno += 1;
@@ -2156,60 +2101,55 @@ pub unsafe fn opj_dwt_init_sparse_array(
         resno += 1;
     }
 
-    sa
+    Some(sa)
 }
 
 /// Original C function: `opj_dwt_decode_partial_tile` (openjpeg/src/lib/openjp2/dwt.c:2844).
-pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, numres: u32) -> i32 {
-    let mut h = dwt_local::default();
-    let mut v = dwt_local::default();
+pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, numres: u32) -> bool {
+    let mut h = DwtLocal::default();
+    let mut v = DwtLocal::default();
     let filter_width = 2u32;
     let mut tr = (*tilec).resolutions;
     let tr_max = (*tilec).resolutions.add(numres as usize - 1);
-    let mut rw = ((*tr).x1 - (*tr).x0) as OPJ_UINT32;
-    let mut rh = ((*tr).y1 - (*tr).y0) as OPJ_UINT32;
+    let mut rw = ((*tr).x1 - (*tr).x0) as u32;
+    let mut rh = ((*tr).y1 - (*tr).y0) as u32;
     let win_tcx0 = (*tilec).win_x0;
     let win_tcy0 = (*tilec).win_y0;
     let win_tcx1 = (*tilec).win_x1;
     let win_tcy1 = (*tilec).win_y1;
 
     if (*tr_max).x0 == (*tr_max).x1 || (*tr_max).y0 == (*tr_max).y1 {
-        return 1;
+        return true;
     }
 
     let sa = opj_dwt_init_sparse_array(tilec, numres);
-    if sa == 0 {
-        return 0;
-    }
+    let Some(mut sa) = sa else {
+        return false;
+    };
 
     if numres == 1 {
         let ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
-            (*tr_max).win_x0 - (*tr_max).x0 as OPJ_UINT32,
-            (*tr_max).win_y0 - (*tr_max).y0 as OPJ_UINT32,
-            (*tr_max).win_x1 - (*tr_max).x0 as OPJ_UINT32,
-            (*tr_max).win_y1 - (*tr_max).y0 as OPJ_UINT32,
-            (*tilec).data_win as OpjStubField,
+            &mut sa,
+            (*tr_max).win_x0 - (*tr_max).x0 as u32,
+            (*tr_max).win_y0 - (*tr_max).y0 as u32,
+            (*tr_max).win_x1 - (*tr_max).x0 as u32,
+            (*tr_max).win_y1 - (*tr_max).y0 as u32,
+            (*tilec).data_win,
             1,
             (*tr_max).win_x1 - (*tr_max).win_x0,
-            1,
+            true,
         );
-        assert!(ret != 0);
-        sparse_array::opj_sparse_array_int32_free(sa);
-        return 1;
+        assert!(ret);
+        return true;
     }
 
     let mut h_mem_size = opj_dwt_max_resolution(tr, numres) as usize;
-    if h_mem_size > usize::MAX / (4 * size_of::<OPJ_INT32>()) {
-        sparse_array::opj_sparse_array_int32_free(sa);
-        return 0;
+    if h_mem_size > usize::MAX / (4 * size_of::<i32>()) {
+        return false;
     }
-    h_mem_size *= 4 * size_of::<OPJ_INT32>();
-    h.mem = opj_malloc::opj_aligned_32_malloc(h_mem_size) as *mut OPJ_INT32;
-    if h.mem.is_null() {
-        sparse_array::opj_sparse_array_int32_free(sa);
-        return 0;
-    }
+    h_mem_size *= 4 * size_of::<i32>();
+    h.mem_storage = vec![0; h_mem_size / size_of::<i32>()];
+    h.mem = h.mem_storage.as_mut_ptr();
     v.mem = h.mem;
 
     let mut resno = 1;
@@ -2224,15 +2164,15 @@ pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, num
         let mut win_lh_y1 = 0;
 
         tr = tr.add(1);
-        h.sn = rw as OPJ_INT32;
-        v.sn = rh as OPJ_INT32;
+        h.sn = rw as i32;
+        v.sn = rh as i32;
 
-        rw = ((*tr).x1 - (*tr).x0) as OPJ_UINT32;
-        rh = ((*tr).y1 - (*tr).y0) as OPJ_UINT32;
+        rw = ((*tr).x1 - (*tr).x0) as u32;
+        rh = ((*tr).y1 - (*tr).y0) as u32;
 
-        h.dn = (rw - h.sn as OPJ_UINT32) as OPJ_INT32;
+        h.dn = (rw - h.sn as u32) as i32;
         h.cas = (*tr).x0 % 2;
-        v.dn = (rh - v.sn as OPJ_UINT32) as OPJ_INT32;
+        v.dn = (rh - v.sn as u32) as i32;
         v.cas = (*tr).y0 % 2;
 
         opj_dwt_get_band_coordinates(
@@ -2275,10 +2215,10 @@ pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, num
             &mut win_lh_y1,
         );
 
-        let tr_ll_x0 = (*tr).bands[1].x0 as OPJ_UINT32;
-        let tr_ll_y0 = (*tr).bands[0].y0 as OPJ_UINT32;
-        let tr_hl_x0 = (*tr).bands[0].x0 as OPJ_UINT32;
-        let tr_lh_y0 = (*tr).bands[1].y0 as OPJ_UINT32;
+        let tr_ll_x0 = (*tr).bands[1].x0 as u32;
+        let tr_ll_y0 = (*tr).bands[0].y0 as u32;
+        let tr_hl_x0 = (*tr).bands[0].x0 as u32;
+        let tr_lh_y0 = (*tr).bands[1].y0 as u32;
 
         win_ll_x0 = opj_intmath::opj_uint_subs(win_ll_x0, tr_ll_x0);
         win_ll_y0 = opj_intmath::opj_uint_subs(win_ll_y0, tr_ll_y0);
@@ -2289,30 +2229,10 @@ pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, num
         win_lh_y0 = opj_intmath::opj_uint_subs(win_lh_y0, tr_lh_y0);
         win_lh_y1 = opj_intmath::opj_uint_subs(win_lh_y1, tr_lh_y0);
 
-        opj_dwt_segment_grow(
-            filter_width,
-            h.sn as OPJ_UINT32,
-            &mut win_ll_x0,
-            &mut win_ll_x1,
-        );
-        opj_dwt_segment_grow(
-            filter_width,
-            h.dn as OPJ_UINT32,
-            &mut win_hl_x0,
-            &mut win_hl_x1,
-        );
-        opj_dwt_segment_grow(
-            filter_width,
-            v.sn as OPJ_UINT32,
-            &mut win_ll_y0,
-            &mut win_ll_y1,
-        );
-        opj_dwt_segment_grow(
-            filter_width,
-            v.dn as OPJ_UINT32,
-            &mut win_lh_y0,
-            &mut win_lh_y1,
-        );
+        opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
+        opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
+        opj_dwt_segment_grow(filter_width, v.sn as u32, &mut win_ll_y0, &mut win_ll_y1);
+        opj_dwt_segment_grow(filter_width, v.dn as u32, &mut win_lh_y0, &mut win_lh_y1);
 
         let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
             (
@@ -2352,7 +2272,7 @@ pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, num
         let mut j = 0;
         while j < rh {
             if (j >= win_ll_y0 && j < win_ll_y1)
-                || (j >= win_lh_y0 + v.sn as OPJ_UINT32 && j < win_lh_y1 + v.sn as OPJ_UINT32)
+                || (j >= win_lh_y0 + v.sn as u32 && j < win_lh_y1 + v.sn as u32)
             {
                 if win_tr_x1 >= 1 && win_tr_x1 < rw {
                     *h.mem.add((win_tr_x1 - 1) as usize) = 0;
@@ -2363,9 +2283,9 @@ pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, num
                 opj_dwt_interleave_partial_h(
                     h.mem,
                     h.cas,
-                    sa,
+                    &mut sa,
                     j,
-                    h.sn as OPJ_UINT32,
+                    h.sn as u32,
                     win_ll_x0,
                     win_ll_x1,
                     win_hl_x0,
@@ -2376,26 +2296,23 @@ pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, num
                     h.dn,
                     h.sn,
                     h.cas,
-                    win_ll_x0 as OPJ_INT32,
-                    win_ll_x1 as OPJ_INT32,
-                    win_hl_x0 as OPJ_INT32,
-                    win_hl_x1 as OPJ_INT32,
+                    win_ll_x0 as i32,
+                    win_ll_x1 as i32,
+                    win_hl_x0 as i32,
+                    win_hl_x1 as i32,
                 );
-                if sparse_array::opj_sparse_array_int32_write(
-                    sa,
+                if !sparse_array::opj_sparse_array_int32_write(
+                    &mut sa,
                     win_tr_x0,
                     j,
                     win_tr_x1,
                     j + 1,
-                    h.mem.add(win_tr_x0 as usize) as OpjStubField,
+                    h.mem.add(win_tr_x0 as usize),
                     1,
                     0,
-                    1,
-                ) == 0
-                {
-                    sparse_array::opj_sparse_array_int32_free(sa);
-                    opj_malloc::opj_aligned_free(h.mem as OpjStubField);
-                    return 0;
+                    true,
+                ) {
+                    return false;
                 }
             }
             j += 1;
@@ -2407,10 +2324,10 @@ pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, num
             opj_dwt_interleave_partial_v(
                 v.mem,
                 v.cas,
-                sa,
+                &mut sa,
                 i,
                 nb_cols,
-                v.sn as OPJ_UINT32,
+                v.sn as u32,
                 win_ll_y0,
                 win_ll_y1,
                 win_lh_y0,
@@ -2422,58 +2339,53 @@ pub unsafe fn opj_dwt_decode_partial_tile(tilec: *mut tcd::opj_tcd_tilecomp, num
                 v.dn,
                 v.sn,
                 v.cas,
-                win_ll_y0 as OPJ_INT32,
-                win_ll_y1 as OPJ_INT32,
-                win_lh_y0 as OPJ_INT32,
-                win_lh_y1 as OPJ_INT32,
+                win_ll_y0 as i32,
+                win_ll_y1 as i32,
+                win_lh_y0 as i32,
+                win_lh_y1 as i32,
             );
-            if sparse_array::opj_sparse_array_int32_write(
-                sa,
+            if !sparse_array::opj_sparse_array_int32_write(
+                &mut sa,
                 i,
                 win_tr_y0,
                 i + nb_cols,
                 win_tr_y1,
-                v.mem.add((4 * win_tr_y0) as usize) as OpjStubField,
+                v.mem.add((4 * win_tr_y0) as usize),
                 1,
                 4,
-                1,
-            ) == 0
-            {
-                sparse_array::opj_sparse_array_int32_free(sa);
-                opj_malloc::opj_aligned_free(h.mem as OpjStubField);
-                return 0;
+                true,
+            ) {
+                return false;
             }
             i += nb_cols;
         }
 
         resno += 1;
     }
-    opj_malloc::opj_aligned_free(h.mem as OpjStubField);
 
     let ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
-        (*tr_max).win_x0 - (*tr_max).x0 as OPJ_UINT32,
-        (*tr_max).win_y0 - (*tr_max).y0 as OPJ_UINT32,
-        (*tr_max).win_x1 - (*tr_max).x0 as OPJ_UINT32,
-        (*tr_max).win_y1 - (*tr_max).y0 as OPJ_UINT32,
-        (*tilec).data_win as OpjStubField,
+        &mut sa,
+        (*tr_max).win_x0 - (*tr_max).x0 as u32,
+        (*tr_max).win_y0 - (*tr_max).y0 as u32,
+        (*tr_max).win_x1 - (*tr_max).x0 as u32,
+        (*tr_max).win_y1 - (*tr_max).y0 as u32,
+        (*tilec).data_win,
         1,
         (*tr_max).win_x1 - (*tr_max).win_x0,
-        1,
+        true,
     );
-    assert!(ret != 0);
-    sparse_array::opj_sparse_array_int32_free(sa);
-    1
+    assert!(ret);
+    true
 }
 
 /// Original C function: `opj_v8dwt_interleave_h` (openjpeg/src/lib/openjp2/dwt.c:3090).
 pub unsafe fn opj_v8dwt_interleave_h(
-    dwt: *mut v8dwt_local,
-    mut a: *mut OPJ_FLOAT32,
+    dwt: *mut V8DwtLocal,
+    mut a: *mut f32,
     width: u32,
     remaining_height: u32,
 ) {
-    let mut bi = (*dwt).wavelet.add((*dwt).cas as usize) as *mut OPJ_FLOAT32;
+    let mut bi = (*dwt).wavelet.add((*dwt).cas as usize) as *mut f32;
     let mut x0 = (*dwt).win_l_x0;
     let mut x1 = (*dwt).win_l_x1;
 
@@ -2490,7 +2402,7 @@ pub unsafe fn opj_v8dwt_interleave_h(
             }
             i += 1;
         }
-        bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize) as *mut OPJ_FLOAT32;
+        bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize) as *mut f32;
         a = a.add((*dwt).sn as usize);
         x0 = (*dwt).win_h_x0;
         x1 = (*dwt).win_h_x1;
@@ -2499,8 +2411,8 @@ pub unsafe fn opj_v8dwt_interleave_h(
 
 /// Original C function: `opj_v8dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:3174).
 pub unsafe fn opj_v8dwt_interleave_partial_h(
-    dwt: *mut v8dwt_local,
-    sa: OpjStubField,
+    dwt: *mut V8DwtLocal,
+    sa: &mut sparse_array::SparseArrayInt32,
     sa_line: u32,
     remaining_height: u32,
 ) {
@@ -2514,38 +2426,37 @@ pub unsafe fn opj_v8dwt_interleave_partial_h(
             sa_line + i + 1,
             ((*dwt)
                 .wavelet
-                .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize)
-                as *mut OPJ_INT32)
-                .add(i as usize) as OpjStubField,
+                .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize) as *mut i32)
+                .add(i as usize),
             2 * NB_ELTS_V8 as u32,
             0,
-            1,
+            true,
         );
-        assert!(ret != 0);
+        assert!(ret);
         ret = sparse_array::opj_sparse_array_int32_read(
             sa,
-            (*dwt).sn as OPJ_UINT32 + (*dwt).win_h_x0,
+            (*dwt).sn as u32 + (*dwt).win_h_x0,
             sa_line + i,
-            (*dwt).sn as OPJ_UINT32 + (*dwt).win_h_x1,
+            (*dwt).sn as u32 + (*dwt).win_h_x1,
             sa_line + i + 1,
             ((*dwt)
                 .wavelet
                 .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize)
-                as *mut OPJ_INT32)
-                .add(i as usize) as OpjStubField,
+                as *mut i32)
+                .add(i as usize),
             2 * NB_ELTS_V8 as u32,
             0,
-            1,
+            true,
         );
-        assert!(ret != 0);
+        assert!(ret);
         i += 1;
     }
 }
 
 /// Original C function: `opj_v8dwt_interleave_v` (openjpeg/src/lib/openjp2/dwt.c:3200).
 pub unsafe fn opj_v8dwt_interleave_v(
-    dwt: *mut v8dwt_local,
-    mut a: *mut OPJ_FLOAT32,
+    dwt: *mut V8DwtLocal,
+    mut a: *mut f32,
     width: u32,
     nb_elts_read: u32,
 ) {
@@ -2574,8 +2485,8 @@ pub unsafe fn opj_v8dwt_interleave_v(
 
 /// Original C function: `opj_v8dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:3222).
 pub unsafe fn opj_v8dwt_interleave_partial_v(
-    dwt: *mut v8dwt_local,
-    sa: OpjStubField,
+    dwt: *mut V8DwtLocal,
+    sa: &mut sparse_array::SparseArrayInt32,
     sa_col: u32,
     nb_elts_read: u32,
 ) {
@@ -2587,37 +2498,37 @@ pub unsafe fn opj_v8dwt_interleave_partial_v(
         (*dwt).win_l_x1,
         (*dwt)
             .wavelet
-            .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize) as OpjStubField,
+            .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize) as *mut i32,
         1,
         2 * NB_ELTS_V8 as u32,
-        1,
+        true,
     );
-    assert!(ret != 0);
+    assert!(ret);
     ret = sparse_array::opj_sparse_array_int32_read(
         sa,
         sa_col,
-        (*dwt).sn as OPJ_UINT32 + (*dwt).win_h_x0,
+        (*dwt).sn as u32 + (*dwt).win_h_x0,
         sa_col + nb_elts_read,
-        (*dwt).sn as OPJ_UINT32 + (*dwt).win_h_x1,
+        (*dwt).sn as u32 + (*dwt).win_h_x1,
         (*dwt)
             .wavelet
-            .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize) as OpjStubField,
+            .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize) as *mut i32,
         1,
         2 * NB_ELTS_V8 as u32,
-        1,
+        true,
     );
-    assert!(ret != 0);
+    assert!(ret);
 }
 
 /// Original C function: `opj_v8dwt_decode_step1_sse` (openjpeg/src/lib/openjp2/dwt.c:3245).
-pub unsafe fn opj_v8dwt_decode_step1_sse(w: *mut opj_v8_t, start: u32, end: u32, c: f32) {
+pub unsafe fn opj_v8dwt_decode_step1_sse(w: *mut V8, start: u32, end: u32, c: f32) {
     opj_v8dwt_decode_step1(w, start, end, c);
 }
 
 /// Original C function: `opj_v8dwt_decode_step2_sse` (openjpeg/src/lib/openjp2/dwt.c:3261).
 pub unsafe fn opj_v8dwt_decode_step2_sse(
-    l: *mut opj_v8_t,
-    w: *mut opj_v8_t,
+    l: *mut V8,
+    w: *mut V8,
     start: u32,
     end: u32,
     m: u32,
@@ -2627,8 +2538,8 @@ pub unsafe fn opj_v8dwt_decode_step2_sse(
 }
 
 /// Original C function: `opj_v8dwt_decode_step1_neon` (openjpeg/src/lib/openjp2/dwt.c:3300).
-pub unsafe fn opj_v8dwt_decode_step1_neon(w: *mut opj_v8_t, start: u32, end: u32, c: f32) {
-    let fw = w as *mut OPJ_FLOAT32;
+pub unsafe fn opj_v8dwt_decode_step1_neon(w: *mut V8, start: u32, end: u32, c: f32) {
+    let fw = w as *mut f32;
     let mut i = start;
     while i < end {
         let base = i as usize * 2 * NB_ELTS_V8;
@@ -2643,8 +2554,8 @@ pub unsafe fn opj_v8dwt_decode_step1_neon(w: *mut opj_v8_t, start: u32, end: u32
 
 /// Original C function: `opj_v8dwt_decode_step2_neon` (openjpeg/src/lib/openjp2/dwt.c:3318).
 pub unsafe fn opj_v8dwt_decode_step2_neon(
-    l: *mut opj_v8_t,
-    w: *mut opj_v8_t,
+    l: *mut V8,
+    w: *mut V8,
     start: u32,
     end: u32,
     m: u32,
@@ -2654,8 +2565,8 @@ pub unsafe fn opj_v8dwt_decode_step2_neon(
 }
 
 /// Original C function: `opj_v8dwt_decode_step1` (openjpeg/src/lib/openjp2/dwt.c:3366).
-pub unsafe fn opj_v8dwt_decode_step1(w: *mut opj_v8_t, start: u32, end: u32, c: f32) {
-    let fw = w as *mut OPJ_FLOAT32;
+pub unsafe fn opj_v8dwt_decode_step1(w: *mut V8, start: u32, end: u32, c: f32) {
+    let fw = w as *mut f32;
     let mut i = start;
     while i < end {
         let base = i as usize * 2 * NB_ELTS_V8;
@@ -2670,15 +2581,15 @@ pub unsafe fn opj_v8dwt_decode_step1(w: *mut opj_v8_t, start: u32, end: u32, c: 
 
 /// Original C function: `opj_v8dwt_decode_step2` (openjpeg/src/lib/openjp2/dwt.c:3386).
 pub unsafe fn opj_v8dwt_decode_step2(
-    l: *mut opj_v8_t,
-    w: *mut opj_v8_t,
+    l: *mut V8,
+    w: *mut V8,
     start: u32,
     end: u32,
     m: u32,
     mut c: f32,
 ) {
-    let mut fl = l as *mut OPJ_FLOAT32;
-    let mut fw = w as *mut OPJ_FLOAT32;
+    let mut fl = l as *mut f32;
+    let mut fw = w as *mut f32;
     let imax = opj_intmath::opj_uint_min(end, m);
     if start > 0 {
         fw = fw.add(2 * NB_ELTS_V8 * start as usize);
@@ -2707,7 +2618,7 @@ pub unsafe fn opj_v8dwt_decode_step2(
 }
 
 /// Original C function: `opj_v8dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:3432).
-pub unsafe fn opj_v8dwt_decode(dwt: *mut v8dwt_local) {
+pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
     let two_inv_k = 1.625732422f32;
     let (a, b) = if (*dwt).cas == 0 {
         if !((*dwt).dn > 0 || (*dwt).sn > 1) {
@@ -2738,7 +2649,7 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut v8dwt_local) {
         (*dwt).wavelet.offset(a + 1),
         (*dwt).win_l_x0,
         (*dwt).win_l_x1,
-        opj_intmath::opj_int_min((*dwt).sn, (*dwt).dn - a as i32) as OPJ_UINT32,
+        opj_intmath::opj_int_min((*dwt).sn, (*dwt).dn - a as i32) as u32,
         -OPJ_DWT_DELTA,
     );
     opj_v8dwt_decode_step2(
@@ -2746,7 +2657,7 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut v8dwt_local) {
         (*dwt).wavelet.offset(b + 1),
         (*dwt).win_h_x0,
         (*dwt).win_h_x1,
-        opj_intmath::opj_int_min((*dwt).dn, (*dwt).sn - b as i32) as OPJ_UINT32,
+        opj_intmath::opj_int_min((*dwt).dn, (*dwt).sn - b as i32) as u32,
         -OPJ_DWT_GAMMA,
     );
     opj_v8dwt_decode_step2(
@@ -2754,7 +2665,7 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut v8dwt_local) {
         (*dwt).wavelet.offset(a + 1),
         (*dwt).win_l_x0,
         (*dwt).win_l_x1,
-        opj_intmath::opj_int_min((*dwt).sn, (*dwt).dn - a as i32) as OPJ_UINT32,
+        opj_intmath::opj_int_min((*dwt).sn, (*dwt).dn - a as i32) as u32,
         -OPJ_DWT_BETA,
     );
     opj_v8dwt_decode_step2(
@@ -2762,139 +2673,141 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut v8dwt_local) {
         (*dwt).wavelet.offset(b + 1),
         (*dwt).win_h_x0,
         (*dwt).win_h_x1,
-        opj_intmath::opj_int_min((*dwt).dn, (*dwt).sn - b as i32) as OPJ_UINT32,
+        opj_intmath::opj_int_min((*dwt).dn, (*dwt).sn - b as i32) as u32,
         -OPJ_DWT_ALPHA,
     );
 }
 
 /// Original C function: `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:3530).
-pub unsafe fn opj_dwt97_decode_h_func(user_data: *mut core::ffi::c_void, tls: OpjStubField) {
+pub unsafe fn opj_dwt97_decode_h_func(
+    payload: thread::ThreadJobPayload,
+    tls: *mut thread::RustTls,
+) {
     let _ = tls;
-    let job = user_data as *mut opj_dwt97_decode_h_job;
-    let w = (*job).w;
-    assert!(((*job).nb_rows % NB_ELTS_V8 as OPJ_UINT32) == 0);
+    let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt97_decode_h_func");
+    };
+    job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
+    let w = job.w;
+    assert!((job.nb_rows % NB_ELTS_V8 as u32) == 0);
 
-    let mut aj = (*job).aj;
+    let mut aj = job.aj;
     let mut j = 0;
-    while j + NB_ELTS_V8 as OPJ_UINT32 <= (*job).nb_rows {
-        opj_v8dwt_interleave_h(&mut (*job).h, aj, (*job).w, NB_ELTS_V8 as OPJ_UINT32);
-        opj_v8dwt_decode(&mut (*job).h);
+    while j + NB_ELTS_V8 as u32 <= job.nb_rows {
+        opj_v8dwt_interleave_h(&mut job.h, aj, job.w, NB_ELTS_V8 as u32);
+        opj_v8dwt_decode(&mut job.h);
 
         let mut k = 0;
-        while k < (*job).rw {
-            *aj.add(k as usize) = (*(*job).h.wavelet.add(k as usize)).f[0];
-            *aj.add(k as usize + w as usize) = (*(*job).h.wavelet.add(k as usize)).f[1];
-            *aj.add(k as usize + w as usize * 2) = (*(*job).h.wavelet.add(k as usize)).f[2];
-            *aj.add(k as usize + w as usize * 3) = (*(*job).h.wavelet.add(k as usize)).f[3];
+        while k < job.rw {
+            *aj.add(k as usize) = (*job.h.wavelet.add(k as usize)).f[0];
+            *aj.add(k as usize + w as usize) = (*job.h.wavelet.add(k as usize)).f[1];
+            *aj.add(k as usize + w as usize * 2) = (*job.h.wavelet.add(k as usize)).f[2];
+            *aj.add(k as usize + w as usize * 3) = (*job.h.wavelet.add(k as usize)).f[3];
             k += 1;
         }
         k = 0;
-        while k < (*job).rw {
-            *aj.add(k as usize + w as usize * 4) = (*(*job).h.wavelet.add(k as usize)).f[4];
-            *aj.add(k as usize + w as usize * 5) = (*(*job).h.wavelet.add(k as usize)).f[5];
-            *aj.add(k as usize + w as usize * 6) = (*(*job).h.wavelet.add(k as usize)).f[6];
-            *aj.add(k as usize + w as usize * 7) = (*(*job).h.wavelet.add(k as usize)).f[7];
+        while k < job.rw {
+            *aj.add(k as usize + w as usize * 4) = (*job.h.wavelet.add(k as usize)).f[4];
+            *aj.add(k as usize + w as usize * 5) = (*job.h.wavelet.add(k as usize)).f[5];
+            *aj.add(k as usize + w as usize * 6) = (*job.h.wavelet.add(k as usize)).f[6];
+            *aj.add(k as usize + w as usize * 7) = (*job.h.wavelet.add(k as usize)).f[7];
             k += 1;
         }
 
         aj = aj.add(w as usize * NB_ELTS_V8);
-        j += NB_ELTS_V8 as OPJ_UINT32;
+        j += NB_ELTS_V8 as u32;
     }
-
-    opj_malloc::opj_aligned_free((*job).h.wavelet as OpjStubField);
-    opj_malloc::opj_free(job as OpjStubField);
 }
 
 /// Original C function: `opj_dwt97_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:3579).
-pub unsafe fn opj_dwt97_decode_v_func(user_data: *mut core::ffi::c_void, tls: OpjStubField) {
+pub unsafe fn opj_dwt97_decode_v_func(
+    payload: thread::ThreadJobPayload,
+    tls: *mut thread::RustTls,
+) {
     let _ = tls;
-    let job = user_data as *mut opj_dwt97_decode_v_job;
-    assert!(((*job).nb_columns % NB_ELTS_V8 as OPJ_UINT32) == 0);
+    let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt97_decode_v_func");
+    };
+    job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
+    assert!((job.nb_columns % NB_ELTS_V8 as u32) == 0);
 
-    let mut aj = (*job).aj;
+    let mut aj = job.aj;
     let mut j = 0;
-    while j + NB_ELTS_V8 as OPJ_UINT32 <= (*job).nb_columns {
-        opj_v8dwt_interleave_v(&mut (*job).v, aj, (*job).w, NB_ELTS_V8 as OPJ_UINT32);
-        opj_v8dwt_decode(&mut (*job).v);
+    while j + NB_ELTS_V8 as u32 <= job.nb_columns {
+        opj_v8dwt_interleave_v(&mut job.v, aj, job.w, NB_ELTS_V8 as u32);
+        opj_v8dwt_decode(&mut job.v);
 
         let mut k = 0;
-        while k < (*job).rh {
+        while k < job.rh {
             core::ptr::copy_nonoverlapping(
-                (*job).v.wavelet.add(k as usize) as *const OPJ_FLOAT32,
-                aj.add(k as usize * (*job).w as usize),
+                job.v.wavelet.add(k as usize) as *const f32,
+                aj.add(k as usize * job.w as usize),
                 NB_ELTS_V8,
             );
             k += 1;
         }
         aj = aj.add(NB_ELTS_V8);
-        j += NB_ELTS_V8 as OPJ_UINT32;
+        j += NB_ELTS_V8 as u32;
     }
-
-    opj_malloc::opj_aligned_free((*job).v.wavelet as OpjStubField);
-    opj_malloc::opj_free(job as OpjStubField);
 }
 
 /// Original C function: `opj_dwt_decode_tile_97` (openjpeg/src/lib/openjp2/dwt.c:3612).
 pub unsafe fn opj_dwt_decode_tile_97(
-    tp: OpjStubField,
-    tilec: OpjStubField,
+    tp: *mut thread::RustThreadPool,
+    tilec: *mut tcd::opj_tcd_tilecomp,
     mut numres: u32,
-) -> i32 {
-    let tilec = tilec as *mut tcd::opj_tcd_tilecomp;
-    let mut h = v8dwt_local::default();
-    let mut v = v8dwt_local::default();
+) -> bool {
+    let mut h = V8DwtLocal::default();
+    let mut v = V8DwtLocal::default();
     let mut res = (*tilec).resolutions;
-    let mut rw = ((*res).x1 - (*res).x0) as OPJ_UINT32;
-    let mut rh = ((*res).y1 - (*res).y0) as OPJ_UINT32;
+    let mut rw = ((*res).x1 - (*res).x0) as u32;
+    let mut rh = ((*res).y1 - (*res).y0) as u32;
     let w = ((*(*tilec)
         .resolutions
         .add((*tilec).minimum_num_resolutions as usize - 1))
     .x1 - (*(*tilec)
         .resolutions
         .add((*tilec).minimum_num_resolutions as usize - 1))
-    .x0) as OPJ_UINT32;
+    .x0) as u32;
     let num_threads = thread::opj_thread_pool_get_thread_count(tp);
 
     if numres == 1 {
-        return 1;
+        return true;
     }
 
     let l_data_size = opj_dwt_max_resolution(res, numres) as usize;
-    if l_data_size > usize::MAX / size_of::<opj_v8_t>() {
-        return 0;
+    if l_data_size > usize::MAX / size_of::<V8>() {
+        return false;
     }
-    let l_data_size_bytes = l_data_size * size_of::<opj_v8_t>();
-    h.wavelet = opj_malloc::opj_aligned_malloc(l_data_size_bytes) as *mut opj_v8_t;
-    if h.wavelet.is_null() {
-        return 0;
-    }
+    h.wavelet_storage = vec![V8::default(); l_data_size];
+    h.wavelet = h.wavelet_storage.as_mut_ptr();
     v.wavelet = h.wavelet;
 
     while {
         numres -= 1;
         numres != 0
     } {
-        let mut aj = (*tilec).data as *mut OPJ_FLOAT32;
+        let mut aj = (*tilec).data as *mut f32;
         let mut j;
 
-        h.sn = rw as OPJ_INT32;
-        v.sn = rh as OPJ_INT32;
+        h.sn = rw as i32;
+        v.sn = rh as i32;
         res = res.add(1);
 
-        rw = ((*res).x1 - (*res).x0) as OPJ_UINT32;
-        rh = ((*res).y1 - (*res).y0) as OPJ_UINT32;
+        rw = ((*res).x1 - (*res).x0) as u32;
+        rh = ((*res).y1 - (*res).y0) as u32;
 
-        h.dn = (rw - h.sn as OPJ_UINT32) as OPJ_INT32;
+        h.dn = (rw - h.sn as u32) as i32;
         h.cas = (*res).x0 % 2;
         h.win_l_x0 = 0;
-        h.win_l_x1 = h.sn as OPJ_UINT32;
+        h.win_l_x1 = h.sn as u32;
         h.win_h_x0 = 0;
-        h.win_h_x1 = h.dn as OPJ_UINT32;
+        h.win_h_x1 = h.dn as u32;
 
-        if num_threads <= 1 || rh < 2 * NB_ELTS_V8 as OPJ_UINT32 {
+        if num_threads <= 1 || rh < 2 * NB_ELTS_V8 as u32 {
             j = 0;
-            while j + (NB_ELTS_V8 as OPJ_UINT32 - 1) < rh {
-                opj_v8dwt_interleave_h(&mut h, aj, w, NB_ELTS_V8 as OPJ_UINT32);
+            while j + (NB_ELTS_V8 as u32 - 1) < rh {
+                opj_v8dwt_interleave_h(&mut h, aj, w, NB_ELTS_V8 as u32);
                 opj_v8dwt_decode(&mut h);
 
                 let mut k = 0;
@@ -2915,56 +2828,49 @@ pub unsafe fn opj_dwt_decode_tile_97(
                 }
 
                 aj = aj.add(w as usize * NB_ELTS_V8);
-                j += NB_ELTS_V8 as OPJ_UINT32;
+                j += NB_ELTS_V8 as u32;
             }
         } else {
-            let mut num_jobs = num_threads as OPJ_UINT32;
-            if (rh / NB_ELTS_V8 as OPJ_UINT32) < num_jobs {
-                num_jobs = rh / NB_ELTS_V8 as OPJ_UINT32;
+            let mut num_jobs = num_threads as u32;
+            if (rh / NB_ELTS_V8 as u32) < num_jobs {
+                num_jobs = rh / NB_ELTS_V8 as u32;
             }
-            let step_j = ((rh / num_jobs) / NB_ELTS_V8 as OPJ_UINT32) * NB_ELTS_V8 as OPJ_UINT32;
+            let step_j = ((rh / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
             j = 0;
             while j < num_jobs {
-                let job = opj_malloc::opj_malloc(size_of::<opj_dwt97_decode_h_job>())
-                    as *mut opj_dwt97_decode_h_job;
-                if job.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-                    return 0;
-                }
-                (*job).h.wavelet =
-                    opj_malloc::opj_aligned_malloc(l_data_size_bytes) as *mut opj_v8_t;
-                if (*job).h.wavelet.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_free(job as OpjStubField);
-                    opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-                    return 0;
-                }
-                (*job).h.dn = h.dn;
-                (*job).h.sn = h.sn;
-                (*job).h.cas = h.cas;
-                (*job).h.win_l_x0 = h.win_l_x0;
-                (*job).h.win_l_x1 = h.win_l_x1;
-                (*job).h.win_h_x0 = h.win_h_x0;
-                (*job).h.win_h_x1 = h.win_h_x1;
-                (*job).rw = rw;
-                (*job).w = w;
-                (*job).aj = aj;
-                (*job).nb_rows = if j + 1 == num_jobs {
-                    (rh & !(NB_ELTS_V8 as OPJ_UINT32 - 1)) - j * step_j
+                let nb_rows = if j + 1 == num_jobs {
+                    (rh & !(NB_ELTS_V8 as u32 - 1)) - j * step_j
                 } else {
                     step_j
                 };
-                aj = aj.add(w as usize * (*job).nb_rows as usize);
+                let mut job = Box::new(Dwt97DecodeHJob {
+                    h: V8DwtLocal {
+                        wavelet: core::ptr::null_mut(),
+                        wavelet_storage: vec![V8::default(); l_data_size],
+                        dn: h.dn,
+                        sn: h.sn,
+                        cas: h.cas,
+                        win_l_x0: h.win_l_x0,
+                        win_l_x1: h.win_l_x1,
+                        win_h_x0: h.win_h_x0,
+                        win_h_x1: h.win_h_x1,
+                    },
+                    rw,
+                    w,
+                    aj,
+                    nb_rows,
+                });
+                job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
+                aj = aj.add(w as usize * nb_rows as usize);
                 thread::opj_thread_pool_submit_job(
                     tp,
-                    opj_dwt97_decode_h_func as OpjStubField,
-                    job as OpjStubField,
+                    opj_dwt97_decode_h_func,
+                    thread::ThreadJobPayload::Dwt97DecodeH(job),
                 );
                 j += 1;
             }
             thread::opj_thread_pool_wait_completion(tp, 0);
-            j = rh & !(NB_ELTS_V8 as OPJ_UINT32 - 1);
+            j = rh & !(NB_ELTS_V8 as u32 - 1);
         }
 
         if j < rh {
@@ -2982,90 +2888,83 @@ pub unsafe fn opj_dwt_decode_tile_97(
             }
         }
 
-        v.dn = (rh - v.sn as OPJ_UINT32) as OPJ_INT32;
+        v.dn = (rh - v.sn as u32) as i32;
         v.cas = (*res).y0 % 2;
         v.win_l_x0 = 0;
-        v.win_l_x1 = v.sn as OPJ_UINT32;
+        v.win_l_x1 = v.sn as u32;
         v.win_h_x0 = 0;
-        v.win_h_x1 = v.dn as OPJ_UINT32;
+        v.win_h_x1 = v.dn as u32;
 
-        aj = (*tilec).data as *mut OPJ_FLOAT32;
-        if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as OPJ_UINT32 {
+        aj = (*tilec).data as *mut f32;
+        if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
             j = rw;
-            while j > NB_ELTS_V8 as OPJ_UINT32 - 1 {
-                opj_v8dwt_interleave_v(&mut v, aj, w, NB_ELTS_V8 as OPJ_UINT32);
+            while j > NB_ELTS_V8 as u32 - 1 {
+                opj_v8dwt_interleave_v(&mut v, aj, w, NB_ELTS_V8 as u32);
                 opj_v8dwt_decode(&mut v);
 
                 let mut k = 0;
                 while k < rh {
                     core::ptr::copy_nonoverlapping(
-                        v.wavelet.add(k as usize) as *const OPJ_FLOAT32,
+                        v.wavelet.add(k as usize) as *const f32,
                         aj.add(k as usize * w as usize),
                         NB_ELTS_V8,
                     );
                     k += 1;
                 }
                 aj = aj.add(NB_ELTS_V8);
-                j -= NB_ELTS_V8 as OPJ_UINT32;
+                j -= NB_ELTS_V8 as u32;
             }
         } else {
-            let mut num_jobs = opj_intmath::opj_uint_max((num_threads as OPJ_UINT32) / 2, 2);
-            if (rw / NB_ELTS_V8 as OPJ_UINT32) < num_jobs {
-                num_jobs = rw / NB_ELTS_V8 as OPJ_UINT32;
+            let mut num_jobs = opj_intmath::opj_uint_max((num_threads as u32) / 2, 2);
+            if (rw / NB_ELTS_V8 as u32) < num_jobs {
+                num_jobs = rw / NB_ELTS_V8 as u32;
             }
-            let step_j = ((rw / num_jobs) / NB_ELTS_V8 as OPJ_UINT32) * NB_ELTS_V8 as OPJ_UINT32;
+            let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
             j = 0;
             while j < num_jobs {
-                let job = opj_malloc::opj_malloc(size_of::<opj_dwt97_decode_v_job>())
-                    as *mut opj_dwt97_decode_v_job;
-                if job.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-                    return 0;
-                }
-                (*job).v.wavelet =
-                    opj_malloc::opj_aligned_malloc(l_data_size_bytes) as *mut opj_v8_t;
-                if (*job).v.wavelet.is_null() {
-                    thread::opj_thread_pool_wait_completion(tp, 0);
-                    opj_malloc::opj_free(job as OpjStubField);
-                    opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-                    return 0;
-                }
-                (*job).v.dn = v.dn;
-                (*job).v.sn = v.sn;
-                (*job).v.cas = v.cas;
-                (*job).v.win_l_x0 = v.win_l_x0;
-                (*job).v.win_l_x1 = v.win_l_x1;
-                (*job).v.win_h_x0 = v.win_h_x0;
-                (*job).v.win_h_x1 = v.win_h_x1;
-                (*job).rh = rh;
-                (*job).w = w;
-                (*job).aj = aj;
-                (*job).nb_columns = if j + 1 == num_jobs {
-                    (rw & !(NB_ELTS_V8 as OPJ_UINT32 - 1)) - j * step_j
+                let nb_columns = if j + 1 == num_jobs {
+                    (rw & !(NB_ELTS_V8 as u32 - 1)) - j * step_j
                 } else {
                     step_j
                 };
-                aj = aj.add((*job).nb_columns as usize);
+                let mut job = Box::new(Dwt97DecodeVJob {
+                    v: V8DwtLocal {
+                        wavelet: core::ptr::null_mut(),
+                        wavelet_storage: vec![V8::default(); l_data_size],
+                        dn: v.dn,
+                        sn: v.sn,
+                        cas: v.cas,
+                        win_l_x0: v.win_l_x0,
+                        win_l_x1: v.win_l_x1,
+                        win_h_x0: v.win_h_x0,
+                        win_h_x1: v.win_h_x1,
+                    },
+                    rh,
+                    w,
+                    aj,
+                    nb_columns,
+                });
+                job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
+                aj = aj.add(nb_columns as usize);
                 thread::opj_thread_pool_submit_job(
                     tp,
-                    opj_dwt97_decode_v_func as OpjStubField,
-                    job as OpjStubField,
+                    opj_dwt97_decode_v_func,
+                    thread::ThreadJobPayload::Dwt97DecodeV(job),
                 );
                 j += 1;
             }
             thread::opj_thread_pool_wait_completion(tp, 0);
         }
 
-        if (rw & (NB_ELTS_V8 as OPJ_UINT32 - 1)) != 0 {
-            let j = rw & (NB_ELTS_V8 as OPJ_UINT32 - 1);
+        if (rw & (NB_ELTS_V8 as u32 - 1)) != 0 {
+            let j = rw & (NB_ELTS_V8 as u32 - 1);
             opj_v8dwt_interleave_v(&mut v, aj, w, j);
             opj_v8dwt_decode(&mut v);
 
             let mut k = 0;
             while k < rh {
                 core::ptr::copy_nonoverlapping(
-                    v.wavelet.add(k as usize) as *const OPJ_FLOAT32,
+                    v.wavelet.add(k as usize) as *const f32,
                     aj.add(k as usize * w as usize),
                     j as usize,
                 );
@@ -3074,62 +2973,54 @@ pub unsafe fn opj_dwt_decode_tile_97(
         }
     }
 
-    opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-    1
+    true
 }
 
 /// Original C function: `opj_dwt_decode_partial_97` (openjpeg/src/lib/openjp2/dwt.c:3835).
-pub unsafe fn opj_dwt_decode_partial_97(tilec: OpjStubField, numres: u32) -> i32 {
-    let tilec = tilec as *mut tcd::opj_tcd_tilecomp;
-    let mut h = v8dwt_local::default();
-    let mut v = v8dwt_local::default();
+pub unsafe fn opj_dwt_decode_partial_97(tilec: *mut tcd::opj_tcd_tilecomp, numres: u32) -> bool {
+    let mut h = V8DwtLocal::default();
+    let mut v = V8DwtLocal::default();
     let filter_width = 4u32;
     let mut tr = (*tilec).resolutions;
     let tr_max = (*tilec).resolutions.add(numres as usize - 1);
-    let mut rw = ((*tr).x1 - (*tr).x0) as OPJ_UINT32;
-    let mut rh = ((*tr).y1 - (*tr).y0) as OPJ_UINT32;
+    let mut rw = ((*tr).x1 - (*tr).x0) as u32;
+    let mut rh = ((*tr).y1 - (*tr).y0) as u32;
     let win_tcx0 = (*tilec).win_x0;
     let win_tcy0 = (*tilec).win_y0;
     let win_tcx1 = (*tilec).win_x1;
     let win_tcy1 = (*tilec).win_y1;
 
     if (*tr_max).x0 == (*tr_max).x1 || (*tr_max).y0 == (*tr_max).y1 {
-        return 1;
+        return true;
     }
 
     let sa = opj_dwt_init_sparse_array(tilec, numres);
-    if sa == 0 {
-        return 0;
-    }
+    let Some(mut sa) = sa else {
+        return false;
+    };
 
     if numres == 1 {
         let ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
-            (*tr_max).win_x0 - (*tr_max).x0 as OPJ_UINT32,
-            (*tr_max).win_y0 - (*tr_max).y0 as OPJ_UINT32,
-            (*tr_max).win_x1 - (*tr_max).x0 as OPJ_UINT32,
-            (*tr_max).win_y1 - (*tr_max).y0 as OPJ_UINT32,
-            (*tilec).data_win as OpjStubField,
+            &mut sa,
+            (*tr_max).win_x0 - (*tr_max).x0 as u32,
+            (*tr_max).win_y0 - (*tr_max).y0 as u32,
+            (*tr_max).win_x1 - (*tr_max).x0 as u32,
+            (*tr_max).win_y1 - (*tr_max).y0 as u32,
+            (*tilec).data_win,
             1,
             (*tr_max).win_x1 - (*tr_max).win_x0,
-            1,
+            true,
         );
-        assert!(ret != 0);
-        sparse_array::opj_sparse_array_int32_free(sa);
-        return 1;
+        assert!(ret);
+        return true;
     }
 
     let l_data_size = opj_dwt_max_resolution(tr, numres) as usize;
-    if l_data_size > usize::MAX / size_of::<opj_v8_t>() {
-        sparse_array::opj_sparse_array_int32_free(sa);
-        return 0;
+    if l_data_size > usize::MAX / size_of::<V8>() {
+        return false;
     }
-    let l_data_size_bytes = l_data_size * size_of::<opj_v8_t>();
-    h.wavelet = opj_malloc::opj_aligned_malloc(l_data_size_bytes) as *mut opj_v8_t;
-    if h.wavelet.is_null() {
-        sparse_array::opj_sparse_array_int32_free(sa);
-        return 0;
-    }
+    h.wavelet_storage = vec![V8::default(); l_data_size];
+    h.wavelet = h.wavelet_storage.as_mut_ptr();
     v.wavelet = h.wavelet;
 
     let mut resno = 1;
@@ -3144,15 +3035,15 @@ pub unsafe fn opj_dwt_decode_partial_97(tilec: OpjStubField, numres: u32) -> i32
         let mut win_lh_y1 = 0;
 
         tr = tr.add(1);
-        h.sn = rw as OPJ_INT32;
-        v.sn = rh as OPJ_INT32;
+        h.sn = rw as i32;
+        v.sn = rh as i32;
 
-        rw = ((*tr).x1 - (*tr).x0) as OPJ_UINT32;
-        rh = ((*tr).y1 - (*tr).y0) as OPJ_UINT32;
+        rw = ((*tr).x1 - (*tr).x0) as u32;
+        rh = ((*tr).y1 - (*tr).y0) as u32;
 
-        h.dn = (rw - h.sn as OPJ_UINT32) as OPJ_INT32;
+        h.dn = (rw - h.sn as u32) as i32;
         h.cas = (*tr).x0 % 2;
-        v.dn = (rh - v.sn as OPJ_UINT32) as OPJ_INT32;
+        v.dn = (rh - v.sn as u32) as i32;
         v.cas = (*tr).y0 % 2;
 
         opj_dwt_get_band_coordinates(
@@ -3195,10 +3086,10 @@ pub unsafe fn opj_dwt_decode_partial_97(tilec: OpjStubField, numres: u32) -> i32
             &mut win_lh_y1,
         );
 
-        let tr_ll_x0 = (*tr).bands[1].x0 as OPJ_UINT32;
-        let tr_ll_y0 = (*tr).bands[0].y0 as OPJ_UINT32;
-        let tr_hl_x0 = (*tr).bands[0].x0 as OPJ_UINT32;
-        let tr_lh_y0 = (*tr).bands[1].y0 as OPJ_UINT32;
+        let tr_ll_x0 = (*tr).bands[1].x0 as u32;
+        let tr_ll_y0 = (*tr).bands[0].y0 as u32;
+        let tr_hl_x0 = (*tr).bands[0].x0 as u32;
+        let tr_lh_y0 = (*tr).bands[1].y0 as u32;
 
         win_ll_x0 = opj_intmath::opj_uint_subs(win_ll_x0, tr_ll_x0);
         win_ll_y0 = opj_intmath::opj_uint_subs(win_ll_y0, tr_ll_y0);
@@ -3209,30 +3100,10 @@ pub unsafe fn opj_dwt_decode_partial_97(tilec: OpjStubField, numres: u32) -> i32
         win_lh_y0 = opj_intmath::opj_uint_subs(win_lh_y0, tr_lh_y0);
         win_lh_y1 = opj_intmath::opj_uint_subs(win_lh_y1, tr_lh_y0);
 
-        opj_dwt_segment_grow(
-            filter_width,
-            h.sn as OPJ_UINT32,
-            &mut win_ll_x0,
-            &mut win_ll_x1,
-        );
-        opj_dwt_segment_grow(
-            filter_width,
-            h.dn as OPJ_UINT32,
-            &mut win_hl_x0,
-            &mut win_hl_x1,
-        );
-        opj_dwt_segment_grow(
-            filter_width,
-            v.sn as OPJ_UINT32,
-            &mut win_ll_y0,
-            &mut win_ll_y1,
-        );
-        opj_dwt_segment_grow(
-            filter_width,
-            v.dn as OPJ_UINT32,
-            &mut win_lh_y0,
-            &mut win_lh_y1,
-        );
+        opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
+        opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
+        opj_dwt_segment_grow(filter_width, v.sn as u32, &mut win_ll_y0, &mut win_ll_y1);
+        opj_dwt_segment_grow(filter_width, v.dn as u32, &mut win_lh_y0, &mut win_lh_y1);
 
         let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
             (
@@ -3275,60 +3146,54 @@ pub unsafe fn opj_dwt_decode_partial_97(tilec: OpjStubField, numres: u32) -> i32
         h.win_h_x1 = win_hl_x1;
 
         let mut j = 0;
-        while j + (NB_ELTS_V8 as OPJ_UINT32 - 1) < rh {
-            if (j + (NB_ELTS_V8 as OPJ_UINT32 - 1) >= win_ll_y0 && j < win_ll_y1)
-                || (j + (NB_ELTS_V8 as OPJ_UINT32 - 1) >= win_lh_y0 + v.sn as OPJ_UINT32
-                    && j < win_lh_y1 + v.sn as OPJ_UINT32)
+        while j + (NB_ELTS_V8 as u32 - 1) < rh {
+            if (j + (NB_ELTS_V8 as u32 - 1) >= win_ll_y0 && j < win_ll_y1)
+                || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
+                    && j < win_lh_y1 + v.sn as u32)
             {
                 opj_v8dwt_interleave_partial_h(
                     &mut h,
-                    sa,
+                    &mut sa,
                     j,
-                    opj_intmath::opj_uint_min(NB_ELTS_V8 as OPJ_UINT32, rh - j),
+                    opj_intmath::opj_uint_min(NB_ELTS_V8 as u32, rh - j),
                 );
                 opj_v8dwt_decode(&mut h);
-                if sparse_array::opj_sparse_array_int32_write(
-                    sa,
+                if !sparse_array::opj_sparse_array_int32_write(
+                    &mut sa,
                     win_tr_x0,
                     j,
                     win_tr_x1,
-                    j + NB_ELTS_V8 as OPJ_UINT32,
-                    (*h.wavelet.add(win_tr_x0 as usize)).f.as_mut_ptr() as OpjStubField,
-                    NB_ELTS_V8 as OPJ_UINT32,
+                    j + NB_ELTS_V8 as u32,
+                    (*h.wavelet.add(win_tr_x0 as usize)).f.as_mut_ptr() as *mut i32,
+                    NB_ELTS_V8 as u32,
                     1,
-                    1,
-                ) == 0
-                {
-                    sparse_array::opj_sparse_array_int32_free(sa);
-                    opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-                    return 0;
+                    true,
+                ) {
+                    return false;
                 }
             }
-            j += NB_ELTS_V8 as OPJ_UINT32;
+            j += NB_ELTS_V8 as u32;
         }
 
         if j < rh
-            && ((j + (NB_ELTS_V8 as OPJ_UINT32 - 1) >= win_ll_y0 && j < win_ll_y1)
-                || (j + (NB_ELTS_V8 as OPJ_UINT32 - 1) >= win_lh_y0 + v.sn as OPJ_UINT32
-                    && j < win_lh_y1 + v.sn as OPJ_UINT32))
+            && ((j + (NB_ELTS_V8 as u32 - 1) >= win_ll_y0 && j < win_ll_y1)
+                || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
+                    && j < win_lh_y1 + v.sn as u32))
         {
-            opj_v8dwt_interleave_partial_h(&mut h, sa, j, rh - j);
+            opj_v8dwt_interleave_partial_h(&mut h, &mut sa, j, rh - j);
             opj_v8dwt_decode(&mut h);
-            if sparse_array::opj_sparse_array_int32_write(
-                sa,
+            if !sparse_array::opj_sparse_array_int32_write(
+                &mut sa,
                 win_tr_x0,
                 j,
                 win_tr_x1,
                 rh,
-                (*h.wavelet.add(win_tr_x0 as usize)).f.as_mut_ptr() as OpjStubField,
-                NB_ELTS_V8 as OPJ_UINT32,
+                (*h.wavelet.add(win_tr_x0 as usize)).f.as_mut_ptr() as *mut i32,
+                NB_ELTS_V8 as u32,
                 1,
-                1,
-            ) == 0
-            {
-                sparse_array::opj_sparse_array_int32_free(sa);
-                opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-                return 0;
+                true,
+            ) {
+                return false;
             }
         }
 
@@ -3339,53 +3204,51 @@ pub unsafe fn opj_dwt_decode_partial_97(tilec: OpjStubField, numres: u32) -> i32
 
         j = win_tr_x0;
         while j < win_tr_x1 {
-            let nb_elts = opj_intmath::opj_uint_min(NB_ELTS_V8 as OPJ_UINT32, win_tr_x1 - j);
-            opj_v8dwt_interleave_partial_v(&mut v, sa, j, nb_elts);
+            let nb_elts = opj_intmath::opj_uint_min(NB_ELTS_V8 as u32, win_tr_x1 - j);
+            opj_v8dwt_interleave_partial_v(&mut v, &mut sa, j, nb_elts);
             opj_v8dwt_decode(&mut v);
 
-            if sparse_array::opj_sparse_array_int32_write(
-                sa,
+            if !sparse_array::opj_sparse_array_int32_write(
+                &mut sa,
                 j,
                 win_tr_y0,
                 j + nb_elts,
                 win_tr_y1,
-                (*h.wavelet.add(win_tr_y0 as usize)).f.as_mut_ptr() as OpjStubField,
+                (*h.wavelet.add(win_tr_y0 as usize)).f.as_mut_ptr() as *mut i32,
                 1,
-                NB_ELTS_V8 as OPJ_UINT32,
-                1,
-            ) == 0
-            {
-                sparse_array::opj_sparse_array_int32_free(sa);
-                opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-                return 0;
+                NB_ELTS_V8 as u32,
+                true,
+            ) {
+                return false;
             }
-            j += NB_ELTS_V8 as OPJ_UINT32;
+            j += NB_ELTS_V8 as u32;
         }
 
         resno += 1;
     }
 
     let ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
-        (*tr_max).win_x0 - (*tr_max).x0 as OPJ_UINT32,
-        (*tr_max).win_y0 - (*tr_max).y0 as OPJ_UINT32,
-        (*tr_max).win_x1 - (*tr_max).x0 as OPJ_UINT32,
-        (*tr_max).win_y1 - (*tr_max).y0 as OPJ_UINT32,
-        (*tilec).data_win as OpjStubField,
+        &mut sa,
+        (*tr_max).win_x0 - (*tr_max).x0 as u32,
+        (*tr_max).win_y0 - (*tr_max).y0 as u32,
+        (*tr_max).win_x1 - (*tr_max).x0 as u32,
+        (*tr_max).win_y1 - (*tr_max).y0 as u32,
+        (*tilec).data_win,
         1,
         (*tr_max).win_x1 - (*tr_max).win_x0,
-        1,
+        true,
     );
-    assert!(ret != 0);
-    sparse_array::opj_sparse_array_int32_free(sa);
-    opj_malloc::opj_aligned_free(h.wavelet as OpjStubField);
-    1
+    assert!(ret);
+    true
 }
 
 /// Original C function: `opj_dwt_decode_real` (openjpeg/src/lib/openjp2/dwt.c:4070).
-pub unsafe fn opj_dwt_decode_real(p_tcd: OpjStubField, tilec: OpjStubField, numres: u32) -> i32 {
-    let p_tcd = p_tcd as *mut tcd::opj_tcd;
-    if (*p_tcd).whole_tile_decoding != 0 {
+pub unsafe fn opj_dwt_decode_real(
+    p_tcd: *mut tcd::opj_tcd,
+    tilec: *mut tcd::opj_tcd_tilecomp,
+    numres: u32,
+) -> bool {
+    if (*p_tcd).whole_tile_decoding {
         opj_dwt_decode_tile_97((*p_tcd).thread_pool, tilec, numres)
     } else {
         opj_dwt_decode_partial_97(tilec, numres)

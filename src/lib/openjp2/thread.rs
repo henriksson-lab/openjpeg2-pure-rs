@@ -2,120 +2,16 @@ use super::*;
 use std::cell::UnsafeCell;
 use std::collections::VecDeque;
 use std::mem;
+use std::ptr::NonNull;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 // Translation scaffold for OpenJPEG core module `thread`.
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_mutex_t {
-    /// C type: `CRITICAL_SECTION`
-    pub cs: OpjStubField,
-}
+pub type OpjThreadFn = unsafe fn(*mut WorkerThread);
+pub type OpjJobFn = unsafe fn(ThreadJobPayload, *mut RustTls);
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_cond_waiter_list_t {
-    /// C type: `HANDLE`
-    pub h_event: OpjStubField,
-    /// C type: `struct opj_cond_waiter_list_t *`
-    pub next: *mut core::ffi::c_void,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_cond_t {
-    /// C type: `opj_mutex_t *`
-    pub internal_mutex: *mut core::ffi::c_void,
-    /// C type: `opj_cond_waiter_list_t *`
-    pub waiter_list: *mut core::ffi::c_void,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_thread_t {
-    /// C type: `opj_thread_fn`
-    pub thread_fn: OpjStubField,
-    /// C type: `void *`
-    pub user_data: *mut core::ffi::c_void,
-    /// C type: `HANDLE`
-    pub h_thread: OpjStubField,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_mutex_t_line_309 {
-    /// C type: `pthread_mutex_t`
-    pub mutex: OpjStubField,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_cond_t_line_344 {
-    /// C type: `pthread_cond_t`
-    pub cond: OpjStubField,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_thread_t_line_383 {
-    /// C type: `opj_thread_fn`
-    pub thread_fn: OpjStubField,
-    /// C type: `void *`
-    pub user_data: *mut core::ffi::c_void,
-    /// C type: `pthread_t`
-    pub thread: OpjStubField,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_tls_t {
-    /// C type: `opj_tls_key_val_t *`
-    pub key_val: *mut core::ffi::c_void,
-    /// C type: `int`
-    pub key_val_count: i32,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_job_list_t {
-    /// C type: `opj_worker_thread_job_t *`
-    pub job: *mut core::ffi::c_void,
-    /// C type: `struct opj_job_list_t *`
-    pub next: *mut core::ffi::c_void,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_worker_thread_list_t {
-    /// C type: `opj_worker_thread_t *`
-    pub worker_thread: *mut core::ffi::c_void,
-    /// C type: `struct opj_worker_thread_list_t *`
-    pub next: *mut core::ffi::c_void,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_thread_pool_t {
-    /// C type: `opj_worker_thread_t *`
-    pub worker_threads: *mut core::ffi::c_void,
-    /// C type: `int`
-    pub worker_threads_count: i32,
-    /// C type: `opj_cond_t *`
-    pub cond: *mut core::ffi::c_void,
-    /// C type: `opj_mutex_t *`
-    pub mutex: *mut core::ffi::c_void,
-    /// C type: `opj_worker_thread_state`
-    pub state: OpjStubField,
-    /// C type: `opj_job_list_t *`
-    pub job_queue: *mut core::ffi::c_void,
-    /// C type: `int`
-    pub pending_jobs_count: i32,
-    /// C type: `opj_worker_thread_list_t *`
-    pub waiting_worker_thread_list: *mut core::ffi::c_void,
-    /// C type: `int`
-    pub waiting_worker_thread_count: i32,
-    /// C type: `opj_tls_t *`
-    pub tls: *mut core::ffi::c_void,
-    /// C type: `int`
-    pub signaling_threshold: i32,
-}
-
-type OpjThreadFn = unsafe fn(OpjStubField);
-type OpjJobFn = unsafe fn(OpjStubField, OpjStubField);
-type OpjTlsFreeFunc = unsafe fn(OpjStubField);
-
-struct RustMutex {
+pub struct RustMutex {
     mutex: *mut Mutex<()>,
     guard: UnsafeCell<Option<MutexGuard<'static, ()>>>,
 }
@@ -123,29 +19,38 @@ struct RustMutex {
 unsafe impl Send for RustMutex {}
 unsafe impl Sync for RustMutex {}
 
-struct RustCond {
+pub type MutexHandle = Option<NonNull<RustMutex>>;
+
+pub struct RustCond {
     cond: Condvar,
 }
 
-struct RustThread {
-    thread_fn: OpjStubField,
-    user_data: OpjStubField,
+pub type CondHandle = Option<NonNull<RustCond>>;
+
+pub struct RustThread {
+    thread_fn: OpjThreadFn,
+    user_data: *mut WorkerThread,
     handle: Option<JoinHandle<()>>,
 }
 
-struct TlsKeyVal {
-    key: i32,
-    value: OpjStubField,
-    opj_free_func: OpjStubField,
-}
-
-struct RustTls {
-    key_val: Vec<TlsKeyVal>,
+pub struct RustTls {
+    t1: Option<Box<t1::T1>>,
 }
 
 struct WorkerThreadJob {
-    job_fn: OpjStubField,
-    user_data: OpjStubField,
+    job_fn: OpjJobFn,
+    payload: ThreadJobPayload,
+}
+
+pub enum ThreadJobPayload {
+    T1Decode(Box<t1::T1CblkDecodeProcessingJob>),
+    T1Encode(Box<t1::T1CblkEncodeProcessingJob>),
+    DwtEncodeH(Box<dwt::DwtEncodeHJob>),
+    DwtEncodeV(Box<dwt::DwtEncodeVJob>),
+    DwtDecodeH(Box<dwt::DwtDecodeHJob>),
+    DwtDecodeV(Box<dwt::DwtDecodeVJob>),
+    Dwt97DecodeH(Box<dwt::Dwt97DecodeHJob>),
+    Dwt97DecodeV(Box<dwt::Dwt97DecodeVJob>),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -159,7 +64,7 @@ struct PoolState {
     state: WorkerThreadState,
     job_queue: VecDeque<WorkerThreadJob>,
     pending_jobs_count: i32,
-    waiting_worker_thread_count: i32,
+    waiting_worker_thread_count: usize,
     signaling_threshold: i32,
 }
 
@@ -168,71 +73,74 @@ struct PoolShared {
     cond: Condvar,
 }
 
-struct WorkerThread {
-    tp: OpjStubField,
-    thread: OpjStubField,
+pub struct WorkerThread {
+    tp: *mut RustThreadPool,
+    thread: *mut RustThread,
     marked_as_waiting: bool,
 }
 
-struct RustThreadPool {
+pub struct RustThreadPool {
     worker_threads: Vec<Box<WorkerThread>>,
-    worker_threads_count: i32,
+    worker_threads_count: usize,
     shared: Option<Arc<PoolShared>>,
-    tls: OpjStubField,
+    tls: *mut RustTls,
 }
 
 /// Original C function: `opj_mutex_create` (openjpeg/src/lib/openjp2/thread.c:69).
-pub unsafe fn opj_mutex_create(_unnamed: ()) -> OpjStubField {
+pub unsafe fn opj_mutex_create(_unnamed: ()) -> MutexHandle {
     let mutex = Box::into_raw(Box::new(Mutex::new(())));
-    Box::into_raw(Box::new(RustMutex {
+    NonNull::new(Box::into_raw(Box::new(RustMutex {
         mutex,
         guard: UnsafeCell::new(None),
-    })) as OpjStubField
+    })))
 }
 
 /// Original C function: `opj_mutex_lock` (openjpeg/src/lib/openjp2/thread.c:79).
-pub unsafe fn opj_mutex_lock(mutex: OpjStubField) {
-    if mutex == 0 {
+pub unsafe fn opj_mutex_lock(mutex: MutexHandle) {
+    let Some(mutex) = mutex else {
         return;
-    }
-    let mutex = &*(mutex as *mut RustMutex);
+    };
+    let mutex = mutex.as_ref();
     let guard = (*mutex.mutex).lock().unwrap();
     *mutex.guard.get() = Some(mem::transmute::<MutexGuard<'_, ()>, MutexGuard<'static, ()>>(guard));
 }
 
 /// Original C function: `opj_mutex_unlock` (openjpeg/src/lib/openjp2/thread.c:84).
-pub unsafe fn opj_mutex_unlock(mutex: OpjStubField) {
-    if mutex == 0 {
+pub unsafe fn opj_mutex_unlock(mutex: MutexHandle) {
+    let Some(mutex) = mutex else {
         return;
-    }
-    let mutex = &*(mutex as *mut RustMutex);
+    };
+    let mutex = mutex.as_ref();
     (*mutex.guard.get()).take();
 }
 
 /// Original C function: `opj_mutex_destroy` (openjpeg/src/lib/openjp2/thread.c:89).
-pub unsafe fn opj_mutex_destroy(mutex: OpjStubField) {
-    if mutex == 0 {
+pub unsafe fn opj_mutex_destroy(mutex: MutexHandle) {
+    let Some(mutex) = mutex else {
         return;
-    }
-    let mutex = Box::from_raw(mutex as *mut RustMutex);
+    };
+    let mutex = Box::from_raw(mutex.as_ptr());
     (*mutex.guard.get()).take();
     drop(Box::from_raw(mutex.mutex));
 }
 
 /// Original C function: `opj_cond_create` (openjpeg/src/lib/openjp2/thread.c:113).
-pub unsafe fn opj_cond_create(_unnamed: ()) -> OpjStubField {
-    Box::into_raw(Box::new(RustCond {
+pub unsafe fn opj_cond_create(_unnamed: ()) -> CondHandle {
+    NonNull::new(Box::into_raw(Box::new(RustCond {
         cond: Condvar::new(),
-    })) as OpjStubField
+    })))
 }
 
 /// Original C function: `opj_cond_wait` (openjpeg/src/lib/openjp2/thread.c:153).
-pub unsafe fn opj_cond_wait(cond: OpjStubField, mutex: OpjStubField) {
-    if cond == 0 || mutex == 0 {
+pub unsafe fn opj_cond_wait(cond: CondHandle, mutex: MutexHandle) {
+    let Some(cond) = cond else {
         return;
-    }
-    let cond = &*(cond as *mut RustCond);
-    let mutex = &*(mutex as *mut RustMutex);
+    };
+    let Some(mutex) = mutex else {
+        return;
+    };
+    let cond = cond.as_ref();
+    let mutex = mutex.as_ref();
     let guard = (*mutex.guard.get())
         .take()
         .expect("opj_cond_wait with unlocked mutex");
@@ -241,290 +149,248 @@ pub unsafe fn opj_cond_wait(cond: OpjStubField, mutex: OpjStubField) {
 }
 
 /// Original C function: `opj_cond_signal` (openjpeg/src/lib/openjp2/thread.c:191).
-pub unsafe fn opj_cond_signal(cond: OpjStubField) {
-    if cond == 0 {
+pub unsafe fn opj_cond_signal(cond: CondHandle) {
+    let Some(cond) = cond else {
         return;
-    }
-    (*(cond as *mut RustCond)).cond.notify_one();
+    };
+    cond.as_ref().cond.notify_one();
 }
 
 /// Original C function: `opj_cond_destroy` (openjpeg/src/lib/openjp2/thread.c:208).
-pub unsafe fn opj_cond_destroy(cond: OpjStubField) {
-    if cond == 0 {
+pub unsafe fn opj_cond_destroy(cond: CondHandle) {
+    let Some(cond) = cond else {
         return;
-    }
-    drop(Box::from_raw(cond as *mut RustCond));
+    };
+    drop(Box::from_raw(cond.as_ptr()));
 }
 
 /// Original C function: `opj_thread_callback_adapter` (openjpeg/src/lib/openjp2/thread.c:224).
-pub unsafe fn opj_thread_callback_adapter(info: OpjStubField) -> u32 {
-    let thread = &*(info as *mut RustThread);
-    let thread_fn: OpjThreadFn = mem::transmute(thread.thread_fn);
-    thread_fn(thread.user_data);
+pub unsafe fn opj_thread_callback_adapter(info: *mut RustThread) -> u32 {
+    let thread = &*info;
+    (thread.thread_fn)(thread.user_data);
     0
 }
 
 /// Original C function: `opj_thread_create` (openjpeg/src/lib/openjp2/thread.c:254).
-pub unsafe fn opj_thread_create(thread_fn: OpjStubField, user_data: OpjStubField) -> OpjStubField {
-    assert!(thread_fn != 0);
-
+pub unsafe fn opj_thread_create(
+    thread_fn: OpjThreadFn,
+    user_data: *mut WorkerThread,
+) -> *mut RustThread {
     let thread = Box::new(RustThread {
         thread_fn,
         user_data,
         handle: None,
     });
     let thread_ptr = Box::into_raw(thread);
-    let info = thread_ptr as OpjStubField;
+    let info = thread_ptr as usize;
     match std::thread::Builder::new().spawn(move || unsafe {
-        opj_thread_callback_adapter(info);
+        opj_thread_callback_adapter(info as *mut RustThread);
     }) {
         Ok(handle) => {
             (*thread_ptr).handle = Some(handle);
-            thread_ptr as OpjStubField
+            thread_ptr
         }
         Err(_) => {
             drop(Box::from_raw(thread_ptr));
-            0
+            core::ptr::null_mut()
         }
     }
 }
 
 /// Original C function: `opj_thread_join` (openjpeg/src/lib/openjp2/thread.c:277).
-pub unsafe fn opj_thread_join(thread: OpjStubField) {
-    if thread == 0 {
+pub unsafe fn opj_thread_join(thread: *mut RustThread) {
+    if thread.is_null() {
         return;
     }
-    let mut thread = Box::from_raw(thread as *mut RustThread);
+    let mut thread = Box::from_raw(thread);
     if let Some(handle) = thread.handle.take() {
         let _ = handle.join();
     }
 }
 
 /// Original C function: `opj_mutex_create` (openjpeg/src/lib/openjp2/thread.c:313).
-pub unsafe fn opj_mutex_create_line_313(unnamed: ()) -> OpjStubField {
+pub unsafe fn opj_mutex_create_line_313(unnamed: ()) -> MutexHandle {
     opj_mutex_create(unnamed)
 }
 
 /// Original C function: `opj_mutex_lock` (openjpeg/src/lib/openjp2/thread.c:325).
-pub unsafe fn opj_mutex_lock_line_325(mutex: OpjStubField) {
+pub unsafe fn opj_mutex_lock_line_325(mutex: MutexHandle) {
     opj_mutex_lock(mutex);
 }
 
 /// Original C function: `opj_mutex_unlock` (openjpeg/src/lib/openjp2/thread.c:330).
-pub unsafe fn opj_mutex_unlock_line_330(mutex: OpjStubField) {
+pub unsafe fn opj_mutex_unlock_line_330(mutex: MutexHandle) {
     opj_mutex_unlock(mutex);
 }
 
 /// Original C function: `opj_mutex_destroy` (openjpeg/src/lib/openjp2/thread.c:335).
-pub unsafe fn opj_mutex_destroy_line_335(mutex: OpjStubField) {
+pub unsafe fn opj_mutex_destroy_line_335(mutex: MutexHandle) {
     opj_mutex_destroy(mutex);
 }
 
 /// Original C function: `opj_cond_create` (openjpeg/src/lib/openjp2/thread.c:348).
-pub unsafe fn opj_cond_create_line_348(unnamed: ()) -> OpjStubField {
+pub unsafe fn opj_cond_create_line_348(unnamed: ()) -> CondHandle {
     opj_cond_create(unnamed)
 }
 
 /// Original C function: `opj_cond_wait` (openjpeg/src/lib/openjp2/thread.c:361).
-pub unsafe fn opj_cond_wait_line_361(cond: OpjStubField, mutex: OpjStubField) {
+pub unsafe fn opj_cond_wait_line_361(cond: CondHandle, mutex: MutexHandle) {
     opj_cond_wait(cond, mutex);
 }
 
 /// Original C function: `opj_cond_signal` (openjpeg/src/lib/openjp2/thread.c:366).
-pub unsafe fn opj_cond_signal_line_366(cond: OpjStubField) {
+pub unsafe fn opj_cond_signal_line_366(cond: CondHandle) {
     opj_cond_signal(cond);
 }
 
 /// Original C function: `opj_cond_destroy` (openjpeg/src/lib/openjp2/thread.c:373).
-pub unsafe fn opj_cond_destroy_line_373(cond: OpjStubField) {
+pub unsafe fn opj_cond_destroy_line_373(cond: CondHandle) {
     opj_cond_destroy(cond);
 }
 
 /// Original C function: `opj_thread_callback_adapter` (openjpeg/src/lib/openjp2/thread.c:389).
-pub unsafe fn opj_thread_callback_adapter_line_389(info: OpjStubField) {
-    let thread = &*(info as *mut RustThread);
-    let thread_fn: OpjThreadFn = mem::transmute(thread.thread_fn);
-    thread_fn(thread.user_data);
+pub unsafe fn opj_thread_callback_adapter_line_389(info: *mut RustThread) {
+    let thread = &*info;
+    (thread.thread_fn)(thread.user_data);
 }
 
 /// Original C function: `opj_thread_create` (openjpeg/src/lib/openjp2/thread.c:396).
 pub unsafe fn opj_thread_create_line_396(
-    thread_fn: OpjStubField,
-    user_data: OpjStubField,
-) -> OpjStubField {
+    thread_fn: OpjThreadFn,
+    user_data: *mut WorkerThread,
+) -> *mut RustThread {
     opj_thread_create(thread_fn, user_data)
 }
 
 /// Original C function: `opj_thread_join` (openjpeg/src/lib/openjp2/thread.c:420).
-pub unsafe fn opj_thread_join_line_420(thread: OpjStubField) {
+pub unsafe fn opj_thread_join_line_420(thread: *mut RustThread) {
     opj_thread_join(thread);
 }
 
 /// Original C function: `opj_mutex_create` (openjpeg/src/lib/openjp2/thread.c:443).
-pub unsafe fn opj_mutex_create_line_443(_unnamed: ()) -> OpjStubField {
-    0
+pub unsafe fn opj_mutex_create_line_443(_unnamed: ()) -> MutexHandle {
+    None
 }
 
 /// Original C function: `opj_mutex_lock` (openjpeg/src/lib/openjp2/thread.c:448).
-pub unsafe fn opj_mutex_lock_line_448(_mutex: OpjStubField) {}
+pub unsafe fn opj_mutex_lock_line_448(_mutex: MutexHandle) {}
 
 /// Original C function: `opj_mutex_unlock` (openjpeg/src/lib/openjp2/thread.c:453).
-pub unsafe fn opj_mutex_unlock_line_453(_mutex: OpjStubField) {}
+pub unsafe fn opj_mutex_unlock_line_453(_mutex: MutexHandle) {}
 
 /// Original C function: `opj_mutex_destroy` (openjpeg/src/lib/openjp2/thread.c:458).
-pub unsafe fn opj_mutex_destroy_line_458(_mutex: OpjStubField) {}
+pub unsafe fn opj_mutex_destroy_line_458(_mutex: MutexHandle) {}
 
 /// Original C function: `opj_cond_create` (openjpeg/src/lib/openjp2/thread.c:463).
-pub unsafe fn opj_cond_create_line_463(_unnamed: ()) -> OpjStubField {
-    0
+pub unsafe fn opj_cond_create_line_463(_unnamed: ()) -> CondHandle {
+    None
 }
 
 /// Original C function: `opj_cond_wait` (openjpeg/src/lib/openjp2/thread.c:468).
-pub unsafe fn opj_cond_wait_line_468(_cond: OpjStubField, _mutex: OpjStubField) {}
+pub unsafe fn opj_cond_wait_line_468(_cond: CondHandle, _mutex: MutexHandle) {}
 
 /// Original C function: `opj_cond_signal` (openjpeg/src/lib/openjp2/thread.c:474).
-pub unsafe fn opj_cond_signal_line_474(_cond: OpjStubField) {}
+pub unsafe fn opj_cond_signal_line_474(_cond: CondHandle) {}
 
 /// Original C function: `opj_cond_destroy` (openjpeg/src/lib/openjp2/thread.c:479).
-pub unsafe fn opj_cond_destroy_line_479(_cond: OpjStubField) {}
+pub unsafe fn opj_cond_destroy_line_479(_cond: CondHandle) {}
 
 /// Original C function: `opj_thread_create` (openjpeg/src/lib/openjp2/thread.c:484).
 pub unsafe fn opj_thread_create_line_484(
-    _thread_fn: OpjStubField,
-    _user_data: OpjStubField,
-) -> OpjStubField {
-    0
+    _thread_fn: OpjThreadFn,
+    _user_data: *mut WorkerThread,
+) -> *mut RustThread {
+    core::ptr::null_mut()
 }
 
 /// Original C function: `opj_thread_join` (openjpeg/src/lib/openjp2/thread.c:491).
-pub unsafe fn opj_thread_join_line_491(_thread: OpjStubField) {}
+pub unsafe fn opj_thread_join_line_491(_thread: *mut RustThread) {}
 
 /// Original C function: `opj_tls_new` (openjpeg/src/lib/openjp2/thread.c:509).
-pub unsafe fn opj_tls_new(_unnamed: ()) -> OpjStubField {
-    Box::into_raw(Box::new(RustTls {
-        key_val: Vec::new(),
-    })) as OpjStubField
+pub unsafe fn opj_tls_new(_unnamed: ()) -> *mut RustTls {
+    Box::into_raw(Box::new(RustTls { t1: None }))
 }
 
 /// Original C function: `opj_tls_destroy` (openjpeg/src/lib/openjp2/thread.c:514).
-pub unsafe fn opj_tls_destroy(tls: OpjStubField) {
-    if tls == 0 {
+pub unsafe fn opj_tls_destroy(tls: *mut RustTls) {
+    if tls.is_null() {
         return;
     }
-    let mut tls = Box::from_raw(tls as *mut RustTls);
-    for key_val in tls.key_val.drain(..) {
-        if key_val.opj_free_func != 0 {
-            let opj_free_func: OpjTlsFreeFunc = mem::transmute(key_val.opj_free_func);
-            opj_free_func(key_val.value);
-        }
-    }
+    drop(Box::from_raw(tls));
 }
 
 /// Original C function: `opj_tls_get` (openjpeg/src/lib/openjp2/thread.c:529).
-pub unsafe fn opj_tls_get(tls: OpjStubField, key: i32) -> OpjStubField {
-    if tls == 0 {
-        return 0;
+pub unsafe fn opj_tls_get(tls: *mut RustTls, key: i32) -> *mut t1::T1 {
+    if tls.is_null() || key != 0 {
+        return core::ptr::null_mut();
     }
-    let tls = &*(tls as *mut RustTls);
-    for key_val in &tls.key_val {
-        if key_val.key == key {
-            return key_val.value;
-        }
+    match (*tls).t1.as_deref_mut() {
+        Some(t1) => t1 as *mut t1::T1,
+        None => core::ptr::null_mut(),
     }
-    0
 }
 
 /// Original C function: `opj_tls_set` (openjpeg/src/lib/openjp2/thread.c:540).
-pub unsafe fn opj_tls_set(
-    tls: OpjStubField,
-    key: i32,
-    value: OpjStubField,
-    opj_free_func: OpjStubField,
-) -> i32 {
-    if tls == 0 {
-        return 0;
+pub unsafe fn opj_tls_set(tls: *mut RustTls, key: i32, value: Box<t1::T1>) -> bool {
+    if tls.is_null() || key != 0 {
+        return false;
     }
-    let tls = &mut *(tls as *mut RustTls);
-    if tls.key_val.len() == i32::MAX as usize {
-        return 0;
-    }
-    for key_val in &mut tls.key_val {
-        if key_val.key == key {
-            if key_val.opj_free_func != 0 {
-                let old_free_func: OpjTlsFreeFunc = mem::transmute(key_val.opj_free_func);
-                old_free_func(key_val.value);
-            }
-            key_val.value = value;
-            key_val.opj_free_func = opj_free_func;
-            return 1;
-        }
-    }
-    tls.key_val.push(TlsKeyVal {
-        key,
-        value,
-        opj_free_func,
-    });
-    1
+    let tls = &mut *tls;
+    tls.t1 = Some(value);
+    true
 }
 
 /// Original C function: `opj_thread_pool_create` (openjpeg/src/lib/openjp2/thread.c:625).
-pub unsafe fn opj_thread_pool_create(num_threads: i32) -> OpjStubField {
+pub unsafe fn opj_thread_pool_create(num_threads: usize) -> *mut RustThreadPool {
     let tp = Box::new(RustThreadPool {
         worker_threads: Vec::new(),
         worker_threads_count: 0,
         shared: None,
-        tls: 0,
+        tls: core::ptr::null_mut(),
     });
     let tp = Box::into_raw(tp);
 
-    if num_threads <= 0 {
+    if num_threads == 0 {
         (*tp).tls = opj_tls_new(());
-        if (*tp).tls == 0 {
+        if (*tp).tls.is_null() {
             drop(Box::from_raw(tp));
-            return 0;
+            return core::ptr::null_mut();
         }
-        return tp as OpjStubField;
+        return tp;
     }
 
-    if opj_thread_pool_setup(tp as OpjStubField, num_threads) == 0 {
-        opj_thread_pool_destroy(tp as OpjStubField);
-        return 0;
+    if !opj_thread_pool_setup(tp, num_threads) {
+        opj_thread_pool_destroy(tp);
+        return core::ptr::null_mut();
     }
-    tp as OpjStubField
+    tp
 }
 
 /// Original C function: `opj_worker_thread_function` (openjpeg/src/lib/openjp2/thread.c:656).
-pub unsafe fn opj_worker_thread_function(user_data: OpjStubField) {
-    let worker_thread = user_data;
-    let tp = (*(worker_thread as *mut WorkerThread)).tp;
+pub unsafe fn opj_worker_thread_function(worker_thread: *mut WorkerThread) {
+    let tp = (*worker_thread).tp;
     let tls = opj_tls_new(());
-    let mut job_finished = 0;
+    let mut job_finished = false;
 
     loop {
-        let job = opj_thread_pool_get_next_job(tp, worker_thread, job_finished);
-        if job == 0 {
+        let Some(job) = opj_thread_pool_get_next_job(tp, worker_thread, job_finished) else {
             break;
-        }
-
-        let job = Box::from_raw(job as *mut WorkerThreadJob);
-        if job.job_fn != 0 {
-            let job_fn: OpjJobFn = mem::transmute(job.job_fn);
-            job_fn(job.user_data, tls);
-        }
-        job_finished = 1;
+        };
+        (job.job_fn)(job.payload, tls);
+        job_finished = true;
     }
 
     opj_tls_destroy(tls);
 }
 
 /// Original C function: `opj_thread_pool_setup` (openjpeg/src/lib/openjp2/thread.c:684).
-pub unsafe fn opj_thread_pool_setup(tp: OpjStubField, num_threads: i32) -> i32 {
+pub unsafe fn opj_thread_pool_setup(tp: *mut RustThreadPool, num_threads: usize) -> bool {
     assert!(num_threads > 0);
-    if tp == 0 {
-        return 0;
+    if tp.is_null() {
+        return false;
     }
 
-    let tp_ref = &mut *(tp as *mut RustThreadPool);
+    let tp_ref = &mut *tp;
     tp_ref.shared = Some(Arc::new(PoolShared {
         mutex: Mutex::new(PoolState {
             state: WorkerThreadState::Ok,
@@ -539,17 +405,14 @@ pub unsafe fn opj_thread_pool_setup(tp: OpjStubField, num_threads: i32) -> i32 {
     for i in 0..num_threads {
         let mut worker_thread = Box::new(WorkerThread {
             tp,
-            thread: 0,
+            thread: core::ptr::null_mut(),
             marked_as_waiting: false,
         });
-        let worker_thread_ptr = (&mut *worker_thread) as *mut WorkerThread as OpjStubField;
-        let thread = opj_thread_create(
-            opj_worker_thread_function as OpjStubField,
-            worker_thread_ptr,
-        );
-        if thread == 0 {
+        let worker_thread_ptr = (&mut *worker_thread) as *mut WorkerThread;
+        let thread = opj_thread_create(opj_worker_thread_function, worker_thread_ptr);
+        if thread.is_null() {
             tp_ref.worker_threads_count = i;
-            return 0;
+            return false;
         }
         worker_thread.thread = thread;
         tp_ref.worker_threads.push(worker_thread);
@@ -561,26 +424,26 @@ pub unsafe fn opj_thread_pool_setup(tp: OpjStubField, num_threads: i32) -> i32 {
     while state.waiting_worker_thread_count < tp_ref.worker_threads_count {
         state = shared.cond.wait(state).unwrap();
         if state.state == WorkerThreadState::Error {
-            return 0;
+            return false;
         }
     }
-    1
+    true
 }
 
 /// Original C function: `opj_thread_pool_get_next_job` (openjpeg/src/lib/openjp2/thread.c:757).
-pub unsafe fn opj_thread_pool_get_next_job(
-    tp: OpjStubField,
-    worker_thread: OpjStubField,
-    signal_job_finished: i32,
-) -> OpjStubField {
-    if tp == 0 {
-        return 0;
+unsafe fn opj_thread_pool_get_next_job(
+    tp: *mut RustThreadPool,
+    worker_thread: *mut WorkerThread,
+    signal_job_finished: bool,
+) -> Option<WorkerThreadJob> {
+    if tp.is_null() {
+        return None;
     }
-    let tp = &*(tp as *mut RustThreadPool);
+    let tp = &*tp;
     let Some(shared) = tp.shared.as_ref() else {
-        return 0;
+        return None;
     };
-    let mut signal_job_finished = signal_job_finished != 0;
+    let mut signal_job_finished = signal_job_finished;
 
     loop {
         let mut state = shared.mutex.lock().unwrap();
@@ -594,15 +457,15 @@ pub unsafe fn opj_thread_pool_get_next_job(
         }
 
         if state.state == WorkerThreadState::Stop {
-            return 0;
+            return None;
         }
 
         if let Some(job) = state.job_queue.pop_front() {
-            return Box::into_raw(Box::new(job)) as OpjStubField;
+            return Some(job);
         }
 
-        if worker_thread != 0 && !(*(worker_thread as *mut WorkerThread)).marked_as_waiting {
-            (*(worker_thread as *mut WorkerThread)).marked_as_waiting = true;
+        if !worker_thread.is_null() && !(*worker_thread).marked_as_waiting {
+            (*worker_thread).marked_as_waiting = true;
             state.waiting_worker_thread_count += 1;
             assert!(state.waiting_worker_thread_count <= tp.worker_threads_count);
         }
@@ -613,8 +476,8 @@ pub unsafe fn opj_thread_pool_get_next_job(
             state = shared.cond.wait(state).unwrap();
         }
 
-        if worker_thread != 0 && (*(worker_thread as *mut WorkerThread)).marked_as_waiting {
-            (*(worker_thread as *mut WorkerThread)).marked_as_waiting = false;
+        if !worker_thread.is_null() && (*worker_thread).marked_as_waiting {
+            (*worker_thread).marked_as_waiting = false;
             state.waiting_worker_thread_count -= 1;
         }
     }
@@ -622,43 +485,42 @@ pub unsafe fn opj_thread_pool_get_next_job(
 
 /// Original C function: `opj_thread_pool_submit_job` (openjpeg/src/lib/openjp2/thread.c:827).
 pub unsafe fn opj_thread_pool_submit_job(
-    tp: OpjStubField,
-    job_fn: OpjStubField,
-    user_data: OpjStubField,
-) -> i32 {
-    if tp == 0 || job_fn == 0 {
-        return 0;
+    tp: *mut RustThreadPool,
+    job_fn: OpjJobFn,
+    payload: ThreadJobPayload,
+) -> bool {
+    if tp.is_null() {
+        return false;
     }
-    let tp = &*(tp as *mut RustThreadPool);
+    let tp = &*tp;
 
     if tp.shared.is_none() {
-        let job_fn: OpjJobFn = mem::transmute(job_fn);
-        job_fn(user_data, tp.tls);
-        return 1;
+        job_fn(payload, tp.tls);
+        return true;
     }
 
     let shared = tp.shared.as_ref().unwrap();
     let mut state = shared.mutex.lock().unwrap();
 
-    state.signaling_threshold = 100 * tp.worker_threads_count;
+    state.signaling_threshold = (100 * tp.worker_threads_count) as i32;
     while state.pending_jobs_count > state.signaling_threshold {
         state = shared.cond.wait(state).unwrap();
     }
 
     state
         .job_queue
-        .push_back(WorkerThreadJob { job_fn, user_data });
+        .push_back(WorkerThreadJob { job_fn, payload });
     state.pending_jobs_count += 1;
     shared.cond.notify_one();
-    1
+    true
 }
 
 /// Original C function: `opj_thread_pool_wait_completion` (openjpeg/src/lib/openjp2/thread.c:894).
-pub unsafe fn opj_thread_pool_wait_completion(tp: OpjStubField, max_remaining_jobs: i32) {
-    if tp == 0 {
+pub unsafe fn opj_thread_pool_wait_completion(tp: *mut RustThreadPool, max_remaining_jobs: i32) {
+    if tp.is_null() {
         return;
     }
-    let tp = &*(tp as *mut RustThreadPool);
+    let tp = &*tp;
     let Some(shared) = tp.shared.as_ref() else {
         return;
     };
@@ -672,21 +534,21 @@ pub unsafe fn opj_thread_pool_wait_completion(tp: OpjStubField, max_remaining_jo
 }
 
 /// Original C function: `opj_thread_pool_get_thread_count` (openjpeg/src/lib/openjp2/thread.c:914).
-pub unsafe fn opj_thread_pool_get_thread_count(tp: OpjStubField) -> i32 {
-    if tp == 0 {
+pub unsafe fn opj_thread_pool_get_thread_count(tp: *mut RustThreadPool) -> usize {
+    if tp.is_null() {
         return 0;
     }
-    (*(tp as *mut RustThreadPool)).worker_threads_count
+    (*tp).worker_threads_count
 }
 
 /// Original C function: `opj_thread_pool_destroy` (openjpeg/src/lib/openjp2/thread.c:919).
-pub unsafe fn opj_thread_pool_destroy(tp: OpjStubField) {
-    if tp == 0 {
+pub unsafe fn opj_thread_pool_destroy(tp: *mut RustThreadPool) {
+    if tp.is_null() {
         return;
     }
-    let mut tp = Box::from_raw(tp as *mut RustThreadPool);
+    let mut tp = Box::from_raw(tp);
 
-    let tp_ptr = (&mut *tp) as *mut RustThreadPool as OpjStubField;
+    let tp_ptr = (&mut *tp) as *mut RustThreadPool;
     if tp.shared.is_some() {
         opj_thread_pool_wait_completion(tp_ptr, 0);
 
@@ -698,7 +560,7 @@ pub unsafe fn opj_thread_pool_destroy(tp: OpjStubField) {
 
         for worker_thread in &mut tp.worker_threads {
             opj_thread_join(worker_thread.thread);
-            worker_thread.thread = 0;
+            worker_thread.thread = core::ptr::null_mut();
         }
     }
 

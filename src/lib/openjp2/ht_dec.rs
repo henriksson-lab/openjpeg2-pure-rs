@@ -1,11 +1,10 @@
 use super::*;
 use core::mem::size_of;
 use core::ptr;
+use core::ptr::NonNull;
 
-const OPJ_FALSE: OPJ_BOOL = 0;
-const OPJ_TRUE: OPJ_BOOL = 1;
 const J2K_CCP_CBLKSTY_VSC: u32 = 0x08;
-static mut ONLY_CLEANUP_PASS_IS_DECODED: OPJ_BOOL = OPJ_FALSE;
+static mut ONLY_CLEANUP_PASS_IS_DECODED: bool = false;
 
 const VLC_TBL0: [u16; 1024] = [
     0x0023, 0x00a5, 0x0043, 0x0066, 0x0083, 0xa8ee, 0x0014, 0xd8df, 0x0023, 0x10be, 0x0043, 0xf5ff,
@@ -189,9 +188,9 @@ const VLC_TBL1: [u16; 1024] = [
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct dec_mel {
-    /// C type: `OPJ_UINT8 *`
-    pub data: *mut core::ffi::c_void,
-    /// C type: `OPJ_UINT64`
+    /// C type: `u8 *`
+    pub data: *mut u8,
+    /// C type: `u64`
     pub tmp: u64,
     /// C type: `int`
     pub bits: i32,
@@ -203,17 +202,17 @@ pub struct dec_mel {
     pub k: i32,
     /// C type: `int`
     pub num_runs: i32,
-    /// C type: `OPJ_UINT64`
+    /// C type: `u64`
     pub runs: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct rev_struct {
-    /// C type: `OPJ_UINT8 *`
-    pub data: *mut core::ffi::c_void,
-    /// C type: `OPJ_UINT64`
+    /// C type: `u8 *`
+    pub data: *mut u8,
+    /// C type: `u64`
     pub tmp: u64,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub bits: u32,
     /// C type: `int`
     pub size: i32,
@@ -223,17 +222,17 @@ pub struct rev_struct {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct frwd_struct {
-    /// C type: `OPJ_UINT8 *`
-    pub data: *mut core::ffi::c_void,
-    /// C type: `OPJ_UINT64`
+    /// C type: `u8 *`
+    pub data: *mut u8,
+    /// C type: `u64`
     pub tmp: u64,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub bits: u32,
     /// C type: `OPJ_BOOL`
     pub unstuff: i32,
     /// C type: `int`
     pub size: i32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub x: u32,
 }
 
@@ -258,13 +257,8 @@ pub unsafe fn count_leading_zeros(mut val: u32) -> u32 {
 }
 
 /// Original C function: `read_le_uint32` (openjpeg/src/lib/openjp2/ht_dec.c:131).
-pub unsafe fn read_le_uint32(data_in: *const core::ffi::c_void) -> u32 {
-    u32::from_le_bytes([
-        *(data_in as *const u8),
-        *(data_in as *const u8).add(1),
-        *(data_in as *const u8).add(2),
-        *(data_in as *const u8).add(3),
-    ])
+pub unsafe fn read_le_uint32(data_in: *const u8) -> u32 {
+    u32::from_le_bytes([*data_in, *data_in.add(1), *data_in.add(2), *data_in.add(3)])
 }
 
 /// Original C function: `mel_read` (openjpeg/src/lib/openjp2/ht_dec.c:177).
@@ -279,21 +273,21 @@ pub unsafe fn mel_read(melp: *mut dec_mel) {
     }
 
     if (*melp).size > 4 {
-        val = read_le_uint32((*melp).data as *const core::ffi::c_void);
-        (*melp).data = ((*melp).data as *mut u8).add(4) as *mut core::ffi::c_void;
+        val = read_le_uint32((*melp).data);
+        (*melp).data = (*melp).data.add(4);
         (*melp).size -= 4;
     } else if (*melp).size > 0 {
         let mut i = 0;
         while (*melp).size > 1 {
-            let v = *((*melp).data as *mut u8) as u32;
-            (*melp).data = ((*melp).data as *mut u8).add(1) as *mut core::ffi::c_void;
+            let v = *(*melp).data as u32;
+            (*melp).data = (*melp).data.add(1);
             let m = !(0xFFu32 << i);
             val = (val & m) | (v << i);
             (*melp).size -= 1;
             i += 8;
         }
-        let mut v = *((*melp).data as *mut u8) as u32;
-        (*melp).data = ((*melp).data as *mut u8).add(1) as *mut core::ffi::c_void;
+        let mut v = *(*melp).data as u32;
+        (*melp).data = (*melp).data.add(1);
         v |= 0xF;
         let m = !(0xFFu32 << i);
         val = (val & m) | (v << i);
@@ -361,8 +355,8 @@ pub unsafe fn mel_decode(melp: *mut dec_mel) {
 }
 
 /// Original C function: `mel_init` (openjpeg/src/lib/openjp2/ht_dec.c:309).
-pub unsafe fn mel_init(melp: *mut dec_mel, bbuf: *mut u8, lcup: i32, scup: i32) -> i32 {
-    (*melp).data = bbuf.offset((lcup - scup) as isize) as *mut core::ffi::c_void;
+pub unsafe fn mel_init(melp: *mut dec_mel, bbuf: *mut u8, lcup: i32, scup: i32) -> bool {
+    (*melp).data = bbuf.offset((lcup - scup) as isize);
     (*melp).bits = 0;
     (*melp).tmp = 0;
     (*melp).unstuff = 0;
@@ -376,17 +370,17 @@ pub unsafe fn mel_init(melp: *mut dec_mel, bbuf: *mut u8, lcup: i32, scup: i32) 
         let d;
         let d_bits;
 
-        if (*melp).unstuff != 0 && *((*melp).data as *mut u8) > 0x8F {
-            return 0;
+        if (*melp).unstuff != 0 && *(*melp).data > 0x8F {
+            return false;
         }
         d = if (*melp).size > 0 {
-            *((*melp).data as *mut u8) as u64
+            *(*melp).data as u64
         } else {
             0xFF
         };
         let d = if (*melp).size == 1 { d | 0xF } else { d };
         if (*melp).size > 0 {
-            (*melp).data = ((*melp).data as *mut u8).add(1) as *mut core::ffi::c_void;
+            (*melp).data = (*melp).data.add(1);
         }
         (*melp).size -= 1;
         d_bits = 8 - (*melp).unstuff;
@@ -395,7 +389,7 @@ pub unsafe fn mel_init(melp: *mut dec_mel, bbuf: *mut u8, lcup: i32, scup: i32) 
         (*melp).unstuff = ((d & 0xFF) == 0xFF) as i32;
     }
     (*melp).tmp <<= 64 - (*melp).bits;
-    1
+    true
 }
 
 /// Original C function: `mel_get_run` (openjpeg/src/lib/openjp2/ht_dec.c:359).
@@ -421,14 +415,14 @@ pub unsafe fn rev_read(vlcp: *mut rev_struct) {
         return;
     }
     if (*vlcp).size > 3 {
-        val = read_le_uint32(((*vlcp).data as *mut u8).offset(-3) as *const core::ffi::c_void);
-        (*vlcp).data = ((*vlcp).data as *mut u8).offset(-4) as *mut core::ffi::c_void;
+        val = read_le_uint32((*vlcp).data.offset(-3));
+        (*vlcp).data = (*vlcp).data.offset(-4);
         (*vlcp).size -= 4;
     } else if (*vlcp).size > 0 {
         let mut i = 24;
         while (*vlcp).size > 0 {
-            let v = *((*vlcp).data as *mut u8) as u32;
-            (*vlcp).data = ((*vlcp).data as *mut u8).offset(-1) as *mut core::ffi::c_void;
+            let v = *(*vlcp).data as u32;
+            (*vlcp).data = (*vlcp).data.offset(-1);
             val |= v << i;
             (*vlcp).size -= 1;
             i -= 8;
@@ -458,11 +452,11 @@ pub unsafe fn rev_read(vlcp: *mut rev_struct) {
 
 /// Original C function: `rev_init` (openjpeg/src/lib/openjp2/ht_dec.c:475).
 pub unsafe fn rev_init(vlcp: *mut rev_struct, data: *mut u8, lcup: i32, scup: i32) {
-    (*vlcp).data = data.offset((lcup - 2) as isize) as *mut core::ffi::c_void;
+    (*vlcp).data = data.offset((lcup - 2) as isize);
     (*vlcp).size = scup - 2;
 
-    let d = *((*vlcp).data as *mut u8) as u32;
-    (*vlcp).data = ((*vlcp).data as *mut u8).offset(-1) as *mut core::ffi::c_void;
+    let d = *(*vlcp).data as u32;
+    (*vlcp).data = (*vlcp).data.offset(-1);
     (*vlcp).tmp = (d >> 4) as u64;
     (*vlcp).bits = 4 - (((*vlcp).tmp & 7) == 7) as u32;
     (*vlcp).unstuff = ((d | 0xF) > 0x8F) as i32;
@@ -474,8 +468,8 @@ pub unsafe fn rev_init(vlcp: *mut rev_struct, data: *mut u8, lcup: i32, scup: i3
         (*vlcp).size
     };
     for _ in 0..tnum {
-        let d = *((*vlcp).data as *mut u8) as u64;
-        (*vlcp).data = ((*vlcp).data as *mut u8).offset(-1) as *mut core::ffi::c_void;
+        let d = *(*vlcp).data as u64;
+        (*vlcp).data = (*vlcp).data.offset(-1);
         let d_bits = 8 - (((*vlcp).unstuff != 0 && ((d & 0x7F) == 0x7F)) as u32);
         (*vlcp).tmp |= d << (*vlcp).bits;
         (*vlcp).bits += d_bits;
@@ -515,14 +509,14 @@ pub unsafe fn rev_read_mrp(mrp: *mut rev_struct) {
         return;
     }
     if (*mrp).size > 3 {
-        val = read_le_uint32(((*mrp).data as *mut u8).offset(-3) as *const core::ffi::c_void);
-        (*mrp).data = ((*mrp).data as *mut u8).offset(-4) as *mut core::ffi::c_void;
+        val = read_le_uint32((*mrp).data.offset(-3));
+        (*mrp).data = (*mrp).data.offset(-4);
         (*mrp).size -= 4;
     } else if (*mrp).size > 0 {
         let mut i = 24;
         while (*mrp).size > 0 {
-            let v = *((*mrp).data as *mut u8) as u32;
-            (*mrp).data = ((*mrp).data as *mut u8).offset(-1) as *mut core::ffi::c_void;
+            let v = *(*mrp).data as u32;
+            (*mrp).data = (*mrp).data.offset(-1);
             val |= v << i;
             (*mrp).size -= 1;
             i -= 8;
@@ -552,7 +546,7 @@ pub unsafe fn rev_read_mrp(mrp: *mut rev_struct) {
 
 /// Original C function: `rev_init_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:627).
 pub unsafe fn rev_init_mrp(mrp: *mut rev_struct, data: *mut u8, lcup: i32, len2: i32) {
-    (*mrp).data = data.offset((lcup + len2 - 1) as isize) as *mut core::ffi::c_void;
+    (*mrp).data = data.offset((lcup + len2 - 1) as isize);
     (*mrp).size = len2;
     (*mrp).unstuff = 1;
     (*mrp).bits = 0;
@@ -561,8 +555,8 @@ pub unsafe fn rev_init_mrp(mrp: *mut rev_struct, data: *mut u8, lcup: i32, len2:
     let num = 1 + (((*mrp).data as isize) & 0x3) as i32;
     for _ in 0..num {
         let d = if (*mrp).size > 0 {
-            let d = *((*mrp).data as *mut u8) as u64;
-            (*mrp).data = ((*mrp).data as *mut u8).offset(-1) as *mut core::ffi::c_void;
+            let d = *(*mrp).data as u64;
+            (*mrp).data = (*mrp).data.offset(-1);
             d
         } else {
             0
@@ -739,15 +733,15 @@ pub unsafe fn frwd_read(msp: *mut frwd_struct) {
 
     let mut val;
     if (*msp).size > 3 {
-        val = read_le_uint32((*msp).data as *const core::ffi::c_void);
-        (*msp).data = ((*msp).data as *mut u8).add(4) as *mut core::ffi::c_void;
+        val = read_le_uint32((*msp).data);
+        (*msp).data = (*msp).data.add(4);
         (*msp).size -= 4;
     } else if (*msp).size > 0 {
         let mut i = 0;
         val = if (*msp).x != 0 { 0xFFFF_FFFF } else { 0 };
         while (*msp).size > 0 {
-            let v = *((*msp).data as *mut u8) as u32;
-            (*msp).data = ((*msp).data as *mut u8).add(1) as *mut core::ffi::c_void;
+            let v = *(*msp).data as u32;
+            (*msp).data = (*msp).data.add(1);
             let m = !(0xFFu32 << i);
             val = (val & m) | (v << i);
             (*msp).size -= 1;
@@ -779,7 +773,7 @@ pub unsafe fn frwd_read(msp: *mut frwd_struct) {
 
 /// Original C function: `frwd_init` (openjpeg/src/lib/openjp2/ht_dec.c:971).
 pub unsafe fn frwd_init(msp: *mut frwd_struct, data: *mut u8, size: i32, x: u32) {
-    (*msp).data = data as *mut core::ffi::c_void;
+    (*msp).data = data;
     (*msp).tmp = 0;
     (*msp).bits = 0;
     (*msp).unstuff = 0;
@@ -790,8 +784,8 @@ pub unsafe fn frwd_init(msp: *mut frwd_struct, data: *mut u8, size: i32, x: u32)
     let num = 4 - (((*msp).data as isize) & 0x3) as i32;
     for _ in 0..num {
         let d = if (*msp).size > 0 {
-            let d = *((*msp).data as *mut u8) as u64;
-            (*msp).data = ((*msp).data as *mut u8).add(1) as *mut core::ffi::c_void;
+            let d = *(*msp).data as u64;
+            (*msp).data = (*msp).data.add(1);
             d
         } else {
             (*msp).x as u64
@@ -823,89 +817,71 @@ pub unsafe fn frwd_fetch(msp: *mut frwd_struct) -> u32 {
 }
 
 /// Original C function: `opj_t1_allocate_buffers` (openjpeg/src/lib/openjp2/ht_dec.c:1039).
-pub unsafe fn opj_t1_allocate_buffers(t1: *mut t1::opj_t1, w: u32, h: u32) -> i32 {
+pub unsafe fn opj_t1_allocate_buffers(t1: &mut t1::T1, w: u32, h: u32) -> bool {
     assert!(w <= 1024);
     assert!(h <= 1024);
     assert!(w * h <= 4096);
 
     let datasize = w * h;
-    if datasize > (*t1).datasize {
-        opj_malloc::opj_aligned_free((*t1).data as OpjStubField);
-        (*t1).data = opj_malloc::opj_aligned_malloc(datasize as usize * size_of::<i32>()) as *mut _;
-        if (*t1).data.is_null() {
-            return 0;
-        }
-        (*t1).datasize = datasize;
+    if datasize > t1.datasize {
+        t1.data_storage = vec![0; datasize as usize];
+        t1.data = t1.data_storage.as_mut_ptr();
+        t1.datasize = datasize;
     }
-    if !(*t1).data.is_null() {
-        core::ptr::write_bytes(
-            (*t1).data as *mut u8,
-            0,
-            datasize as usize * size_of::<i32>(),
-        );
-    }
+    t1.data_storage[..datasize as usize].fill(0);
+    t1.data = t1.data_storage.as_mut_ptr();
 
     let flagssize = 132u32 * size_of::<u32>() as u32 * 4u32 + 528u32;
-    if flagssize > (*t1).flagssize {
-        opj_malloc::opj_aligned_free((*t1).flags as OpjStubField);
-        (*t1).flags =
-            opj_malloc::opj_aligned_malloc(flagssize as usize * size_of::<u32>()) as *mut _;
-        if (*t1).flags.is_null() {
-            return 0;
-        }
+    if flagssize > t1.flagssize {
+        t1.flags_storage = vec![0; flagssize as usize];
     }
-    (*t1).flagssize = flagssize;
-    core::ptr::write_bytes(
-        (*t1).flags as *mut u8,
-        0,
-        flagssize as usize * size_of::<u32>(),
-    );
+    t1.flagssize = flagssize;
+    t1.flags_storage[..flagssize as usize].fill(0);
+    t1.flags = t1.flags_storage.as_mut_ptr();
 
-    (*t1).w = w;
-    (*t1).h = h;
-    1
+    t1.w = w;
+    t1.h = h;
+    true
 }
 
 /// Original C function: `opj_t1_ht_decode_cblk` (openjpeg/src/lib/openjp2/ht_dec.c:1132).
 pub unsafe fn opj_t1_ht_decode_cblk(
-    t1: OpjStubField,
-    cblk: OpjStubField,
+    t1: *mut t1::T1,
+    cblk: *mut tcd::opj_tcd_cblk_dec,
     orient: u32,
     roishift: u32,
     cblksty: u32,
-    p_manager: OpjStubField,
-    p_manager_mutex: OpjStubField,
-    check_pterm: i32,
-) -> i32 {
+    p_manager: Option<NonNull<event::EventManager>>,
+    p_manager_mutex: thread::MutexHandle,
+    check_pterm: bool,
+) -> bool {
     let _ = orient;
     let _ = check_pterm;
-    let t1 = t1 as *mut t1::opj_t1;
-    let cblk = cblk as *mut tcd::opj_tcd_cblk_dec;
-    let p_manager = p_manager as *mut event::opj_event_mgr;
+    let p_manager = p_manager.map_or(ptr::null_mut(), |manager| manager.as_ptr());
 
-    let mut cblkdata: *mut OPJ_BYTE = ::core::ptr::null_mut::<OPJ_BYTE>();
-    let mut coded_data: *mut OPJ_UINT8 = ::core::ptr::null_mut::<OPJ_UINT8>();
-    let mut decoded_data: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-    let mut zero_bplanes: OPJ_UINT32 = 0;
-    let mut num_passes: OPJ_UINT32 = 0;
-    let mut lengths1: OPJ_UINT32 = 0;
-    let mut lengths2: OPJ_UINT32 = 0;
-    let mut width: OPJ_INT32 = 0;
-    let mut height: OPJ_INT32 = 0;
-    let mut stride: OPJ_INT32 = 0;
-    let mut pflags: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-    let mut sigma1: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-    let mut sigma2: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-    let mut mbr1: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-    let mut mbr2: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-    let mut sip: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-    let mut sip_shift: OPJ_UINT32 = 0;
-    let mut p: OPJ_UINT32 = 0;
-    let mut zero_bplanes_p1: OPJ_UINT32 = 0;
+    let mut cblkdata: *mut u8 = ::core::ptr::null_mut::<u8>();
+    let mut coded_data: *mut u8 = ::core::ptr::null_mut::<u8>();
+    let mut decoded_data: *mut u32 = ::core::ptr::null_mut::<u32>();
+    let mut zero_bplanes: u32 = 0;
+    let mut num_passes: u32 = 0;
+    let mut lengths1: u32 = 0;
+    let mut lengths2: u32 = 0;
+    let mut width: i32 = 0;
+    let mut height: i32 = 0;
+    let mut stride: i32 = 0;
+    let mut pflags: *mut u32 = ::core::ptr::null_mut::<u32>();
+    let mut sigma1: *mut u32 = ::core::ptr::null_mut::<u32>();
+    let mut sigma2: *mut u32 = ::core::ptr::null_mut::<u32>();
+    let mut mbr1: *mut u32 = ::core::ptr::null_mut::<u32>();
+    let mut mbr2: *mut u32 = ::core::ptr::null_mut::<u32>();
+    let mut sip: *mut u32 = ::core::ptr::null_mut::<u32>();
+    let mut sip_shift: u32 = 0;
+    let mut p: u32 = 0;
+    let mut zero_bplanes_p1: u32 = 0;
     let mut lcup: i32 = 0;
     let mut scup: i32 = 0;
     let mut mel: dec_mel = dec_mel {
-        data: ::core::ptr::null_mut::<core::ffi::c_void>(),
+        data: ::core::ptr::null_mut::<u8>(),
         tmp: 0,
         bits: 0,
         size: 0,
@@ -915,14 +891,14 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         runs: 0,
     };
     let mut vlc: rev_struct = rev_struct {
-        data: ::core::ptr::null_mut::<core::ffi::c_void>(),
+        data: ::core::ptr::null_mut::<u8>(),
         tmp: 0,
         bits: 0,
         size: 0,
         unstuff: 0,
     };
     let mut magsgn: frwd_struct = frwd_struct {
-        data: ::core::ptr::null_mut::<core::ffi::c_void>(),
+        data: ::core::ptr::null_mut::<u8>(),
         tmp: 0,
         bits: 0,
         unstuff: 0,
@@ -930,7 +906,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         x: 0,
     };
     let mut sigprop: frwd_struct = frwd_struct {
-        data: ::core::ptr::null_mut::<core::ffi::c_void>(),
+        data: ::core::ptr::null_mut::<u8>(),
         tmp: 0,
         bits: 0,
         unstuff: 0,
@@ -938,80 +914,72 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         x: 0,
     };
     let mut magref: rev_struct = rev_struct {
-        data: ::core::ptr::null_mut::<core::ffi::c_void>(),
+        data: ::core::ptr::null_mut::<u8>(),
         tmp: 0,
         bits: 0,
         size: 0,
         unstuff: 0,
     };
-    let mut lsp: *mut OPJ_UINT8 = ::core::ptr::null_mut::<OPJ_UINT8>();
-    let mut line_state: *mut OPJ_UINT8 = ::core::ptr::null_mut::<OPJ_UINT8>();
+    let mut lsp: *mut u8 = ::core::ptr::null_mut::<u8>();
+    let mut line_state: *mut u8 = ::core::ptr::null_mut::<u8>();
     let mut run: i32 = 0;
-    let mut vlc_val: OPJ_UINT32 = 0;
-    let mut qinf: [OPJ_UINT32; 2] = [0; 2];
-    let mut c_q: OPJ_UINT32 = 0;
-    let mut sp: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-    let mut x: OPJ_INT32 = 0;
-    let mut y: OPJ_INT32 = 0;
-    let mut stripe_causal: OPJ_BOOL =
-        (cblksty & J2K_CCP_CBLKSTY_VSC as OPJ_UINT32 != 0 as OPJ_UINT32) as i32;
-    let mut cblk_len: OPJ_UINT32 = 0 as OPJ_UINT32;
-    if roishift != 0 as OPJ_UINT32 {
-        if p_manager_mutex != 0 {
+    let mut vlc_val: u32 = 0;
+    let mut qinf: [u32; 2] = [0; 2];
+    let mut c_q: u32 = 0;
+    let mut sp: *mut u32 = ::core::ptr::null_mut::<u32>();
+    let mut x: i32 = 0;
+    let mut y: i32 = 0;
+    let stripe_causal: bool = cblksty & J2K_CCP_CBLKSTY_VSC as u32 != 0 as u32;
+    let mut cblk_len: u32 = 0 as u32;
+    if roishift != 0 as u32 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_lock(p_manager_mutex);
         }
         event::opj_event_msg(
             p_manager,
-            event::EVT_ERROR as OPJ_INT32,
+            event::EventKind::Error,
             b"We do not support ROI in decoding HT codeblocks
 \0" as *const u8 as *const i8,
         );
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        return OPJ_FALSE;
+        return false;
     }
-    if opj_t1_allocate_buffers(
-        t1,
-        ((*cblk).x1 - (*cblk).x0) as OPJ_UINT32,
-        ((*cblk).y1 - (*cblk).y0) as OPJ_UINT32,
-    ) == 0
-    {
-        return OPJ_FALSE;
+    if !opj_t1_allocate_buffers(
+        &mut *t1,
+        ((*cblk).x1 - (*cblk).x0) as u32,
+        ((*cblk).y1 - (*cblk).y0) as u32,
+    ) {
+        return false;
     }
-    if (*cblk).mb == 0 as OPJ_UINT32 {
-        return OPJ_TRUE;
+    if (*cblk).mb == 0 as u32 {
+        return true;
     }
     zero_bplanes = (*cblk)
         .mb
-        .wrapping_add(1 as OPJ_UINT32)
+        .wrapping_add(1 as u32)
         .wrapping_sub((*cblk).numbps);
-    cblk_len = 0 as OPJ_UINT32;
-    let mut i: OPJ_UINT32 = 0;
-    i = 0 as OPJ_UINT32;
+    cblk_len = 0 as u32;
+    let mut i: u32 = 0;
+    i = 0 as u32;
     while i < (*cblk).numchunks {
         cblk_len = (cblk_len as u32).wrapping_add((*(*cblk).chunks.offset(i as isize)).len as u32)
-            as OPJ_UINT32 as OPJ_UINT32;
+            as u32 as u32;
         i = i.wrapping_add(1);
     }
-    if (*cblk).numchunks > 1 as OPJ_UINT32 || (*t1).mustuse_cblkdatabuffer != 0 {
-        let mut i_0: OPJ_UINT32 = 0;
+    if (*cblk).numchunks > 1 as u32 || (*t1).mustuse_cblkdatabuffer {
+        let mut i_0: u32 = 0;
         if cblk_len > (*t1).cblkdatabuffersize {
-            cblkdata =
-                opj_malloc::opj_realloc((*t1).cblkdatabuffer as OpjStubField, cblk_len as usize)
-                    as *mut OPJ_BYTE;
-            if cblkdata.is_null() {
-                return OPJ_FALSE;
-            }
-            (*t1).cblkdatabuffer = cblkdata as *mut core::ffi::c_void;
+            (*t1).cblkdatabuffer.resize(cblk_len as usize, 0);
             (*t1).cblkdatabuffersize = cblk_len;
         }
-        cblkdata = (*t1).cblkdatabuffer as *mut OPJ_BYTE;
+        cblkdata = (*t1).cblkdatabuffer.as_mut_ptr();
         if cblkdata.is_null() {
-            return OPJ_FALSE;
+            return false;
         }
-        cblk_len = 0 as OPJ_UINT32;
-        i_0 = 0 as OPJ_UINT32;
+        cblk_len = 0 as u32;
+        i_0 = 0 as u32;
         while i_0 < (*cblk).numchunks {
             ptr::copy_nonoverlapping(
                 (*(*cblk).chunks.offset(i_0 as isize)).data,
@@ -1020,265 +988,262 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             );
             cblk_len = (cblk_len as u32)
                 .wrapping_add((*(*cblk).chunks.offset(i_0 as isize)).len as u32)
-                as OPJ_UINT32 as OPJ_UINT32;
+                as u32 as u32;
             i_0 = i_0.wrapping_add(1);
         }
-    } else if (*cblk).numchunks == 1 as OPJ_UINT32 {
+    } else if (*cblk).numchunks == 1 as u32 {
         cblkdata = (*(*cblk).chunks.offset(0 as i32 as isize)).data;
     } else {
-        return OPJ_TRUE;
+        return true;
     }
-    coded_data = cblkdata as *mut OPJ_UINT8;
-    decoded_data = (*t1).data as *mut OPJ_UINT32;
-    num_passes = if (*cblk).numsegs > 0 as OPJ_UINT32 {
+    coded_data = cblkdata as *mut u8;
+    decoded_data = (*t1).data as *mut u32;
+    num_passes = if (*cblk).numsegs > 0 as u32 {
         (*(*cblk).segs.offset(0 as i32 as isize)).real_num_passes
     } else {
-        0 as OPJ_UINT32
+        0 as u32
     };
     num_passes = (num_passes as u32).wrapping_add(
-        (if (*cblk).numsegs > 1 as OPJ_UINT32 {
+        (if (*cblk).numsegs > 1 as u32 {
             (*(*cblk).segs.offset(1 as i32 as isize)).real_num_passes
         } else {
-            0 as OPJ_UINT32
+            0 as u32
         }) as u32,
-    ) as OPJ_UINT32 as OPJ_UINT32;
-    lengths1 = if num_passes > 0 as OPJ_UINT32 {
+    ) as u32 as u32;
+    lengths1 = if num_passes > 0 as u32 {
         (*(*cblk).segs.offset(0 as i32 as isize)).len
     } else {
-        0 as OPJ_UINT32
+        0 as u32
     };
-    lengths2 = if num_passes > 1 as OPJ_UINT32 {
+    lengths2 = if num_passes > 1 as u32 {
         (*(*cblk).segs.offset(1 as i32 as isize)).len
     } else {
-        0 as OPJ_UINT32
+        0 as u32
     };
     width = (*cblk).x1 - (*cblk).x0;
     height = (*cblk).y1 - (*cblk).y0;
     stride = width;
-    pflags = (*t1).flags as *mut OPJ_UINT32;
+    pflags = (*t1).flags as *mut u32;
     sigma1 = pflags;
     sigma2 = sigma1.offset(132 as i32 as isize);
     mbr1 = sigma2.offset(132 as i32 as isize);
     mbr2 = mbr1.offset(132 as i32 as isize);
     sip = sigma1;
-    sip_shift = 0 as OPJ_UINT32;
-    if num_passes > 1 as OPJ_UINT32 && lengths2 == 0 as OPJ_UINT32 {
-        if p_manager_mutex != 0 {
+    sip_shift = 0 as u32;
+    if num_passes > 1 as u32 && lengths2 == 0 as u32 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_lock(p_manager_mutex);
         }
         event::opj_event_msg(
             p_manager,
-            event::EVT_WARNING as OPJ_INT32,
+            event::EventKind::Warning,
             b"A malformed codeblock that has more than one coding pass, but zero length for 2nd and potentially the 3rd pass in an HT codeblock.
 \0"
                 as *const u8 as *const i8);
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        num_passes = 1 as OPJ_UINT32;
+        num_passes = 1 as u32;
     }
-    if num_passes > 3 as OPJ_UINT32 {
-        if p_manager_mutex != 0 {
+    if num_passes > 3 as u32 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_lock(p_manager_mutex);
         }
         event::opj_event_msg(
             p_manager,
-            event::EVT_ERROR as OPJ_INT32,
+            event::EventKind::Error,
             b"We do not support more than 3 coding passes in an HT codeblock; This codeblocks has %d passes.
 \0"
                 as *const u8 as *const i8);
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        return OPJ_FALSE;
+        return false;
     }
-    if (*cblk).mb > 30 as OPJ_UINT32 {
-        if p_manager_mutex != 0 {
+    if (*cblk).mb > 30 as u32 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_lock(p_manager_mutex);
         }
         event::opj_event_msg(
             p_manager,
-            event::EVT_ERROR as OPJ_INT32,
+            event::EventKind::Error,
             b"32 bits are not enough to decode this codeblock, since the number of bitplane, %d, is larger than 30.
 \0"
                 as *const u8 as *const i8);
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        return OPJ_FALSE;
+        return false;
     }
     if zero_bplanes > (*cblk).mb {
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_lock(p_manager_mutex);
         }
         event::opj_event_msg(
             p_manager,
-            event::EVT_ERROR as OPJ_INT32,
+            event::EventKind::Error,
             b"Malformed HT codeblock. Decoding this codeblock is stopped. There are %d zero bitplanes in %d bitplanes.
 \0"
                 as *const u8 as *const i8);
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        return OPJ_FALSE;
-    } else if zero_bplanes == (*cblk).mb && num_passes > 1 as OPJ_UINT32 {
-        if ONLY_CLEANUP_PASS_IS_DECODED == OPJ_FALSE {
-            if p_manager_mutex != 0 {
+        return false;
+    } else if zero_bplanes == (*cblk).mb && num_passes > 1 as u32 {
+        if !ONLY_CLEANUP_PASS_IS_DECODED {
+            if p_manager_mutex.is_some() {
                 thread::opj_mutex_lock(p_manager_mutex);
             }
-            if ONLY_CLEANUP_PASS_IS_DECODED == OPJ_FALSE {
-                ONLY_CLEANUP_PASS_IS_DECODED = OPJ_TRUE as OPJ_BOOL;
+            if !ONLY_CLEANUP_PASS_IS_DECODED {
+                ONLY_CLEANUP_PASS_IS_DECODED = true;
                 event::opj_event_msg(
                     p_manager,
-                    event::EVT_WARNING as OPJ_INT32,
+                    event::EventKind::Warning,
                     b"Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
 \0"
                         as *const u8 as *const i8);
             }
-            if p_manager_mutex != 0 {
+            if p_manager_mutex.is_some() {
                 thread::opj_mutex_unlock(p_manager_mutex);
             }
         }
-        num_passes = 1 as OPJ_UINT32;
+        num_passes = 1 as u32;
     }
     p = (*cblk).numbps;
-    zero_bplanes_p1 = zero_bplanes.wrapping_add(1 as OPJ_UINT32);
-    if lengths1 < 2 as OPJ_UINT32
-        || lengths1 > cblk_len
-        || lengths1.wrapping_add(lengths2) > cblk_len
-    {
-        if p_manager_mutex != 0 {
+    zero_bplanes_p1 = zero_bplanes.wrapping_add(1 as u32);
+    if lengths1 < 2 as u32 || lengths1 > cblk_len || lengths1.wrapping_add(lengths2) > cblk_len {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_lock(p_manager_mutex);
         }
         event::opj_event_msg(
             p_manager,
-            event::EVT_ERROR as OPJ_INT32,
+            event::EventKind::Error,
             b"Malformed HT codeblock. Invalid codeblock length values.
 \0" as *const u8 as *const i8,
         );
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        return OPJ_FALSE;
+        return false;
     }
     lcup = lengths1 as i32;
     scup = ((*coded_data.offset((lcup - 1 as i32) as isize) as i32) << 4 as i32)
         + (*coded_data.offset((lcup - 2 as i32) as isize) as i32 & 0xf as i32);
     if scup < 2 as i32 || scup > lcup || scup > 4079 as i32 {
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_lock(p_manager_mutex);
         }
         event::opj_event_msg(
             p_manager,
-            event::EVT_ERROR as OPJ_INT32,
+            event::EventKind::Error,
             b"Malformed HT codeblock. One of the following condition is not met: 2 <= Scup <= min(Lcup, 4079)
 \0"
                 as *const u8 as *const i8);
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        return OPJ_FALSE;
+        return false;
     }
-    if mel_init(&mut mel, coded_data, lcup, scup) == OPJ_FALSE {
-        if p_manager_mutex != 0 {
+    if !mel_init(&mut mel, coded_data, lcup, scup) {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_lock(p_manager_mutex);
         }
         event::opj_event_msg(
             p_manager,
-            event::EVT_ERROR as OPJ_INT32,
+            event::EventKind::Error,
             b"Malformed HT codeblock. Incorrect MEL segment sequence.
 \0" as *const u8 as *const i8,
         );
-        if p_manager_mutex != 0 {
+        if p_manager_mutex.is_some() {
             thread::opj_mutex_unlock(p_manager_mutex);
         }
-        return OPJ_FALSE;
+        return false;
     }
     rev_init(&mut vlc, coded_data, lcup, scup);
-    frwd_init(&mut magsgn, coded_data, lcup - scup, 0xff as OPJ_UINT32);
-    if num_passes > 1 as OPJ_UINT32 {
+    frwd_init(&mut magsgn, coded_data, lcup - scup, 0xff as u32);
+    if num_passes > 1 as u32 {
         frwd_init(
             &mut sigprop,
             coded_data.offset(lengths1 as isize),
             lengths2 as i32,
-            0 as OPJ_UINT32,
+            0 as u32,
         );
     }
-    if num_passes > 2 as OPJ_UINT32 {
+    if num_passes > 2 as u32 {
         rev_init_mrp(&mut magref, coded_data, lengths1 as i32, lengths2 as i32);
     }
-    line_state = mbr2.offset(132 as i32 as isize) as *mut OPJ_UINT8;
+    line_state = mbr2.offset(132 as i32 as isize) as *mut u8;
     lsp = line_state;
-    *lsp.offset(0 as i32 as isize) = 0 as OPJ_UINT8;
+    *lsp.offset(0 as i32 as isize) = 0 as u8;
     run = mel_get_run(&mut mel);
-    qinf[1 as i32 as usize] = 0 as OPJ_UINT32;
+    qinf[1 as i32 as usize] = 0 as u32;
     qinf[0 as i32 as usize] = qinf[1 as i32 as usize];
-    c_q = 0 as OPJ_UINT32;
+    c_q = 0 as u32;
     sp = decoded_data;
-    x = 0 as i32 as OPJ_INT32;
+    x = 0 as i32 as i32;
     while x < width {
-        let mut U_q: [OPJ_UINT32; 2] = [0; 2];
-        let mut uvlc_mode: OPJ_UINT32 = 0;
-        let mut consumed_bits: OPJ_UINT32 = 0;
-        let mut m_n: OPJ_UINT32 = 0;
-        let mut v_n: OPJ_UINT32 = 0;
-        let mut ms_val: OPJ_UINT32 = 0;
-        let mut locs: OPJ_UINT32 = 0;
+        let mut U_q: [u32; 2] = [0; 2];
+        let mut uvlc_mode: u32 = 0;
+        let mut consumed_bits: u32 = 0;
+        let mut m_n: u32 = 0;
+        let mut v_n: u32 = 0;
+        let mut ms_val: u32 = 0;
+        let mut locs: u32 = 0;
         vlc_val = rev_fetch(&mut vlc);
         qinf[0 as i32 as usize] =
-            VLC_TBL0[(c_q << 7 as i32 | vlc_val & 0x7f as OPJ_UINT32) as usize] as OPJ_UINT32;
-        if c_q == 0 as OPJ_UINT32 {
+            VLC_TBL0[(c_q << 7 as i32 | vlc_val & 0x7f as u32) as usize] as u32;
+        if c_q == 0 as u32 {
             run -= 2 as i32;
             qinf[0 as i32 as usize] = if run == -(1 as i32) {
                 qinf[0 as i32 as usize]
             } else {
-                0 as OPJ_UINT32
+                0 as u32
             };
             if run < 0 as i32 {
                 run = mel_get_run(&mut mel);
             }
         }
-        c_q = (qinf[0 as i32 as usize] & 0x10 as OPJ_UINT32) >> 4 as i32
-            | (qinf[0 as i32 as usize] & 0xe0 as OPJ_UINT32) >> 5 as i32;
-        vlc_val = rev_advance(&mut vlc, qinf[0 as i32 as usize] & 0x7 as OPJ_UINT32);
+        c_q = (qinf[0 as i32 as usize] & 0x10 as u32) >> 4 as i32
+            | (qinf[0 as i32 as usize] & 0xe0 as u32) >> 5 as i32;
+        vlc_val = rev_advance(&mut vlc, qinf[0 as i32 as usize] & 0x7 as u32);
         *sip = (*sip as u32
-            | (((qinf[0 as i32 as usize] & 0x30 as OPJ_UINT32) >> 4 as i32
-                | (qinf[0 as i32 as usize] & 0xc0 as OPJ_UINT32) >> 2 as i32)
-                << sip_shift) as u32) as OPJ_UINT32;
-        qinf[1 as i32 as usize] = 0 as OPJ_UINT32;
-        if (x + 2 as OPJ_INT32) < width {
+            | (((qinf[0 as i32 as usize] & 0x30 as u32) >> 4 as i32
+                | (qinf[0 as i32 as usize] & 0xc0 as u32) >> 2 as i32)
+                << sip_shift) as u32) as u32;
+        qinf[1 as i32 as usize] = 0 as u32;
+        if (x + 2 as i32) < width {
             qinf[1 as i32 as usize] =
-                VLC_TBL0[(c_q << 7 as i32 | vlc_val & 0x7f as OPJ_UINT32) as usize] as OPJ_UINT32;
-            if c_q == 0 as OPJ_UINT32 {
+                VLC_TBL0[(c_q << 7 as i32 | vlc_val & 0x7f as u32) as usize] as u32;
+            if c_q == 0 as u32 {
                 run -= 2 as i32;
                 qinf[1 as i32 as usize] = if run == -(1 as i32) {
                     qinf[1 as i32 as usize]
                 } else {
-                    0 as OPJ_UINT32
+                    0 as u32
                 };
                 if run < 0 as i32 {
                     run = mel_get_run(&mut mel);
                 }
             }
-            c_q = (qinf[1 as i32 as usize] & 0x10 as OPJ_UINT32) >> 4 as i32
-                | (qinf[1 as i32 as usize] & 0xe0 as OPJ_UINT32) >> 5 as i32;
-            vlc_val = rev_advance(&mut vlc, qinf[1 as i32 as usize] & 0x7 as OPJ_UINT32);
+            c_q = (qinf[1 as i32 as usize] & 0x10 as u32) >> 4 as i32
+                | (qinf[1 as i32 as usize] & 0xe0 as u32) >> 5 as i32;
+            vlc_val = rev_advance(&mut vlc, qinf[1 as i32 as usize] & 0x7 as u32);
         }
         *sip = (*sip as u32
-            | ((qinf[1 as i32 as usize] & 0x30 as OPJ_UINT32
-                | (qinf[1 as i32 as usize] & 0xc0 as OPJ_UINT32) << 2 as i32)
-                << (4 as OPJ_UINT32).wrapping_add(sip_shift)) as u32) as OPJ_UINT32;
+            | ((qinf[1 as i32 as usize] & 0x30 as u32
+                | (qinf[1 as i32 as usize] & 0xc0 as u32) << 2 as i32)
+                << (4 as u32).wrapping_add(sip_shift)) as u32) as u32;
         sip = sip.offset(
-            (if x & 0x7 as OPJ_INT32 != 0 {
+            (if x & 0x7 as i32 != 0 {
                 1 as i32
             } else {
                 0 as i32
             }) as isize,
         );
-        sip_shift = (sip_shift as u32 ^ 0x10 as u32) as OPJ_UINT32;
-        uvlc_mode = (qinf[0 as i32 as usize] & 0x8 as OPJ_UINT32) >> 3 as i32
-            | (qinf[1 as i32 as usize] & 0x8 as OPJ_UINT32) >> 2 as i32;
-        if uvlc_mode == 3 as OPJ_UINT32 {
+        sip_shift = (sip_shift as u32 ^ 0x10 as u32) as u32;
+        uvlc_mode = (qinf[0 as i32 as usize] & 0x8 as u32) >> 3 as i32
+            | (qinf[1 as i32 as usize] & 0x8 as u32) >> 2 as i32;
+        if uvlc_mode == 3 as u32 {
             run -= 2 as i32;
             uvlc_mode = (uvlc_mode as u32).wrapping_add(
                 (if run == -(1 as i32) {
@@ -1286,665 +1251,631 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                 } else {
                     0 as i32
                 }) as u32,
-            ) as OPJ_UINT32 as OPJ_UINT32;
+            ) as u32 as u32;
             if run < 0 as i32 {
                 run = mel_get_run(&mut mel);
             }
         }
-        consumed_bits = decode_init_uvlc(vlc_val, uvlc_mode, &mut U_q as *mut OPJ_UINT32);
+        consumed_bits = decode_init_uvlc(vlc_val, uvlc_mode, &mut U_q as *mut u32);
         if U_q[0 as i32 as usize] > zero_bplanes_p1 || U_q[1 as i32 as usize] > zero_bplanes_p1 {
-            if p_manager_mutex != 0 {
+            if p_manager_mutex.is_some() {
                 thread::opj_mutex_lock(p_manager_mutex);
             }
             event::opj_event_msg(
                 p_manager,
-                event::EVT_ERROR as OPJ_INT32,
+                event::EventKind::Error,
                 b"Malformed HT codeblock. Decoding this codeblock is stopped. U_q is larger than zero bitplanes + 1 
 \0"
                     as *const u8 as *const i8);
-            if p_manager_mutex != 0 {
+            if p_manager_mutex.is_some() {
                 thread::opj_mutex_unlock(p_manager_mutex);
             }
-            return OPJ_FALSE;
+            return false;
         }
         vlc_val = rev_advance(&mut vlc, consumed_bits);
-        locs = 0xff as OPJ_UINT32;
-        if x + 4 as OPJ_INT32 > width {
-            locs >>= x + 4 as OPJ_INT32 - width << 1 as i32;
+        locs = 0xff as u32;
+        if x + 4 as i32 > width {
+            locs >>= x + 4 as i32 - width << 1 as i32;
         }
-        locs = if height > 1 as OPJ_INT32 {
+        locs = if height > 1 as i32 {
             locs
         } else {
-            locs & 0x55 as OPJ_UINT32
+            locs & 0x55 as u32
         };
-        if ((qinf[0 as i32 as usize] & 0xf0 as OPJ_UINT32) >> 4 as i32
-            | qinf[1 as i32 as usize] & 0xf0 as OPJ_UINT32)
+        if ((qinf[0 as i32 as usize] & 0xf0 as u32) >> 4 as i32
+            | qinf[1 as i32 as usize] & 0xf0 as u32)
             & !locs
             != 0
         {
-            if p_manager_mutex != 0 {
+            if p_manager_mutex.is_some() {
                 thread::opj_mutex_lock(p_manager_mutex);
             }
             event::opj_event_msg(
                 p_manager,
-                event::EVT_ERROR as OPJ_INT32,
+                event::EventKind::Error,
                 b"Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
 \0"
                     as *const u8 as *const i8);
-            if p_manager_mutex != 0 {
+            if p_manager_mutex.is_some() {
                 thread::opj_mutex_unlock(p_manager_mutex);
             }
-            return OPJ_FALSE;
+            return false;
         }
-        if qinf[0 as i32 as usize] & 0x10 as OPJ_UINT32 != 0 {
-            let mut val: OPJ_UINT32 = 0;
+        if qinf[0 as i32 as usize] & 0x10 as u32 != 0 {
+            let mut val: u32 = 0;
             ms_val = frwd_fetch(&mut magsgn);
             m_n = U_q[0 as i32 as usize]
-                .wrapping_sub(qinf[0 as i32 as usize] >> 12 as i32 & 1 as OPJ_UINT32);
+                .wrapping_sub(qinf[0 as i32 as usize] >> 12 as i32 & 1 as u32);
             frwd_advance(&mut magsgn, m_n);
             val = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as OPJ_UINT32) << m_n).wrapping_sub(1 as OPJ_UINT32);
+            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
             v_n = (v_n as u32
-                | (((qinf[0 as i32 as usize] & 0x100 as OPJ_UINT32) >> 8 as i32) << m_n) as u32)
-                as OPJ_UINT32;
-            v_n = (v_n as u32 | 1 as u32) as OPJ_UINT32;
+                | (((qinf[0 as i32 as usize] & 0x100 as u32) >> 8 as i32) << m_n) as u32)
+                as u32;
+            v_n = (v_n as u32 | 1 as u32) as u32;
             *sp.offset(0 as i32 as isize) =
-                val | v_n.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-        } else if locs & 0x1 as OPJ_UINT32 != 0 {
-            *sp.offset(0 as i32 as isize) = 0 as OPJ_UINT32;
+                val | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+        } else if locs & 0x1 as u32 != 0 {
+            *sp.offset(0 as i32 as isize) = 0 as u32;
         }
-        if qinf[0 as i32 as usize] & 0x20 as OPJ_UINT32 != 0 {
-            let mut val_0: OPJ_UINT32 = 0;
-            let mut t: OPJ_UINT32 = 0;
+        if qinf[0 as i32 as usize] & 0x20 as u32 != 0 {
+            let mut val_0: u32 = 0;
+            let mut t: u32 = 0;
             ms_val = frwd_fetch(&mut magsgn);
             m_n = U_q[0 as i32 as usize]
-                .wrapping_sub(qinf[0 as i32 as usize] >> 13 as i32 & 1 as OPJ_UINT32);
+                .wrapping_sub(qinf[0 as i32 as usize] >> 13 as i32 & 1 as u32);
             frwd_advance(&mut magsgn, m_n);
             val_0 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as OPJ_UINT32) << m_n).wrapping_sub(1 as OPJ_UINT32);
+            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
             v_n = (v_n as u32
-                | (((qinf[0 as i32 as usize] & 0x200 as OPJ_UINT32) >> 9 as i32) << m_n) as u32)
-                as OPJ_UINT32;
-            v_n = (v_n as u32 | 1 as u32) as OPJ_UINT32;
+                | (((qinf[0 as i32 as usize] & 0x200 as u32) >> 9 as i32) << m_n) as u32)
+                as u32;
+            v_n = (v_n as u32 | 1 as u32) as u32;
             *sp.offset(stride as isize) =
-                val_0 | v_n.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-            t = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as OPJ_UINT32;
-            v_n = (32 as OPJ_UINT32).wrapping_sub(count_leading_zeros(v_n));
-            *lsp.offset(0 as i32 as isize) =
-                (0x80 as OPJ_UINT32 | (if t > v_n { t } else { v_n })) as OPJ_UINT8;
-        } else if locs & 0x2 as OPJ_UINT32 != 0 {
-            *sp.offset(stride as isize) = 0 as OPJ_UINT32;
+                val_0 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+            t = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as u32;
+            v_n = (32 as u32).wrapping_sub(count_leading_zeros(v_n));
+            *lsp.offset(0 as i32 as isize) = (0x80 as u32 | (if t > v_n { t } else { v_n })) as u8;
+        } else if locs & 0x2 as u32 != 0 {
+            *sp.offset(stride as isize) = 0 as u32;
         }
         lsp = lsp.offset(1);
         sp = sp.offset(1);
-        if qinf[0 as i32 as usize] & 0x40 as OPJ_UINT32 != 0 {
-            let mut val_1: OPJ_UINT32 = 0;
+        if qinf[0 as i32 as usize] & 0x40 as u32 != 0 {
+            let mut val_1: u32 = 0;
             ms_val = frwd_fetch(&mut magsgn);
             m_n = U_q[0 as i32 as usize]
-                .wrapping_sub(qinf[0 as i32 as usize] >> 14 as i32 & 1 as OPJ_UINT32);
+                .wrapping_sub(qinf[0 as i32 as usize] >> 14 as i32 & 1 as u32);
             frwd_advance(&mut magsgn, m_n);
             val_1 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as OPJ_UINT32) << m_n).wrapping_sub(1 as OPJ_UINT32);
+            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
             v_n = (v_n as u32
-                | (((qinf[0 as i32 as usize] & 0x400 as OPJ_UINT32) >> 10 as i32) << m_n) as u32)
-                as OPJ_UINT32;
-            v_n = (v_n as u32 | 1 as u32) as OPJ_UINT32;
+                | (((qinf[0 as i32 as usize] & 0x400 as u32) >> 10 as i32) << m_n) as u32)
+                as u32;
+            v_n = (v_n as u32 | 1 as u32) as u32;
             *sp.offset(0 as i32 as isize) =
-                val_1 | v_n.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-        } else if locs & 0x4 as OPJ_UINT32 != 0 {
-            *sp.offset(0 as i32 as isize) = 0 as OPJ_UINT32;
+                val_1 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+        } else if locs & 0x4 as u32 != 0 {
+            *sp.offset(0 as i32 as isize) = 0 as u32;
         }
-        *lsp.offset(0 as i32 as isize) = 0 as OPJ_UINT8;
-        if qinf[0 as i32 as usize] & 0x80 as OPJ_UINT32 != 0 {
-            let mut val_2: OPJ_UINT32 = 0;
+        *lsp.offset(0 as i32 as isize) = 0 as u8;
+        if qinf[0 as i32 as usize] & 0x80 as u32 != 0 {
+            let mut val_2: u32 = 0;
             ms_val = frwd_fetch(&mut magsgn);
             m_n = U_q[0 as i32 as usize]
-                .wrapping_sub(qinf[0 as i32 as usize] >> 15 as i32 & 1 as OPJ_UINT32);
+                .wrapping_sub(qinf[0 as i32 as usize] >> 15 as i32 & 1 as u32);
             frwd_advance(&mut magsgn, m_n);
             val_2 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as OPJ_UINT32) << m_n).wrapping_sub(1 as OPJ_UINT32);
+            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
             v_n = (v_n as u32
-                | (((qinf[0 as i32 as usize] & 0x800 as OPJ_UINT32) >> 11 as i32) << m_n) as u32)
-                as OPJ_UINT32;
-            v_n = (v_n as u32 | 1 as u32) as OPJ_UINT32;
+                | (((qinf[0 as i32 as usize] & 0x800 as u32) >> 11 as i32) << m_n) as u32)
+                as u32;
+            v_n = (v_n as u32 | 1 as u32) as u32;
             *sp.offset(stride as isize) =
-                val_2 | v_n.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-            *lsp.offset(0 as i32 as isize) = (0x80 as OPJ_UINT32
-                | (32 as OPJ_UINT32).wrapping_sub(count_leading_zeros(v_n)))
-                as OPJ_UINT8;
-        } else if locs & 0x8 as OPJ_UINT32 != 0 {
-            *sp.offset(stride as isize) = 0 as OPJ_UINT32;
+                val_2 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+            *lsp.offset(0 as i32 as isize) =
+                (0x80 as u32 | (32 as u32).wrapping_sub(count_leading_zeros(v_n))) as u8;
+        } else if locs & 0x8 as u32 != 0 {
+            *sp.offset(stride as isize) = 0 as u32;
         }
         sp = sp.offset(1);
-        if qinf[1 as i32 as usize] & 0x10 as OPJ_UINT32 != 0 {
-            let mut val_3: OPJ_UINT32 = 0;
+        if qinf[1 as i32 as usize] & 0x10 as u32 != 0 {
+            let mut val_3: u32 = 0;
             ms_val = frwd_fetch(&mut magsgn);
             m_n = U_q[1 as i32 as usize]
-                .wrapping_sub(qinf[1 as i32 as usize] >> 12 as i32 & 1 as OPJ_UINT32);
+                .wrapping_sub(qinf[1 as i32 as usize] >> 12 as i32 & 1 as u32);
             frwd_advance(&mut magsgn, m_n);
             val_3 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as OPJ_UINT32) << m_n).wrapping_sub(1 as OPJ_UINT32);
+            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
             v_n = (v_n as u32
-                | (((qinf[1 as i32 as usize] & 0x100 as OPJ_UINT32) >> 8 as i32) << m_n) as u32)
-                as OPJ_UINT32;
-            v_n = (v_n as u32 | 1 as u32) as OPJ_UINT32;
+                | (((qinf[1 as i32 as usize] & 0x100 as u32) >> 8 as i32) << m_n) as u32)
+                as u32;
+            v_n = (v_n as u32 | 1 as u32) as u32;
             *sp.offset(0 as i32 as isize) =
-                val_3 | v_n.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-        } else if locs & 0x10 as OPJ_UINT32 != 0 {
-            *sp.offset(0 as i32 as isize) = 0 as OPJ_UINT32;
+                val_3 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+        } else if locs & 0x10 as u32 != 0 {
+            *sp.offset(0 as i32 as isize) = 0 as u32;
         }
-        if qinf[1 as i32 as usize] & 0x20 as OPJ_UINT32 != 0 {
-            let mut val_4: OPJ_UINT32 = 0;
-            let mut t_0: OPJ_UINT32 = 0;
+        if qinf[1 as i32 as usize] & 0x20 as u32 != 0 {
+            let mut val_4: u32 = 0;
+            let mut t_0: u32 = 0;
             ms_val = frwd_fetch(&mut magsgn);
             m_n = U_q[1 as i32 as usize]
-                .wrapping_sub(qinf[1 as i32 as usize] >> 13 as i32 & 1 as OPJ_UINT32);
+                .wrapping_sub(qinf[1 as i32 as usize] >> 13 as i32 & 1 as u32);
             frwd_advance(&mut magsgn, m_n);
             val_4 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as OPJ_UINT32) << m_n).wrapping_sub(1 as OPJ_UINT32);
+            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
             v_n = (v_n as u32
-                | (((qinf[1 as i32 as usize] & 0x200 as OPJ_UINT32) >> 9 as i32) << m_n) as u32)
-                as OPJ_UINT32;
-            v_n = (v_n as u32 | 1 as u32) as OPJ_UINT32;
+                | (((qinf[1 as i32 as usize] & 0x200 as u32) >> 9 as i32) << m_n) as u32)
+                as u32;
+            v_n = (v_n as u32 | 1 as u32) as u32;
             *sp.offset(stride as isize) =
-                val_4 | v_n.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-            t_0 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as OPJ_UINT32;
-            v_n = (32 as OPJ_UINT32).wrapping_sub(count_leading_zeros(v_n));
+                val_4 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+            t_0 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as u32;
+            v_n = (32 as u32).wrapping_sub(count_leading_zeros(v_n));
             *lsp.offset(0 as i32 as isize) =
-                (0x80 as OPJ_UINT32 | (if t_0 > v_n { t_0 } else { v_n })) as OPJ_UINT8;
-        } else if locs & 0x20 as OPJ_UINT32 != 0 {
-            *sp.offset(stride as isize) = 0 as OPJ_UINT32;
+                (0x80 as u32 | (if t_0 > v_n { t_0 } else { v_n })) as u8;
+        } else if locs & 0x20 as u32 != 0 {
+            *sp.offset(stride as isize) = 0 as u32;
         }
         lsp = lsp.offset(1);
         sp = sp.offset(1);
-        if qinf[1 as i32 as usize] & 0x40 as OPJ_UINT32 != 0 {
-            let mut val_5: OPJ_UINT32 = 0;
+        if qinf[1 as i32 as usize] & 0x40 as u32 != 0 {
+            let mut val_5: u32 = 0;
             ms_val = frwd_fetch(&mut magsgn);
             m_n = U_q[1 as i32 as usize]
-                .wrapping_sub(qinf[1 as i32 as usize] >> 14 as i32 & 1 as OPJ_UINT32);
+                .wrapping_sub(qinf[1 as i32 as usize] >> 14 as i32 & 1 as u32);
             frwd_advance(&mut magsgn, m_n);
             val_5 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as OPJ_UINT32) << m_n).wrapping_sub(1 as OPJ_UINT32);
+            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
             v_n = (v_n as u32
-                | (((qinf[1 as i32 as usize] & 0x400 as OPJ_UINT32) >> 10 as i32) << m_n) as u32)
-                as OPJ_UINT32;
-            v_n = (v_n as u32 | 1 as u32) as OPJ_UINT32;
+                | (((qinf[1 as i32 as usize] & 0x400 as u32) >> 10 as i32) << m_n) as u32)
+                as u32;
+            v_n = (v_n as u32 | 1 as u32) as u32;
             *sp.offset(0 as i32 as isize) =
-                val_5 | v_n.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-        } else if locs & 0x40 as OPJ_UINT32 != 0 {
-            *sp.offset(0 as i32 as isize) = 0 as OPJ_UINT32;
+                val_5 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+        } else if locs & 0x40 as u32 != 0 {
+            *sp.offset(0 as i32 as isize) = 0 as u32;
         }
-        *lsp.offset(0 as i32 as isize) = 0 as OPJ_UINT8;
-        if qinf[1 as i32 as usize] & 0x80 as OPJ_UINT32 != 0 {
-            let mut val_6: OPJ_UINT32 = 0;
+        *lsp.offset(0 as i32 as isize) = 0 as u8;
+        if qinf[1 as i32 as usize] & 0x80 as u32 != 0 {
+            let mut val_6: u32 = 0;
             ms_val = frwd_fetch(&mut magsgn);
             m_n = U_q[1 as i32 as usize]
-                .wrapping_sub(qinf[1 as i32 as usize] >> 15 as i32 & 1 as OPJ_UINT32);
+                .wrapping_sub(qinf[1 as i32 as usize] >> 15 as i32 & 1 as u32);
             frwd_advance(&mut magsgn, m_n);
             val_6 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as OPJ_UINT32) << m_n).wrapping_sub(1 as OPJ_UINT32);
+            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
             v_n = (v_n as u32
-                | (((qinf[1 as i32 as usize] & 0x800 as OPJ_UINT32) >> 11 as i32) << m_n) as u32)
-                as OPJ_UINT32;
-            v_n = (v_n as u32 | 1 as u32) as OPJ_UINT32;
+                | (((qinf[1 as i32 as usize] & 0x800 as u32) >> 11 as i32) << m_n) as u32)
+                as u32;
+            v_n = (v_n as u32 | 1 as u32) as u32;
             *sp.offset(stride as isize) =
-                val_6 | v_n.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-            *lsp.offset(0 as i32 as isize) = (0x80 as OPJ_UINT32
-                | (32 as OPJ_UINT32).wrapping_sub(count_leading_zeros(v_n)))
-                as OPJ_UINT8;
-        } else if locs & 0x80 as OPJ_UINT32 != 0 {
-            *sp.offset(stride as isize) = 0 as OPJ_UINT32;
+                val_6 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+            *lsp.offset(0 as i32 as isize) =
+                (0x80 as u32 | (32 as u32).wrapping_sub(count_leading_zeros(v_n))) as u8;
+        } else if locs & 0x80 as u32 != 0 {
+            *sp.offset(stride as isize) = 0 as u32;
         }
         sp = sp.offset(1);
-        x = (x as i32 + 4 as i32) as OPJ_INT32;
+        x = (x as i32 + 4 as i32) as i32;
     }
-    y = 2 as i32 as OPJ_INT32;
+    y = 2 as i32 as i32;
     while y < height {
-        let mut sip_0: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-        let mut ls0: OPJ_UINT8 = 0;
-        let mut x_0: OPJ_INT32 = 0;
-        sip_shift = (sip_shift as u32 ^ 0x2 as u32) as OPJ_UINT32;
-        sip_shift = (sip_shift as u32 & 0xffffffef as u32) as OPJ_UINT32;
-        sip_0 = if y & 0x4 as OPJ_INT32 != 0 {
-            sigma2
-        } else {
-            sigma1
-        };
+        let mut sip_0: *mut u32 = ::core::ptr::null_mut::<u32>();
+        let mut ls0: u8 = 0;
+        let mut x_0: i32 = 0;
+        sip_shift = (sip_shift as u32 ^ 0x2 as u32) as u32;
+        sip_shift = (sip_shift as u32 & 0xffffffef as u32) as u32;
+        sip_0 = if y & 0x4 as i32 != 0 { sigma2 } else { sigma1 };
         lsp = line_state;
         ls0 = *lsp.offset(0 as i32 as isize);
-        *lsp.offset(0 as i32 as isize) = 0 as OPJ_UINT8;
+        *lsp.offset(0 as i32 as isize) = 0 as u8;
         sp = decoded_data.offset((y * stride) as isize);
-        c_q = 0 as OPJ_UINT32;
-        x_0 = 0 as i32 as OPJ_INT32;
+        c_q = 0 as u32;
+        x_0 = 0 as i32 as i32;
         while x_0 < width {
-            let mut U_q_0: [OPJ_UINT32; 2] = [0; 2];
-            let mut uvlc_mode_0: OPJ_UINT32 = 0;
-            let mut consumed_bits_0: OPJ_UINT32 = 0;
-            let mut m_n_0: OPJ_UINT32 = 0;
-            let mut v_n_0: OPJ_UINT32 = 0;
-            let mut ms_val_0: OPJ_UINT32 = 0;
-            let mut locs_0: OPJ_UINT32 = 0;
-            c_q = (c_q as u32 | (ls0 as i32 >> 7 as i32) as u32) as OPJ_UINT32;
+            let mut U_q_0: [u32; 2] = [0; 2];
+            let mut uvlc_mode_0: u32 = 0;
+            let mut consumed_bits_0: u32 = 0;
+            let mut m_n_0: u32 = 0;
+            let mut v_n_0: u32 = 0;
+            let mut ms_val_0: u32 = 0;
+            let mut locs_0: u32 = 0;
+            c_q = (c_q as u32 | (ls0 as i32 >> 7 as i32) as u32) as u32;
             c_q = (c_q as u32
                 | (*lsp.offset(1 as i32 as isize) as i32 >> 5 as i32 & 0x4 as i32) as u32)
-                as OPJ_UINT32;
+                as u32;
             vlc_val = rev_fetch(&mut vlc);
             qinf[0 as i32 as usize] =
-                VLC_TBL1[(c_q << 7 as i32 | vlc_val & 0x7f as OPJ_UINT32) as usize] as OPJ_UINT32;
-            if c_q == 0 as OPJ_UINT32 {
+                VLC_TBL1[(c_q << 7 as i32 | vlc_val & 0x7f as u32) as usize] as u32;
+            if c_q == 0 as u32 {
                 run -= 2 as i32;
                 qinf[0 as i32 as usize] = if run == -(1 as i32) {
                     qinf[0 as i32 as usize]
                 } else {
-                    0 as OPJ_UINT32
+                    0 as u32
                 };
                 if run < 0 as i32 {
                     run = mel_get_run(&mut mel);
                 }
             }
-            c_q = (qinf[0 as i32 as usize] & 0x40 as OPJ_UINT32) >> 5 as i32
-                | (qinf[0 as i32 as usize] & 0x80 as OPJ_UINT32) >> 6 as i32;
-            vlc_val = rev_advance(&mut vlc, qinf[0 as i32 as usize] & 0x7 as OPJ_UINT32);
+            c_q = (qinf[0 as i32 as usize] & 0x40 as u32) >> 5 as i32
+                | (qinf[0 as i32 as usize] & 0x80 as u32) >> 6 as i32;
+            vlc_val = rev_advance(&mut vlc, qinf[0 as i32 as usize] & 0x7 as u32);
             *sip_0 = (*sip_0 as u32
-                | (((qinf[0 as i32 as usize] & 0x30 as OPJ_UINT32) >> 4 as i32
-                    | (qinf[0 as i32 as usize] & 0xc0 as OPJ_UINT32) >> 2 as i32)
-                    << sip_shift) as u32) as OPJ_UINT32;
-            qinf[1 as i32 as usize] = 0 as OPJ_UINT32;
-            if (x_0 + 2 as OPJ_INT32) < width {
+                | (((qinf[0 as i32 as usize] & 0x30 as u32) >> 4 as i32
+                    | (qinf[0 as i32 as usize] & 0xc0 as u32) >> 2 as i32)
+                    << sip_shift) as u32) as u32;
+            qinf[1 as i32 as usize] = 0 as u32;
+            if (x_0 + 2 as i32) < width {
                 c_q = (c_q as u32 | (*lsp.offset(1 as i32 as isize) as i32 >> 7 as i32) as u32)
-                    as OPJ_UINT32;
+                    as u32;
                 c_q = (c_q as u32
                     | (*lsp.offset(2 as i32 as isize) as i32 >> 5 as i32 & 0x4 as i32) as u32)
-                    as OPJ_UINT32;
-                qinf[1 as i32 as usize] = VLC_TBL1
-                    [(c_q << 7 as i32 | vlc_val & 0x7f as OPJ_UINT32) as usize]
-                    as OPJ_UINT32;
-                if c_q == 0 as OPJ_UINT32 {
+                    as u32;
+                qinf[1 as i32 as usize] =
+                    VLC_TBL1[(c_q << 7 as i32 | vlc_val & 0x7f as u32) as usize] as u32;
+                if c_q == 0 as u32 {
                     run -= 2 as i32;
                     qinf[1 as i32 as usize] = if run == -(1 as i32) {
                         qinf[1 as i32 as usize]
                     } else {
-                        0 as OPJ_UINT32
+                        0 as u32
                     };
                     if run < 0 as i32 {
                         run = mel_get_run(&mut mel);
                     }
                 }
-                c_q = (qinf[1 as i32 as usize] & 0x40 as OPJ_UINT32) >> 5 as i32
-                    | (qinf[1 as i32 as usize] & 0x80 as OPJ_UINT32) >> 6 as i32;
-                vlc_val = rev_advance(&mut vlc, qinf[1 as i32 as usize] & 0x7 as OPJ_UINT32);
+                c_q = (qinf[1 as i32 as usize] & 0x40 as u32) >> 5 as i32
+                    | (qinf[1 as i32 as usize] & 0x80 as u32) >> 6 as i32;
+                vlc_val = rev_advance(&mut vlc, qinf[1 as i32 as usize] & 0x7 as u32);
             }
             *sip_0 = (*sip_0 as u32
-                | ((qinf[1 as i32 as usize] & 0x30 as OPJ_UINT32
-                    | (qinf[1 as i32 as usize] & 0xc0 as OPJ_UINT32) << 2 as i32)
-                    << (4 as OPJ_UINT32).wrapping_add(sip_shift)) as u32)
-                as OPJ_UINT32;
+                | ((qinf[1 as i32 as usize] & 0x30 as u32
+                    | (qinf[1 as i32 as usize] & 0xc0 as u32) << 2 as i32)
+                    << (4 as u32).wrapping_add(sip_shift)) as u32) as u32;
             sip_0 = sip_0.offset(
-                (if x_0 & 0x7 as OPJ_INT32 != 0 {
+                (if x_0 & 0x7 as i32 != 0 {
                     1 as i32
                 } else {
                     0 as i32
                 }) as isize,
             );
-            sip_shift = (sip_shift as u32 ^ 0x10 as u32) as OPJ_UINT32;
-            uvlc_mode_0 = (qinf[0 as i32 as usize] & 0x8 as OPJ_UINT32) >> 3 as i32
-                | (qinf[1 as i32 as usize] & 0x8 as OPJ_UINT32) >> 2 as i32;
-            consumed_bits_0 =
-                decode_noninit_uvlc(vlc_val, uvlc_mode_0, &mut U_q_0 as *mut OPJ_UINT32);
+            sip_shift = (sip_shift as u32 ^ 0x10 as u32) as u32;
+            uvlc_mode_0 = (qinf[0 as i32 as usize] & 0x8 as u32) >> 3 as i32
+                | (qinf[1 as i32 as usize] & 0x8 as u32) >> 2 as i32;
+            consumed_bits_0 = decode_noninit_uvlc(vlc_val, uvlc_mode_0, &mut U_q_0 as *mut u32);
             vlc_val = rev_advance(&mut vlc, consumed_bits_0);
             if qinf[0 as i32 as usize]
-                & 0xf0 as OPJ_UINT32
-                & (qinf[0 as i32 as usize] & 0xf0 as OPJ_UINT32).wrapping_sub(1 as OPJ_UINT32)
+                & 0xf0 as u32
+                & (qinf[0 as i32 as usize] & 0xf0 as u32).wrapping_sub(1 as u32)
                 != 0
             {
-                let mut E: OPJ_UINT32 = ls0 as OPJ_UINT32 & 0x7f as OPJ_UINT32;
-                E = if E > *lsp.offset(1 as i32 as isize) as OPJ_UINT32 & 0x7f as OPJ_UINT32 {
+                let mut E: u32 = ls0 as u32 & 0x7f as u32;
+                E = if E > *lsp.offset(1 as i32 as isize) as u32 & 0x7f as u32 {
                     E
                 } else {
-                    *lsp.offset(1 as i32 as isize) as OPJ_UINT32 & 0x7f as OPJ_UINT32
+                    *lsp.offset(1 as i32 as isize) as u32 & 0x7f as u32
                 };
                 U_q_0[0 as i32 as usize] = (U_q_0[0 as i32 as usize] as u32).wrapping_add(
-                    (if E > 2 as OPJ_UINT32 {
-                        E.wrapping_sub(2 as OPJ_UINT32)
+                    (if E > 2 as u32 {
+                        E.wrapping_sub(2 as u32)
                     } else {
-                        0 as OPJ_UINT32
+                        0 as u32
                     }) as u32,
-                ) as OPJ_UINT32 as OPJ_UINT32;
+                ) as u32 as u32;
             }
             if qinf[1 as i32 as usize]
-                & 0xf0 as OPJ_UINT32
-                & (qinf[1 as i32 as usize] & 0xf0 as OPJ_UINT32).wrapping_sub(1 as OPJ_UINT32)
+                & 0xf0 as u32
+                & (qinf[1 as i32 as usize] & 0xf0 as u32).wrapping_sub(1 as u32)
                 != 0
             {
-                let mut E_0: OPJ_UINT32 =
-                    *lsp.offset(1 as i32 as isize) as OPJ_UINT32 & 0x7f as OPJ_UINT32;
-                E_0 = if E_0 > *lsp.offset(2 as i32 as isize) as OPJ_UINT32 & 0x7f as OPJ_UINT32 {
+                let mut E_0: u32 = *lsp.offset(1 as i32 as isize) as u32 & 0x7f as u32;
+                E_0 = if E_0 > *lsp.offset(2 as i32 as isize) as u32 & 0x7f as u32 {
                     E_0
                 } else {
-                    *lsp.offset(2 as i32 as isize) as OPJ_UINT32 & 0x7f as OPJ_UINT32
+                    *lsp.offset(2 as i32 as isize) as u32 & 0x7f as u32
                 };
                 U_q_0[1 as i32 as usize] = (U_q_0[1 as i32 as usize] as u32).wrapping_add(
-                    (if E_0 > 2 as OPJ_UINT32 {
-                        E_0.wrapping_sub(2 as OPJ_UINT32)
+                    (if E_0 > 2 as u32 {
+                        E_0.wrapping_sub(2 as u32)
                     } else {
-                        0 as OPJ_UINT32
+                        0 as u32
                     }) as u32,
-                ) as OPJ_UINT32 as OPJ_UINT32;
+                ) as u32 as u32;
             }
             if U_q_0[0 as i32 as usize] > zero_bplanes_p1
                 || U_q_0[1 as i32 as usize] > zero_bplanes_p1
             {
-                if p_manager_mutex != 0 {
+                if p_manager_mutex.is_some() {
                     thread::opj_mutex_lock(p_manager_mutex);
                 }
                 event::opj_event_msg(
                     p_manager,
-                    event::EVT_ERROR as OPJ_INT32,
+                    event::EventKind::Error,
                     b"Malformed HT codeblock. Decoding this codeblock is stopped. U_q islarger than bitplanes + 1 
 \0"
                         as *const u8 as *const i8);
-                if p_manager_mutex != 0 {
+                if p_manager_mutex.is_some() {
                     thread::opj_mutex_unlock(p_manager_mutex);
                 }
-                return OPJ_FALSE;
+                return false;
             }
             ls0 = *lsp.offset(2 as i32 as isize);
             let ref mut fresh14 = *lsp.offset(2 as i32 as isize);
-            *fresh14 = 0 as OPJ_UINT8;
+            *fresh14 = 0 as u8;
             *lsp.offset(1 as i32 as isize) = *fresh14;
-            locs_0 = 0xff as OPJ_UINT32;
-            if x_0 + 4 as OPJ_INT32 > width {
-                locs_0 >>= x_0 + 4 as OPJ_INT32 - width << 1 as i32;
+            locs_0 = 0xff as u32;
+            if x_0 + 4 as i32 > width {
+                locs_0 >>= x_0 + 4 as i32 - width << 1 as i32;
             }
-            locs_0 = if y + 2 as OPJ_INT32 <= height {
+            locs_0 = if y + 2 as i32 <= height {
                 locs_0
             } else {
-                locs_0 & 0x55 as OPJ_UINT32
+                locs_0 & 0x55 as u32
             };
-            if ((qinf[0 as i32 as usize] & 0xf0 as OPJ_UINT32) >> 4 as i32
-                | qinf[1 as i32 as usize] & 0xf0 as OPJ_UINT32)
+            if ((qinf[0 as i32 as usize] & 0xf0 as u32) >> 4 as i32
+                | qinf[1 as i32 as usize] & 0xf0 as u32)
                 & !locs_0
                 != 0
             {
-                if p_manager_mutex != 0 {
+                if p_manager_mutex.is_some() {
                     thread::opj_mutex_lock(p_manager_mutex);
                 }
                 event::opj_event_msg(
                     p_manager,
-                    event::EVT_ERROR as OPJ_INT32,
+                    event::EventKind::Error,
                     b"Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
 \0"
                         as *const u8 as *const i8);
-                if p_manager_mutex != 0 {
+                if p_manager_mutex.is_some() {
                     thread::opj_mutex_unlock(p_manager_mutex);
                 }
-                return OPJ_FALSE;
+                return false;
             }
-            if qinf[0 as i32 as usize] & 0x10 as OPJ_UINT32 != 0 {
-                let mut val_7: OPJ_UINT32 = 0;
+            if qinf[0 as i32 as usize] & 0x10 as u32 != 0 {
+                let mut val_7: u32 = 0;
                 ms_val_0 = frwd_fetch(&mut magsgn);
                 m_n_0 = U_q_0[0 as i32 as usize]
-                    .wrapping_sub(qinf[0 as i32 as usize] >> 12 as i32 & 1 as OPJ_UINT32);
+                    .wrapping_sub(qinf[0 as i32 as usize] >> 12 as i32 & 1 as u32);
                 frwd_advance(&mut magsgn, m_n_0);
                 val_7 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as OPJ_UINT32) << m_n_0).wrapping_sub(1 as OPJ_UINT32);
+                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
                 v_n_0 = (v_n_0 as u32
-                    | (((qinf[0 as i32 as usize] & 0x100 as OPJ_UINT32) >> 8 as i32) << m_n_0)
-                        as u32) as OPJ_UINT32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as OPJ_UINT32;
+                    | (((qinf[0 as i32 as usize] & 0x100 as u32) >> 8 as i32) << m_n_0) as u32)
+                    as u32;
+                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
                 *sp.offset(0 as i32 as isize) =
-                    val_7 | v_n_0.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-            } else if locs_0 & 0x1 as OPJ_UINT32 != 0 {
-                *sp.offset(0 as i32 as isize) = 0 as OPJ_UINT32;
+                    val_7 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+            } else if locs_0 & 0x1 as u32 != 0 {
+                *sp.offset(0 as i32 as isize) = 0 as u32;
             }
-            if qinf[0 as i32 as usize] & 0x20 as OPJ_UINT32 != 0 {
-                let mut val_8: OPJ_UINT32 = 0;
-                let mut t_1: OPJ_UINT32 = 0;
+            if qinf[0 as i32 as usize] & 0x20 as u32 != 0 {
+                let mut val_8: u32 = 0;
+                let mut t_1: u32 = 0;
                 ms_val_0 = frwd_fetch(&mut magsgn);
                 m_n_0 = U_q_0[0 as i32 as usize]
-                    .wrapping_sub(qinf[0 as i32 as usize] >> 13 as i32 & 1 as OPJ_UINT32);
+                    .wrapping_sub(qinf[0 as i32 as usize] >> 13 as i32 & 1 as u32);
                 frwd_advance(&mut magsgn, m_n_0);
                 val_8 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as OPJ_UINT32) << m_n_0).wrapping_sub(1 as OPJ_UINT32);
+                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
                 v_n_0 = (v_n_0 as u32
-                    | (((qinf[0 as i32 as usize] & 0x200 as OPJ_UINT32) >> 9 as i32) << m_n_0)
-                        as u32) as OPJ_UINT32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as OPJ_UINT32;
+                    | (((qinf[0 as i32 as usize] & 0x200 as u32) >> 9 as i32) << m_n_0) as u32)
+                    as u32;
+                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
                 *sp.offset(stride as isize) =
-                    val_8 | v_n_0.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-                t_1 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as OPJ_UINT32;
-                v_n_0 = (32 as OPJ_UINT32).wrapping_sub(count_leading_zeros(v_n_0));
+                    val_8 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+                t_1 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as u32;
+                v_n_0 = (32 as u32).wrapping_sub(count_leading_zeros(v_n_0));
                 *lsp.offset(0 as i32 as isize) =
-                    (0x80 as OPJ_UINT32 | (if t_1 > v_n_0 { t_1 } else { v_n_0 })) as OPJ_UINT8;
-            } else if locs_0 & 0x2 as OPJ_UINT32 != 0 {
-                *sp.offset(stride as isize) = 0 as OPJ_UINT32;
+                    (0x80 as u32 | (if t_1 > v_n_0 { t_1 } else { v_n_0 })) as u8;
+            } else if locs_0 & 0x2 as u32 != 0 {
+                *sp.offset(stride as isize) = 0 as u32;
             }
             lsp = lsp.offset(1);
             sp = sp.offset(1);
-            if qinf[0 as i32 as usize] & 0x40 as OPJ_UINT32 != 0 {
-                let mut val_9: OPJ_UINT32 = 0;
+            if qinf[0 as i32 as usize] & 0x40 as u32 != 0 {
+                let mut val_9: u32 = 0;
                 ms_val_0 = frwd_fetch(&mut magsgn);
                 m_n_0 = U_q_0[0 as i32 as usize]
-                    .wrapping_sub(qinf[0 as i32 as usize] >> 14 as i32 & 1 as OPJ_UINT32);
+                    .wrapping_sub(qinf[0 as i32 as usize] >> 14 as i32 & 1 as u32);
                 frwd_advance(&mut magsgn, m_n_0);
                 val_9 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as OPJ_UINT32) << m_n_0).wrapping_sub(1 as OPJ_UINT32);
+                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
                 v_n_0 = (v_n_0 as u32
-                    | (((qinf[0 as i32 as usize] & 0x400 as OPJ_UINT32) >> 10 as i32) << m_n_0)
-                        as u32) as OPJ_UINT32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as OPJ_UINT32;
+                    | (((qinf[0 as i32 as usize] & 0x400 as u32) >> 10 as i32) << m_n_0) as u32)
+                    as u32;
+                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
                 *sp.offset(0 as i32 as isize) =
-                    val_9 | v_n_0.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-            } else if locs_0 & 0x4 as OPJ_UINT32 != 0 {
-                *sp.offset(0 as i32 as isize) = 0 as OPJ_UINT32;
+                    val_9 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+            } else if locs_0 & 0x4 as u32 != 0 {
+                *sp.offset(0 as i32 as isize) = 0 as u32;
             }
-            if qinf[0 as i32 as usize] & 0x80 as OPJ_UINT32 != 0 {
-                let mut val_10: OPJ_UINT32 = 0;
+            if qinf[0 as i32 as usize] & 0x80 as u32 != 0 {
+                let mut val_10: u32 = 0;
                 ms_val_0 = frwd_fetch(&mut magsgn);
                 m_n_0 = U_q_0[0 as i32 as usize]
-                    .wrapping_sub(qinf[0 as i32 as usize] >> 15 as i32 & 1 as OPJ_UINT32);
+                    .wrapping_sub(qinf[0 as i32 as usize] >> 15 as i32 & 1 as u32);
                 frwd_advance(&mut magsgn, m_n_0);
                 val_10 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as OPJ_UINT32) << m_n_0).wrapping_sub(1 as OPJ_UINT32);
+                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
                 v_n_0 = (v_n_0 as u32
-                    | (((qinf[0 as i32 as usize] & 0x800 as OPJ_UINT32) >> 11 as i32) << m_n_0)
-                        as u32) as OPJ_UINT32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as OPJ_UINT32;
+                    | (((qinf[0 as i32 as usize] & 0x800 as u32) >> 11 as i32) << m_n_0) as u32)
+                    as u32;
+                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
                 *sp.offset(stride as isize) =
-                    val_10 | v_n_0.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-                *lsp.offset(0 as i32 as isize) = (0x80 as OPJ_UINT32
-                    | (32 as OPJ_UINT32).wrapping_sub(count_leading_zeros(v_n_0)))
-                    as OPJ_UINT8;
-            } else if locs_0 & 0x8 as OPJ_UINT32 != 0 {
-                *sp.offset(stride as isize) = 0 as OPJ_UINT32;
+                    val_10 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+                *lsp.offset(0 as i32 as isize) =
+                    (0x80 as u32 | (32 as u32).wrapping_sub(count_leading_zeros(v_n_0))) as u8;
+            } else if locs_0 & 0x8 as u32 != 0 {
+                *sp.offset(stride as isize) = 0 as u32;
             }
             sp = sp.offset(1);
-            if qinf[1 as i32 as usize] & 0x10 as OPJ_UINT32 != 0 {
-                let mut val_11: OPJ_UINT32 = 0;
+            if qinf[1 as i32 as usize] & 0x10 as u32 != 0 {
+                let mut val_11: u32 = 0;
                 ms_val_0 = frwd_fetch(&mut magsgn);
                 m_n_0 = U_q_0[1 as i32 as usize]
-                    .wrapping_sub(qinf[1 as i32 as usize] >> 12 as i32 & 1 as OPJ_UINT32);
+                    .wrapping_sub(qinf[1 as i32 as usize] >> 12 as i32 & 1 as u32);
                 frwd_advance(&mut magsgn, m_n_0);
                 val_11 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as OPJ_UINT32) << m_n_0).wrapping_sub(1 as OPJ_UINT32);
+                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
                 v_n_0 = (v_n_0 as u32
-                    | (((qinf[1 as i32 as usize] & 0x100 as OPJ_UINT32) >> 8 as i32) << m_n_0)
-                        as u32) as OPJ_UINT32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as OPJ_UINT32;
+                    | (((qinf[1 as i32 as usize] & 0x100 as u32) >> 8 as i32) << m_n_0) as u32)
+                    as u32;
+                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
                 *sp.offset(0 as i32 as isize) =
-                    val_11 | v_n_0.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-            } else if locs_0 & 0x10 as OPJ_UINT32 != 0 {
-                *sp.offset(0 as i32 as isize) = 0 as OPJ_UINT32;
+                    val_11 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+            } else if locs_0 & 0x10 as u32 != 0 {
+                *sp.offset(0 as i32 as isize) = 0 as u32;
             }
-            if qinf[1 as i32 as usize] & 0x20 as OPJ_UINT32 != 0 {
-                let mut val_12: OPJ_UINT32 = 0;
-                let mut t_2: OPJ_UINT32 = 0;
+            if qinf[1 as i32 as usize] & 0x20 as u32 != 0 {
+                let mut val_12: u32 = 0;
+                let mut t_2: u32 = 0;
                 ms_val_0 = frwd_fetch(&mut magsgn);
                 m_n_0 = U_q_0[1 as i32 as usize]
-                    .wrapping_sub(qinf[1 as i32 as usize] >> 13 as i32 & 1 as OPJ_UINT32);
+                    .wrapping_sub(qinf[1 as i32 as usize] >> 13 as i32 & 1 as u32);
                 frwd_advance(&mut magsgn, m_n_0);
                 val_12 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as OPJ_UINT32) << m_n_0).wrapping_sub(1 as OPJ_UINT32);
+                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
                 v_n_0 = (v_n_0 as u32
-                    | (((qinf[1 as i32 as usize] & 0x200 as OPJ_UINT32) >> 9 as i32) << m_n_0)
-                        as u32) as OPJ_UINT32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as OPJ_UINT32;
+                    | (((qinf[1 as i32 as usize] & 0x200 as u32) >> 9 as i32) << m_n_0) as u32)
+                    as u32;
+                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
                 *sp.offset(stride as isize) =
-                    val_12 | v_n_0.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-                t_2 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as OPJ_UINT32;
-                v_n_0 = (32 as OPJ_UINT32).wrapping_sub(count_leading_zeros(v_n_0));
+                    val_12 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+                t_2 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as u32;
+                v_n_0 = (32 as u32).wrapping_sub(count_leading_zeros(v_n_0));
                 *lsp.offset(0 as i32 as isize) =
-                    (0x80 as OPJ_UINT32 | (if t_2 > v_n_0 { t_2 } else { v_n_0 })) as OPJ_UINT8;
-            } else if locs_0 & 0x20 as OPJ_UINT32 != 0 {
-                *sp.offset(stride as isize) = 0 as OPJ_UINT32;
+                    (0x80 as u32 | (if t_2 > v_n_0 { t_2 } else { v_n_0 })) as u8;
+            } else if locs_0 & 0x20 as u32 != 0 {
+                *sp.offset(stride as isize) = 0 as u32;
             }
             lsp = lsp.offset(1);
             sp = sp.offset(1);
-            if qinf[1 as i32 as usize] & 0x40 as OPJ_UINT32 != 0 {
-                let mut val_13: OPJ_UINT32 = 0;
+            if qinf[1 as i32 as usize] & 0x40 as u32 != 0 {
+                let mut val_13: u32 = 0;
                 ms_val_0 = frwd_fetch(&mut magsgn);
                 m_n_0 = U_q_0[1 as i32 as usize]
-                    .wrapping_sub(qinf[1 as i32 as usize] >> 14 as i32 & 1 as OPJ_UINT32);
+                    .wrapping_sub(qinf[1 as i32 as usize] >> 14 as i32 & 1 as u32);
                 frwd_advance(&mut magsgn, m_n_0);
                 val_13 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as OPJ_UINT32) << m_n_0).wrapping_sub(1 as OPJ_UINT32);
+                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
                 v_n_0 = (v_n_0 as u32
-                    | (((qinf[1 as i32 as usize] & 0x400 as OPJ_UINT32) >> 10 as i32) << m_n_0)
-                        as u32) as OPJ_UINT32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as OPJ_UINT32;
+                    | (((qinf[1 as i32 as usize] & 0x400 as u32) >> 10 as i32) << m_n_0) as u32)
+                    as u32;
+                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
                 *sp.offset(0 as i32 as isize) =
-                    val_13 | v_n_0.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-            } else if locs_0 & 0x40 as OPJ_UINT32 != 0 {
-                *sp.offset(0 as i32 as isize) = 0 as OPJ_UINT32;
+                    val_13 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+            } else if locs_0 & 0x40 as u32 != 0 {
+                *sp.offset(0 as i32 as isize) = 0 as u32;
             }
-            if qinf[1 as i32 as usize] & 0x80 as OPJ_UINT32 != 0 {
-                let mut val_14: OPJ_UINT32 = 0;
+            if qinf[1 as i32 as usize] & 0x80 as u32 != 0 {
+                let mut val_14: u32 = 0;
                 ms_val_0 = frwd_fetch(&mut magsgn);
                 m_n_0 = U_q_0[1 as i32 as usize]
-                    .wrapping_sub(qinf[1 as i32 as usize] >> 15 as i32 & 1 as OPJ_UINT32);
+                    .wrapping_sub(qinf[1 as i32 as usize] >> 15 as i32 & 1 as u32);
                 frwd_advance(&mut magsgn, m_n_0);
                 val_14 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as OPJ_UINT32) << m_n_0).wrapping_sub(1 as OPJ_UINT32);
+                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
                 v_n_0 = (v_n_0 as u32
-                    | (((qinf[1 as i32 as usize] & 0x800 as OPJ_UINT32) >> 11 as i32) << m_n_0)
-                        as u32) as OPJ_UINT32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as OPJ_UINT32;
+                    | (((qinf[1 as i32 as usize] & 0x800 as u32) >> 11 as i32) << m_n_0) as u32)
+                    as u32;
+                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
                 *sp.offset(stride as isize) =
-                    val_14 | v_n_0.wrapping_add(2 as OPJ_UINT32) << p.wrapping_sub(1 as OPJ_UINT32);
-                *lsp.offset(0 as i32 as isize) = (0x80 as OPJ_UINT32
-                    | (32 as OPJ_UINT32).wrapping_sub(count_leading_zeros(v_n_0)))
-                    as OPJ_UINT8;
-            } else if locs_0 & 0x80 as OPJ_UINT32 != 0 {
-                *sp.offset(stride as isize) = 0 as OPJ_UINT32;
+                    val_14 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
+                *lsp.offset(0 as i32 as isize) =
+                    (0x80 as u32 | (32 as u32).wrapping_sub(count_leading_zeros(v_n_0))) as u8;
+            } else if locs_0 & 0x80 as u32 != 0 {
+                *sp.offset(stride as isize) = 0 as u32;
             }
             sp = sp.offset(1);
-            x_0 = (x_0 as i32 + 4 as i32) as OPJ_INT32;
+            x_0 = (x_0 as i32 + 4 as i32) as i32;
         }
-        y = (y as i32 + 2 as i32) as OPJ_INT32;
-        if num_passes > 1 as OPJ_UINT32 && y & 3 as OPJ_INT32 == 0 as OPJ_INT32 {
-            if num_passes > 2 as OPJ_UINT32 {
-                let mut cur_sig: *mut OPJ_UINT32 = if y & 0x4 as OPJ_INT32 != 0 {
-                    sigma1
-                } else {
-                    sigma2
-                };
-                let mut dpp: *mut OPJ_UINT32 =
-                    decoded_data.offset(((y - 4 as OPJ_INT32) * stride) as isize);
-                let mut half: OPJ_UINT32 = (1 as OPJ_UINT32) << p.wrapping_sub(2 as OPJ_UINT32);
-                let mut i_1: OPJ_INT32 = 0;
-                i_1 = 0 as i32 as OPJ_INT32;
+        y = (y as i32 + 2 as i32) as i32;
+        if num_passes > 1 as u32 && y & 3 as i32 == 0 as i32 {
+            if num_passes > 2 as u32 {
+                let mut cur_sig: *mut u32 = if y & 0x4 as i32 != 0 { sigma1 } else { sigma2 };
+                let mut dpp: *mut u32 = decoded_data.offset(((y - 4 as i32) * stride) as isize);
+                let mut half: u32 = (1 as u32) << p.wrapping_sub(2 as u32);
+                let mut i_1: i32 = 0;
+                i_1 = 0 as i32 as i32;
                 while i_1 < width {
-                    let mut cwd: OPJ_UINT32 = rev_fetch_mrp(&mut magref);
+                    let mut cwd: u32 = rev_fetch_mrp(&mut magref);
                     let fresh15 = cur_sig;
                     cur_sig = cur_sig.offset(1);
-                    let mut sig: OPJ_UINT32 = *fresh15;
-                    let mut col_mask: OPJ_UINT32 = 0xf as OPJ_UINT32;
-                    let mut dp: *mut OPJ_UINT32 = dpp.offset(i_1 as isize);
+                    let mut sig: u32 = *fresh15;
+                    let mut col_mask: u32 = 0xf as u32;
+                    let mut dp: *mut u32 = dpp.offset(i_1 as isize);
                     if sig != 0 {
                         let mut j: i32 = 0;
                         j = 0 as i32;
                         while j < 8 as i32 {
                             if sig & col_mask != 0 {
-                                let mut sample_mask: OPJ_UINT32 =
-                                    0x11111111 as OPJ_UINT32 & col_mask;
+                                let mut sample_mask: u32 = 0x11111111 as u32 & col_mask;
                                 if sig & sample_mask != 0 {
-                                    let mut sym: OPJ_UINT32 = 0;
-                                    assert!(*dp.offset(0 as i32 as isize) != 0 as OPJ_UINT32);
-                                    sym = cwd & 1 as OPJ_UINT32;
+                                    let mut sym: u32 = 0;
+                                    assert!(*dp.offset(0 as i32 as isize) != 0 as u32);
+                                    sym = cwd & 1 as u32;
                                     let ref mut fresh16 = *dp.offset(0 as i32 as isize);
                                     *fresh16 = (*fresh16 as u32
-                                        ^ ((1 as OPJ_UINT32).wrapping_sub(sym)
-                                            << p.wrapping_sub(1 as OPJ_UINT32))
+                                        ^ ((1 as u32).wrapping_sub(sym) << p.wrapping_sub(1 as u32))
                                             as u32)
-                                        as OPJ_UINT32;
+                                        as u32;
                                     let ref mut fresh17 = *dp.offset(0 as i32 as isize);
-                                    *fresh17 = (*fresh17 as u32 | half as u32) as OPJ_UINT32;
+                                    *fresh17 = (*fresh17 as u32 | half as u32) as u32;
                                     cwd >>= 1 as i32;
                                 }
                                 sample_mask = (sample_mask as u32).wrapping_add(sample_mask as u32)
-                                    as OPJ_UINT32
-                                    as OPJ_UINT32;
+                                    as u32 as u32;
                                 if sig & sample_mask != 0 {
-                                    let mut sym_0: OPJ_UINT32 = 0;
-                                    assert!(*dp.offset(stride as isize) != 0 as OPJ_UINT32);
-                                    sym_0 = cwd & 1 as OPJ_UINT32;
+                                    let mut sym_0: u32 = 0;
+                                    assert!(*dp.offset(stride as isize) != 0 as u32);
+                                    sym_0 = cwd & 1 as u32;
                                     let ref mut fresh18 = *dp.offset(stride as isize);
                                     *fresh18 = (*fresh18 as u32
-                                        ^ ((1 as OPJ_UINT32).wrapping_sub(sym_0)
-                                            << p.wrapping_sub(1 as OPJ_UINT32))
+                                        ^ ((1 as u32).wrapping_sub(sym_0)
+                                            << p.wrapping_sub(1 as u32))
                                             as u32)
-                                        as OPJ_UINT32;
+                                        as u32;
                                     let ref mut fresh19 = *dp.offset(stride as isize);
-                                    *fresh19 = (*fresh19 as u32 | half as u32) as OPJ_UINT32;
+                                    *fresh19 = (*fresh19 as u32 | half as u32) as u32;
                                     cwd >>= 1 as i32;
                                 }
                                 sample_mask = (sample_mask as u32).wrapping_add(sample_mask as u32)
-                                    as OPJ_UINT32
-                                    as OPJ_UINT32;
+                                    as u32 as u32;
                                 if sig & sample_mask != 0 {
-                                    let mut sym_1: OPJ_UINT32 = 0;
-                                    assert!(
-                                        *dp.offset((2 as OPJ_INT32 * stride) as isize)
-                                            != 0 as OPJ_UINT32
-                                    );
-                                    sym_1 = cwd & 1 as OPJ_UINT32;
-                                    let ref mut fresh20 =
-                                        *dp.offset((2 as OPJ_INT32 * stride) as isize);
+                                    let mut sym_1: u32 = 0;
+                                    assert!(*dp.offset((2 as i32 * stride) as isize) != 0 as u32);
+                                    sym_1 = cwd & 1 as u32;
+                                    let ref mut fresh20 = *dp.offset((2 as i32 * stride) as isize);
                                     *fresh20 = (*fresh20 as u32
-                                        ^ ((1 as OPJ_UINT32).wrapping_sub(sym_1)
-                                            << p.wrapping_sub(1 as OPJ_UINT32))
+                                        ^ ((1 as u32).wrapping_sub(sym_1)
+                                            << p.wrapping_sub(1 as u32))
                                             as u32)
-                                        as OPJ_UINT32;
-                                    let ref mut fresh21 =
-                                        *dp.offset((2 as OPJ_INT32 * stride) as isize);
-                                    *fresh21 = (*fresh21 as u32 | half as u32) as OPJ_UINT32;
+                                        as u32;
+                                    let ref mut fresh21 = *dp.offset((2 as i32 * stride) as isize);
+                                    *fresh21 = (*fresh21 as u32 | half as u32) as u32;
                                     cwd >>= 1 as i32;
                                 }
                                 sample_mask = (sample_mask as u32).wrapping_add(sample_mask as u32)
-                                    as OPJ_UINT32
-                                    as OPJ_UINT32;
+                                    as u32 as u32;
                                 if sig & sample_mask != 0 {
-                                    let mut sym_2: OPJ_UINT32 = 0;
-                                    assert!(
-                                        *dp.offset((3 as OPJ_INT32 * stride) as isize)
-                                            != 0 as OPJ_UINT32
-                                    );
-                                    sym_2 = cwd & 1 as OPJ_UINT32;
-                                    let ref mut fresh22 =
-                                        *dp.offset((3 as OPJ_INT32 * stride) as isize);
+                                    let mut sym_2: u32 = 0;
+                                    assert!(*dp.offset((3 as i32 * stride) as isize) != 0 as u32);
+                                    sym_2 = cwd & 1 as u32;
+                                    let ref mut fresh22 = *dp.offset((3 as i32 * stride) as isize);
                                     *fresh22 = (*fresh22 as u32
-                                        ^ ((1 as OPJ_UINT32).wrapping_sub(sym_2)
-                                            << p.wrapping_sub(1 as OPJ_UINT32))
+                                        ^ ((1 as u32).wrapping_sub(sym_2)
+                                            << p.wrapping_sub(1 as u32))
                                             as u32)
-                                        as OPJ_UINT32;
-                                    let ref mut fresh23 =
-                                        *dp.offset((3 as OPJ_INT32 * stride) as isize);
-                                    *fresh23 = (*fresh23 as u32 | half as u32) as OPJ_UINT32;
+                                        as u32;
+                                    let ref mut fresh23 = *dp.offset((3 as i32 * stride) as isize);
+                                    *fresh23 = (*fresh23 as u32 | half as u32) as u32;
                                     cwd >>= 1 as i32;
                                 }
                                 sample_mask = (sample_mask as u32).wrapping_add(sample_mask as u32)
-                                    as OPJ_UINT32
-                                    as OPJ_UINT32;
+                                    as u32 as u32;
                             }
                             col_mask <<= 4 as i32;
                             j += 1;
@@ -1952,225 +1883,174 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                         }
                     }
                     rev_advance_mrp(&mut magref, population_count(sig));
-                    i_1 = (i_1 as i32 + 8 as i32) as OPJ_INT32;
+                    i_1 = (i_1 as i32 + 8 as i32) as i32;
                 }
             }
-            if y >= 4 as OPJ_INT32 {
-                let mut sig_0: *mut OPJ_UINT32 = if y & 0x4 as OPJ_INT32 != 0 {
-                    sigma1
-                } else {
-                    sigma2
-                };
-                let mut mbr: *mut OPJ_UINT32 = if y & 0x4 as OPJ_INT32 != 0 {
-                    mbr1
-                } else {
-                    mbr2
-                };
-                let mut prev: OPJ_UINT32 = 0 as OPJ_UINT32;
-                let mut i_2: OPJ_INT32 = 0;
-                i_2 = 0 as i32 as OPJ_INT32;
+            if y >= 4 as i32 {
+                let mut sig_0: *mut u32 = if y & 0x4 as i32 != 0 { sigma1 } else { sigma2 };
+                let mut mbr: *mut u32 = if y & 0x4 as i32 != 0 { mbr1 } else { mbr2 };
+                let mut prev: u32 = 0 as u32;
+                let mut i_2: i32 = 0;
+                i_2 = 0 as i32 as i32;
                 while i_2 < width {
-                    let mut t_3: OPJ_UINT32 = 0;
-                    let mut z: OPJ_UINT32 = 0;
+                    let mut t_3: u32 = 0;
+                    let mut z: u32 = 0;
                     *mbr.offset(0 as i32 as isize) = *sig_0.offset(0 as i32 as isize);
                     let ref mut fresh24 = *mbr.offset(0 as i32 as isize);
-                    *fresh24 = (*fresh24 as u32 | (prev >> 28 as i32) as u32) as OPJ_UINT32;
+                    *fresh24 = (*fresh24 as u32 | (prev >> 28 as i32) as u32) as u32;
                     let ref mut fresh25 = *mbr.offset(0 as i32 as isize);
                     *fresh25 = (*fresh25 as u32
                         | (*sig_0.offset(0 as i32 as isize) << 4 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     let ref mut fresh26 = *mbr.offset(0 as i32 as isize);
                     *fresh26 = (*fresh26 as u32
                         | (*sig_0.offset(0 as i32 as isize) >> 4 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     let ref mut fresh27 = *mbr.offset(0 as i32 as isize);
                     *fresh27 = (*fresh27 as u32
                         | (*sig_0.offset(1 as i32 as isize) << 28 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     prev = *sig_0.offset(0 as i32 as isize);
                     t_3 = *mbr.offset(0 as i32 as isize);
                     z = *mbr.offset(0 as i32 as isize);
-                    z = (z as u32 | ((t_3 & 0x77777777 as OPJ_UINT32) << 1 as i32) as u32)
-                        as OPJ_UINT32;
-                    z = (z as u32 | ((t_3 & 0xeeeeeeee as OPJ_UINT32) >> 1 as i32) as u32)
-                        as OPJ_UINT32;
+                    z = (z as u32 | ((t_3 & 0x77777777 as u32) << 1 as i32) as u32) as u32;
+                    z = (z as u32 | ((t_3 & 0xeeeeeeee as u32) >> 1 as i32) as u32) as u32;
                     *mbr.offset(0 as i32 as isize) = z & !*sig_0.offset(0 as i32 as isize);
-                    i_2 = (i_2 as i32 + 8 as i32) as OPJ_INT32;
+                    i_2 = (i_2 as i32 + 8 as i32) as i32;
                     mbr = mbr.offset(1);
                     sig_0 = sig_0.offset(1);
                 }
             }
-            if y >= 8 as OPJ_INT32 {
-                let mut cur_sig_0: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-                let mut cur_mbr: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-                let mut nxt_sig: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-                let mut nxt_mbr: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-                let mut prev_0: OPJ_UINT32 = 0;
-                let mut val_15: OPJ_UINT32 = 0;
-                let mut i_3: OPJ_INT32 = 0;
-                cur_sig_0 = if y & 0x4 as OPJ_INT32 != 0 {
-                    sigma2
-                } else {
-                    sigma1
-                };
-                cur_mbr = if y & 0x4 as OPJ_INT32 != 0 {
-                    mbr2
-                } else {
-                    mbr1
-                };
-                nxt_sig = if y & 0x4 as OPJ_INT32 != 0 {
-                    sigma1
-                } else {
-                    sigma2
-                };
-                prev_0 = 0 as OPJ_UINT32;
-                i_3 = 0 as i32 as OPJ_INT32;
+            if y >= 8 as i32 {
+                let mut cur_sig_0: *mut u32 = ::core::ptr::null_mut::<u32>();
+                let mut cur_mbr: *mut u32 = ::core::ptr::null_mut::<u32>();
+                let mut nxt_sig: *mut u32 = ::core::ptr::null_mut::<u32>();
+                let mut nxt_mbr: *mut u32 = ::core::ptr::null_mut::<u32>();
+                let mut prev_0: u32 = 0;
+                let mut val_15: u32 = 0;
+                let mut i_3: i32 = 0;
+                cur_sig_0 = if y & 0x4 as i32 != 0 { sigma2 } else { sigma1 };
+                cur_mbr = if y & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
+                nxt_sig = if y & 0x4 as i32 != 0 { sigma1 } else { sigma2 };
+                prev_0 = 0 as u32;
+                i_3 = 0 as i32 as i32;
                 while i_3 < width {
-                    let mut t_4: OPJ_UINT32 = *nxt_sig.offset(0 as i32 as isize);
-                    t_4 = (t_4 as u32 | (prev_0 >> 28 as i32) as u32) as OPJ_UINT32;
+                    let mut t_4: u32 = *nxt_sig.offset(0 as i32 as isize);
+                    t_4 = (t_4 as u32 | (prev_0 >> 28 as i32) as u32) as u32;
                     t_4 = (t_4 as u32 | (*nxt_sig.offset(0 as i32 as isize) << 4 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     t_4 = (t_4 as u32 | (*nxt_sig.offset(0 as i32 as isize) >> 4 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     t_4 = (t_4 as u32 | (*nxt_sig.offset(1 as i32 as isize) << 28 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     prev_0 = *nxt_sig.offset(0 as i32 as isize);
-                    if stripe_causal == 0 {
+                    if !stripe_causal {
                         let ref mut fresh28 = *cur_mbr.offset(0 as i32 as isize);
                         *fresh28 = (*fresh28 as u32
-                            | ((t_4 & 0x11111111 as OPJ_UINT32) << 3 as i32) as u32)
-                            as OPJ_UINT32;
+                            | ((t_4 & 0x11111111 as u32) << 3 as i32) as u32)
+                            as u32;
                     }
                     let ref mut fresh29 = *cur_mbr.offset(0 as i32 as isize);
-                    *fresh29 = (*fresh29 as u32 & !*cur_sig_0.offset(0 as i32 as isize) as u32)
-                        as OPJ_UINT32;
-                    i_3 = (i_3 as i32 + 8 as i32) as OPJ_INT32;
+                    *fresh29 =
+                        (*fresh29 as u32 & !*cur_sig_0.offset(0 as i32 as isize) as u32) as u32;
+                    i_3 = (i_3 as i32 + 8 as i32) as i32;
                     cur_mbr = cur_mbr.offset(1);
                     cur_sig_0 = cur_sig_0.offset(1);
                     nxt_sig = nxt_sig.offset(1);
                 }
-                cur_sig_0 = if y & 0x4 as OPJ_INT32 != 0 {
-                    sigma2
-                } else {
-                    sigma1
-                };
-                cur_mbr = if y & 0x4 as OPJ_INT32 != 0 {
-                    mbr2
-                } else {
-                    mbr1
-                };
-                nxt_sig = if y & 0x4 as OPJ_INT32 != 0 {
-                    sigma1
-                } else {
-                    sigma2
-                };
-                nxt_mbr = if y & 0x4 as OPJ_INT32 != 0 {
-                    mbr1
-                } else {
-                    mbr2
-                };
-                val_15 = ((3 as u32) << p.wrapping_sub(2 as OPJ_UINT32)) as OPJ_UINT32;
-                i_3 = 0 as i32 as OPJ_INT32;
+                cur_sig_0 = if y & 0x4 as i32 != 0 { sigma2 } else { sigma1 };
+                cur_mbr = if y & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
+                nxt_sig = if y & 0x4 as i32 != 0 { sigma1 } else { sigma2 };
+                nxt_mbr = if y & 0x4 as i32 != 0 { mbr1 } else { mbr2 };
+                val_15 = ((3 as u32) << p.wrapping_sub(2 as u32)) as u32;
+                i_3 = 0 as i32 as i32;
                 while i_3 < width {
-                    let mut ux: OPJ_UINT32 = 0;
-                    let mut tx: OPJ_UINT32 = 0;
-                    let mut mbr_0: OPJ_UINT32 = *cur_mbr;
-                    let mut new_sig: OPJ_UINT32 = 0 as OPJ_UINT32;
+                    let mut ux: u32 = 0;
+                    let mut tx: u32 = 0;
+                    let mut mbr_0: u32 = *cur_mbr;
+                    let mut new_sig: u32 = 0 as u32;
                     if mbr_0 != 0 {
-                        let mut n: OPJ_INT32 = 0;
-                        n = 0 as i32 as OPJ_INT32;
-                        while n < 8 as OPJ_INT32 {
-                            let mut col_mask_0: OPJ_UINT32 = 0;
-                            let mut inv_sig: OPJ_UINT32 = 0;
-                            let mut end: OPJ_INT32 = 0;
-                            let mut j_0: OPJ_INT32 = 0;
-                            let mut cwd_0: OPJ_UINT32 = frwd_fetch(&mut sigprop);
-                            let mut cnt: OPJ_UINT32 = 0 as OPJ_UINT32;
-                            let mut dp_0: *mut OPJ_UINT32 =
-                                decoded_data.offset(((y - 8 as OPJ_INT32) * stride) as isize);
+                        let mut n: i32 = 0;
+                        n = 0 as i32 as i32;
+                        while n < 8 as i32 {
+                            let mut col_mask_0: u32 = 0;
+                            let mut inv_sig: u32 = 0;
+                            let mut end: i32 = 0;
+                            let mut j_0: i32 = 0;
+                            let mut cwd_0: u32 = frwd_fetch(&mut sigprop);
+                            let mut cnt: u32 = 0 as u32;
+                            let mut dp_0: *mut u32 =
+                                decoded_data.offset(((y - 8 as i32) * stride) as isize);
                             dp_0 = dp_0.offset((i_3 + n) as isize);
-                            col_mask_0 = ((0xf as u32) << 4 as OPJ_INT32 * n) as OPJ_UINT32;
+                            col_mask_0 = ((0xf as u32) << 4 as i32 * n) as u32;
                             inv_sig = !*cur_sig_0.offset(0 as i32 as isize);
-                            end = if n + 4 as OPJ_INT32 + i_3 < width {
-                                n + 4 as OPJ_INT32
+                            end = if n + 4 as i32 + i_3 < width {
+                                n + 4 as i32
                             } else {
                                 width - i_3
                             };
                             j_0 = n;
                             while j_0 < end {
-                                let mut sample_mask_0: OPJ_UINT32 = 0;
-                                if !(col_mask_0 & mbr_0 == 0 as OPJ_UINT32) {
-                                    sample_mask_0 = 0x11111111 as OPJ_UINT32 & col_mask_0;
+                                let mut sample_mask_0: u32 = 0;
+                                if !(col_mask_0 & mbr_0 == 0 as u32) {
+                                    sample_mask_0 = 0x11111111 as u32 & col_mask_0;
                                     if mbr_0 & sample_mask_0 != 0 {
-                                        assert!(*dp_0.offset(0 as i32 as isize) == 0 as OPJ_UINT32);
-                                        if cwd_0 & 1 as OPJ_UINT32 != 0 {
-                                            let mut t_5: OPJ_UINT32 = 0;
-                                            new_sig = (new_sig as u32 | sample_mask_0 as u32)
-                                                as OPJ_UINT32;
-                                            t_5 = ((0x32 as u32) << j_0 * 4 as OPJ_INT32)
-                                                as OPJ_UINT32;
-                                            mbr_0 = (mbr_0 as u32 | (t_5 & inv_sig) as u32)
-                                                as OPJ_UINT32;
+                                        assert!(*dp_0.offset(0 as i32 as isize) == 0 as u32);
+                                        if cwd_0 & 1 as u32 != 0 {
+                                            let mut t_5: u32 = 0;
+                                            new_sig =
+                                                (new_sig as u32 | sample_mask_0 as u32) as u32;
+                                            t_5 = ((0x32 as u32) << j_0 * 4 as i32) as u32;
+                                            mbr_0 = (mbr_0 as u32 | (t_5 & inv_sig) as u32) as u32;
                                         }
                                         cwd_0 >>= 1 as i32;
                                         cnt = cnt.wrapping_add(1);
                                     }
-                                    sample_mask_0 = (sample_mask_0 as u32)
-                                        .wrapping_add(sample_mask_0 as u32)
-                                        as OPJ_UINT32
-                                        as OPJ_UINT32;
+                                    sample_mask_0 =
+                                        (sample_mask_0 as u32).wrapping_add(sample_mask_0 as u32)
+                                            as u32 as u32;
                                     if mbr_0 & sample_mask_0 != 0 {
-                                        assert!(*dp_0.offset(stride as isize) == 0 as OPJ_UINT32);
-                                        if cwd_0 & 1 as OPJ_UINT32 != 0 {
-                                            let mut t_6: OPJ_UINT32 = 0;
-                                            new_sig = (new_sig as u32 | sample_mask_0 as u32)
-                                                as OPJ_UINT32;
-                                            t_6 = ((0x74 as u32) << j_0 * 4 as OPJ_INT32)
-                                                as OPJ_UINT32;
-                                            mbr_0 = (mbr_0 as u32 | (t_6 & inv_sig) as u32)
-                                                as OPJ_UINT32;
+                                        assert!(*dp_0.offset(stride as isize) == 0 as u32);
+                                        if cwd_0 & 1 as u32 != 0 {
+                                            let mut t_6: u32 = 0;
+                                            new_sig =
+                                                (new_sig as u32 | sample_mask_0 as u32) as u32;
+                                            t_6 = ((0x74 as u32) << j_0 * 4 as i32) as u32;
+                                            mbr_0 = (mbr_0 as u32 | (t_6 & inv_sig) as u32) as u32;
                                         }
                                         cwd_0 >>= 1 as i32;
                                         cnt = cnt.wrapping_add(1);
                                     }
-                                    sample_mask_0 = (sample_mask_0 as u32)
-                                        .wrapping_add(sample_mask_0 as u32)
-                                        as OPJ_UINT32
-                                        as OPJ_UINT32;
+                                    sample_mask_0 =
+                                        (sample_mask_0 as u32).wrapping_add(sample_mask_0 as u32)
+                                            as u32 as u32;
                                     if mbr_0 & sample_mask_0 != 0 {
                                         assert!(
-                                            *dp_0.offset((2 as OPJ_INT32 * stride) as isize)
-                                                == 0 as OPJ_UINT32
+                                            *dp_0.offset((2 as i32 * stride) as isize) == 0 as u32
                                         );
-                                        if cwd_0 & 1 as OPJ_UINT32 != 0 {
-                                            let mut t_7: OPJ_UINT32 = 0;
-                                            new_sig = (new_sig as u32 | sample_mask_0 as u32)
-                                                as OPJ_UINT32;
-                                            t_7 = ((0xe8 as u32) << j_0 * 4 as OPJ_INT32)
-                                                as OPJ_UINT32;
-                                            mbr_0 = (mbr_0 as u32 | (t_7 & inv_sig) as u32)
-                                                as OPJ_UINT32;
+                                        if cwd_0 & 1 as u32 != 0 {
+                                            let mut t_7: u32 = 0;
+                                            new_sig =
+                                                (new_sig as u32 | sample_mask_0 as u32) as u32;
+                                            t_7 = ((0xe8 as u32) << j_0 * 4 as i32) as u32;
+                                            mbr_0 = (mbr_0 as u32 | (t_7 & inv_sig) as u32) as u32;
                                         }
                                         cwd_0 >>= 1 as i32;
                                         cnt = cnt.wrapping_add(1);
                                     }
-                                    sample_mask_0 = (sample_mask_0 as u32)
-                                        .wrapping_add(sample_mask_0 as u32)
-                                        as OPJ_UINT32
-                                        as OPJ_UINT32;
+                                    sample_mask_0 =
+                                        (sample_mask_0 as u32).wrapping_add(sample_mask_0 as u32)
+                                            as u32 as u32;
                                     if mbr_0 & sample_mask_0 != 0 {
                                         assert!(
-                                            *dp_0.offset((3 as OPJ_INT32 * stride) as isize)
-                                                == 0 as OPJ_UINT32
+                                            *dp_0.offset((3 as i32 * stride) as isize) == 0 as u32
                                         );
-                                        if cwd_0 & 1 as OPJ_UINT32 != 0 {
-                                            let mut t_8: OPJ_UINT32 = 0;
-                                            new_sig = (new_sig as u32 | sample_mask_0 as u32)
-                                                as OPJ_UINT32;
-                                            t_8 = ((0xc0 as u32) << j_0 * 4 as OPJ_INT32)
-                                                as OPJ_UINT32;
-                                            mbr_0 = (mbr_0 as u32 | (t_8 & inv_sig) as u32)
-                                                as OPJ_UINT32;
+                                        if cwd_0 & 1 as u32 != 0 {
+                                            let mut t_8: u32 = 0;
+                                            new_sig =
+                                                (new_sig as u32 | sample_mask_0 as u32) as u32;
+                                            t_8 = ((0xc0 as u32) << j_0 * 4 as i32) as u32;
+                                            mbr_0 = (mbr_0 as u32 | (t_8 & inv_sig) as u32) as u32;
                                         }
                                         cwd_0 >>= 1 as i32;
                                         cnt = cnt.wrapping_add(1);
@@ -2180,79 +2060,71 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                 dp_0 = dp_0.offset(1);
                                 col_mask_0 <<= 4 as i32;
                             }
-                            if new_sig & (0xffff as OPJ_UINT32) << 4 as OPJ_INT32 * n != 0 {
-                                let mut col_mask_1: OPJ_UINT32 = 0;
-                                let mut j_1: OPJ_INT32 = 0;
-                                let mut dp_1: *mut OPJ_UINT32 =
-                                    decoded_data.offset(((y - 8 as OPJ_INT32) * stride) as isize);
+                            if new_sig & (0xffff as u32) << 4 as i32 * n != 0 {
+                                let mut col_mask_1: u32 = 0;
+                                let mut j_1: i32 = 0;
+                                let mut dp_1: *mut u32 =
+                                    decoded_data.offset(((y - 8 as i32) * stride) as isize);
                                 dp_1 = dp_1.offset((i_3 + n) as isize);
-                                col_mask_1 = ((0xf as u32) << 4 as OPJ_INT32 * n) as OPJ_UINT32;
+                                col_mask_1 = ((0xf as u32) << 4 as i32 * n) as u32;
                                 j_1 = n;
                                 while j_1 < end {
-                                    let mut sample_mask_1: OPJ_UINT32 = 0;
-                                    if !(col_mask_1 & new_sig == 0 as OPJ_UINT32) {
-                                        sample_mask_1 = 0x11111111 as OPJ_UINT32 & col_mask_1;
+                                    let mut sample_mask_1: u32 = 0;
+                                    if !(col_mask_1 & new_sig == 0 as u32) {
+                                        sample_mask_1 = 0x11111111 as u32 & col_mask_1;
                                         if new_sig & sample_mask_1 != 0 {
-                                            assert!(
-                                                *dp_1.offset(0 as i32 as isize) == 0 as OPJ_UINT32
-                                            );
+                                            assert!(*dp_1.offset(0 as i32 as isize) == 0 as u32);
                                             let ref mut fresh30 = *dp_1.offset(0 as i32 as isize);
                                             *fresh30 = (*fresh30 as u32
-                                                | ((cwd_0 & 1 as OPJ_UINT32) << 31 as i32 | val_15)
-                                                    as u32)
-                                                as OPJ_UINT32;
+                                                | ((cwd_0 & 1 as u32) << 31 as i32 | val_15) as u32)
+                                                as u32;
                                             cwd_0 >>= 1 as i32;
                                             cnt = cnt.wrapping_add(1);
                                         }
                                         sample_mask_1 = (sample_mask_1 as u32)
                                             .wrapping_add(sample_mask_1 as u32)
-                                            as OPJ_UINT32
-                                            as OPJ_UINT32;
+                                            as u32
+                                            as u32;
                                         if new_sig & sample_mask_1 != 0 {
-                                            assert!(
-                                                *dp_1.offset(stride as isize) == 0 as OPJ_UINT32
-                                            );
+                                            assert!(*dp_1.offset(stride as isize) == 0 as u32);
                                             let ref mut fresh31 = *dp_1.offset(stride as isize);
                                             *fresh31 = (*fresh31 as u32
-                                                | ((cwd_0 & 1 as OPJ_UINT32) << 31 as i32 | val_15)
-                                                    as u32)
-                                                as OPJ_UINT32;
+                                                | ((cwd_0 & 1 as u32) << 31 as i32 | val_15) as u32)
+                                                as u32;
                                             cwd_0 >>= 1 as i32;
                                             cnt = cnt.wrapping_add(1);
                                         }
                                         sample_mask_1 = (sample_mask_1 as u32)
                                             .wrapping_add(sample_mask_1 as u32)
-                                            as OPJ_UINT32
-                                            as OPJ_UINT32;
+                                            as u32
+                                            as u32;
                                         if new_sig & sample_mask_1 != 0 {
                                             assert!(
-                                                *dp_1.offset((2 as OPJ_INT32 * stride) as isize)
-                                                    == 0 as OPJ_UINT32
+                                                *dp_1.offset((2 as i32 * stride) as isize)
+                                                    == 0 as u32
                                             );
                                             let ref mut fresh32 =
-                                                *dp_1.offset((2 as OPJ_INT32 * stride) as isize);
+                                                *dp_1.offset((2 as i32 * stride) as isize);
                                             *fresh32 = (*fresh32 as u32
-                                                | ((cwd_0 & 1 as OPJ_UINT32) << 31 as i32 | val_15)
-                                                    as u32)
-                                                as OPJ_UINT32;
+                                                | ((cwd_0 & 1 as u32) << 31 as i32 | val_15) as u32)
+                                                as u32;
                                             cwd_0 >>= 1 as i32;
                                             cnt = cnt.wrapping_add(1);
                                         }
                                         sample_mask_1 = (sample_mask_1 as u32)
                                             .wrapping_add(sample_mask_1 as u32)
-                                            as OPJ_UINT32
-                                            as OPJ_UINT32;
+                                            as u32
+                                            as u32;
                                         if new_sig & sample_mask_1 != 0 {
                                             assert!(
-                                                *dp_1.offset((3 as OPJ_INT32 * stride) as isize)
-                                                    == 0 as OPJ_UINT32
+                                                *dp_1.offset((3 as i32 * stride) as isize)
+                                                    == 0 as u32
                                             );
                                             let ref mut fresh33 =
-                                                *dp_1.offset((3 as OPJ_INT32 * stride) as isize);
+                                                *dp_1.offset((3 as i32 * stride) as isize);
                                             *fresh33 = (*fresh33 as u32
-                                                | ((cwd_0 & 1 as OPJ_UINT32) << 31 as i32 | val_15)
-                                                    as u32)
-                                                as OPJ_UINT32;
+                                                | ((cwd_0 & 1 as u32) << 31 as i32 | val_15) as u32)
+                                                as u32;
                                             cwd_0 >>= 1 as i32;
                                             cnt = cnt.wrapping_add(1);
                                         }
@@ -2263,168 +2135,141 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                 }
                             }
                             frwd_advance(&mut sigprop, cnt);
-                            cnt = 0 as OPJ_UINT32;
-                            if n == 4 as OPJ_INT32 {
-                                let mut t_9: OPJ_UINT32 = new_sig >> 28 as i32;
+                            cnt = 0 as u32;
+                            if n == 4 as i32 {
+                                let mut t_9: u32 = new_sig >> 28 as i32;
                                 t_9 = (t_9 as u32
-                                    | ((t_9 & 0xe as OPJ_UINT32) >> 1 as i32
-                                        | (t_9 & 7 as OPJ_UINT32) << 1 as i32)
-                                        as u32) as OPJ_UINT32;
+                                    | ((t_9 & 0xe as u32) >> 1 as i32
+                                        | (t_9 & 7 as u32) << 1 as i32)
+                                        as u32) as u32;
                                 let ref mut fresh34 = *cur_mbr.offset(1 as i32 as isize);
                                 *fresh34 = (*fresh34 as u32
                                     | (t_9 & !*cur_sig_0.offset(1 as i32 as isize)) as u32)
-                                    as OPJ_UINT32;
+                                    as u32;
                             }
-                            n = (n as i32 + 4 as i32) as OPJ_INT32;
+                            n = (n as i32 + 4 as i32) as i32;
                         }
                     }
-                    new_sig = (new_sig as u32 | *cur_sig_0.offset(0 as i32 as isize) as u32)
-                        as OPJ_UINT32;
-                    ux = (new_sig & 0x88888888 as OPJ_UINT32) >> 3 as i32;
+                    new_sig = (new_sig as u32 | *cur_sig_0.offset(0 as i32 as isize) as u32) as u32;
+                    ux = (new_sig & 0x88888888 as u32) >> 3 as i32;
                     tx = ux | ux << 4 as i32 | ux >> 4 as i32;
-                    if i_3 > 0 as OPJ_INT32 {
+                    if i_3 > 0 as i32 {
                         let ref mut fresh35 = *nxt_mbr.offset(-(1 as i32) as isize);
                         *fresh35 = (*fresh35 as u32
                             | (ux << 28 as i32 & !*nxt_sig.offset(-(1 as i32) as isize)) as u32)
-                            as OPJ_UINT32;
+                            as u32;
                     }
                     let ref mut fresh36 = *nxt_mbr.offset(0 as i32 as isize);
                     *fresh36 = (*fresh36 as u32 | (tx & !*nxt_sig.offset(0 as i32 as isize)) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     let ref mut fresh37 = *nxt_mbr.offset(1 as i32 as isize);
                     *fresh37 = (*fresh37 as u32
                         | (ux >> 28 as i32 & !*nxt_sig.offset(1 as i32 as isize)) as u32)
-                        as OPJ_UINT32;
-                    i_3 = (i_3 as i32 + 8 as i32) as OPJ_INT32;
+                        as u32;
+                    i_3 = (i_3 as i32 + 8 as i32) as i32;
                     cur_sig_0 = cur_sig_0.offset(1);
                     cur_mbr = cur_mbr.offset(1);
                     nxt_sig = nxt_sig.offset(1);
                     nxt_mbr = nxt_mbr.offset(1);
                 }
-                cur_sig_0 = if y & 0x4 as OPJ_INT32 != 0 {
-                    sigma2
-                } else {
-                    sigma1
-                };
+                cur_sig_0 = if y & 0x4 as i32 != 0 { sigma2 } else { sigma1 };
                 ptr::write_bytes(
-                    cur_sig_0 as *mut ::core::ffi::c_void,
+                    cur_sig_0 as *mut u8,
                     0u8,
-                    (((width as OPJ_UINT32).wrapping_add(7 as OPJ_UINT32) >> 3 as i32)
-                        .wrapping_add(1 as OPJ_UINT32)
+                    (((width as u32).wrapping_add(7 as u32) >> 3 as i32).wrapping_add(1 as u32)
                         << 2 as i32) as usize,
                 );
             }
         }
     }
-    if num_passes > 1 as OPJ_UINT32 {
-        let mut st: OPJ_INT32 = 0;
-        let mut y_0: OPJ_INT32 = 0;
-        if num_passes > 2 as OPJ_UINT32
-            && (height & 3 as OPJ_INT32 == 1 as OPJ_INT32
-                || height & 3 as OPJ_INT32 == 2 as OPJ_INT32)
+    if num_passes > 1 as u32 {
+        let mut st: i32 = 0;
+        let mut y_0: i32 = 0;
+        if num_passes > 2 as u32 && (height & 3 as i32 == 1 as i32 || height & 3 as i32 == 2 as i32)
         {
-            let mut cur_sig_1: *mut OPJ_UINT32 = if height & 0x4 as OPJ_INT32 != 0 {
+            let mut cur_sig_1: *mut u32 = if height & 0x4 as i32 != 0 {
                 sigma2
             } else {
                 sigma1
             };
-            let mut dpp_0: *mut OPJ_UINT32 =
-                decoded_data.offset(((height & 0xfffffc as OPJ_INT32) * stride) as isize);
-            let mut half_0: OPJ_UINT32 = (1 as OPJ_UINT32) << p.wrapping_sub(2 as OPJ_UINT32);
-            let mut i_4: OPJ_INT32 = 0;
-            i_4 = 0 as i32 as OPJ_INT32;
+            let mut dpp_0: *mut u32 =
+                decoded_data.offset(((height & 0xfffffc as i32) * stride) as isize);
+            let mut half_0: u32 = (1 as u32) << p.wrapping_sub(2 as u32);
+            let mut i_4: i32 = 0;
+            i_4 = 0 as i32 as i32;
             while i_4 < width {
-                let mut cwd_1: OPJ_UINT32 = rev_fetch_mrp(&mut magref);
+                let mut cwd_1: u32 = rev_fetch_mrp(&mut magref);
                 let fresh38 = cur_sig_1;
                 cur_sig_1 = cur_sig_1.offset(1);
-                let mut sig_1: OPJ_UINT32 = *fresh38;
-                let mut col_mask_2: OPJ_UINT32 = 0xf as OPJ_UINT32;
-                let mut dp_2: *mut OPJ_UINT32 = dpp_0.offset(i_4 as isize);
+                let mut sig_1: u32 = *fresh38;
+                let mut col_mask_2: u32 = 0xf as u32;
+                let mut dp_2: *mut u32 = dpp_0.offset(i_4 as isize);
                 if sig_1 != 0 {
                     let mut j_2: i32 = 0;
                     j_2 = 0 as i32;
                     while j_2 < 8 as i32 {
                         if sig_1 & col_mask_2 != 0 {
-                            let mut sample_mask_2: OPJ_UINT32 =
-                                0x11111111 as OPJ_UINT32 & col_mask_2;
+                            let mut sample_mask_2: u32 = 0x11111111 as u32 & col_mask_2;
                             if sig_1 & sample_mask_2 != 0 {
-                                let mut sym_3: OPJ_UINT32 = 0;
-                                assert!(*dp_2.offset(0 as i32 as isize) != 0 as OPJ_UINT32);
-                                sym_3 = cwd_1 & 1 as OPJ_UINT32;
+                                let mut sym_3: u32 = 0;
+                                assert!(*dp_2.offset(0 as i32 as isize) != 0 as u32);
+                                sym_3 = cwd_1 & 1 as u32;
                                 let ref mut fresh39 = *dp_2.offset(0 as i32 as isize);
                                 *fresh39 = (*fresh39 as u32
-                                    ^ ((1 as OPJ_UINT32).wrapping_sub(sym_3)
-                                        << p.wrapping_sub(1 as OPJ_UINT32))
-                                        as u32)
-                                    as OPJ_UINT32;
+                                    ^ ((1 as u32).wrapping_sub(sym_3) << p.wrapping_sub(1 as u32))
+                                        as u32) as u32;
                                 let ref mut fresh40 = *dp_2.offset(0 as i32 as isize);
-                                *fresh40 = (*fresh40 as u32 | half_0 as u32) as OPJ_UINT32;
+                                *fresh40 = (*fresh40 as u32 | half_0 as u32) as u32;
                                 cwd_1 >>= 1 as i32;
                             }
-                            sample_mask_2 =
-                                (sample_mask_2 as u32).wrapping_add(sample_mask_2 as u32)
-                                    as OPJ_UINT32 as OPJ_UINT32;
+                            sample_mask_2 = (sample_mask_2 as u32)
+                                .wrapping_add(sample_mask_2 as u32)
+                                as u32 as u32;
                             if sig_1 & sample_mask_2 != 0 {
-                                let mut sym_4: OPJ_UINT32 = 0;
-                                assert!(*dp_2.offset(stride as isize) != 0 as OPJ_UINT32);
-                                sym_4 = cwd_1 & 1 as OPJ_UINT32;
+                                let mut sym_4: u32 = 0;
+                                assert!(*dp_2.offset(stride as isize) != 0 as u32);
+                                sym_4 = cwd_1 & 1 as u32;
                                 let ref mut fresh41 = *dp_2.offset(stride as isize);
                                 *fresh41 = (*fresh41 as u32
-                                    ^ ((1 as OPJ_UINT32).wrapping_sub(sym_4)
-                                        << p.wrapping_sub(1 as OPJ_UINT32))
-                                        as u32)
-                                    as OPJ_UINT32;
+                                    ^ ((1 as u32).wrapping_sub(sym_4) << p.wrapping_sub(1 as u32))
+                                        as u32) as u32;
                                 let ref mut fresh42 = *dp_2.offset(stride as isize);
-                                *fresh42 = (*fresh42 as u32 | half_0 as u32) as OPJ_UINT32;
+                                *fresh42 = (*fresh42 as u32 | half_0 as u32) as u32;
                                 cwd_1 >>= 1 as i32;
                             }
-                            sample_mask_2 =
-                                (sample_mask_2 as u32).wrapping_add(sample_mask_2 as u32)
-                                    as OPJ_UINT32 as OPJ_UINT32;
+                            sample_mask_2 = (sample_mask_2 as u32)
+                                .wrapping_add(sample_mask_2 as u32)
+                                as u32 as u32;
                             if sig_1 & sample_mask_2 != 0 {
-                                let mut sym_5: OPJ_UINT32 = 0;
-                                assert!(
-                                    *dp_2.offset((2 as OPJ_INT32 * stride) as isize)
-                                        != 0 as OPJ_UINT32
-                                );
-                                sym_5 = cwd_1 & 1 as OPJ_UINT32;
-                                let ref mut fresh43 =
-                                    *dp_2.offset((2 as OPJ_INT32 * stride) as isize);
+                                let mut sym_5: u32 = 0;
+                                assert!(*dp_2.offset((2 as i32 * stride) as isize) != 0 as u32);
+                                sym_5 = cwd_1 & 1 as u32;
+                                let ref mut fresh43 = *dp_2.offset((2 as i32 * stride) as isize);
                                 *fresh43 = (*fresh43 as u32
-                                    ^ ((1 as OPJ_UINT32).wrapping_sub(sym_5)
-                                        << p.wrapping_sub(1 as OPJ_UINT32))
-                                        as u32)
-                                    as OPJ_UINT32;
-                                let ref mut fresh44 =
-                                    *dp_2.offset((2 as OPJ_INT32 * stride) as isize);
-                                *fresh44 = (*fresh44 as u32 | half_0 as u32) as OPJ_UINT32;
+                                    ^ ((1 as u32).wrapping_sub(sym_5) << p.wrapping_sub(1 as u32))
+                                        as u32) as u32;
+                                let ref mut fresh44 = *dp_2.offset((2 as i32 * stride) as isize);
+                                *fresh44 = (*fresh44 as u32 | half_0 as u32) as u32;
                                 cwd_1 >>= 1 as i32;
                             }
-                            sample_mask_2 =
-                                (sample_mask_2 as u32).wrapping_add(sample_mask_2 as u32)
-                                    as OPJ_UINT32 as OPJ_UINT32;
+                            sample_mask_2 = (sample_mask_2 as u32)
+                                .wrapping_add(sample_mask_2 as u32)
+                                as u32 as u32;
                             if sig_1 & sample_mask_2 != 0 {
-                                let mut sym_6: OPJ_UINT32 = 0;
-                                assert!(
-                                    *dp_2.offset((3 as OPJ_INT32 * stride) as isize)
-                                        != 0 as OPJ_UINT32
-                                );
-                                sym_6 = cwd_1 & 1 as OPJ_UINT32;
-                                let ref mut fresh45 =
-                                    *dp_2.offset((3 as OPJ_INT32 * stride) as isize);
+                                let mut sym_6: u32 = 0;
+                                assert!(*dp_2.offset((3 as i32 * stride) as isize) != 0 as u32);
+                                sym_6 = cwd_1 & 1 as u32;
+                                let ref mut fresh45 = *dp_2.offset((3 as i32 * stride) as isize);
                                 *fresh45 = (*fresh45 as u32
-                                    ^ ((1 as OPJ_UINT32).wrapping_sub(sym_6)
-                                        << p.wrapping_sub(1 as OPJ_UINT32))
-                                        as u32)
-                                    as OPJ_UINT32;
-                                let ref mut fresh46 =
-                                    *dp_2.offset((3 as OPJ_INT32 * stride) as isize);
-                                *fresh46 = (*fresh46 as u32 | half_0 as u32) as OPJ_UINT32;
+                                    ^ ((1 as u32).wrapping_sub(sym_6) << p.wrapping_sub(1 as u32))
+                                        as u32) as u32;
+                                let ref mut fresh46 = *dp_2.offset((3 as i32 * stride) as isize);
+                                *fresh46 = (*fresh46 as u32 | half_0 as u32) as u32;
                                 cwd_1 >>= 1 as i32;
                             }
-                            sample_mask_2 =
-                                (sample_mask_2 as u32).wrapping_add(sample_mask_2 as u32)
-                                    as OPJ_UINT32 as OPJ_UINT32;
+                            sample_mask_2 = (sample_mask_2 as u32)
+                                .wrapping_add(sample_mask_2 as u32)
+                                as u32 as u32;
                         }
                         col_mask_2 <<= 4 as i32;
                         j_2 += 1;
@@ -2432,242 +2277,206 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                     }
                 }
                 rev_advance_mrp(&mut magref, population_count(sig_1));
-                i_4 = (i_4 as i32 + 8 as i32) as OPJ_INT32;
+                i_4 = (i_4 as i32 + 8 as i32) as i32;
             }
         }
-        if height & 3 as OPJ_INT32 == 1 as OPJ_INT32 || height & 3 as OPJ_INT32 == 2 as OPJ_INT32 {
-            let mut sig_2: *mut OPJ_UINT32 = if height & 0x4 as OPJ_INT32 != 0 {
+        if height & 3 as i32 == 1 as i32 || height & 3 as i32 == 2 as i32 {
+            let mut sig_2: *mut u32 = if height & 0x4 as i32 != 0 {
                 sigma2
             } else {
                 sigma1
             };
-            let mut mbr_1: *mut OPJ_UINT32 = if height & 0x4 as OPJ_INT32 != 0 {
-                mbr2
-            } else {
-                mbr1
-            };
-            let mut prev_1: OPJ_UINT32 = 0 as OPJ_UINT32;
-            let mut i_5: OPJ_INT32 = 0;
-            i_5 = 0 as i32 as OPJ_INT32;
+            let mut mbr_1: *mut u32 = if height & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
+            let mut prev_1: u32 = 0 as u32;
+            let mut i_5: i32 = 0;
+            i_5 = 0 as i32 as i32;
             while i_5 < width {
-                let mut t_10: OPJ_UINT32 = 0;
-                let mut z_0: OPJ_UINT32 = 0;
+                let mut t_10: u32 = 0;
+                let mut z_0: u32 = 0;
                 *mbr_1.offset(0 as i32 as isize) = *sig_2.offset(0 as i32 as isize);
                 let ref mut fresh47 = *mbr_1.offset(0 as i32 as isize);
-                *fresh47 = (*fresh47 as u32 | (prev_1 >> 28 as i32) as u32) as OPJ_UINT32;
+                *fresh47 = (*fresh47 as u32 | (prev_1 >> 28 as i32) as u32) as u32;
                 let ref mut fresh48 = *mbr_1.offset(0 as i32 as isize);
                 *fresh48 = (*fresh48 as u32 | (*sig_2.offset(0 as i32 as isize) << 4 as i32) as u32)
-                    as OPJ_UINT32;
+                    as u32;
                 let ref mut fresh49 = *mbr_1.offset(0 as i32 as isize);
                 *fresh49 = (*fresh49 as u32 | (*sig_2.offset(0 as i32 as isize) >> 4 as i32) as u32)
-                    as OPJ_UINT32;
+                    as u32;
                 let ref mut fresh50 = *mbr_1.offset(0 as i32 as isize);
                 *fresh50 = (*fresh50 as u32
                     | (*sig_2.offset(1 as i32 as isize) << 28 as i32) as u32)
-                    as OPJ_UINT32;
+                    as u32;
                 prev_1 = *sig_2.offset(0 as i32 as isize);
                 t_10 = *mbr_1.offset(0 as i32 as isize);
                 z_0 = *mbr_1.offset(0 as i32 as isize);
-                z_0 = (z_0 as u32 | ((t_10 & 0x77777777 as OPJ_UINT32) << 1 as i32) as u32)
-                    as OPJ_UINT32;
-                z_0 = (z_0 as u32 | ((t_10 & 0xeeeeeeee as OPJ_UINT32) >> 1 as i32) as u32)
-                    as OPJ_UINT32;
+                z_0 = (z_0 as u32 | ((t_10 & 0x77777777 as u32) << 1 as i32) as u32) as u32;
+                z_0 = (z_0 as u32 | ((t_10 & 0xeeeeeeee as u32) >> 1 as i32) as u32) as u32;
                 *mbr_1.offset(0 as i32 as isize) = z_0 & !*sig_2.offset(0 as i32 as isize);
-                i_5 = (i_5 as i32 + 8 as i32) as OPJ_INT32;
+                i_5 = (i_5 as i32 + 8 as i32) as i32;
                 mbr_1 = mbr_1.offset(1);
                 sig_2 = sig_2.offset(1);
             }
         }
         st = height;
         st = (st as i32
-            - (if height > 6 as OPJ_INT32 {
-                (height + 1 as OPJ_INT32 & 3 as OPJ_INT32) + 3 as OPJ_INT32
+            - (if height > 6 as i32 {
+                (height + 1 as i32 & 3 as i32) + 3 as i32
             } else {
                 height
-            }) as i32) as OPJ_INT32;
+            }) as i32) as i32;
         y_0 = st;
         while y_0 < height {
-            let mut cur_sig_2: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-            let mut cur_mbr_0: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-            let mut nxt_sig_0: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-            let mut nxt_mbr_0: *mut OPJ_UINT32 = ::core::ptr::null_mut::<OPJ_UINT32>();
-            let mut val_16: OPJ_UINT32 = 0;
-            let mut i_6: OPJ_INT32 = 0;
-            let mut pattern: OPJ_UINT32 = 0xffffffff as OPJ_UINT32;
-            if height - y_0 == 3 as OPJ_INT32 {
-                pattern = 0x77777777 as u32 as OPJ_UINT32;
-            } else if height - y_0 == 2 as OPJ_INT32 {
-                pattern = 0x33333333 as u32 as OPJ_UINT32;
-            } else if height - y_0 == 1 as OPJ_INT32 {
-                pattern = 0x11111111 as u32 as OPJ_UINT32;
+            let mut cur_sig_2: *mut u32 = ::core::ptr::null_mut::<u32>();
+            let mut cur_mbr_0: *mut u32 = ::core::ptr::null_mut::<u32>();
+            let mut nxt_sig_0: *mut u32 = ::core::ptr::null_mut::<u32>();
+            let mut nxt_mbr_0: *mut u32 = ::core::ptr::null_mut::<u32>();
+            let mut val_16: u32 = 0;
+            let mut i_6: i32 = 0;
+            let mut pattern: u32 = 0xffffffff as u32;
+            if height - y_0 == 3 as i32 {
+                pattern = 0x77777777 as u32 as u32;
+            } else if height - y_0 == 2 as i32 {
+                pattern = 0x33333333 as u32 as u32;
+            } else if height - y_0 == 1 as i32 {
+                pattern = 0x11111111 as u32 as u32;
             }
-            if height - y_0 > 4 as OPJ_INT32 {
-                let mut prev_2: OPJ_UINT32 = 0 as OPJ_UINT32;
-                let mut i_7: OPJ_INT32 = 0;
-                cur_sig_2 = if y_0 & 0x4 as OPJ_INT32 != 0 {
+            if height - y_0 > 4 as i32 {
+                let mut prev_2: u32 = 0 as u32;
+                let mut i_7: i32 = 0;
+                cur_sig_2 = if y_0 & 0x4 as i32 != 0 {
                     sigma2
                 } else {
                     sigma1
                 };
-                cur_mbr_0 = if y_0 & 0x4 as OPJ_INT32 != 0 {
-                    mbr2
-                } else {
-                    mbr1
-                };
-                nxt_sig_0 = if y_0 & 0x4 as OPJ_INT32 != 0 {
+                cur_mbr_0 = if y_0 & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
+                nxt_sig_0 = if y_0 & 0x4 as i32 != 0 {
                     sigma1
                 } else {
                     sigma2
                 };
-                i_7 = 0 as i32 as OPJ_INT32;
+                i_7 = 0 as i32 as i32;
                 while i_7 < width {
-                    let mut t_11: OPJ_UINT32 = *nxt_sig_0.offset(0 as i32 as isize);
-                    t_11 = (t_11 as u32 | (prev_2 >> 28 as i32) as u32) as OPJ_UINT32;
+                    let mut t_11: u32 = *nxt_sig_0.offset(0 as i32 as isize);
+                    t_11 = (t_11 as u32 | (prev_2 >> 28 as i32) as u32) as u32;
                     t_11 = (t_11 as u32 | (*nxt_sig_0.offset(0 as i32 as isize) << 4 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     t_11 = (t_11 as u32 | (*nxt_sig_0.offset(0 as i32 as isize) >> 4 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     t_11 = (t_11 as u32
                         | (*nxt_sig_0.offset(1 as i32 as isize) << 28 as i32) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                     prev_2 = *nxt_sig_0.offset(0 as i32 as isize);
-                    if stripe_causal == 0 {
+                    if !stripe_causal {
                         let ref mut fresh51 = *cur_mbr_0.offset(0 as i32 as isize);
                         *fresh51 = (*fresh51 as u32
-                            | ((t_11 & 0x11111111 as OPJ_UINT32) << 3 as i32) as u32)
-                            as OPJ_UINT32;
+                            | ((t_11 & 0x11111111 as u32) << 3 as i32) as u32)
+                            as u32;
                     }
                     let ref mut fresh52 = *cur_mbr_0.offset(0 as i32 as isize);
-                    *fresh52 = (*fresh52 as u32 & !*cur_sig_2.offset(0 as i32 as isize) as u32)
-                        as OPJ_UINT32;
-                    i_7 = (i_7 as i32 + 8 as i32) as OPJ_INT32;
+                    *fresh52 =
+                        (*fresh52 as u32 & !*cur_sig_2.offset(0 as i32 as isize) as u32) as u32;
+                    i_7 = (i_7 as i32 + 8 as i32) as i32;
                     cur_mbr_0 = cur_mbr_0.offset(1);
                     cur_sig_2 = cur_sig_2.offset(1);
                     nxt_sig_0 = nxt_sig_0.offset(1);
                 }
             }
-            cur_sig_2 = if y_0 & 0x4 as OPJ_INT32 != 0 {
+            cur_sig_2 = if y_0 & 0x4 as i32 != 0 {
                 sigma2
             } else {
                 sigma1
             };
-            cur_mbr_0 = if y_0 & 0x4 as OPJ_INT32 != 0 {
-                mbr2
-            } else {
-                mbr1
-            };
-            nxt_sig_0 = if y_0 & 0x4 as OPJ_INT32 != 0 {
+            cur_mbr_0 = if y_0 & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
+            nxt_sig_0 = if y_0 & 0x4 as i32 != 0 {
                 sigma1
             } else {
                 sigma2
             };
-            nxt_mbr_0 = if y_0 & 0x4 as OPJ_INT32 != 0 {
-                mbr1
-            } else {
-                mbr2
-            };
-            val_16 = ((3 as u32) << p.wrapping_sub(2 as OPJ_UINT32)) as OPJ_UINT32;
-            i_6 = 0 as i32 as OPJ_INT32;
+            nxt_mbr_0 = if y_0 & 0x4 as i32 != 0 { mbr1 } else { mbr2 };
+            val_16 = ((3 as u32) << p.wrapping_sub(2 as u32)) as u32;
+            i_6 = 0 as i32 as i32;
             while i_6 < width {
-                let mut mbr_2: OPJ_UINT32 = *cur_mbr_0 & pattern;
-                let mut new_sig_0: OPJ_UINT32 = 0 as OPJ_UINT32;
-                let mut ux_0: OPJ_UINT32 = 0;
-                let mut tx_0: OPJ_UINT32 = 0;
+                let mut mbr_2: u32 = *cur_mbr_0 & pattern;
+                let mut new_sig_0: u32 = 0 as u32;
+                let mut ux_0: u32 = 0;
+                let mut tx_0: u32 = 0;
                 if mbr_2 != 0 {
-                    let mut n_0: OPJ_INT32 = 0;
-                    n_0 = 0 as i32 as OPJ_INT32;
-                    while n_0 < 8 as OPJ_INT32 {
-                        let mut col_mask_3: OPJ_UINT32 = 0;
-                        let mut inv_sig_0: OPJ_UINT32 = 0;
-                        let mut end_0: OPJ_INT32 = 0;
-                        let mut j_3: OPJ_INT32 = 0;
-                        let mut cwd_2: OPJ_UINT32 = frwd_fetch(&mut sigprop);
-                        let mut cnt_0: OPJ_UINT32 = 0 as OPJ_UINT32;
-                        let mut dp_3: *mut OPJ_UINT32 =
-                            decoded_data.offset((y_0 * stride) as isize);
+                    let mut n_0: i32 = 0;
+                    n_0 = 0 as i32 as i32;
+                    while n_0 < 8 as i32 {
+                        let mut col_mask_3: u32 = 0;
+                        let mut inv_sig_0: u32 = 0;
+                        let mut end_0: i32 = 0;
+                        let mut j_3: i32 = 0;
+                        let mut cwd_2: u32 = frwd_fetch(&mut sigprop);
+                        let mut cnt_0: u32 = 0 as u32;
+                        let mut dp_3: *mut u32 = decoded_data.offset((y_0 * stride) as isize);
                         dp_3 = dp_3.offset((i_6 + n_0) as isize);
-                        col_mask_3 = ((0xf as u32) << 4 as OPJ_INT32 * n_0) as OPJ_UINT32;
+                        col_mask_3 = ((0xf as u32) << 4 as i32 * n_0) as u32;
                         inv_sig_0 = !*cur_sig_2.offset(0 as i32 as isize) & pattern;
-                        end_0 = if n_0 + 4 as OPJ_INT32 + i_6 < width {
-                            n_0 + 4 as OPJ_INT32
+                        end_0 = if n_0 + 4 as i32 + i_6 < width {
+                            n_0 + 4 as i32
                         } else {
                             width - i_6
                         };
                         j_3 = n_0;
                         while j_3 < end_0 {
-                            let mut sample_mask_3: OPJ_UINT32 = 0;
-                            if !(col_mask_3 & mbr_2 == 0 as OPJ_UINT32) {
-                                sample_mask_3 = 0x11111111 as OPJ_UINT32 & col_mask_3;
+                            let mut sample_mask_3: u32 = 0;
+                            if !(col_mask_3 & mbr_2 == 0 as u32) {
+                                sample_mask_3 = 0x11111111 as u32 & col_mask_3;
                                 if mbr_2 & sample_mask_3 != 0 {
-                                    assert!(*dp_3.offset(0 as i32 as isize) == 0 as OPJ_UINT32);
-                                    if cwd_2 & 1 as OPJ_UINT32 != 0 {
-                                        let mut t_12: OPJ_UINT32 = 0;
+                                    assert!(*dp_3.offset(0 as i32 as isize) == 0 as u32);
+                                    if cwd_2 & 1 as u32 != 0 {
+                                        let mut t_12: u32 = 0;
                                         new_sig_0 =
-                                            (new_sig_0 as u32 | sample_mask_3 as u32) as OPJ_UINT32;
-                                        t_12 =
-                                            ((0x32 as u32) << j_3 * 4 as OPJ_INT32) as OPJ_UINT32;
-                                        mbr_2 = (mbr_2 as u32 | (t_12 & inv_sig_0) as u32)
-                                            as OPJ_UINT32;
+                                            (new_sig_0 as u32 | sample_mask_3 as u32) as u32;
+                                        t_12 = ((0x32 as u32) << j_3 * 4 as i32) as u32;
+                                        mbr_2 = (mbr_2 as u32 | (t_12 & inv_sig_0) as u32) as u32;
                                     }
                                     cwd_2 >>= 1 as i32;
                                     cnt_0 = cnt_0.wrapping_add(1);
                                 }
                                 sample_mask_3 = (sample_mask_3 as u32)
                                     .wrapping_add(sample_mask_3 as u32)
-                                    as OPJ_UINT32
-                                    as OPJ_UINT32;
+                                    as u32 as u32;
                                 if mbr_2 & sample_mask_3 != 0 {
-                                    assert!(*dp_3.offset(stride as isize) == 0 as OPJ_UINT32);
-                                    if cwd_2 & 1 as OPJ_UINT32 != 0 {
-                                        let mut t_13: OPJ_UINT32 = 0;
+                                    assert!(*dp_3.offset(stride as isize) == 0 as u32);
+                                    if cwd_2 & 1 as u32 != 0 {
+                                        let mut t_13: u32 = 0;
                                         new_sig_0 =
-                                            (new_sig_0 as u32 | sample_mask_3 as u32) as OPJ_UINT32;
-                                        t_13 =
-                                            ((0x74 as u32) << j_3 * 4 as OPJ_INT32) as OPJ_UINT32;
-                                        mbr_2 = (mbr_2 as u32 | (t_13 & inv_sig_0) as u32)
-                                            as OPJ_UINT32;
+                                            (new_sig_0 as u32 | sample_mask_3 as u32) as u32;
+                                        t_13 = ((0x74 as u32) << j_3 * 4 as i32) as u32;
+                                        mbr_2 = (mbr_2 as u32 | (t_13 & inv_sig_0) as u32) as u32;
                                     }
                                     cwd_2 >>= 1 as i32;
                                     cnt_0 = cnt_0.wrapping_add(1);
                                 }
                                 sample_mask_3 = (sample_mask_3 as u32)
                                     .wrapping_add(sample_mask_3 as u32)
-                                    as OPJ_UINT32
-                                    as OPJ_UINT32;
+                                    as u32 as u32;
                                 if mbr_2 & sample_mask_3 != 0 {
-                                    assert!(
-                                        *dp_3.offset((2 as OPJ_INT32 * stride) as isize)
-                                            == 0 as OPJ_UINT32
-                                    );
-                                    if cwd_2 & 1 as OPJ_UINT32 != 0 {
-                                        let mut t_14: OPJ_UINT32 = 0;
+                                    assert!(*dp_3.offset((2 as i32 * stride) as isize) == 0 as u32);
+                                    if cwd_2 & 1 as u32 != 0 {
+                                        let mut t_14: u32 = 0;
                                         new_sig_0 =
-                                            (new_sig_0 as u32 | sample_mask_3 as u32) as OPJ_UINT32;
-                                        t_14 =
-                                            ((0xe8 as u32) << j_3 * 4 as OPJ_INT32) as OPJ_UINT32;
-                                        mbr_2 = (mbr_2 as u32 | (t_14 & inv_sig_0) as u32)
-                                            as OPJ_UINT32;
+                                            (new_sig_0 as u32 | sample_mask_3 as u32) as u32;
+                                        t_14 = ((0xe8 as u32) << j_3 * 4 as i32) as u32;
+                                        mbr_2 = (mbr_2 as u32 | (t_14 & inv_sig_0) as u32) as u32;
                                     }
                                     cwd_2 >>= 1 as i32;
                                     cnt_0 = cnt_0.wrapping_add(1);
                                 }
                                 sample_mask_3 = (sample_mask_3 as u32)
                                     .wrapping_add(sample_mask_3 as u32)
-                                    as OPJ_UINT32
-                                    as OPJ_UINT32;
+                                    as u32 as u32;
                                 if mbr_2 & sample_mask_3 != 0 {
-                                    assert!(
-                                        *dp_3.offset((3 as OPJ_INT32 * stride) as isize)
-                                            == 0 as OPJ_UINT32
-                                    );
-                                    if cwd_2 & 1 as OPJ_UINT32 != 0 {
-                                        let mut t_15: OPJ_UINT32 = 0;
+                                    assert!(*dp_3.offset((3 as i32 * stride) as isize) == 0 as u32);
+                                    if cwd_2 & 1 as u32 != 0 {
+                                        let mut t_15: u32 = 0;
                                         new_sig_0 =
-                                            (new_sig_0 as u32 | sample_mask_3 as u32) as OPJ_UINT32;
-                                        t_15 =
-                                            ((0xc0 as u32) << j_3 * 4 as OPJ_INT32) as OPJ_UINT32;
-                                        mbr_2 = (mbr_2 as u32 | (t_15 & inv_sig_0) as u32)
-                                            as OPJ_UINT32;
+                                            (new_sig_0 as u32 | sample_mask_3 as u32) as u32;
+                                        t_15 = ((0xc0 as u32) << j_3 * 4 as i32) as u32;
+                                        mbr_2 = (mbr_2 as u32 | (t_15 & inv_sig_0) as u32) as u32;
                                     }
                                     cwd_2 >>= 1 as i32;
                                     cnt_0 = cnt_0.wrapping_add(1);
@@ -2677,75 +2486,65 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                             dp_3 = dp_3.offset(1);
                             col_mask_3 <<= 4 as i32;
                         }
-                        if new_sig_0 & (0xffff as OPJ_UINT32) << 4 as OPJ_INT32 * n_0 != 0 {
-                            let mut col_mask_4: OPJ_UINT32 = 0;
-                            let mut j_4: OPJ_INT32 = 0;
-                            let mut dp_4: *mut OPJ_UINT32 =
-                                decoded_data.offset((y_0 * stride) as isize);
+                        if new_sig_0 & (0xffff as u32) << 4 as i32 * n_0 != 0 {
+                            let mut col_mask_4: u32 = 0;
+                            let mut j_4: i32 = 0;
+                            let mut dp_4: *mut u32 = decoded_data.offset((y_0 * stride) as isize);
                             dp_4 = dp_4.offset((i_6 + n_0) as isize);
-                            col_mask_4 = ((0xf as u32) << 4 as OPJ_INT32 * n_0) as OPJ_UINT32;
+                            col_mask_4 = ((0xf as u32) << 4 as i32 * n_0) as u32;
                             j_4 = n_0;
                             while j_4 < end_0 {
-                                let mut sample_mask_4: OPJ_UINT32 = 0;
-                                if !(col_mask_4 & new_sig_0 == 0 as OPJ_UINT32) {
-                                    sample_mask_4 = 0x11111111 as OPJ_UINT32 & col_mask_4;
+                                let mut sample_mask_4: u32 = 0;
+                                if !(col_mask_4 & new_sig_0 == 0 as u32) {
+                                    sample_mask_4 = 0x11111111 as u32 & col_mask_4;
                                     if new_sig_0 & sample_mask_4 != 0 {
-                                        assert!(*dp_4.offset(0 as i32 as isize) == 0 as OPJ_UINT32);
+                                        assert!(*dp_4.offset(0 as i32 as isize) == 0 as u32);
                                         let ref mut fresh53 = *dp_4.offset(0 as i32 as isize);
                                         *fresh53 = (*fresh53 as u32
-                                            | ((cwd_2 & 1 as OPJ_UINT32) << 31 as i32 | val_16)
-                                                as u32)
-                                            as OPJ_UINT32;
+                                            | ((cwd_2 & 1 as u32) << 31 as i32 | val_16) as u32)
+                                            as u32;
                                         cwd_2 >>= 1 as i32;
                                         cnt_0 = cnt_0.wrapping_add(1);
                                     }
-                                    sample_mask_4 = (sample_mask_4 as u32)
-                                        .wrapping_add(sample_mask_4 as u32)
-                                        as OPJ_UINT32
-                                        as OPJ_UINT32;
+                                    sample_mask_4 =
+                                        (sample_mask_4 as u32).wrapping_add(sample_mask_4 as u32)
+                                            as u32 as u32;
                                     if new_sig_0 & sample_mask_4 != 0 {
-                                        assert!(*dp_4.offset(stride as isize) == 0 as OPJ_UINT32);
+                                        assert!(*dp_4.offset(stride as isize) == 0 as u32);
                                         let ref mut fresh54 = *dp_4.offset(stride as isize);
                                         *fresh54 = (*fresh54 as u32
-                                            | ((cwd_2 & 1 as OPJ_UINT32) << 31 as i32 | val_16)
-                                                as u32)
-                                            as OPJ_UINT32;
+                                            | ((cwd_2 & 1 as u32) << 31 as i32 | val_16) as u32)
+                                            as u32;
                                         cwd_2 >>= 1 as i32;
                                         cnt_0 = cnt_0.wrapping_add(1);
                                     }
-                                    sample_mask_4 = (sample_mask_4 as u32)
-                                        .wrapping_add(sample_mask_4 as u32)
-                                        as OPJ_UINT32
-                                        as OPJ_UINT32;
+                                    sample_mask_4 =
+                                        (sample_mask_4 as u32).wrapping_add(sample_mask_4 as u32)
+                                            as u32 as u32;
                                     if new_sig_0 & sample_mask_4 != 0 {
                                         assert!(
-                                            *dp_4.offset((2 as OPJ_INT32 * stride) as isize)
-                                                == 0 as OPJ_UINT32
+                                            *dp_4.offset((2 as i32 * stride) as isize) == 0 as u32
                                         );
                                         let ref mut fresh55 =
-                                            *dp_4.offset((2 as OPJ_INT32 * stride) as isize);
+                                            *dp_4.offset((2 as i32 * stride) as isize);
                                         *fresh55 = (*fresh55 as u32
-                                            | ((cwd_2 & 1 as OPJ_UINT32) << 31 as i32 | val_16)
-                                                as u32)
-                                            as OPJ_UINT32;
+                                            | ((cwd_2 & 1 as u32) << 31 as i32 | val_16) as u32)
+                                            as u32;
                                         cwd_2 >>= 1 as i32;
                                         cnt_0 = cnt_0.wrapping_add(1);
                                     }
-                                    sample_mask_4 = (sample_mask_4 as u32)
-                                        .wrapping_add(sample_mask_4 as u32)
-                                        as OPJ_UINT32
-                                        as OPJ_UINT32;
+                                    sample_mask_4 =
+                                        (sample_mask_4 as u32).wrapping_add(sample_mask_4 as u32)
+                                            as u32 as u32;
                                     if new_sig_0 & sample_mask_4 != 0 {
                                         assert!(
-                                            *dp_4.offset((3 as OPJ_INT32 * stride) as isize)
-                                                == 0 as OPJ_UINT32
+                                            *dp_4.offset((3 as i32 * stride) as isize) == 0 as u32
                                         );
                                         let ref mut fresh56 =
-                                            *dp_4.offset((3 as OPJ_INT32 * stride) as isize);
+                                            *dp_4.offset((3 as i32 * stride) as isize);
                                         *fresh56 = (*fresh56 as u32
-                                            | ((cwd_2 & 1 as OPJ_UINT32) << 31 as i32 | val_16)
-                                                as u32)
-                                            as OPJ_UINT32;
+                                            | ((cwd_2 & 1 as u32) << 31 as i32 | val_16) as u32)
+                                            as u32;
                                         cwd_2 >>= 1 as i32;
                                         cnt_0 = cnt_0.wrapping_add(1);
                                     }
@@ -2756,57 +2555,54 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                             }
                         }
                         frwd_advance(&mut sigprop, cnt_0);
-                        cnt_0 = 0 as OPJ_UINT32;
-                        if n_0 == 4 as OPJ_INT32 {
-                            let mut t_16: OPJ_UINT32 = new_sig_0 >> 28 as i32;
+                        cnt_0 = 0 as u32;
+                        if n_0 == 4 as i32 {
+                            let mut t_16: u32 = new_sig_0 >> 28 as i32;
                             t_16 = (t_16 as u32
-                                | ((t_16 & 0xe as OPJ_UINT32) >> 1 as i32
-                                    | (t_16 & 7 as OPJ_UINT32) << 1 as i32)
-                                    as u32) as OPJ_UINT32;
+                                | ((t_16 & 0xe as u32) >> 1 as i32 | (t_16 & 7 as u32) << 1 as i32)
+                                    as u32) as u32;
                             let ref mut fresh57 = *cur_mbr_0.offset(1 as i32 as isize);
                             *fresh57 = (*fresh57 as u32
                                 | (t_16 & !*cur_sig_2.offset(1 as i32 as isize)) as u32)
-                                as OPJ_UINT32;
+                                as u32;
                         }
-                        n_0 = (n_0 as i32 + 4 as i32) as OPJ_INT32;
+                        n_0 = (n_0 as i32 + 4 as i32) as i32;
                     }
                 }
-                new_sig_0 =
-                    (new_sig_0 as u32 | *cur_sig_2.offset(0 as i32 as isize) as u32) as OPJ_UINT32;
-                ux_0 = (new_sig_0 & 0x88888888 as OPJ_UINT32) >> 3 as i32;
+                new_sig_0 = (new_sig_0 as u32 | *cur_sig_2.offset(0 as i32 as isize) as u32) as u32;
+                ux_0 = (new_sig_0 & 0x88888888 as u32) >> 3 as i32;
                 tx_0 = ux_0 | ux_0 << 4 as i32 | ux_0 >> 4 as i32;
-                if i_6 > 0 as OPJ_INT32 {
+                if i_6 > 0 as i32 {
                     let ref mut fresh58 = *nxt_mbr_0.offset(-(1 as i32) as isize);
                     *fresh58 = (*fresh58 as u32
                         | (ux_0 << 28 as i32 & !*nxt_sig_0.offset(-(1 as i32) as isize)) as u32)
-                        as OPJ_UINT32;
+                        as u32;
                 }
                 let ref mut fresh59 = *nxt_mbr_0.offset(0 as i32 as isize);
                 *fresh59 = (*fresh59 as u32 | (tx_0 & !*nxt_sig_0.offset(0 as i32 as isize)) as u32)
-                    as OPJ_UINT32;
+                    as u32;
                 let ref mut fresh60 = *nxt_mbr_0.offset(1 as i32 as isize);
                 *fresh60 = (*fresh60 as u32
                     | (ux_0 >> 28 as i32 & !*nxt_sig_0.offset(1 as i32 as isize)) as u32)
-                    as OPJ_UINT32;
-                i_6 = (i_6 as i32 + 8 as i32) as OPJ_INT32;
+                    as u32;
+                i_6 = (i_6 as i32 + 8 as i32) as i32;
                 cur_sig_2 = cur_sig_2.offset(1);
                 cur_mbr_0 = cur_mbr_0.offset(1);
                 nxt_sig_0 = nxt_sig_0.offset(1);
                 nxt_mbr_0 = nxt_mbr_0.offset(1);
             }
-            y_0 = (y_0 as i32 + 4 as i32) as OPJ_INT32;
+            y_0 = (y_0 as i32 + 4 as i32) as i32;
         }
     }
-    let mut x_1: OPJ_INT32 = 0;
-    let mut y_1: OPJ_INT32 = 0;
-    y_1 = 0 as i32 as OPJ_INT32;
+    let mut x_1: i32 = 0;
+    let mut y_1: i32 = 0;
+    y_1 = 0 as i32 as i32;
     while y_1 < height {
-        let mut sp_0: *mut OPJ_INT32 =
-            (decoded_data as *mut OPJ_INT32).offset((y_1 * stride) as isize);
-        x_1 = 0 as i32 as OPJ_INT32;
+        let mut sp_0: *mut i32 = (decoded_data as *mut i32).offset((y_1 * stride) as isize);
+        x_1 = 0 as i32 as i32;
         while x_1 < width {
-            let mut val_17: OPJ_INT32 = *sp_0 & 0x7fffffff as OPJ_INT32;
-            *sp_0 = if *sp_0 as OPJ_UINT32 & 0x80000000 as OPJ_UINT32 != 0 {
+            let mut val_17: i32 = *sp_0 & 0x7fffffff as i32;
+            *sp_0 = if *sp_0 as u32 & 0x80000000 as u32 != 0 {
                 -val_17
             } else {
                 val_17
@@ -2816,5 +2612,5 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         }
         y_1 += 1;
     }
-    return OPJ_TRUE;
+    return true;
 }

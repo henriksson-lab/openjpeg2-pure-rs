@@ -1,112 +1,102 @@
 use super::*;
-use core::mem::size_of;
 
 // Translation scaffold for OpenJPEG core module `bio`.
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_bio {
-    /// C type: `OPJ_BYTE *`
-    pub start: *mut OPJ_BYTE,
-    /// C type: `OPJ_BYTE *`
-    pub end: *mut OPJ_BYTE,
-    /// C type: `OPJ_BYTE *`
-    pub bp: *mut OPJ_BYTE,
-    /// C type: `OPJ_UINT32`
+#[derive(Debug, Default)]
+pub enum BioBuffer<'a> {
+    #[default]
+    Uninitialized,
+    Borrowed {
+        data: &'a mut [u8],
+        pos: usize,
+    },
+}
+
+#[derive(Debug, Default)]
+pub struct Bio<'a> {
+    pub buffer: BioBuffer<'a>,
     pub buf: u32,
-    /// C type: `OPJ_UINT32`
     pub ct: u32,
 }
 
-/// Original C function: `opj_bio_byteout` (openjpeg/src/lib/openjp2/bio.c:75).
-pub unsafe fn opj_bio_byteout(bio: OpjStubField) -> OPJ_BOOL {
-    let bio = bio as *mut opj_bio;
-    (*bio).buf = ((*bio).buf << 8) & 0xffff;
-    (*bio).ct = if (*bio).buf == 0xff00 { 7 } else { 8 };
-    if ((*bio).bp as OPJ_SIZE_T) >= ((*bio).end as OPJ_SIZE_T) {
-        return 0;
+impl<'a> Bio<'a> {
+    pub fn encoder(data: &'a mut [u8]) -> Self {
+        Self {
+            buffer: BioBuffer::Borrowed { data, pos: 0 },
+            buf: 0,
+            ct: 8,
+        }
     }
-    *(*bio).bp = ((*bio).buf >> 8) as OPJ_BYTE;
-    (*bio).bp = (*bio).bp.add(1);
-    1
+
+    pub fn decoder(data: &'a mut [u8]) -> Self {
+        Self {
+            buffer: BioBuffer::Borrowed { data, pos: 0 },
+            buf: 0,
+            ct: 0,
+        }
+    }
+}
+
+/// Original C function: `opj_bio_byteout` (openjpeg/src/lib/openjp2/bio.c:75).
+pub fn opj_bio_byteout(bio: &mut Bio<'_>) -> bool {
+    let BioBuffer::Borrowed { data, pos } = &mut bio.buffer else {
+        return false;
+    };
+    bio.buf = (bio.buf << 8) & 0xffff;
+    bio.ct = if bio.buf == 0xff00 { 7 } else { 8 };
+    if *pos >= data.len() {
+        return false;
+    }
+    data[*pos] = (bio.buf >> 8) as u8;
+    *pos += 1;
+    true
 }
 
 /// Original C function: `opj_bio_bytein` (openjpeg/src/lib/openjp2/bio.c:86).
-pub unsafe fn opj_bio_bytein(bio: OpjStubField) -> OPJ_BOOL {
-    let bio = bio as *mut opj_bio;
-    (*bio).buf = ((*bio).buf << 8) & 0xffff;
-    (*bio).ct = if (*bio).buf == 0xff00 { 7 } else { 8 };
-    if ((*bio).bp as OPJ_SIZE_T) >= ((*bio).end as OPJ_SIZE_T) {
-        return 0;
+pub fn opj_bio_bytein(bio: &mut Bio<'_>) -> bool {
+    let BioBuffer::Borrowed { data, pos } = &mut bio.buffer else {
+        return false;
+    };
+    bio.buf = (bio.buf << 8) & 0xffff;
+    bio.ct = if bio.buf == 0xff00 { 7 } else { 8 };
+    if *pos >= data.len() {
+        return false;
     }
-    (*bio).buf |= *(*bio).bp as OPJ_UINT32;
-    (*bio).bp = (*bio).bp.add(1);
-    1
+    bio.buf |= data[*pos] as u32;
+    *pos += 1;
+    true
 }
 
 /// Original C function: `opj_bio_getbit` (openjpeg/src/lib/openjp2/bio.c:97).
-pub unsafe fn opj_bio_getbit(bio: OpjStubField) -> OPJ_UINT32 {
-    let bio_ptr = bio as *mut opj_bio;
-    if (*bio_ptr).ct == 0 {
+pub fn opj_bio_getbit(bio: &mut Bio<'_>) -> u32 {
+    if bio.ct == 0 {
         opj_bio_bytein(bio);
     }
-    (*bio_ptr).ct -= 1;
-    ((*bio_ptr).buf >> (*bio_ptr).ct) & 1
-}
-
-/// Original C function: `opj_bio_create` (openjpeg/src/lib/openjp2/bio.c:113).
-pub unsafe fn opj_bio_create() -> OpjStubField {
-    opj_malloc::opj_malloc(size_of::<opj_bio>())
-}
-
-/// Original C function: `opj_bio_destroy` (openjpeg/src/lib/openjp2/bio.c:119).
-pub unsafe fn opj_bio_destroy(bio: OpjStubField) {
-    if bio != 0 {
-        opj_malloc::opj_free(bio);
-    }
+    bio.ct -= 1;
+    (bio.buf >> bio.ct) & 1
 }
 
 /// Original C function: `opj_bio_numbytes` (openjpeg/src/lib/openjp2/bio.c:126).
-pub unsafe fn opj_bio_numbytes(bio: OpjStubField) -> isize {
-    let bio = bio as *mut opj_bio;
-    (*bio).bp.offset_from((*bio).start)
-}
-
-/// Original C function: `opj_bio_init_enc` (openjpeg/src/lib/openjp2/bio.c:131).
-pub unsafe fn opj_bio_init_enc(bio: OpjStubField, bp: OpjStubField, len: OPJ_UINT32) {
-    let bio = bio as *mut opj_bio;
-    let bp = bp as *mut OPJ_BYTE;
-    (*bio).start = bp;
-    (*bio).end = bp.add(len as usize);
-    (*bio).bp = bp;
-    (*bio).buf = 0;
-    (*bio).ct = 8;
-}
-
-/// Original C function: `opj_bio_init_dec` (openjpeg/src/lib/openjp2/bio.c:140).
-pub unsafe fn opj_bio_init_dec(bio: OpjStubField, bp: OpjStubField, len: OPJ_UINT32) {
-    let bio = bio as *mut opj_bio;
-    let bp = bp as *mut OPJ_BYTE;
-    (*bio).start = bp;
-    (*bio).end = bp.add(len as usize);
-    (*bio).bp = bp;
-    (*bio).buf = 0;
-    (*bio).ct = 0;
+pub fn opj_bio_numbytes(bio: &Bio<'_>) -> isize {
+    match bio.buffer {
+        BioBuffer::Uninitialized => 0,
+        BioBuffer::Borrowed { pos, .. } => pos as isize,
+    }
 }
 
 /// Original C function: `opj_bio_putbit` (openjpeg/src/lib/openjp2/bio.c:149).
-pub unsafe fn opj_bio_putbit(bio: OpjStubField, b: OPJ_UINT32) {
-    let bio_ptr = bio as *mut opj_bio;
-    if (*bio_ptr).ct == 0 {
+pub fn opj_bio_putbit(bio: &mut Bio<'_>, b: u32) {
+    if bio.ct == 0 {
         opj_bio_byteout(bio);
     }
-    (*bio_ptr).ct -= 1;
-    (*bio_ptr).buf |= b << (*bio_ptr).ct;
+    bio.ct -= 1;
+    bio.buf |= b << bio.ct;
 }
 
 /// Original C function: `opj_bio_write` (openjpeg/src/lib/openjp2/bio.c:159).
-pub unsafe fn opj_bio_write(bio: OpjStubField, v: OPJ_UINT32, n: OPJ_UINT32) {
+pub fn opj_bio_write(bio: &mut Bio<'_>, v: u32, n: u32) {
     assert!(n > 0 && n <= 32);
-    let mut i = n as OPJ_INT32 - 1;
+    let mut i = n as i32 - 1;
     while i >= 0 {
         opj_bio_putbit(bio, (v >> i) & 1);
         i -= 1;
@@ -114,10 +104,10 @@ pub unsafe fn opj_bio_write(bio: OpjStubField, v: OPJ_UINT32, n: OPJ_UINT32) {
 }
 
 /// Original C function: `opj_bio_read` (openjpeg/src/lib/openjp2/bio.c:169).
-pub unsafe fn opj_bio_read(bio: OpjStubField, n: OPJ_UINT32) -> OPJ_UINT32 {
+pub fn opj_bio_read(bio: &mut Bio<'_>, n: u32) -> u32 {
     assert!(n > 0);
     let mut v = 0;
-    let mut i = n as OPJ_INT32 - 1;
+    let mut i = n as i32 - 1;
     while i >= 0 {
         v |= opj_bio_getbit(bio) << i;
         i -= 1;
@@ -126,23 +116,21 @@ pub unsafe fn opj_bio_read(bio: OpjStubField, n: OPJ_UINT32) -> OPJ_UINT32 {
 }
 
 /// Original C function: `opj_bio_flush` (openjpeg/src/lib/openjp2/bio.c:189).
-pub unsafe fn opj_bio_flush(bio: OpjStubField) -> OPJ_BOOL {
-    let bio_ptr = bio as *mut opj_bio;
-    if opj_bio_byteout(bio) == 0 {
-        return 0;
+pub fn opj_bio_flush(bio: &mut Bio<'_>) -> bool {
+    if !opj_bio_byteout(bio) {
+        return false;
     }
-    if (*bio_ptr).ct == 7 && opj_bio_byteout(bio) == 0 {
-        return 0;
+    if bio.ct == 7 && !opj_bio_byteout(bio) {
+        return false;
     }
-    1
+    true
 }
 
 /// Original C function: `opj_bio_inalign` (openjpeg/src/lib/openjp2/bio.c:202).
-pub unsafe fn opj_bio_inalign(bio: OpjStubField) -> OPJ_BOOL {
-    let bio_ptr = bio as *mut opj_bio;
-    if ((*bio_ptr).buf & 0xff) == 0xff && opj_bio_bytein(bio) == 0 {
-        return 0;
+pub fn opj_bio_inalign(bio: &mut Bio<'_>) -> bool {
+    if (bio.buf & 0xff) == 0xff && !opj_bio_bytein(bio) {
+        return false;
     }
-    (*bio_ptr).ct = 0;
-    1
+    bio.ct = 0;
+    true
 }

@@ -1,28 +1,21 @@
 use super::*;
-use core::mem::size_of;
-
 // Translation scaffold for OpenJPEG core module `mct`.
 
-pub static OPJ_MCT_NORMS: [OPJ_FLOAT64; 3] = [1.732, 0.8292, 0.8292];
-pub static OPJ_MCT_NORMS_REAL: [OPJ_FLOAT64; 3] = [1.732, 1.805, 1.573];
+pub static OPJ_MCT_NORMS: [f64; 3] = [1.732, 0.8292, 0.8292];
+pub static OPJ_MCT_NORMS_REAL: [f64; 3] = [1.732, 1.805, 1.573];
 
 /// Original C function: `opj_mct_get_mct_norms` (openjpeg/src/lib/openjp2/mct.c:62).
-pub unsafe fn opj_mct_get_mct_norms() -> *const OPJ_FLOAT64 {
+pub unsafe fn opj_mct_get_mct_norms() -> *const f64 {
     OPJ_MCT_NORMS.as_ptr()
 }
 
 /// Original C function: `opj_mct_get_mct_norms_real` (openjpeg/src/lib/openjp2/mct.c:67).
-pub unsafe fn opj_mct_get_mct_norms_real() -> *const OPJ_FLOAT64 {
+pub unsafe fn opj_mct_get_mct_norms_real() -> *const f64 {
     OPJ_MCT_NORMS_REAL.as_ptr()
 }
 
 /// Original C function: `opj_mct_encode` (openjpeg/src/lib/openjp2/mct.c:76).
-pub unsafe fn opj_mct_encode(
-    c0: *mut OPJ_INT32,
-    c1: *mut OPJ_INT32,
-    c2: *mut OPJ_INT32,
-    n: OPJ_SIZE_T,
-) {
+pub unsafe fn opj_mct_encode(c0: *mut i32, c1: *mut i32, c2: *mut i32, n: usize) {
     let mut i = 0usize;
     let len = n;
     while i < len {
@@ -40,12 +33,7 @@ pub unsafe fn opj_mct_encode(
 }
 
 /// Original C function: `opj_mct_encode` (openjpeg/src/lib/openjp2/mct.c:118).
-pub unsafe fn opj_mct_encode_line_118(
-    c0: *mut OPJ_INT32,
-    c1: *mut OPJ_INT32,
-    c2: *mut OPJ_INT32,
-    n: OPJ_SIZE_T,
-) {
+pub unsafe fn opj_mct_encode_line_118(c0: *mut i32, c1: *mut i32, c2: *mut i32, n: usize) {
     let mut i = 0usize;
     let len = n;
     while i < len {
@@ -63,12 +51,7 @@ pub unsafe fn opj_mct_encode_line_118(
 }
 
 /// Original C function: `opj_mct_decode` (openjpeg/src/lib/openjp2/mct.c:145).
-pub unsafe fn opj_mct_decode(
-    c0: *mut OPJ_INT32,
-    c1: *mut OPJ_INT32,
-    c2: *mut OPJ_INT32,
-    n: OPJ_SIZE_T,
-) {
+pub unsafe fn opj_mct_decode(c0: *mut i32, c1: *mut i32, c2: *mut i32, n: usize) {
     let mut i = 0usize;
     while i < n {
         let y = *c0.add(i);
@@ -85,12 +68,7 @@ pub unsafe fn opj_mct_decode(
 }
 
 /// Original C function: `opj_mct_decode` (openjpeg/src/lib/openjp2/mct.c:180).
-pub unsafe fn opj_mct_decode_line_180(
-    c0: *mut OPJ_INT32,
-    c1: *mut OPJ_INT32,
-    c2: *mut OPJ_INT32,
-    n: OPJ_SIZE_T,
-) {
+pub unsafe fn opj_mct_decode_line_180(c0: *mut i32, c1: *mut i32, c2: *mut i32, n: usize) {
     let mut i = 0usize;
     while i < n {
         let y = *c0.add(i);
@@ -107,17 +85,12 @@ pub unsafe fn opj_mct_decode_line_180(
 }
 
 /// Original C function: `opj_mct_getnorm` (openjpeg/src/lib/openjp2/mct.c:204).
-pub unsafe fn opj_mct_getnorm(compno: OPJ_UINT32) -> OPJ_FLOAT64 {
+pub unsafe fn opj_mct_getnorm(compno: u32) -> f64 {
     OPJ_MCT_NORMS[compno as usize]
 }
 
 /// Original C function: `opj_mct_encode_real` (openjpeg/src/lib/openjp2/mct.c:212).
-pub unsafe fn opj_mct_encode_real(
-    c0: *mut OPJ_FLOAT32,
-    c1: *mut OPJ_FLOAT32,
-    c2: *mut OPJ_FLOAT32,
-    n: OPJ_SIZE_T,
-) {
+pub unsafe fn opj_mct_encode_real(c0: *mut f32, c1: *mut f32, c2: *mut f32, n: usize) {
     let mut i = 0usize;
     while i < n {
         let r = *c0.add(i);
@@ -134,12 +107,7 @@ pub unsafe fn opj_mct_encode_real(
 }
 
 /// Original C function: `opj_mct_decode_real` (openjpeg/src/lib/openjp2/mct.c:282).
-pub unsafe fn opj_mct_decode_real(
-    c0: *mut OPJ_FLOAT32,
-    c1: *mut OPJ_FLOAT32,
-    c2: *mut OPJ_FLOAT32,
-    n: OPJ_SIZE_T,
-) {
+pub unsafe fn opj_mct_decode_real(c0: *mut f32, c1: *mut f32, c2: *mut f32, n: usize) {
     let mut i = 0usize;
     while i < n {
         let y = *c0.add(i);
@@ -156,37 +124,36 @@ pub unsafe fn opj_mct_decode_real(
 }
 
 /// Original C function: `opj_mct_getnorm_real` (openjpeg/src/lib/openjp2/mct.c:343).
-pub unsafe fn opj_mct_getnorm_real(compno: OPJ_UINT32) -> OPJ_FLOAT64 {
+pub unsafe fn opj_mct_getnorm_real(compno: u32) -> f64 {
     OPJ_MCT_NORMS_REAL[compno as usize]
 }
 
 /// Original C function: `opj_mct_encode_custom` (openjpeg/src/lib/openjp2/mct.c:349).
 pub unsafe fn opj_mct_encode_custom(
-    p_coding_data: *mut OPJ_BYTE,
-    n: OPJ_SIZE_T,
-    p_data: *mut *mut OPJ_BYTE,
-    p_nb_comp: OPJ_UINT32,
-    is_signed: OPJ_UINT32,
-) -> OPJ_BOOL {
-    let mut l_mct = p_coding_data as *mut OPJ_FLOAT32;
+    p_coding_data: *mut u8,
+    n: usize,
+    p_data: *mut *mut u8,
+    p_nb_comp: u32,
+    is_signed: u32,
+) -> bool {
+    let mut l_mct = p_coding_data as *mut f32;
     let l_nb_mat_coeff = p_nb_comp.wrapping_mul(p_nb_comp);
-    let l_data = p_data as *mut *mut OPJ_INT32;
-    let l_multiplicator: OPJ_UINT32 = 1 << 13;
+    let l_data = p_data as *mut *mut i32;
+    let l_multiplicator: u32 = 1 << 13;
 
     let _ = is_signed;
 
-    let l_current_data = opj_malloc::opj_malloc(
-        (p_nb_comp as usize + l_nb_mat_coeff as usize) * size_of::<OPJ_INT32>(),
-    ) as *mut OPJ_INT32;
-    if l_current_data.is_null() {
-        return 0;
+    if p_nb_comp == 0 {
+        return false;
     }
+    let mut l_current_storage = vec![0i32; p_nb_comp as usize + l_nb_mat_coeff as usize];
+    let l_current_data = l_current_storage.as_mut_ptr();
 
     let l_current_matrix = l_current_data.add(p_nb_comp as usize);
 
     let mut i = 0usize;
     while i < l_nb_mat_coeff as usize {
-        *l_current_matrix.add(i) = (*l_mct * l_multiplicator as OPJ_FLOAT32) as OPJ_INT32;
+        *l_current_matrix.add(i) = (*l_mct * l_multiplicator as f32) as i32;
         l_mct = l_mct.add(1);
         i += 1;
     }
@@ -219,32 +186,31 @@ pub unsafe fn opj_mct_encode_custom(
         i += 1;
     }
 
-    opj_malloc::opj_free(l_current_data as OpjStubField);
-    1
+    true
 }
 
 /// Original C function: `opj_mct_decode_custom` (openjpeg/src/lib/openjp2/mct.c:403).
 pub unsafe fn opj_mct_decode_custom(
-    p_decoding_data: *mut OPJ_BYTE,
-    n: OPJ_SIZE_T,
-    p_data: *mut *mut OPJ_BYTE,
-    p_nb_comp: OPJ_UINT32,
-    is_signed: OPJ_UINT32,
-) -> OPJ_BOOL {
-    let l_data = p_data as *mut *mut OPJ_FLOAT32;
+    p_decoding_data: *mut u8,
+    n: usize,
+    p_data: *mut *mut u8,
+    p_nb_comp: u32,
+    is_signed: u32,
+) -> bool {
+    let l_data = p_data as *mut *mut f32;
 
     let _ = is_signed;
 
-    let l_current_data = opj_malloc::opj_malloc(2 * p_nb_comp as usize * size_of::<OPJ_FLOAT32>())
-        as *mut OPJ_FLOAT32;
-    if l_current_data.is_null() {
-        return 0;
+    if p_nb_comp == 0 {
+        return false;
     }
+    let mut l_current_storage = vec![0.0f32; 2 * p_nb_comp as usize];
+    let l_current_data = l_current_storage.as_mut_ptr();
     let l_current_result = l_current_data.add(p_nb_comp as usize);
 
     let mut i = 0usize;
     while i < n {
-        let mut l_mct = p_decoding_data as *mut OPJ_FLOAT32;
+        let mut l_mct = p_decoding_data as *mut f32;
         let mut j = 0usize;
         while j < p_nb_comp as usize {
             l_current_data.add(j).write(**l_data.add(j));
@@ -267,16 +233,11 @@ pub unsafe fn opj_mct_decode_custom(
         i += 1;
     }
 
-    opj_malloc::opj_free(l_current_data as OpjStubField);
-    1
+    true
 }
 
 /// Original C function: `opj_calculate_norms` (openjpeg/src/lib/openjp2/mct.c:444).
-pub unsafe fn opj_calculate_norms(
-    p_norms: *mut OPJ_FLOAT64,
-    p_nb_comps: OPJ_UINT32,
-    p_matrix: *mut OPJ_FLOAT32,
-) {
+pub unsafe fn opj_calculate_norms(p_norms: *mut f64, p_nb_comps: u32, p_matrix: *mut f32) {
     let l_norms = p_norms;
     let l_matrix = p_matrix;
 
@@ -289,7 +250,7 @@ pub unsafe fn opj_calculate_norms(
         while j < p_nb_comps as usize {
             let l_current_value = *l_matrix.add(l_index);
             l_index += p_nb_comps as usize;
-            *l_norms.add(i) += (l_current_value as OPJ_FLOAT64) * (l_current_value as OPJ_FLOAT64);
+            *l_norms.add(i) += (l_current_value as f64) * (l_current_value as f64);
             j += 1;
         }
         *l_norms.add(i) = (*l_norms.add(i)).sqrt();

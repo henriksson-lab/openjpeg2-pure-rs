@@ -1,115 +1,115 @@
 use super::*;
 use core::mem::size_of;
 use core::ptr;
+use core::ptr::NonNull;
+use openjpeg::opj_prog_order::{Cprl, Lrcp, Pcrl, Rlcp, Rpcl, Unknown};
 
 // Translation scaffold for OpenJPEG core module `pi`.
 
-const OPJ_PROG_UNKNOWN: OpjStubField = usize::MAX;
-const OPJ_LRCP: OpjStubField = 0;
-const OPJ_RLCP: OpjStubField = 1;
-const OPJ_RPCL: OpjStubField = 2;
-const OPJ_PCRL: OpjStubField = 3;
-const OPJ_CPRL: OpjStubField = 4;
 const OPJ_J2K_MAXRLVLS: u32 = 33;
-const FINAL_PASS: OpjStubField = 1;
 const OPJ_PROFILE_CINEMA_2K: u16 = 0x0003;
 const OPJ_PROFILE_CINEMA_S4K: u16 = 0x0006;
 const OPJ_PROFILE_IMF_2K: u16 = 0x0400;
 const OPJ_PROFILE_IMF_8K_R: u16 = 0x0900;
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct opj_pi_resolution {
-    /// C type: `OPJ_UINT32`
+pub struct PiResolution {
+    /// C type: `u32`
     pub pdx: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub pdy: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub pw: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub ph: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_pi_comp {
-    /// C type: `OPJ_UINT32`
+#[derive(Clone, Debug, Default)]
+pub struct PiComp {
+    /// C type: `u32`
     pub dx: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub dy: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub numresolutions: u32,
     /// C type: `opj_pi_resolution_t *`
-    pub resolutions: *mut opj_pi_resolution,
+    pub resolutions: *mut PiResolution,
+    pub resolutions_storage: Vec<PiResolution>,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_pi_iterator {
-    /// C type: `OPJ_BYTE`
+#[derive(Clone, Debug, Default)]
+pub struct PiIterator {
+    /// C type: `u8`
     pub tp_on: u8,
-    /// C type: `OPJ_INT16 *`
+    /// C type: `i16 *`
     pub include: *mut i16,
-    /// C type: `OPJ_UINT32`
+    pub include_storage: Vec<i16>,
+    /// C type: `u32`
     pub include_size: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub step_l: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub step_r: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub step_c: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub step_p: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub compno: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub resno: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub precno: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub layno: u32,
     /// C type: `OPJ_BOOL`
-    pub first: i32,
+    pub first: bool,
     /// C type: `opj_poc_t`
     pub poc: openjpeg::opj_poc,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub numcomps: u32,
     /// C type: `opj_pi_comp_t *`
-    pub comps: *mut opj_pi_comp,
-    /// C type: `OPJ_UINT32`
+    pub comps: *mut PiComp,
+    pub comps_storage: Vec<PiComp>,
+    /// C type: `u32`
     pub tx0: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub ty0: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub tx1: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub ty1: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub x: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub y: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub dx: u32,
-    /// C type: `OPJ_UINT32`
+    /// C type: `u32`
     pub dy: u32,
     /// C type: `opj_event_mgr_t *`
-    pub manager: *mut event::opj_event_mgr,
+    pub manager: Option<NonNull<event::EventManager>>,
 }
 
 /// Original C function: `opj_pi_next_lrcp` (openjpeg/src/lib/openjp2/pi.c:237).
-pub unsafe fn opj_pi_next_lrcp(pi: *mut opj_pi_iterator) -> i32 {
+pub unsafe fn opj_pi_next_lrcp(pi: *mut PiIterator) -> bool {
     let mut index: u32;
 
     if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
         event::opj_event_msg(
-            (*pi).manager,
-            event::EVT_ERROR,
+            (*pi)
+                .manager
+                .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+            event::EventKind::Error,
             b"opj_pi_next_lrcp(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
         );
-        return 0;
+        return false;
     }
 
-    if (*pi).first == 0 {
+    if !(*pi).first {
         (*pi).precno = (*pi).precno.wrapping_add(1);
     } else {
-        (*pi).first = 0;
+        (*pi).first = false;
     }
 
     while (*pi).layno < (*pi).poc.layno1 {
@@ -132,15 +132,17 @@ pub unsafe fn opj_pi_next_lrcp(pi: *mut opj_pi_iterator) -> i32 {
                         + (*pi).precno * (*pi).step_p;
                     if index >= (*pi).include_size {
                         event::opj_event_msg(
-                            (*pi).manager,
-                            event::EVT_ERROR,
+                            (*pi)
+                                .manager
+                                .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+                            event::EventKind::Error,
                             b"Invalid access to pi->include\0".as_ptr() as *const i8,
                         );
-                        return 0;
+                        return false;
                     }
                     if *(*pi).include.add(index as usize) == 0 {
                         *(*pi).include.add(index as usize) = 1;
-                        return 1;
+                        return true;
                     }
                     (*pi).precno = (*pi).precno.wrapping_add(1);
                 }
@@ -154,26 +156,28 @@ pub unsafe fn opj_pi_next_lrcp(pi: *mut opj_pi_iterator) -> i32 {
         (*pi).resno = (*pi).poc.resno0;
     }
 
-    0
+    false
 }
 
 /// Original C function: `opj_pi_next_rlcp` (openjpeg/src/lib/openjp2/pi.c:297).
-pub unsafe fn opj_pi_next_rlcp(pi: *mut opj_pi_iterator) -> i32 {
+pub unsafe fn opj_pi_next_rlcp(pi: *mut PiIterator) -> bool {
     let mut index: u32;
 
     if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
         event::opj_event_msg(
-            (*pi).manager,
-            event::EVT_ERROR,
+            (*pi)
+                .manager
+                .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+            event::EventKind::Error,
             b"opj_pi_next_rlcp(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
         );
-        return 0;
+        return false;
     }
 
-    if (*pi).first == 0 {
+    if !(*pi).first {
         (*pi).precno = (*pi).precno.wrapping_add(1);
     } else {
-        (*pi).first = 0;
+        (*pi).first = false;
     }
 
     while (*pi).resno < (*pi).poc.resno1 {
@@ -196,15 +200,17 @@ pub unsafe fn opj_pi_next_rlcp(pi: *mut opj_pi_iterator) -> i32 {
                         + (*pi).precno * (*pi).step_p;
                     if index >= (*pi).include_size {
                         event::opj_event_msg(
-                            (*pi).manager,
-                            event::EVT_ERROR,
+                            (*pi)
+                                .manager
+                                .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+                            event::EventKind::Error,
                             b"Invalid access to pi->include\0".as_ptr() as *const i8,
                         );
-                        return 0;
+                        return false;
                     }
                     if *(*pi).include.add(index as usize) == 0 {
                         *(*pi).include.add(index as usize) = 1;
-                        return 1;
+                        return true;
                     }
                     (*pi).precno = (*pi).precno.wrapping_add(1);
                 }
@@ -218,24 +224,26 @@ pub unsafe fn opj_pi_next_rlcp(pi: *mut opj_pi_iterator) -> i32 {
         (*pi).layno = (*pi).poc.layno0;
     }
 
-    0
+    false
 }
 
 /// Original C function: `opj_pi_next_rpcl` (openjpeg/src/lib/openjp2/pi.c:350).
-pub unsafe fn opj_pi_next_rpcl(pi: *mut opj_pi_iterator) -> i32 {
+pub unsafe fn opj_pi_next_rpcl(pi: *mut PiIterator) -> bool {
     let mut index: u32;
 
     if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
         event::opj_event_msg(
-            (*pi).manager,
-            event::EVT_ERROR,
+            (*pi)
+                .manager
+                .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+            event::EventKind::Error,
             b"opj_pi_next_rpcl(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
         );
-        return 0;
+        return false;
     }
 
-    if (*pi).first != 0 {
-        (*pi).first = 0;
+    if (*pi).first {
+        (*pi).first = false;
         (*pi).dx = 0;
         (*pi).dy = 0;
         let mut compno = 0;
@@ -267,22 +275,22 @@ pub unsafe fn opj_pi_next_rpcl(pi: *mut opj_pi_iterator) -> i32 {
             compno += 1;
         }
         if (*pi).dx == 0 || (*pi).dy == 0 {
-            return 0;
+            return false;
         }
     } else {
         (*pi).layno = (*pi).layno.wrapping_add(1);
     }
 
     if (*pi).tp_on == 0 {
-        (*pi).poc.ty0 = (*pi).ty0 as OpjStubField;
-        (*pi).poc.tx0 = (*pi).tx0 as OpjStubField;
-        (*pi).poc.ty1 = (*pi).ty1 as OpjStubField;
-        (*pi).poc.tx1 = (*pi).tx1 as OpjStubField;
+        (*pi).poc.ty0 = (*pi).ty0;
+        (*pi).poc.tx0 = (*pi).tx0;
+        (*pi).poc.ty1 = (*pi).ty1;
+        (*pi).poc.tx1 = (*pi).tx1;
     }
 
     while (*pi).resno < (*pi).poc.resno1 {
-        while (*pi).y < (*pi).poc.ty1 as u32 {
-            while (*pi).x < (*pi).poc.tx1 as u32 {
+        while (*pi).y < (*pi).poc.ty1 {
+            while (*pi).x < (*pi).poc.tx1 {
                 while (*pi).compno < (*pi).poc.compno1 {
                     let comp = (*pi).comps.add((*pi).compno as usize);
                     if (*pi).resno >= (*comp).numresolutions {
@@ -365,15 +373,17 @@ pub unsafe fn opj_pi_next_rpcl(pi: *mut opj_pi_iterator) -> i32 {
                             + (*pi).precno * (*pi).step_p;
                         if index >= (*pi).include_size {
                             event::opj_event_msg(
-                                (*pi).manager,
-                                event::EVT_ERROR,
+                                (*pi)
+                                    .manager
+                                    .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+                                event::EventKind::Error,
                                 b"Invalid access to pi->include\0".as_ptr() as *const i8,
                             );
-                            return 0;
+                            return false;
                         }
                         if *(*pi).include.add(index as usize) == 0 {
                             *(*pi).include.add(index as usize) = 1;
-                            return 1;
+                            return true;
                         }
                         (*pi).layno = (*pi).layno.wrapping_add(1);
                     }
@@ -383,34 +393,36 @@ pub unsafe fn opj_pi_next_rpcl(pi: *mut opj_pi_iterator) -> i32 {
                 (*pi).compno = (*pi).poc.compno0;
                 (*pi).x = (*pi).x.wrapping_add((*pi).dx - ((*pi).x % (*pi).dx));
             }
-            (*pi).x = (*pi).poc.tx0 as u32;
+            (*pi).x = (*pi).poc.tx0;
             (*pi).y = (*pi).y.wrapping_add((*pi).dy - ((*pi).y % (*pi).dy));
         }
-        (*pi).y = (*pi).poc.ty0 as u32;
+        (*pi).y = (*pi).poc.ty0;
         (*pi).resno = (*pi).resno.wrapping_add(1);
     }
 
-    0
+    false
 }
 
 /// Original C function: `opj_pi_next_pcrl` (openjpeg/src/lib/openjp2/pi.c:485).
-pub unsafe fn opj_pi_next_pcrl(pi: *mut opj_pi_iterator) -> i32 {
+pub unsafe fn opj_pi_next_pcrl(pi: *mut PiIterator) -> bool {
     let mut index: u32;
     let mut skip_current = 0;
 
     if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
         event::opj_event_msg(
-            (*pi).manager,
-            event::EVT_ERROR,
+            (*pi)
+                .manager
+                .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+            event::EventKind::Error,
             b"opj_pi_next_pcrl(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
         );
-        return 0;
+        return false;
     }
 
-    if (*pi).first == 0 {
+    if !(*pi).first {
         skip_current = 1;
     } else {
-        (*pi).first = 0;
+        (*pi).first = false;
         (*pi).dx = 0;
         (*pi).dy = 0;
         let mut compno = 0u32;
@@ -442,23 +454,23 @@ pub unsafe fn opj_pi_next_pcrl(pi: *mut opj_pi_iterator) -> i32 {
             compno += 1;
         }
         if (*pi).dx == 0 || (*pi).dy == 0 {
-            return 0;
+            return false;
         }
         if (*pi).tp_on == 0 {
-            (*pi).poc.ty0 = (*pi).ty0 as OpjStubField;
-            (*pi).poc.tx0 = (*pi).tx0 as OpjStubField;
-            (*pi).poc.ty1 = (*pi).ty1 as OpjStubField;
-            (*pi).poc.tx1 = (*pi).tx1 as OpjStubField;
+            (*pi).poc.ty0 = (*pi).ty0;
+            (*pi).poc.tx0 = (*pi).tx0;
+            (*pi).poc.ty1 = (*pi).ty1;
+            (*pi).poc.tx1 = (*pi).tx1;
         }
-        (*pi).y = (*pi).poc.ty0 as u32;
-        (*pi).x = (*pi).poc.tx0 as u32;
+        (*pi).y = (*pi).poc.ty0;
+        (*pi).x = (*pi).poc.tx0;
         (*pi).compno = (*pi).poc.compno0;
         (*pi).resno = (*pi).poc.resno0;
         (*pi).layno = (*pi).poc.layno0;
     }
 
-    while (*pi).y < (*pi).poc.ty1 as u32 {
-        while (*pi).x < (*pi).poc.tx1 as u32 {
+    while (*pi).y < (*pi).poc.ty1 {
+        while (*pi).x < (*pi).poc.tx1 {
             while (*pi).compno < (*pi).poc.compno1 {
                 let comp = (*pi).comps.add((*pi).compno as usize);
                 while (*pi).resno
@@ -547,15 +559,17 @@ pub unsafe fn opj_pi_next_pcrl(pi: *mut opj_pi_iterator) -> i32 {
                             + (*pi).precno * (*pi).step_p;
                         if index >= (*pi).include_size {
                             event::opj_event_msg(
-                                (*pi).manager,
-                                event::EVT_ERROR,
+                                (*pi)
+                                    .manager
+                                    .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+                                event::EventKind::Error,
                                 b"Invalid access to pi->include\0".as_ptr() as *const i8,
                             );
-                            return 0;
+                            return false;
                         }
                         if *(*pi).include.add(index as usize) == 0 {
                             *(*pi).include.add(index as usize) = 1;
-                            return 1;
+                            return true;
                         }
                         (*pi).layno = (*pi).layno.wrapping_add(1);
                     }
@@ -568,30 +582,32 @@ pub unsafe fn opj_pi_next_pcrl(pi: *mut opj_pi_iterator) -> i32 {
             (*pi).compno = (*pi).poc.compno0;
             (*pi).x = (*pi).x.wrapping_add((*pi).dx - ((*pi).x % (*pi).dx));
         }
-        (*pi).x = (*pi).poc.tx0 as u32;
+        (*pi).x = (*pi).poc.tx0;
         (*pi).y = (*pi).y.wrapping_add((*pi).dy - ((*pi).y % (*pi).dy));
     }
 
-    0
+    false
 }
 
 /// Original C function: `opj_pi_next_cprl` (openjpeg/src/lib/openjp2/pi.c:619).
-pub unsafe fn opj_pi_next_cprl(pi: *mut opj_pi_iterator) -> i32 {
+pub unsafe fn opj_pi_next_cprl(pi: *mut PiIterator) -> bool {
     let mut index: u32;
 
     if (*pi).poc.compno0 >= (*pi).numcomps || (*pi).poc.compno1 >= (*pi).numcomps + 1 {
         event::opj_event_msg(
-            (*pi).manager,
-            event::EVT_ERROR,
+            (*pi)
+                .manager
+                .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+            event::EventKind::Error,
             b"opj_pi_next_cprl(): invalid compno0/compno1\n\0".as_ptr() as *const i8,
         );
-        return 0;
+        return false;
     }
 
-    if (*pi).first == 0 {
+    if !(*pi).first {
         (*pi).layno = (*pi).layno.wrapping_add(1);
     } else {
-        (*pi).first = 0;
+        (*pi).first = false;
     }
 
     while (*pi).compno < (*pi).poc.compno1 {
@@ -623,17 +639,17 @@ pub unsafe fn opj_pi_next_cprl(pi: *mut opj_pi_iterator) -> i32 {
                 resno += 1;
             }
             if (*pi).dx == 0 || (*pi).dy == 0 {
-                return 0;
+                return false;
             }
         }
         if (*pi).tp_on == 0 {
-            (*pi).poc.ty0 = (*pi).ty0 as OpjStubField;
-            (*pi).poc.tx0 = (*pi).tx0 as OpjStubField;
-            (*pi).poc.ty1 = (*pi).ty1 as OpjStubField;
-            (*pi).poc.tx1 = (*pi).tx1 as OpjStubField;
+            (*pi).poc.ty0 = (*pi).ty0;
+            (*pi).poc.tx0 = (*pi).tx0;
+            (*pi).poc.ty1 = (*pi).ty1;
+            (*pi).poc.tx1 = (*pi).tx1;
         }
-        while (*pi).y < (*pi).poc.ty1 as u32 {
-            while (*pi).x < (*pi).poc.tx1 as u32 {
+        while (*pi).y < (*pi).poc.ty1 {
+            while (*pi).x < (*pi).poc.tx1 {
                 while (*pi).resno
                     < opj_intmath::opj_uint_min((*pi).poc.resno1, (*comp).numresolutions)
                 {
@@ -705,15 +721,17 @@ pub unsafe fn opj_pi_next_cprl(pi: *mut opj_pi_iterator) -> i32 {
                             + (*pi).precno * (*pi).step_p;
                         if index >= (*pi).include_size {
                             event::opj_event_msg(
-                                (*pi).manager,
-                                event::EVT_ERROR,
+                                (*pi)
+                                    .manager
+                                    .map_or(ptr::null_mut(), |manager| manager.as_ptr()),
+                                event::EventKind::Error,
                                 b"Invalid access to pi->include\0".as_ptr() as *const i8,
                             );
-                            return 0;
+                            return false;
                         }
                         if *(*pi).include.add(index as usize) == 0 {
                             *(*pi).include.add(index as usize) = 1;
-                            return 1;
+                            return true;
                         }
                         (*pi).layno = (*pi).layno.wrapping_add(1);
                     }
@@ -723,16 +741,16 @@ pub unsafe fn opj_pi_next_cprl(pi: *mut opj_pi_iterator) -> i32 {
                 (*pi).resno = (*pi).poc.resno0;
                 (*pi).x = (*pi).x.wrapping_add((*pi).dx - ((*pi).x % (*pi).dx));
             }
-            (*pi).x = (*pi).poc.tx0 as u32;
+            (*pi).x = (*pi).poc.tx0;
             (*pi).y = (*pi).y.wrapping_add((*pi).dy - ((*pi).y % (*pi).dy));
         }
-        (*pi).y = (*pi).poc.ty0 as u32;
+        (*pi).y = (*pi).poc.ty0;
         (*pi).compno = (*pi).compno.wrapping_add(1);
         (*pi).dx = 0;
         (*pi).dy = 0;
     }
 
-    0
+    false
 }
 
 /// Original C function: `opj_get_encoding_parameters` (openjpeg/src/lib/openjp2/pi.c:751).
@@ -885,45 +903,32 @@ pub unsafe fn opj_pi_create(
     image: *const openjpeg::opj_image,
     cp: *const j2k::opj_cp,
     tileno: u32,
-    manager: *mut event::opj_event_mgr,
-) -> *mut opj_pi_iterator {
+    manager: Option<&mut event::EventManager>,
+) -> *mut PiIterator {
+    let manager = manager.map(|manager| NonNull::from(&mut *manager));
     let tcp = ((*cp).tcps as *mut j2k::opj_tcp).add(tileno as usize);
     let l_poc_bound = (*tcp).numpocs + 1;
-    let l_pi = opj_malloc::opj_calloc(l_poc_bound as usize, size_of::<opj_pi_iterator>())
-        as *mut opj_pi_iterator;
-    if l_pi.is_null() {
-        return ptr::null_mut();
-    }
+    let mut l_pi_storage = vec![PiIterator::default(); l_poc_bound as usize];
     let mut pino = 0;
     while pino < l_poc_bound {
-        let l_current_pi = l_pi.add(pino as usize);
+        let l_current_pi = l_pi_storage.as_mut_ptr().add(pino as usize);
         (*l_current_pi).manager = manager;
-        (*l_current_pi).comps =
-            opj_malloc::opj_calloc((*image).numcomps as usize, size_of::<opj_pi_comp>())
-                as *mut opj_pi_comp;
-        if (*l_current_pi).comps.is_null() {
-            opj_pi_destroy(l_pi as OpjStubField, l_poc_bound);
-            return ptr::null_mut();
-        }
+        (*l_current_pi).comps_storage = vec![PiComp::default(); (*image).numcomps as usize];
+        (*l_current_pi).comps = (*l_current_pi).comps_storage.as_mut_ptr();
         (*l_current_pi).numcomps = (*image).numcomps;
         let mut compno = 0;
         while compno < (*image).numcomps {
             let comp = (*l_current_pi).comps.add(compno as usize);
             let tccp = ((*tcp).tccps as *const j2k::opj_tccp).add(compno as usize);
-            (*comp).resolutions = opj_malloc::opj_calloc(
-                (*tccp).numresolutions as usize,
-                size_of::<opj_pi_resolution>(),
-            ) as *mut opj_pi_resolution;
-            if (*comp).resolutions.is_null() {
-                opj_pi_destroy(l_pi as OpjStubField, l_poc_bound);
-                return ptr::null_mut();
-            }
+            (*comp).resolutions_storage =
+                vec![PiResolution::default(); (*tccp).numresolutions as usize];
+            (*comp).resolutions = (*comp).resolutions_storage.as_mut_ptr();
             (*comp).numresolutions = (*tccp).numresolutions;
             compno += 1;
         }
         pino += 1;
     }
-    l_pi
+    Box::into_raw(l_pi_storage.into_boxed_slice()) as *mut PiIterator
 }
 
 /// Original C function: `opj_pi_update_encode_poc_and_final` (openjpeg/src/lib/openjp2/pi.c:1081).
@@ -1025,7 +1030,7 @@ pub unsafe fn opj_pi_update_encode_not_poc(
 
 /// Original C function: `opj_pi_update_decode_poc` (openjpeg/src/lib/openjp2/pi.c:1215).
 pub unsafe fn opj_pi_update_decode_poc(
-    p_pi: *mut opj_pi_iterator,
+    p_pi: *mut PiIterator,
     p_tcp: *mut j2k::opj_tcp,
     p_max_precision: u32,
     _p_max_res: u32,
@@ -1036,7 +1041,7 @@ pub unsafe fn opj_pi_update_decode_poc(
     let mut pino = 0;
     while pino < l_bound {
         (*l_current_pi).poc.prg = (*l_current_poc).prg;
-        (*l_current_pi).first = 1;
+        (*l_current_pi).first = true;
         (*l_current_pi).poc.resno0 = (*l_current_poc).resno0;
         (*l_current_pi).poc.compno0 = (*l_current_poc).compno0;
         (*l_current_pi).poc.layno0 = 0;
@@ -1054,7 +1059,7 @@ pub unsafe fn opj_pi_update_decode_poc(
 
 /// Original C function: `opj_pi_update_decode_not_poc` (openjpeg/src/lib/openjp2/pi.c:1262).
 pub unsafe fn opj_pi_update_decode_not_poc(
-    p_pi: *mut opj_pi_iterator,
+    p_pi: *mut PiIterator,
     p_tcp: *mut j2k::opj_tcp,
     p_max_precision: u32,
     p_max_res: u32,
@@ -1064,7 +1069,7 @@ pub unsafe fn opj_pi_update_decode_not_poc(
     let mut pino = 0;
     while pino < l_bound {
         (*l_current_pi).poc.prg = (*p_tcp).prg;
-        (*l_current_pi).first = 1;
+        (*l_current_pi).first = true;
         (*l_current_pi).poc.resno0 = 0;
         (*l_current_pi).poc.compno0 = 0;
         (*l_current_pi).poc.layno0 = 0;
@@ -1111,7 +1116,7 @@ pub unsafe fn opj_pi_check_next_level(
                     return 1;
                 }
                 b'P' => match (*tcp).prg {
-                    OPJ_LRCP | OPJ_RLCP => {
+                    Lrcp | Rlcp => {
                         if (*tcp).prc_t == (*tcp).prc_e {
                             return opj_pi_check_next_level(i - 1, cp, tileno, pino, prog);
                         }
@@ -1137,29 +1142,17 @@ pub unsafe fn opj_pi_check_next_level(
 
 /// Original C function: `opj_pi_create_decode` (openjpeg/src/lib/openjp2/pi.c:1388).
 pub unsafe fn opj_pi_create_decode(
-    p_image: OpjStubField,
-    p_cp: OpjStubField,
+    p_image: *mut openjpeg::opj_image,
+    p_cp: *mut j2k::opj_cp,
     p_tile_no: u32,
-    manager: OpjStubField,
-) -> OpjStubField {
-    let p_image = p_image as *mut openjpeg::opj_image;
-    let p_cp = p_cp as *mut j2k::opj_cp;
-    let manager = manager as *mut event::opj_event_mgr;
+    manager: Option<&mut event::EventManager>,
+) -> *mut PiIterator {
     let numcomps = (*p_image).numcomps;
     let l_tcp = ((*p_cp).tcps as *mut j2k::opj_tcp).add(p_tile_no as usize);
     let l_bound = (*l_tcp).numpocs + 1;
     let l_data_stride = 4 * OPJ_J2K_MAXRLVLS;
-    let l_tmp_data =
-        opj_malloc::opj_malloc((l_data_stride * numcomps) as usize * size_of::<u32>()) as *mut u32;
-    if l_tmp_data.is_null() {
-        return 0;
-    }
-    let l_tmp_ptr =
-        opj_malloc::opj_malloc(numcomps as usize * size_of::<*mut u32>()) as *mut *mut u32;
-    if l_tmp_ptr.is_null() {
-        opj_malloc::opj_free(l_tmp_data as OpjStubField);
-        return 0;
-    }
+    let mut l_tmp_data = vec![0u32; (l_data_stride * numcomps) as usize];
+    let mut l_tmp_ptr = vec![ptr::null_mut::<u32>(); numcomps as usize];
     let l_pi = opj_pi_create(
         p_image as *const openjpeg::opj_image,
         p_cp,
@@ -1167,14 +1160,12 @@ pub unsafe fn opj_pi_create_decode(
         manager,
     );
     if l_pi.is_null() {
-        opj_malloc::opj_free(l_tmp_data as OpjStubField);
-        opj_malloc::opj_free(l_tmp_ptr as OpjStubField);
-        return 0;
+        return ptr::null_mut();
     }
-    let mut l_encoding_value_ptr = l_tmp_data;
+    let mut l_encoding_value_ptr = l_tmp_data.as_mut_ptr();
     let mut compno = 0;
     while compno < numcomps {
-        *l_tmp_ptr.add(compno as usize) = l_encoding_value_ptr;
+        l_tmp_ptr[compno as usize] = l_encoding_value_ptr;
         l_encoding_value_ptr = l_encoding_value_ptr.add(l_data_stride as usize);
         compno += 1;
     }
@@ -1198,7 +1189,7 @@ pub unsafe fn opj_pi_create_decode(
         &mut l_dy_min,
         &mut l_max_prec,
         &mut l_max_res,
-        l_tmp_ptr,
+        l_tmp_ptr.as_mut_ptr(),
     );
     let l_step_p = 1;
     let l_step_c = l_max_prec * l_step_p;
@@ -1208,15 +1199,14 @@ pub unsafe fn opj_pi_create_decode(
     (*l_current_pi).include = ptr::null_mut();
     if l_step_l <= u32::MAX / ((*l_tcp).numlayers + 1) {
         (*l_current_pi).include_size = ((*l_tcp).numlayers + 1) * l_step_l;
-        (*l_current_pi).include =
-            opj_malloc::opj_calloc((*l_current_pi).include_size as usize, size_of::<i16>())
-                as *mut i16;
+        if (*l_current_pi).include_size != 0 {
+            (*l_current_pi).include_storage = vec![0; (*l_current_pi).include_size as usize];
+            (*l_current_pi).include = (*l_current_pi).include_storage.as_mut_ptr();
+        }
     }
     if (*l_current_pi).include.is_null() {
-        opj_malloc::opj_free(l_tmp_data as OpjStubField);
-        opj_malloc::opj_free(l_tmp_ptr as OpjStubField);
-        opj_pi_destroy(l_pi as OpjStubField, l_bound);
-        return 0;
+        opj_pi_destroy(l_pi, l_bound);
+        return ptr::null_mut();
     }
     let mut pino = 0;
     while pino < l_bound {
@@ -1234,7 +1224,7 @@ pub unsafe fn opj_pi_create_decode(
         compno = 0;
         while compno < numcomps {
             let mut l_res = (*l_current_comp).resolutions;
-            l_encoding_value_ptr = *l_tmp_ptr.add(compno as usize);
+            l_encoding_value_ptr = l_tmp_ptr[compno as usize];
             (*l_current_comp).dx = (*l_img_comp).dx;
             (*l_current_comp).dy = (*l_img_comp).dy;
             let mut resno = 0;
@@ -1260,24 +1250,20 @@ pub unsafe fn opj_pi_create_decode(
         }
         pino += 1;
     }
-    opj_malloc::opj_free(l_tmp_data as OpjStubField);
-    opj_malloc::opj_free(l_tmp_ptr as OpjStubField);
-    if (*l_tcp).poc != 0 {
+    if (*l_tcp).poc {
         opj_pi_update_decode_poc(l_pi, l_tcp, l_max_prec, l_max_res);
     } else {
         opj_pi_update_decode_not_poc(l_pi, l_tcp, l_max_prec, l_max_res);
     }
-    l_pi as OpjStubField
+    l_pi
 }
 
 /// Original C function: `opj_get_encoding_packet_count` (openjpeg/src/lib/openjp2/pi.c:1582).
 pub unsafe fn opj_get_encoding_packet_count(
-    p_image: OpjStubField,
-    p_cp: OpjStubField,
+    p_image: *const openjpeg::opj_image,
+    p_cp: *const j2k::opj_cp,
     p_tile_no: u32,
 ) -> u32 {
-    let p_image = p_image as *const openjpeg::opj_image;
-    let p_cp = p_cp as *const j2k::opj_cp;
     let mut l_max_res = 0;
     let mut l_max_prec = 0;
     let mut l_tx0 = 0;
@@ -1306,40 +1292,26 @@ pub unsafe fn opj_get_encoding_packet_count(
 
 /// Original C function: `opj_pi_initialise_encode` (openjpeg/src/lib/openjp2/pi.c:1605).
 pub unsafe fn opj_pi_initialise_encode(
-    p_image: OpjStubField,
-    p_cp: OpjStubField,
+    p_image: *const openjpeg::opj_image,
+    p_cp: *mut j2k::opj_cp,
     p_tile_no: u32,
-    p_t2_mode: OpjStubField,
-    manager: OpjStubField,
-) -> OpjStubField {
-    let p_image = p_image as *const openjpeg::opj_image;
-    let p_cp = p_cp as *mut j2k::opj_cp;
-    let manager = manager as *mut event::opj_event_mgr;
+    p_t2_mode: t2::T2Mode,
+    manager: Option<&mut event::EventManager>,
+) -> *mut PiIterator {
     let numcomps = (*p_image).numcomps;
     let l_tcp = ((*p_cp).tcps as *mut j2k::opj_tcp).add(p_tile_no as usize);
     let l_bound = (*l_tcp).numpocs + 1;
     let l_data_stride = 4 * OPJ_J2K_MAXRLVLS;
-    let l_tmp_data =
-        opj_malloc::opj_malloc((l_data_stride * numcomps) as usize * size_of::<u32>()) as *mut u32;
-    if l_tmp_data.is_null() {
-        return 0;
-    }
-    let l_tmp_ptr =
-        opj_malloc::opj_malloc(numcomps as usize * size_of::<*mut u32>()) as *mut *mut u32;
-    if l_tmp_ptr.is_null() {
-        opj_malloc::opj_free(l_tmp_data as OpjStubField);
-        return 0;
-    }
+    let mut l_tmp_data = vec![0u32; (l_data_stride * numcomps) as usize];
+    let mut l_tmp_ptr = vec![ptr::null_mut::<u32>(); numcomps as usize];
     let l_pi = opj_pi_create(p_image, p_cp, p_tile_no, manager);
     if l_pi.is_null() {
-        opj_malloc::opj_free(l_tmp_data as OpjStubField);
-        opj_malloc::opj_free(l_tmp_ptr as OpjStubField);
-        return 0;
+        return ptr::null_mut();
     }
-    let mut l_encoding_value_ptr = l_tmp_data;
+    let mut l_encoding_value_ptr = l_tmp_data.as_mut_ptr();
     let mut compno = 0;
     while compno < numcomps {
-        *l_tmp_ptr.add(compno as usize) = l_encoding_value_ptr;
+        l_tmp_ptr[compno as usize] = l_encoding_value_ptr;
         l_encoding_value_ptr = l_encoding_value_ptr.add(l_data_stride as usize);
         compno += 1;
     }
@@ -1363,24 +1335,24 @@ pub unsafe fn opj_pi_initialise_encode(
         &mut l_dy_min,
         &mut l_max_prec,
         &mut l_max_res,
-        l_tmp_ptr,
+        l_tmp_ptr.as_mut_ptr(),
     );
     let l_step_p = 1;
     let l_step_c = l_max_prec * l_step_p;
     let l_step_r = numcomps * l_step_c;
     let l_step_l = l_max_res * l_step_r;
-    (*l_pi).tp_on = ((*p_cp).m_specific_param.m_enc.m_tp_on != 0) as u8;
+    (*l_pi).tp_on = (*p_cp).m_specific_param.m_enc.m_tp_on as u8;
     (*l_pi).include = ptr::null_mut();
     if (*l_tcp).numlayers != 0 && l_step_l <= u32::MAX / (*l_tcp).numlayers {
         (*l_pi).include_size = (*l_tcp).numlayers * l_step_l;
-        (*l_pi).include =
-            opj_malloc::opj_calloc((*l_pi).include_size as usize, size_of::<i16>()) as *mut i16;
+        if (*l_pi).include_size != 0 {
+            (*l_pi).include_storage = vec![0; (*l_pi).include_size as usize];
+            (*l_pi).include = (*l_pi).include_storage.as_mut_ptr();
+        }
     }
     if (*l_pi).include.is_null() {
-        opj_malloc::opj_free(l_tmp_data as OpjStubField);
-        opj_malloc::opj_free(l_tmp_ptr as OpjStubField);
-        opj_pi_destroy(l_pi as OpjStubField, l_bound);
-        return 0;
+        opj_pi_destroy(l_pi, l_bound);
+        return ptr::null_mut();
     }
 
     let mut pino = 0;
@@ -1405,7 +1377,7 @@ pub unsafe fn opj_pi_initialise_encode(
         compno = 0;
         while compno < numcomps {
             let mut l_res = (*l_current_comp).resolutions;
-            l_encoding_value_ptr = *l_tmp_ptr.add(compno as usize);
+            l_encoding_value_ptr = l_tmp_ptr[compno as usize];
             (*l_current_comp).dx = (*l_img_comp).dx;
             (*l_current_comp).dy = (*l_img_comp).dy;
             let mut resno = 0;
@@ -1427,9 +1399,7 @@ pub unsafe fn opj_pi_initialise_encode(
         }
         pino += 1;
     }
-    opj_malloc::opj_free(l_tmp_data as OpjStubField);
-    opj_malloc::opj_free(l_tmp_ptr as OpjStubField);
-    if (*l_tcp).poc != 0 && p_t2_mode == FINAL_PASS {
+    if (*l_tcp).poc && p_t2_mode == t2::T2Mode::FinalPass {
         opj_pi_update_encode_poc_and_final(
             p_cp, p_tile_no, l_tx0, l_tx1, l_ty0, l_ty1, l_max_prec, l_max_res, l_dx_min, l_dy_min,
         );
@@ -1439,34 +1409,32 @@ pub unsafe fn opj_pi_initialise_encode(
             l_dy_min,
         );
     }
-    l_pi as OpjStubField
+    l_pi
 }
 
 /// Original C function: `opj_pi_create_encode` (openjpeg/src/lib/openjp2/pi.c:1796).
 pub unsafe fn opj_pi_create_encode(
-    pi: OpjStubField,
-    cp: OpjStubField,
+    pi: *mut PiIterator,
+    cp: *mut j2k::opj_cp,
     tileno: u32,
     pino: u32,
     tpnum: u32,
     tppos: i32,
-    t2_mode: OpjStubField,
+    t2_mode: t2::T2Mode,
 ) {
-    let pi = pi as *mut opj_pi_iterator;
-    let cp = cp as *mut j2k::opj_cp;
     let tcps = ((*cp).tcps as *mut j2k::opj_tcp).add(tileno as usize);
     let tcp = (*tcps).pocs.as_mut_ptr().add(pino as usize);
     let current_pi = pi.add(pino as usize);
     let prog = j2k::opj_j2k_convert_progression_order((*tcp).prg);
     let mut incr_top = 1;
     let mut reset_x: u32;
-    (*current_pi).first = 1;
+    (*current_pi).first = true;
     (*current_pi).poc.prg = (*tcp).prg;
 
     let is_cinema = (*cp).rsiz >= OPJ_PROFILE_CINEMA_2K && (*cp).rsiz <= OPJ_PROFILE_CINEMA_S4K;
     let is_imf = (*cp).rsiz >= OPJ_PROFILE_IMF_2K && (*cp).rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b);
-    if !((*cp).m_specific_param.m_enc.m_tp_on != 0
-        && (((!is_cinema && !is_imf) && t2_mode == FINAL_PASS) || is_cinema || is_imf))
+    if !((*cp).m_specific_param.m_enc.m_tp_on
+        && (((!is_cinema && !is_imf) && t2_mode == t2::T2Mode::FinalPass) || is_cinema || is_imf))
     {
         (*current_pi).poc.resno0 = (*tcp).res_s;
         (*current_pi).poc.resno1 = (*tcp).res_e;
@@ -1476,10 +1444,10 @@ pub unsafe fn opj_pi_create_encode(
         (*current_pi).poc.layno1 = (*tcp).lay_e;
         (*current_pi).poc.precno0 = (*tcp).prc_s;
         (*current_pi).poc.precno1 = (*tcp).prc_e;
-        (*current_pi).poc.tx0 = (*tcp).tx_s as OpjStubField;
-        (*current_pi).poc.ty0 = (*tcp).ty_s as OpjStubField;
-        (*current_pi).poc.tx1 = (*tcp).tx_e as OpjStubField;
-        (*current_pi).poc.ty1 = (*tcp).ty_e as OpjStubField;
+        (*current_pi).poc.tx0 = (*tcp).tx_s;
+        (*current_pi).poc.ty0 = (*tcp).ty_s;
+        (*current_pi).poc.tx1 = (*tcp).tx_e;
+        (*current_pi).poc.ty1 = (*tcp).ty_e;
     } else {
         let mut i = tppos + 1;
         while i < 4 {
@@ -1497,15 +1465,15 @@ pub unsafe fn opj_pi_create_encode(
                     (*current_pi).poc.layno1 = (*tcp).lay_e;
                 }
                 b'P' => match (*tcp).prg {
-                    OPJ_LRCP | OPJ_RLCP => {
+                    Lrcp | Rlcp => {
                         (*current_pi).poc.precno0 = (*tcp).prc_s;
                         (*current_pi).poc.precno1 = (*tcp).prc_e;
                     }
                     _ => {
-                        (*current_pi).poc.tx0 = (*tcp).tx_s as OpjStubField;
-                        (*current_pi).poc.ty0 = (*tcp).ty_s as OpjStubField;
-                        (*current_pi).poc.tx1 = (*tcp).tx_e as OpjStubField;
-                        (*current_pi).poc.ty1 = (*tcp).ty_e as OpjStubField;
+                        (*current_pi).poc.tx0 = (*tcp).tx_s;
+                        (*current_pi).poc.ty0 = (*tcp).ty_s;
+                        (*current_pi).poc.tx1 = (*tcp).tx_e;
+                        (*current_pi).poc.ty1 = (*tcp).ty_e;
                     }
                 },
                 _ => {}
@@ -1536,7 +1504,7 @@ pub unsafe fn opj_pi_create_encode(
                         (*tcp).lay_t += 1;
                     }
                     b'P' => match (*tcp).prg {
-                        OPJ_LRCP | OPJ_RLCP => {
+                        Lrcp | Rlcp => {
                             (*tcp).prc_t = (*tcp).prc_s;
                             (*current_pi).poc.precno0 = (*tcp).prc_t;
                             (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
@@ -1545,16 +1513,14 @@ pub unsafe fn opj_pi_create_encode(
                         _ => {
                             (*tcp).tx0_t = (*tcp).tx_s;
                             (*tcp).ty0_t = (*tcp).ty_s;
-                            (*current_pi).poc.tx0 = (*tcp).tx0_t as OpjStubField;
-                            (*current_pi).poc.tx1 = ((*tcp).tx0_t + (*tcp).dx
-                                - ((*tcp).tx0_t % (*tcp).dx))
-                                as OpjStubField;
-                            (*current_pi).poc.ty0 = (*tcp).ty0_t as OpjStubField;
-                            (*current_pi).poc.ty1 = ((*tcp).ty0_t + (*tcp).dy
-                                - ((*tcp).ty0_t % (*tcp).dy))
-                                as OpjStubField;
-                            (*tcp).tx0_t = (*current_pi).poc.tx1 as u32;
-                            (*tcp).ty0_t = (*current_pi).poc.ty1 as u32;
+                            (*current_pi).poc.tx0 = (*tcp).tx0_t;
+                            (*current_pi).poc.tx1 =
+                                (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
+                            (*current_pi).poc.ty0 = (*tcp).ty0_t;
+                            (*current_pi).poc.ty1 =
+                                (*tcp).ty0_t + (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
+                            (*tcp).tx0_t = (*current_pi).poc.tx1;
+                            (*tcp).ty0_t = (*current_pi).poc.ty1;
                         }
                     },
                     _ => {}
@@ -1579,19 +1545,17 @@ pub unsafe fn opj_pi_create_encode(
                         (*current_pi).poc.layno1 = (*tcp).lay_t;
                     }
                     b'P' => match (*tcp).prg {
-                        OPJ_LRCP | OPJ_RLCP => {
+                        Lrcp | Rlcp => {
                             (*current_pi).poc.precno0 = (*tcp).prc_t - 1;
                             (*current_pi).poc.precno1 = (*tcp).prc_t;
                         }
                         _ => {
                             (*current_pi).poc.tx0 =
-                                ((*tcp).tx0_t - (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx))
-                                    as OpjStubField;
-                            (*current_pi).poc.tx1 = (*tcp).tx0_t as OpjStubField;
+                                (*tcp).tx0_t - (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
+                            (*current_pi).poc.tx1 = (*tcp).tx0_t;
                             (*current_pi).poc.ty0 =
-                                ((*tcp).ty0_t - (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy))
-                                    as OpjStubField;
-                            (*current_pi).poc.ty1 = (*tcp).ty0_t as OpjStubField;
+                                (*tcp).ty0_t - (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
+                            (*current_pi).poc.ty1 = (*tcp).ty0_t;
                         }
                     },
                     _ => {}
@@ -1653,7 +1617,7 @@ pub unsafe fn opj_pi_create_encode(
                             }
                         }
                         b'P' => match (*tcp).prg {
-                            OPJ_LRCP | OPJ_RLCP => {
+                            Lrcp | Rlcp => {
                                 if (*tcp).prc_t == (*tcp).prc_e {
                                     if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) != 0 {
                                         (*tcp).prc_t = (*tcp).prc_s;
@@ -1678,11 +1642,10 @@ pub unsafe fn opj_pi_create_encode(
                                             != 0
                                         {
                                             (*tcp).ty0_t = (*tcp).ty_s;
-                                            (*current_pi).poc.ty0 = (*tcp).ty0_t as OpjStubField;
-                                            (*current_pi).poc.ty1 = ((*tcp).ty0_t + (*tcp).dy
-                                                - ((*tcp).ty0_t % (*tcp).dy))
-                                                as OpjStubField;
-                                            (*tcp).ty0_t = (*current_pi).poc.ty1 as u32;
+                                            (*current_pi).poc.ty0 = (*tcp).ty0_t;
+                                            (*current_pi).poc.ty1 = (*tcp).ty0_t + (*tcp).dy
+                                                - ((*tcp).ty0_t % (*tcp).dy);
+                                            (*tcp).ty0_t = (*current_pi).poc.ty1;
                                             incr_top = 1;
                                             reset_x = 1;
                                         } else {
@@ -1690,28 +1653,25 @@ pub unsafe fn opj_pi_create_encode(
                                             reset_x = 0;
                                         }
                                     } else {
-                                        (*current_pi).poc.ty0 = (*tcp).ty0_t as OpjStubField;
-                                        (*current_pi).poc.ty1 = ((*tcp).ty0_t + (*tcp).dy
-                                            - ((*tcp).ty0_t % (*tcp).dy))
-                                            as OpjStubField;
-                                        (*tcp).ty0_t = (*current_pi).poc.ty1 as u32;
+                                        (*current_pi).poc.ty0 = (*tcp).ty0_t;
+                                        (*current_pi).poc.ty1 =
+                                            (*tcp).ty0_t + (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
+                                        (*tcp).ty0_t = (*current_pi).poc.ty1;
                                         incr_top = 0;
                                         reset_x = 1;
                                     }
                                     if reset_x == 1 {
                                         (*tcp).tx0_t = (*tcp).tx_s;
-                                        (*current_pi).poc.tx0 = (*tcp).tx0_t as OpjStubField;
-                                        (*current_pi).poc.tx1 = ((*tcp).tx0_t + (*tcp).dx
-                                            - ((*tcp).tx0_t % (*tcp).dx))
-                                            as OpjStubField;
-                                        (*tcp).tx0_t = (*current_pi).poc.tx1 as u32;
+                                        (*current_pi).poc.tx0 = (*tcp).tx0_t;
+                                        (*current_pi).poc.tx1 =
+                                            (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
+                                        (*tcp).tx0_t = (*current_pi).poc.tx1;
                                     }
                                 } else {
-                                    (*current_pi).poc.tx0 = (*tcp).tx0_t as OpjStubField;
-                                    (*current_pi).poc.tx1 = ((*tcp).tx0_t + (*tcp).dx
-                                        - ((*tcp).tx0_t % (*tcp).dx))
-                                        as OpjStubField;
-                                    (*tcp).tx0_t = (*current_pi).poc.tx1 as u32;
+                                    (*current_pi).poc.tx0 = (*tcp).tx0_t;
+                                    (*current_pi).poc.tx1 =
+                                        (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
+                                    (*tcp).tx0_t = (*current_pi).poc.tx1;
                                     incr_top = 0;
                                 }
                             }
@@ -1726,32 +1686,20 @@ pub unsafe fn opj_pi_create_encode(
 }
 
 /// Original C function: `opj_pi_destroy` (openjpeg/src/lib/openjp2/pi.c:2059).
-pub unsafe fn opj_pi_destroy(p_pi: OpjStubField, p_nb_elements: u32) {
-    let p_pi = p_pi as *mut opj_pi_iterator;
+pub unsafe fn opj_pi_destroy(p_pi: *mut PiIterator, p_nb_elements: u32) {
     if !p_pi.is_null() {
-        if !(*p_pi).include.is_null() {
-            opj_malloc::opj_free((*p_pi).include as OpjStubField);
-            (*p_pi).include = ptr::null_mut();
-        }
-        let mut pino = 0;
-        while pino < p_nb_elements {
-            let l_current_pi = p_pi.add(pino as usize);
-            if !(*l_current_pi).comps.is_null() {
-                let mut compno = 0;
-                while compno < (*l_current_pi).numcomps {
-                    let l_current_component = (*l_current_pi).comps.add(compno as usize);
-                    if !(*l_current_component).resolutions.is_null() {
-                        opj_malloc::opj_free((*l_current_component).resolutions as OpjStubField);
-                        (*l_current_component).resolutions = ptr::null_mut();
-                    }
-                    compno += 1;
-                }
-                opj_malloc::opj_free((*l_current_pi).comps as OpjStubField);
-                (*l_current_pi).comps = ptr::null_mut();
+        let p_pi_slice = ptr::slice_from_raw_parts_mut(p_pi, p_nb_elements as usize);
+        for l_current_pi in &mut *p_pi_slice {
+            l_current_pi.include = ptr::null_mut();
+            l_current_pi.include_storage.clear();
+            for l_current_component in &mut l_current_pi.comps_storage {
+                l_current_component.resolutions = ptr::null_mut();
+                l_current_component.resolutions_storage.clear();
             }
-            pino += 1;
+            l_current_pi.comps = ptr::null_mut();
+            l_current_pi.comps_storage.clear();
         }
-        opj_malloc::opj_free(p_pi as OpjStubField);
+        drop(Box::from_raw(p_pi_slice));
     }
 }
 
@@ -1783,7 +1731,7 @@ pub unsafe fn opj_pi_update_encoding_parameters(
         &mut l_max_prec,
         &mut l_max_res,
     );
-    if (*l_tcp).poc != 0 {
+    if (*l_tcp).poc {
         opj_pi_update_encode_poc_and_final(
             p_cp, p_tile_no, l_tx0, l_tx1, l_ty0, l_ty1, l_max_prec, l_max_res, l_dx_min, l_dy_min,
         );
@@ -1805,15 +1753,13 @@ pub unsafe fn opj_pi_update_encoding_parameters(
 }
 
 /// Original C function: `opj_pi_next` (openjpeg/src/lib/openjp2/pi.c:2124).
-pub unsafe fn opj_pi_next(pi: OpjStubField) -> i32 {
-    let pi = pi as *mut opj_pi_iterator;
+pub unsafe fn opj_pi_next(pi: *mut PiIterator) -> bool {
     match (*pi).poc.prg {
-        OPJ_LRCP => opj_pi_next_lrcp(pi),
-        OPJ_RLCP => opj_pi_next_rlcp(pi),
-        OPJ_RPCL => opj_pi_next_rpcl(pi),
-        OPJ_PCRL => opj_pi_next_pcrl(pi),
-        OPJ_CPRL => opj_pi_next_cprl(pi),
-        OPJ_PROG_UNKNOWN => 0,
-        _ => 0,
+        Lrcp => opj_pi_next_lrcp(pi),
+        Rlcp => opj_pi_next_rlcp(pi),
+        Rpcl => opj_pi_next_rpcl(pi),
+        Pcrl => opj_pi_next_pcrl(pi),
+        Cprl => opj_pi_next_cprl(pi),
+        Unknown => false,
     }
 }

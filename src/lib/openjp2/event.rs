@@ -1,28 +1,101 @@
 use super::*;
-use core::ffi::c_void;
+use core::ffi::{c_void, CStr};
+use core::fmt;
 
 // Translation scaffold for OpenJPEG core module `event`.
 
-pub const EVT_ERROR: i32 = 1;
-pub const EVT_WARNING: i32 = 2;
-pub const EVT_INFO: i32 = 4;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EventKind {
+    Error,
+    Warning,
+    Info,
+}
 
 pub type opj_msg_callback = unsafe fn(msg: *const i8, client_data: *mut c_void);
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct opj_event_mgr {
-    /// C type: `void *`
-    pub m_error_data: *mut core::ffi::c_void,
-    /// C type: `void *`
-    pub m_warning_data: *mut core::ffi::c_void,
-    /// C type: `void *`
-    pub m_info_data: *mut core::ffi::c_void,
-    /// C type: `opj_msg_callback`
-    pub error_handler: Option<opj_msg_callback>,
-    /// C type: `opj_msg_callback`
-    pub warning_handler: Option<opj_msg_callback>,
-    /// C type: `opj_msg_callback`
-    pub info_handler: Option<opj_msg_callback>,
+pub enum EventHandler {
+    CCallback {
+        callback: opj_msg_callback,
+        user_data: *mut c_void,
+    },
+    Rust(Box<dyn FnMut(&str)>),
+}
+
+impl fmt::Debug for EventHandler {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CCallback { .. } => f.write_str("EventHandler::CCallback(..)"),
+            Self::Rust(_) => f.write_str("EventHandler::Rust(..)"),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct EventManager {
+    pub error: Option<EventHandler>,
+    pub warning: Option<EventHandler>,
+    pub info: Option<EventHandler>,
+}
+
+#[allow(non_camel_case_types)]
+pub type opj_event_mgr = EventManager;
+
+impl EventManager {
+    pub fn set_c_callback(
+        &mut self,
+        event_type: EventKind,
+        callback: Option<opj_msg_callback>,
+        user_data: *mut c_void,
+    ) {
+        let handler = callback.map(|callback| EventHandler::CCallback {
+            callback,
+            user_data,
+        });
+        self.set_handler(event_type, handler);
+    }
+
+    pub fn set_rust_handler<F>(&mut self, event_type: EventKind, handler: F)
+    where
+        F: FnMut(&str) + 'static,
+    {
+        self.set_handler(event_type, Some(EventHandler::Rust(Box::new(handler))));
+    }
+
+    pub fn set_handler(&mut self, event_type: EventKind, handler: Option<EventHandler>) {
+        match event_type {
+            EventKind::Error => self.error = handler,
+            EventKind::Warning => self.warning = handler,
+            EventKind::Info => self.info = handler,
+        }
+    }
+
+    pub unsafe fn emit_cstr(&mut self, event_type: EventKind, msg: *const i8) -> bool {
+        if msg.is_null() {
+            return false;
+        }
+
+        let handler = match event_type {
+            EventKind::Error => self.error.as_mut(),
+            EventKind::Warning => self.warning.as_mut(),
+            EventKind::Info => self.info.as_mut(),
+        };
+
+        match handler {
+            Some(EventHandler::CCallback {
+                callback,
+                user_data,
+            }) => {
+                callback(msg, *user_data);
+                true
+            }
+            Some(EventHandler::Rust(handler)) => {
+                let message = CStr::from_ptr(msg).to_string_lossy();
+                handler(message.as_ref());
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 /// Original C function: `i2a` (openjpeg/src/lib/openjp2/event.c:42).
@@ -48,58 +121,23 @@ pub unsafe fn itoa(i: i32, a: *mut i8, r: i32) -> *mut i8 {
 }
 
 /// Original C function: `opj_default_callback` (openjpeg/src/lib/openjp2/event.c:81).
-pub unsafe fn opj_default_callback(msg: *const i8, client_data: *mut c_void) {
-    let _ = msg;
-    let _ = client_data;
-}
+pub fn opj_default_callback(_msg: &str) {}
 
 /// Original C function: `opj_event_msg` (openjpeg/src/lib/openjp2/event.c:91).
 pub unsafe fn opj_event_msg(
-    p_event_mgr: *mut opj_event_mgr,
-    event_type: i32,
+    p_event_mgr: *mut EventManager,
+    event_type: EventKind,
     fmt: *const i8,
-) -> i32 {
-    let mut msg_handler = None;
-    let mut l_data = core::ptr::null_mut();
-
-    if !p_event_mgr.is_null() {
-        match event_type {
-            EVT_ERROR => {
-                msg_handler = (*p_event_mgr).error_handler;
-                l_data = (*p_event_mgr).m_error_data;
-            }
-            EVT_WARNING => {
-                msg_handler = (*p_event_mgr).warning_handler;
-                l_data = (*p_event_mgr).m_warning_data;
-            }
-            EVT_INFO => {
-                msg_handler = (*p_event_mgr).info_handler;
-                l_data = (*p_event_mgr).m_info_data;
-            }
-            _ => {}
-        }
-        if msg_handler.is_none() {
-            return 0;
-        }
-    } else {
-        return 0;
-    }
-
-    if !fmt.is_null() && !p_event_mgr.is_null() {
-        if let Some(handler) = msg_handler {
-            handler(fmt, l_data);
-        }
-    }
-
-    1
+) -> bool {
+    let Some(p_event_mgr) = p_event_mgr.as_mut() else {
+        return false;
+    };
+    p_event_mgr.emit_cstr(event_type, fmt)
 }
 
 /// Original C function: `opj_set_default_event_handler` (openjpeg/src/lib/openjp2/event.c:142).
-pub unsafe fn opj_set_default_event_handler(p_manager: *mut opj_event_mgr) {
-    (*p_manager).m_error_data = core::ptr::null_mut();
-    (*p_manager).m_warning_data = core::ptr::null_mut();
-    (*p_manager).m_info_data = core::ptr::null_mut();
-    (*p_manager).error_handler = Some(opj_default_callback);
-    (*p_manager).info_handler = Some(opj_default_callback);
-    (*p_manager).warning_handler = Some(opj_default_callback);
+pub fn opj_set_default_event_handler(p_manager: &mut EventManager) {
+    p_manager.set_rust_handler(EventKind::Error, opj_default_callback);
+    p_manager.set_rust_handler(EventKind::Warning, opj_default_callback);
+    p_manager.set_rust_handler(EventKind::Info, opj_default_callback);
 }
