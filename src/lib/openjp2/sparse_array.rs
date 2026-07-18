@@ -1,7 +1,6 @@
-use super::opj_intmath;
-
 // Translation scaffold for OpenJPEG core module `sparse_array`.
 
+/// Sparse two-dimensional i32 tile buffer split into lazily allocated blocks.
 #[derive(Debug, Default)]
 pub struct SparseArrayInt32 {
     /// C type: `u32`
@@ -20,6 +19,7 @@ pub struct SparseArrayInt32 {
     pub data_blocks: Vec<Option<Vec<i32>>>,
 }
 
+/// Errors returned by sparse tile-buffer access.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SparseArrayError {
     InvalidGeometry,
@@ -28,10 +28,11 @@ pub enum SparseArrayError {
     BufferTooSmall,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SparseArrayOperation {
-    Read,
-    Write,
+/// Direction and backing buffer for a sparse array transfer.
+#[derive(Debug)]
+enum SparseArrayOperation<'a> {
+    Read(&'a mut [i32]),
+    Write(&'a [i32]),
 }
 
 /// Original C function: `opj_sparse_array_int32_create` (openjpeg/src/lib/openjp2/sparse_array.c:45).
@@ -42,26 +43,30 @@ pub fn opj_sparse_array_int32_create(
     block_height: u32,
 ) -> Result<Box<SparseArrayInt32>, SparseArrayError> {
     if width == 0 || height == 0 || block_width == 0 || block_height == 0 {
-        Err(SparseArrayError::InvalidGeometry)
-    } else if block_width > u32::MAX / block_height / core::mem::size_of::<i32>() as u32 {
-        Err(SparseArrayError::SizeOverflow)
-    } else {
-        let block_count_hor = opj_intmath::opj_uint_ceildiv(width, block_width);
-        let block_count_ver = opj_intmath::opj_uint_ceildiv(height, block_height);
-        if block_count_hor > u32::MAX / block_count_ver {
-            Err(SparseArrayError::SizeOverflow)
-        } else {
-            Ok(Box::new(SparseArrayInt32 {
-                width,
-                height,
-                block_width,
-                block_height,
-                block_count_hor,
-                block_count_ver,
-                data_blocks: vec![None; (block_count_hor as usize) * (block_count_ver as usize)],
-            }))
-        }
+        return Err(SparseArrayError::InvalidGeometry);
     }
+
+    let block_size_bytes = block_width
+        .checked_mul(block_height)
+        .and_then(|sample_count| sample_count.checked_mul(core::mem::size_of::<i32>() as u32))
+        .ok_or(SparseArrayError::SizeOverflow)?;
+    let block_len = block_size_bytes / core::mem::size_of::<i32>() as u32;
+
+    let block_count_hor = width.div_ceil(block_width);
+    let block_count_ver = height.div_ceil(block_height);
+    let block_count = block_count_hor
+        .checked_mul(block_count_ver)
+        .ok_or(SparseArrayError::SizeOverflow)?;
+
+    Ok(Box::new(SparseArrayInt32 {
+        width,
+        height,
+        block_width,
+        block_height,
+        block_count_hor,
+        block_count_ver,
+        data_blocks: vec![None; block_count as usize],
+    }))
 }
 
 /// Original C function: `opj_sparse_array_is_region_valid` (openjpeg/src/lib/openjp2/sparse_array.c:95).
@@ -76,21 +81,21 @@ pub fn opj_sparse_array_is_region_valid(
 }
 
 /// Original C function: `opj_sparse_array_int32_read_or_write` (openjpeg/src/lib/openjp2/sparse_array.c:105).
-pub fn opj_sparse_array_int32_read_or_write(
+fn opj_sparse_array_int32_read_or_write(
     sa: &mut SparseArrayInt32,
     x0: u32,
     y0: u32,
     x1: u32,
     y1: u32,
-    buf: &mut [i32],
     buf_col_stride: u32,
     buf_line_stride: u32,
     forgiving: bool,
-    op: SparseArrayOperation,
+    mut op: SparseArrayOperation<'_>,
 ) -> Result<(), SparseArrayError> {
     let mut y: u32;
     let mut block_y: u32;
     let block_width = sa.block_width;
+    let block_len = (sa.block_width as usize) * (sa.block_height as usize);
 
     if !opj_sparse_array_is_region_valid(sa, x0, y0, x1, y1) {
         if forgiving {
@@ -109,7 +114,11 @@ pub fn opj_sparse_array_int32_read_or_write(
                 .and_then(|col| line.checked_add(col))
         })
         .ok_or(SparseArrayError::SizeOverflow)? as usize;
-    if max_index >= buf.len() {
+    let buf_len = match &op {
+        SparseArrayOperation::Read(buf) => buf.len(),
+        SparseArrayOperation::Write(buf) => buf.len(),
+    };
+    if max_index >= buf_len {
         return Err(SparseArrayError::BufferTooSmall);
     }
 
@@ -122,7 +131,7 @@ pub fn opj_sparse_array_int32_read_or_write(
             sa.block_height
         };
         let block_y_offset = sa.block_height - y_incr;
-        y_incr = opj_intmath::opj_uint_min(y_incr, y1 - y);
+        y_incr = y_incr.min(y1 - y);
 
         let mut block_x = x0 / block_width;
         let mut x = x0;
@@ -133,42 +142,48 @@ pub fn opj_sparse_array_int32_read_or_write(
                 block_width
             };
             let block_x_offset = block_width - x_incr;
-            x_incr = opj_intmath::opj_uint_min(x_incr, x1 - x);
+            x_incr = x_incr.min(x1 - x);
 
             let block_index = (block_y as usize) * (sa.block_count_hor as usize) + block_x as usize;
             let data_block = &mut sa.data_blocks[block_index];
 
-            if op == SparseArrayOperation::Write && data_block.is_none() {
-                *data_block = Some(vec![
-                    0;
-                    (sa.block_width as usize) * (sa.block_height as usize)
-                ]);
-            }
-
-            let mut j = 0;
-            while j < y_incr {
-                let mut k = 0;
-                while k < x_incr {
-                    let buf_index = ((y - y0 + j) as usize) * (buf_line_stride as usize)
-                        + ((x - x0 + k) as usize) * (buf_col_stride as usize);
-                    let block_index = ((block_y_offset + j) as usize) * (block_width as usize)
-                        + (block_x_offset + k) as usize;
-                    match op {
-                        SparseArrayOperation::Read => {
+            match &mut op {
+                SparseArrayOperation::Read(buf) => {
+                    let mut j = 0;
+                    while j < y_incr {
+                        let mut k = 0;
+                        while k < x_incr {
+                            let buf_index = ((y - y0 + j) as usize) * (buf_line_stride as usize)
+                                + ((x - x0 + k) as usize) * (buf_col_stride as usize);
+                            let block_index = ((block_y_offset + j) as usize)
+                                * (block_width as usize)
+                                + (block_x_offset + k) as usize;
                             buf[buf_index] = data_block
                                 .as_ref()
                                 .map(|block| block[block_index])
                                 .unwrap_or(0);
+                            k += 1;
                         }
-                        SparseArrayOperation::Write => {
-                            if let Some(block) = data_block.as_mut() {
-                                block[block_index] = buf[buf_index];
-                            }
-                        }
+                        j += 1;
                     }
-                    k += 1;
                 }
-                j += 1;
+                SparseArrayOperation::Write(buf) => {
+                    let block = data_block.get_or_insert_with(|| vec![0; block_len]);
+                    let mut j = 0;
+                    while j < y_incr {
+                        let mut k = 0;
+                        while k < x_incr {
+                            let buf_index = ((y - y0 + j) as usize) * (buf_line_stride as usize)
+                                + ((x - x0 + k) as usize) * (buf_col_stride as usize);
+                            let block_index = ((block_y_offset + j) as usize)
+                                * (block_width as usize)
+                                + (block_x_offset + k) as usize;
+                            block[block_index] = buf[buf_index];
+                            k += 1;
+                        }
+                        j += 1;
+                    }
+                }
             }
 
             block_x += 1;
@@ -199,11 +214,10 @@ pub fn opj_sparse_array_int32_read(
         y0,
         x1,
         y1,
-        dest,
         dest_col_stride,
         dest_line_stride,
         forgiving,
-        SparseArrayOperation::Read,
+        SparseArrayOperation::Read(dest),
     )
 }
 
@@ -219,17 +233,15 @@ pub fn opj_sparse_array_int32_write(
     src_line_stride: u32,
     forgiving: bool,
 ) -> Result<(), SparseArrayError> {
-    let mut src = src.to_vec();
     opj_sparse_array_int32_read_or_write(
         sa,
         x0,
         y0,
         x1,
         y1,
-        &mut src,
         src_col_stride,
         src_line_stride,
         forgiving,
-        SparseArrayOperation::Write,
+        SparseArrayOperation::Write(src),
     )
 }

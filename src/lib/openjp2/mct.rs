@@ -1,9 +1,9 @@
-use super::opj_intmath;
 // Translation scaffold for OpenJPEG core module `mct`.
 
 pub static OPJ_MCT_NORMS: [f64; 3] = [1.732, 0.8292, 0.8292];
 pub static OPJ_MCT_NORMS_REAL: [f64; 3] = [1.732, 1.805, 1.573];
 
+/// Errors returned by multi-component transform operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MctError {
     NoComponents,
@@ -145,11 +145,12 @@ pub fn opj_mct_encode_custom(
                 let mut transformed_value = 0i32;
                 let mut k = 0usize;
                 while k < p_nb_comp {
-                    transformed_value =
-                        transformed_value.wrapping_add(opj_intmath::opj_int_fix_mul(
-                            l_current_matrix[j * p_nb_comp + k],
-                            l_current_data[k],
-                        ));
+                    let temp = i64::from(l_current_matrix[j * p_nb_comp + k])
+                        * i64::from(l_current_data[k])
+                        + 4096;
+                    assert!((temp >> 13) <= i64::from(i32::MAX));
+                    assert!((temp >> 13) >= i64::from(i32::MIN));
+                    transformed_value = transformed_value.wrapping_add((temp >> 13) as i32);
                     k += 1;
                 }
                 p_data[j][i] = transformed_value;

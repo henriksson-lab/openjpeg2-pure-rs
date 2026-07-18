@@ -1,6 +1,7 @@
 use super::bio;
 // Translation scaffold for OpenJPEG core module `tgt`.
 
+/// One node in a JPEG 2000 tag tree.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TgtNode {
     pub parent: Option<usize>,
@@ -12,6 +13,7 @@ pub struct TgtNode {
     pub known: bool,
 }
 
+/// Tag tree used for code-block inclusion and missing-MSB coding.
 #[derive(Clone, Debug, Default)]
 pub struct TgtTree {
     /// C type: `u32`
@@ -23,6 +25,7 @@ pub struct TgtTree {
     pub nodes: Vec<TgtNode>,
 }
 
+/// Errors returned while creating or updating a tag tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TgtError {
     EmptyTree,
@@ -30,9 +33,9 @@ pub enum TgtError {
 
 /// Original C function: `opj_tgt_create` (openjpeg/src/lib/openjp2/tgt.c:48).
 pub fn opj_tgt_create(numleafsh: u32, numleafsv: u32) -> Result<Box<TgtTree>, TgtError> {
-    let mut nplh = [0i32; 32];
-    let mut nplv = [0i32; 32];
-    let mut numlvls = 0u32;
+    let mut nplh = [0u32; 32];
+    let mut nplv = [0u32; 32];
+    let mut numlvls = 0usize;
     let mut tree = Box::new(TgtTree {
         numleafsh,
         numleafsv,
@@ -40,13 +43,13 @@ pub fn opj_tgt_create(numleafsh: u32, numleafsv: u32) -> Result<Box<TgtTree>, Tg
         nodes: Vec::new(),
     });
 
-    nplh[0] = numleafsh as i32;
-    nplv[0] = numleafsv as i32;
+    nplh[0] = numleafsh;
+    nplv[0] = numleafsv;
     tree.numnodes = 0;
     loop {
-        let n = (nplh[numlvls as usize] * nplv[numlvls as usize]) as u32;
-        nplh[numlvls as usize + 1] = (nplh[numlvls as usize] + 1) / 2;
-        nplv[numlvls as usize + 1] = (nplv[numlvls as usize] + 1) / 2;
+        let n = nplh[numlvls] * nplv[numlvls];
+        nplh[numlvls + 1] = nplh[numlvls].div_ceil(2);
+        nplv[numlvls + 1] = nplv[numlvls].div_ceil(2);
         tree.numnodes = tree.numnodes.wrapping_add(n);
         numlvls += 1;
         if n <= 1 {
@@ -63,27 +66,22 @@ pub fn opj_tgt_create(numleafsh: u32, numleafsv: u32) -> Result<Box<TgtTree>, Tg
         let mut parent_node0 = parent_node;
 
         for i in 0..numlvls - 1 {
-            for j in 0..nplv[i as usize] {
-                let mut k = nplh[i as usize];
-                loop {
-                    k -= 1;
-                    if k < 0 {
-                        break;
-                    }
+            for j in 0..nplv[i] {
+                let width = nplh[i] as usize;
+                for k in (0..width).step_by(2) {
                     tree.nodes[node].parent = Some(parent_node);
                     node += 1;
-                    k -= 1;
-                    if k >= 0 {
+                    if k + 1 < width {
                         tree.nodes[node].parent = Some(parent_node);
                         node += 1;
                     }
                     parent_node += 1;
                 }
-                if (j & 1) != 0 || j == nplv[i as usize] - 1 {
+                if (j & 1) != 0 || j == nplv[i] - 1 {
                     parent_node0 = parent_node;
                 } else {
                     parent_node = parent_node0;
-                    parent_node0 += nplh[i as usize] as usize;
+                    parent_node0 += nplh[i] as usize;
                 }
             }
         }
@@ -91,9 +89,11 @@ pub fn opj_tgt_create(numleafsh: u32, numleafsv: u32) -> Result<Box<TgtTree>, Tg
         opj_tgt_reset(&mut tree);
     }
 
-    (tree.numnodes != 0)
-        .then_some(tree)
-        .ok_or(TgtError::EmptyTree)
+    if tree.numnodes == 0 {
+        Err(TgtError::EmptyTree)
+    } else {
+        Ok(tree)
+    }
 }
 
 /// Original C function: `opj_tgt_init` (openjpeg/src/lib/openjp2/tgt.c:136).
@@ -102,21 +102,21 @@ pub fn opj_tgt_init(
     p_num_leafs_h: u32,
     p_num_leafs_v: u32,
 ) -> Result<(), TgtError> {
-    let mut l_nplh = [0i32; 32];
-    let mut l_nplv = [0i32; 32];
+    let mut l_nplh = [0u32; 32];
+    let mut l_nplv = [0u32; 32];
 
     if tree.numleafsh != p_num_leafs_h || tree.numleafsv != p_num_leafs_v {
         tree.numleafsh = p_num_leafs_h;
         tree.numleafsv = p_num_leafs_v;
 
-        let mut l_num_levels = 0u32;
-        l_nplh[0] = p_num_leafs_h as i32;
-        l_nplv[0] = p_num_leafs_v as i32;
+        let mut l_num_levels = 0usize;
+        l_nplh[0] = p_num_leafs_h;
+        l_nplv[0] = p_num_leafs_v;
         tree.numnodes = 0;
         loop {
-            let n = (l_nplh[l_num_levels as usize] * l_nplv[l_num_levels as usize]) as u32;
-            l_nplh[l_num_levels as usize + 1] = (l_nplh[l_num_levels as usize] + 1) / 2;
-            l_nplv[l_num_levels as usize + 1] = (l_nplv[l_num_levels as usize] + 1) / 2;
+            let n = l_nplh[l_num_levels] * l_nplv[l_num_levels];
+            l_nplh[l_num_levels + 1] = l_nplh[l_num_levels].div_ceil(2);
+            l_nplv[l_num_levels + 1] = l_nplv[l_num_levels].div_ceil(2);
             tree.numnodes = tree.numnodes.wrapping_add(n);
             l_num_levels += 1;
             if n <= 1 {
@@ -133,27 +133,22 @@ pub fn opj_tgt_init(
             let mut l_parent_node0 = l_parent_node;
 
             for i in 0..l_num_levels - 1 {
-                for j in 0..l_nplv[i as usize] {
-                    let mut k = l_nplh[i as usize];
-                    loop {
-                        k -= 1;
-                        if k < 0 {
-                            break;
-                        }
+                for j in 0..l_nplv[i] {
+                    let width = l_nplh[i] as usize;
+                    for k in (0..width).step_by(2) {
                         tree.nodes[l_node].parent = Some(l_parent_node);
                         l_node += 1;
-                        k -= 1;
-                        if k >= 0 {
+                        if k + 1 < width {
                             tree.nodes[l_node].parent = Some(l_parent_node);
                             l_node += 1;
                         }
                         l_parent_node += 1;
                     }
-                    if (j & 1) != 0 || j == l_nplv[i as usize] - 1 {
+                    if (j & 1) != 0 || j == l_nplv[i] - 1 {
                         l_parent_node0 = l_parent_node;
                     } else {
                         l_parent_node = l_parent_node0;
-                        l_parent_node0 += l_nplh[i as usize] as usize;
+                        l_parent_node0 += l_nplh[i] as usize;
                     }
                 }
             }
@@ -162,9 +157,11 @@ pub fn opj_tgt_init(
     }
     opj_tgt_reset(tree);
 
-    (tree.numnodes != 0)
-        .then_some(())
-        .ok_or(TgtError::EmptyTree)
+    if tree.numnodes == 0 {
+        Err(TgtError::EmptyTree)
+    } else {
+        Ok(())
+    }
 }
 
 /// Original C function: `opj_tgt_reset` (openjpeg/src/lib/openjp2/tgt.c:236).
@@ -195,13 +192,11 @@ pub fn opj_tgt_encode(
     leafno: u32,
     threshold: i32,
 ) -> Result<(), bio::BioError> {
-    let mut stk = [0usize; 31];
-    let mut stkptr = 0usize;
+    let mut stack = Vec::new();
     let mut node = leafno as usize;
 
     while let Some(parent) = tree.nodes[node].parent {
-        stk[stkptr] = node;
-        stkptr += 1;
+        stack.push(node);
         node = parent;
     }
 
@@ -226,11 +221,10 @@ pub fn opj_tgt_encode(
         }
 
         tree.nodes[node].low = low;
-        if stkptr == 0 {
-            break;
+        match stack.pop() {
+            Some(previous) => node = previous,
+            None => break,
         }
-        stkptr -= 1;
-        node = stk[stkptr];
     }
 
     Ok(())
@@ -243,13 +237,11 @@ pub fn opj_tgt_decode(
     leafno: u32,
     threshold: i32,
 ) -> Result<bool, bio::BioError> {
-    let mut stk = [0usize; 31];
-    let mut stkptr = 0usize;
+    let mut stack = Vec::new();
     let mut node = leafno as usize;
 
     while let Some(parent) = tree.nodes[node].parent {
-        stk[stkptr] = node;
-        stkptr += 1;
+        stack.push(node);
         node = parent;
     }
 
@@ -268,11 +260,10 @@ pub fn opj_tgt_decode(
             }
         }
         tree.nodes[node].low = low;
-        if stkptr == 0 {
-            break;
+        match stack.pop() {
+            Some(previous) => node = previous,
+            None => break,
         }
-        stkptr -= 1;
-        node = stk[stkptr];
     }
 
     Ok(tree.nodes[node].value < threshold)

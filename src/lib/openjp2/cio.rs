@@ -1,25 +1,15 @@
 use super::event;
-use core::ffi::c_void;
 use core::mem::size_of;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::Path;
 
 // Translation scaffold for OpenJPEG core module `cio`.
 
 pub const OPJ_J2K_STREAM_CHUNK_SIZE: usize = 0x100000;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StreamStatus {
-    Unconfigured,
-    Input(StreamInputStatus),
-    Output(StreamOutputStatus),
-}
-
-impl Default for StreamStatus {
-    fn default() -> Self {
-        Self::Unconfigured
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// Read-side stream state.
 pub enum StreamInputStatus {
     #[default]
     Active,
@@ -27,103 +17,328 @@ pub enum StreamInputStatus {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// Write-side stream state.
 pub enum StreamOutputStatus {
     #[default]
     Active,
     Error,
 }
 
-pub type opj_stream_read_fn =
-    unsafe fn(p_buffer: *mut c_void, p_nb_bytes: usize, p_user_data: *mut c_void) -> usize;
-pub type opj_stream_write_fn =
-    unsafe fn(p_buffer: *mut c_void, p_nb_bytes: usize, p_user_data: *mut c_void) -> usize;
-pub type opj_stream_skip_fn = unsafe fn(p_nb_bytes: i64, p_user_data: *mut c_void) -> i64;
-pub type opj_stream_seek_fn = unsafe fn(p_nb_bytes: i64, p_user_data: *mut c_void) -> bool;
-pub type opj_stream_free_user_data_fn = unsafe fn(p_user_data: *mut c_void);
-pub type opj_stream_skip_internal_fn = unsafe fn(
-    p_stream: &mut Stream,
-    p_size: i64,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<StreamSkip, StreamError>;
-pub type opj_stream_seek_internal_fn = unsafe fn(
-    p_stream: &mut Stream,
-    p_size: i64,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<(), StreamError>;
-
-#[derive(Clone, Copy, Debug)]
-pub enum StreamReadOp {
-    Legacy(opj_stream_read_fn),
+/// JPEG 2000 byte stream used by codestream and JP2 container readers/writers.
+pub trait CodecStream {
+    fn read(
+        &mut self,
+        buffer: &mut [u8],
+        events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError>;
+    fn write(
+        &mut self,
+        buffer: &[u8],
+        events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError>;
+    fn flush(&mut self, events: &mut dyn event::EventReporter) -> Result<(), StreamError>;
+    fn skip(
+        &mut self,
+        byte_count: i64,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<StreamSkip, StreamError>;
+    fn seek(
+        &mut self,
+        byte_offset: i64,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<(), StreamError>;
+    fn tell(&self) -> i64;
+    fn remaining(&self) -> i64;
+    fn has_seek(&self) -> bool;
 }
 
-#[derive(Clone, Copy, Debug)]
-pub enum StreamWriteOp {
-    Legacy(opj_stream_write_fn),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum StreamSkipOp {
-    Legacy(opj_stream_skip_fn),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub enum StreamSeekOp {
-    Legacy(opj_stream_seek_fn),
-}
-
+/// Owned byte source for input streams backed by memory.
 #[derive(Debug, Default)]
-pub struct Stream {
-    /// C type: `void *`
-    pub m_user_data: *mut c_void,
-    /// C type: `opj_stream_free_user_data_fn`
-    pub m_free_user_data_fn: Option<opj_stream_free_user_data_fn>,
-    /// C type: `u64`
-    pub m_user_data_length: u64,
-    /// C type: `opj_stream_read_fn`
-    pub m_read_fn: Option<StreamReadOp>,
-    /// C type: `opj_stream_write_fn`
-    pub m_write_fn: Option<StreamWriteOp>,
-    /// C type: `opj_stream_skip_fn`
-    pub m_skip_fn: Option<StreamSkipOp>,
-    /// C type: `opj_stream_seek_fn`
-    pub m_seek_fn: Option<StreamSeekOp>,
-    pub m_stored_data: Vec<u8>,
-    /// C type: `u8 *`
-    pub m_current_data: *mut u8,
-    /// C type: `i64(*)(struct Stream *, i64, struct opj_event_mgr *)`
-    pub m_opj_skip: Option<opj_stream_skip_internal_fn>,
-    /// C type: `OPJ_BOOL(*)(struct Stream *, i64, struct opj_event_mgr *)`; Rust returns `bool`.
-    pub m_opj_seek: Option<opj_stream_seek_internal_fn>,
-    /// C type: `usize`
-    pub m_bytes_in_buffer: usize,
-    /// C type: `i64`
-    pub m_byte_offset: i64,
-    /// C type: `usize`
-    pub m_buffer_size: usize,
-    pub m_status: StreamStatus,
+pub struct MemoryInputStream {
+    data: Vec<u8>,
+    pos: usize,
+    byte_offset: i64,
+    status: StreamInputStatus,
+}
+
+/// Owned byte sink for output streams backed by memory.
+#[derive(Debug, Default)]
+pub struct MemoryOutputStream {
+    data: Vec<u8>,
+    pos: usize,
+    buffered: Vec<u8>,
+    byte_offset: i64,
+    status: StreamOutputStatus,
+}
+
+/// Seekable JPEG 2000 input stream backed by an owned file handle.
+#[derive(Debug)]
+pub struct FileInputStream {
+    file: File,
+    len: u64,
+    byte_offset: i64,
+    status: StreamInputStatus,
+}
+
+/// Seekable JPEG 2000 output stream backed by an owned file handle.
+#[derive(Debug)]
+pub struct FileOutputStream {
+    file: File,
+    byte_offset: i64,
+    status: StreamOutputStatus,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Stream read/write/skip failure with the number of bytes completed.
 pub enum StreamError {
     End { completed: i64 },
     Error { completed: i64 },
-    MissingCallback,
 }
 
+/// Result of a successful stream skip operation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StreamSkip {
     pub bytes: i64,
 }
 
-impl Drop for Stream {
-    fn drop(&mut self) {
-        if let Some(free_user_data_fn) = self.m_free_user_data_fn {
-            unsafe {
-                // Safety: legacy stream owners install this callback for their own user-data
-                // pointer; `Stream` calls it exactly once when the stream is dropped.
-                free_user_data_fn(self.m_user_data);
+impl MemoryInputStream {
+    /// Creates a seekable input stream over owned bytes.
+    pub fn new(data: Vec<u8>) -> Self {
+        Self {
+            data,
+            pos: 0,
+            byte_offset: 0,
+            status: StreamInputStatus::Active,
+        }
+    }
+}
+
+impl CodecStream for MemoryInputStream {
+    fn read(
+        &mut self,
+        buffer: &mut [u8],
+        events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError> {
+        if self.status == StreamInputStatus::End {
+            return Err(StreamError::End { completed: 0 });
+        }
+
+        let available = self.data.len().saturating_sub(self.pos);
+        let count = available.min(buffer.len());
+        if count == 0 {
+            self.status = StreamInputStatus::End;
+            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            return Err(StreamError::End { completed: 0 });
+        }
+
+        buffer[..count].copy_from_slice(&self.data[self.pos..self.pos + count]);
+        self.pos += count;
+        self.byte_offset += count as i64;
+
+        if count < buffer.len() {
+            self.status = StreamInputStatus::End;
+            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+        }
+
+        Ok(count)
+    }
+
+    fn write(
+        &mut self,
+        _buffer: &[u8],
+        _events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError> {
+        Err(StreamError::Error { completed: 0 })
+    }
+
+    fn flush(&mut self, _events: &mut dyn event::EventReporter) -> Result<(), StreamError> {
+        Ok(())
+    }
+
+    fn skip(
+        &mut self,
+        byte_count: i64,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<StreamSkip, StreamError> {
+        assert!(byte_count >= 0);
+
+        if self.status == StreamInputStatus::End {
+            return Err(StreamError::End { completed: 0 });
+        }
+
+        let available = self.data.len().saturating_sub(self.pos) as i64;
+        let count = available.min(byte_count);
+        self.pos += count as usize;
+        self.byte_offset += count;
+
+        if count < byte_count {
+            self.status = StreamInputStatus::End;
+            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            if count == 0 {
+                Err(StreamError::End { completed: 0 })
+            } else {
+                Err(StreamError::End { completed: count })
+            }
+        } else {
+            Ok(StreamSkip { bytes: count })
+        }
+    }
+
+    fn seek(
+        &mut self,
+        byte_offset: i64,
+        _events: &mut dyn event::EventReporter,
+    ) -> Result<(), StreamError> {
+        if byte_offset < 0 || byte_offset as usize > self.data.len() {
+            self.status = StreamInputStatus::End;
+            Err(StreamError::End { completed: 0 })
+        } else {
+            self.pos = byte_offset as usize;
+            self.byte_offset = byte_offset;
+            self.status = StreamInputStatus::Active;
+            Ok(())
+        }
+    }
+
+    fn tell(&self) -> i64 {
+        self.byte_offset
+    }
+
+    fn remaining(&self) -> i64 {
+        (self.data.len() as i64).saturating_sub(self.byte_offset)
+    }
+
+    fn has_seek(&self) -> bool {
+        true
+    }
+}
+
+impl FileInputStream {
+    /// Opens a seekable input stream from a filesystem path.
+    pub fn from_path(path: impl AsRef<Path>) -> std::io::Result<Self> {
+        Self::from_file(File::open(path)?)
+    }
+
+    /// Creates a seekable input stream from an already-open file.
+    pub fn from_file(file: File) -> std::io::Result<Self> {
+        let len = file.metadata()?.len();
+        Ok(Self {
+            file,
+            len,
+            byte_offset: 0,
+            status: StreamInputStatus::Active,
+        })
+    }
+}
+
+impl CodecStream for FileInputStream {
+    fn read(
+        &mut self,
+        buffer: &mut [u8],
+        events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError> {
+        if self.status == StreamInputStatus::End {
+            return Err(StreamError::End { completed: 0 });
+        }
+
+        match self.file.read(buffer) {
+            Ok(0) => {
+                self.status = StreamInputStatus::End;
+                events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+                Err(StreamError::End { completed: 0 })
+            }
+            Ok(count) => {
+                self.byte_offset += count as i64;
+                if count < buffer.len() {
+                    self.status = StreamInputStatus::End;
+                    events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+                }
+                Ok(count)
+            }
+            Err(_) => {
+                self.status = StreamInputStatus::End;
+                events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+                Err(StreamError::End { completed: 0 })
             }
         }
+    }
+
+    fn write(
+        &mut self,
+        _buffer: &[u8],
+        _events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError> {
+        Err(StreamError::Error { completed: 0 })
+    }
+
+    fn flush(&mut self, _events: &mut dyn event::EventReporter) -> Result<(), StreamError> {
+        Ok(())
+    }
+
+    fn skip(
+        &mut self,
+        byte_count: i64,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<StreamSkip, StreamError> {
+        assert!(byte_count >= 0);
+
+        if self.status == StreamInputStatus::End {
+            return Err(StreamError::End { completed: 0 });
+        }
+
+        let remaining = self.len.saturating_sub(self.byte_offset as u64) as i64;
+        let count = remaining.min(byte_count);
+        let target = self.byte_offset + count;
+        if self.file.seek(SeekFrom::Start(target as u64)).is_err() {
+            self.status = StreamInputStatus::End;
+            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            return Err(StreamError::End { completed: 0 });
+        }
+        self.byte_offset = target;
+
+        if count < byte_count {
+            self.status = StreamInputStatus::End;
+            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            if count == 0 {
+                Err(StreamError::End { completed: 0 })
+            } else {
+                Err(StreamError::End { completed: count })
+            }
+        } else {
+            Ok(StreamSkip { bytes: count })
+        }
+    }
+
+    fn seek(
+        &mut self,
+        byte_offset: i64,
+        _events: &mut dyn event::EventReporter,
+    ) -> Result<(), StreamError> {
+        if byte_offset < 0 || byte_offset as u64 > self.len {
+            self.status = StreamInputStatus::End;
+            return Err(StreamError::End { completed: 0 });
+        }
+
+        if self.file.seek(SeekFrom::Start(byte_offset as u64)).is_err() {
+            self.status = StreamInputStatus::End;
+            Err(StreamError::End { completed: 0 })
+        } else {
+            self.byte_offset = byte_offset;
+            self.status = StreamInputStatus::Active;
+            Ok(())
+        }
+    }
+
+    fn tell(&self) -> i64 {
+        self.byte_offset
+    }
+
+    fn remaining(&self) -> i64 {
+        (self.len as i64).saturating_sub(self.byte_offset)
+    }
+
+    fn has_seek(&self) -> bool {
+        true
     }
 }
 
@@ -223,600 +438,245 @@ pub fn opj_read_float_le(p_buffer: &[u8]) -> f32 {
     f32::from_le_bytes(bytes)
 }
 
-/// Original C function: `opj_stream_create` (openjpeg/src/lib/openjp2/cio.c:158).
-pub fn opj_stream_create(p_buffer_size: usize, l_is_input: bool) -> Box<Stream> {
-    let mut l_stream = Box::new(Stream::default());
-
-    l_stream.m_buffer_size = p_buffer_size;
-    l_stream.m_stored_data = vec![0; p_buffer_size];
-    l_stream.m_current_data = l_stream.m_stored_data.as_mut_ptr();
-
-    if l_is_input {
-        l_stream.m_status = StreamStatus::Input(StreamInputStatus::Active);
-        l_stream.m_opj_skip = Some(opj_stream_read_skip);
-        l_stream.m_opj_seek = Some(opj_stream_read_seek);
-    } else {
-        l_stream.m_status = StreamStatus::Output(StreamOutputStatus::Active);
-        l_stream.m_opj_skip = Some(opj_stream_write_skip);
-        l_stream.m_opj_seek = Some(opj_stream_write_seek);
-    }
-
-    l_stream
-}
-
-/// Original C function: `opj_stream_default_create` (openjpeg/src/lib/openjp2/cio.c:191).
-pub fn opj_stream_default_create(l_is_input: bool) -> Box<Stream> {
-    opj_stream_create(OPJ_J2K_STREAM_CHUNK_SIZE, l_is_input)
-}
-
-/// Original C function: `opj_stream_set_read_function` (openjpeg/src/lib/openjp2/cio.c:213).
-pub fn opj_stream_set_read_function(stream: &mut Stream, read_fn: Option<opj_stream_read_fn>) {
-    if let StreamStatus::Input(_) = stream.m_status {
-        stream.m_read_fn = read_fn.map(StreamReadOp::Legacy);
-    }
-}
-
-/// Original C function: `opj_stream_set_seek_function` (openjpeg/src/lib/openjp2/cio.c:225).
-pub fn opj_stream_set_seek_function(stream: &mut Stream, seek_fn: Option<opj_stream_seek_fn>) {
-    stream.m_seek_fn = seek_fn.map(StreamSeekOp::Legacy);
-}
-
-/// Original C function: `opj_stream_set_write_function` (openjpeg/src/lib/openjp2/cio.c:236).
-pub fn opj_stream_set_write_function(stream: &mut Stream, write_fn: Option<opj_stream_write_fn>) {
-    if let StreamStatus::Output(_) = stream.m_status {
-        stream.m_write_fn = write_fn.map(StreamWriteOp::Legacy);
-    }
-}
-
-/// Original C function: `opj_stream_set_skip_function` (openjpeg/src/lib/openjp2/cio.c:248).
-pub fn opj_stream_set_skip_function(stream: &mut Stream, skip_fn: Option<opj_stream_skip_fn>) {
-    stream.m_skip_fn = skip_fn.map(StreamSkipOp::Legacy);
-}
-
-/// Original C function: `opj_stream_set_user_data` (openjpeg/src/lib/openjp2/cio.c:260).
-pub fn opj_stream_set_user_data(
-    stream: &mut Stream,
-    p_data: *mut c_void,
-    p_function: Option<opj_stream_free_user_data_fn>,
-) {
-    stream.m_user_data = p_data;
-    stream.m_free_user_data_fn = p_function;
-}
-
-/// Original C function: `opj_stream_set_user_data_length` (openjpeg/src/lib/openjp2/cio.c:271).
-pub fn opj_stream_set_user_data_length(stream: &mut Stream, data_length: u64) {
-    stream.m_user_data_length = data_length;
-}
-
-/// Original C function: `opj_stream_read_data` (openjpeg/src/lib/openjp2/cio.c:281).
-///
-/// # Safety
-///
-/// `Stream::m_current_data` must point into `m_stored_data` or the caller-provided legacy buffer,
-/// and any installed legacy callback must honor the OpenJPEG stream callback contract.
-pub unsafe fn opj_stream_read_data(
-    p_stream: &mut Stream,
-    p_buffer: &mut [u8],
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<usize, StreamError> {
-    let mut l_read_nb_bytes: usize = 0;
-    let mut offset = 0usize;
-    let mut p_size = p_buffer.len();
-    if p_stream.m_bytes_in_buffer >= p_size {
-        p_buffer[..p_size]
-            .copy_from_slice(core::slice::from_raw_parts(p_stream.m_current_data, p_size));
-        p_stream.m_current_data = p_stream.m_current_data.add(p_size);
-        p_stream.m_bytes_in_buffer -= p_size;
-        l_read_nb_bytes += p_size;
-        p_stream.m_byte_offset += p_size as i64;
-        return Ok(l_read_nb_bytes);
-    }
-
-    if p_stream.m_status == StreamStatus::Input(StreamInputStatus::End) {
-        l_read_nb_bytes += p_stream.m_bytes_in_buffer;
-        p_buffer[offset..offset + p_stream.m_bytes_in_buffer].copy_from_slice(
-            core::slice::from_raw_parts(p_stream.m_current_data, p_stream.m_bytes_in_buffer),
-        );
-        p_stream.m_current_data = p_stream.m_current_data.add(p_stream.m_bytes_in_buffer);
-        p_stream.m_byte_offset += p_stream.m_bytes_in_buffer as i64;
-        p_stream.m_bytes_in_buffer = 0;
-        return if l_read_nb_bytes == 0 {
-            Err(StreamError::End { completed: 0 })
-        } else {
-            Ok(l_read_nb_bytes)
-        };
-    }
-
-    if p_stream.m_bytes_in_buffer != 0 {
-        l_read_nb_bytes += p_stream.m_bytes_in_buffer;
-        p_buffer[offset..offset + p_stream.m_bytes_in_buffer].copy_from_slice(
-            core::slice::from_raw_parts(p_stream.m_current_data, p_stream.m_bytes_in_buffer),
-        );
-        p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-        offset += p_stream.m_bytes_in_buffer;
-        p_size -= p_stream.m_bytes_in_buffer;
-        p_stream.m_byte_offset += p_stream.m_bytes_in_buffer as i64;
-        p_stream.m_bytes_in_buffer = 0;
-    } else {
-        p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-    }
-
-    loop {
-        if p_size < p_stream.m_buffer_size {
-            p_stream.m_bytes_in_buffer = if let Some(read_op) = p_stream.m_read_fn {
-                match read_op {
-                    StreamReadOp::Legacy(read_fn) => read_fn(
-                        p_stream.m_stored_data.as_mut_ptr() as *mut c_void,
-                        p_stream.m_buffer_size,
-                        p_stream.m_user_data,
-                    ),
-                }
-            } else {
-                usize::MAX
-            };
-
-            if p_stream.m_bytes_in_buffer == usize::MAX {
-                event::opj_event_msg(
-                    p_event_mgr,
-                    event::EventKind::Info,
-                    c"Stream reached its end !\n",
-                );
-
-                p_stream.m_bytes_in_buffer = 0;
-                p_stream.m_status = StreamStatus::Input(StreamInputStatus::End);
-                return if l_read_nb_bytes == 0 {
-                    Err(StreamError::End { completed: 0 })
-                } else {
-                    Ok(l_read_nb_bytes)
-                };
-            } else if p_stream.m_bytes_in_buffer < p_size {
-                l_read_nb_bytes += p_stream.m_bytes_in_buffer;
-                p_buffer[offset..offset + p_stream.m_bytes_in_buffer].copy_from_slice(
-                    core::slice::from_raw_parts(
-                        p_stream.m_current_data,
-                        p_stream.m_bytes_in_buffer,
-                    ),
-                );
-                p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-                offset += p_stream.m_bytes_in_buffer;
-                p_size -= p_stream.m_bytes_in_buffer;
-                p_stream.m_byte_offset += p_stream.m_bytes_in_buffer as i64;
-                p_stream.m_bytes_in_buffer = 0;
-            } else {
-                l_read_nb_bytes += p_size;
-                p_buffer[offset..offset + p_size]
-                    .copy_from_slice(core::slice::from_raw_parts(p_stream.m_current_data, p_size));
-                p_stream.m_current_data = p_stream.m_current_data.add(p_size);
-                p_stream.m_bytes_in_buffer -= p_size;
-                p_stream.m_byte_offset += p_size as i64;
-                return Ok(l_read_nb_bytes);
-            }
-        } else {
-            p_stream.m_bytes_in_buffer = if let Some(read_op) = p_stream.m_read_fn {
-                match read_op {
-                    StreamReadOp::Legacy(read_fn) => read_fn(
-                        p_buffer[offset..].as_mut_ptr() as *mut c_void,
-                        p_size,
-                        p_stream.m_user_data,
-                    ),
-                }
-            } else {
-                usize::MAX
-            };
-
-            if p_stream.m_bytes_in_buffer == usize::MAX {
-                event::opj_event_msg(
-                    p_event_mgr,
-                    event::EventKind::Info,
-                    c"Stream reached its end !\n",
-                );
-
-                p_stream.m_bytes_in_buffer = 0;
-                p_stream.m_status = StreamStatus::Input(StreamInputStatus::End);
-                return if l_read_nb_bytes == 0 {
-                    Err(StreamError::End { completed: 0 })
-                } else {
-                    Ok(l_read_nb_bytes)
-                };
-            } else if p_stream.m_bytes_in_buffer < p_size {
-                l_read_nb_bytes += p_stream.m_bytes_in_buffer;
-                p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-                offset += p_stream.m_bytes_in_buffer;
-                p_size -= p_stream.m_bytes_in_buffer;
-                p_stream.m_byte_offset += p_stream.m_bytes_in_buffer as i64;
-                p_stream.m_bytes_in_buffer = 0;
-            } else {
-                l_read_nb_bytes += p_stream.m_bytes_in_buffer;
-                p_stream.m_byte_offset += p_stream.m_bytes_in_buffer as i64;
-                p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-                p_stream.m_bytes_in_buffer = 0;
-                return Ok(l_read_nb_bytes);
-            }
+impl MemoryOutputStream {
+    /// Creates a seekable output stream with an internal staging buffer.
+    pub fn new() -> Self {
+        Self {
+            data: Vec::new(),
+            pos: 0,
+            buffered: Vec::with_capacity(OPJ_J2K_STREAM_CHUNK_SIZE),
+            byte_offset: 0,
+            status: StreamOutputStatus::Active,
         }
     }
-}
 
-/// Original C function: `opj_stream_write_data` (openjpeg/src/lib/openjp2/cio.c:385).
-///
-/// # Safety
-///
-/// `Stream::m_current_data` must point into the owned stream buffer, and any installed legacy
-/// callback must honor the OpenJPEG stream callback contract.
-pub unsafe fn opj_stream_write_data(
-    p_stream: &mut Stream,
-    p_buffer: &[u8],
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<usize, StreamError> {
-    let mut l_write_nb_bytes: usize = 0;
-    let mut offset = 0usize;
-    let mut p_size = p_buffer.len();
-
-    if p_stream.m_status == StreamStatus::Output(StreamOutputStatus::Error) {
-        return Err(StreamError::Error { completed: 0 });
-    }
-
-    loop {
-        let l_remaining_bytes = p_stream.m_buffer_size - p_stream.m_bytes_in_buffer;
-
-        if l_remaining_bytes >= p_size {
-            core::slice::from_raw_parts_mut(p_stream.m_current_data, p_size)
-                .copy_from_slice(&p_buffer[offset..offset + p_size]);
-
-            p_stream.m_current_data = p_stream.m_current_data.add(p_size);
-            p_stream.m_bytes_in_buffer += p_size;
-            l_write_nb_bytes += p_size;
-            p_stream.m_byte_offset += p_size as i64;
-
-            return Ok(l_write_nb_bytes);
-        }
-
-        if l_remaining_bytes != 0 {
-            l_write_nb_bytes += l_remaining_bytes;
-
-            core::slice::from_raw_parts_mut(p_stream.m_current_data, l_remaining_bytes)
-                .copy_from_slice(&p_buffer[offset..offset + l_remaining_bytes]);
-
-            p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-
-            offset += l_remaining_bytes;
-            p_size -= l_remaining_bytes;
-            p_stream.m_bytes_in_buffer += l_remaining_bytes;
-            p_stream.m_byte_offset += l_remaining_bytes as i64;
-        }
-
-        if opj_stream_flush(p_stream, p_event_mgr).is_err() {
-            return Err(StreamError::Error {
-                completed: l_write_nb_bytes as i64,
-            });
-        }
+    /// Returns the encoded bytes after flushing any pending buffered output.
+    pub fn into_inner(
+        mut self,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<Vec<u8>, StreamError> {
+        self.flush(events)?;
+        Ok(self.data)
     }
 }
 
-/// Original C function: `opj_stream_flush` (openjpeg/src/lib/openjp2/cio.c:433).
-///
-/// # Safety
-///
-/// `Stream::m_current_data` must point into the owned stream buffer, and any installed legacy
-/// write callback must honor the OpenJPEG stream callback contract.
-pub unsafe fn opj_stream_flush(
-    p_stream: &mut Stream,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<(), StreamError> {
-    p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
+impl CodecStream for MemoryOutputStream {
+    fn read(
+        &mut self,
+        _buffer: &mut [u8],
+        _events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError> {
+        Err(StreamError::End { completed: 0 })
+    }
 
-    while p_stream.m_bytes_in_buffer != 0 {
-        let l_current_write_nb_bytes = if let Some(write_op) = p_stream.m_write_fn {
-            match write_op {
-                StreamWriteOp::Legacy(write_fn) => write_fn(
-                    p_stream.m_current_data as *mut c_void,
-                    p_stream.m_bytes_in_buffer,
-                    p_stream.m_user_data,
-                ),
-            }
-        } else {
-            usize::MAX
-        };
-
-        if l_current_write_nb_bytes == usize::MAX {
-            p_stream.m_status = StreamStatus::Output(StreamOutputStatus::Error);
-            event::opj_event_msg(
-                p_event_mgr,
-                event::EventKind::Info,
-                c"Error on writing stream!\n",
-            );
-
+    fn write(
+        &mut self,
+        buffer: &[u8],
+        events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError> {
+        if self.status == StreamOutputStatus::Error {
             return Err(StreamError::Error { completed: 0 });
         }
 
-        p_stream.m_current_data = p_stream.m_current_data.add(l_current_write_nb_bytes);
-        p_stream.m_bytes_in_buffer -= l_current_write_nb_bytes;
-    }
+        let mut offset = 0usize;
+        while offset < buffer.len() {
+            let remaining = OPJ_J2K_STREAM_CHUNK_SIZE - self.buffered.len();
+            if remaining == 0 {
+                self.flush(events)?;
+                continue;
+            }
 
-    p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-
-    Ok(())
-}
-
-/// Original C function: `opj_stream_read_skip` (openjpeg/src/lib/openjp2/cio.c:463).
-///
-/// # Safety
-///
-/// `Stream::m_current_data` must point into the owned stream buffer, and any installed legacy
-/// skip/seek callback must honor the OpenJPEG stream callback contract.
-pub unsafe fn opj_stream_read_skip(
-    p_stream: &mut Stream,
-    mut p_size: i64,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<StreamSkip, StreamError> {
-    let mut l_skip_nb_bytes: i64 = 0;
-
-    assert!(p_size >= 0);
-
-    if p_stream.m_bytes_in_buffer >= p_size as usize {
-        p_stream.m_current_data = p_stream.m_current_data.add(p_size as usize);
-        p_stream.m_bytes_in_buffer -= p_size as usize;
-        l_skip_nb_bytes += p_size;
-        p_stream.m_byte_offset += l_skip_nb_bytes;
-        return Ok(StreamSkip {
-            bytes: l_skip_nb_bytes,
-        });
-    }
-
-    if p_stream.m_status == StreamStatus::Input(StreamInputStatus::End) {
-        l_skip_nb_bytes += p_stream.m_bytes_in_buffer as i64;
-        p_stream.m_current_data = p_stream.m_current_data.add(p_stream.m_bytes_in_buffer);
-        p_stream.m_bytes_in_buffer = 0;
-        p_stream.m_byte_offset += l_skip_nb_bytes;
-        return if l_skip_nb_bytes == 0 {
-            Err(StreamError::End { completed: 0 })
-        } else {
-            Ok(StreamSkip {
-                bytes: l_skip_nb_bytes,
-            })
-        };
-    }
-
-    if p_stream.m_bytes_in_buffer != 0 {
-        l_skip_nb_bytes += p_stream.m_bytes_in_buffer as i64;
-        p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-        p_size -= p_stream.m_bytes_in_buffer as i64;
-        p_stream.m_bytes_in_buffer = 0;
-    }
-
-    while p_size > 0 {
-        if (p_stream.m_byte_offset + l_skip_nb_bytes + p_size) as u64 > p_stream.m_user_data_length
-        {
-            event::opj_event_msg(
-                p_event_mgr,
-                event::EventKind::Info,
-                c"Stream reached its end !\n",
-            );
-
-            p_stream.m_byte_offset += l_skip_nb_bytes;
-            l_skip_nb_bytes = (p_stream.m_user_data_length - p_stream.m_byte_offset as u64) as i64;
-
-            let _ = opj_stream_read_seek(p_stream, p_stream.m_user_data_length as i64, p_event_mgr);
-            p_stream.m_status = StreamStatus::Input(StreamInputStatus::End);
-
-            return if l_skip_nb_bytes == 0 {
-                Err(StreamError::End { completed: 0 })
-            } else {
-                Err(StreamError::End {
-                    completed: l_skip_nb_bytes,
-                })
-            };
+            let count = remaining.min(buffer.len() - offset);
+            self.buffered
+                .extend_from_slice(&buffer[offset..offset + count]);
+            self.byte_offset += count as i64;
+            offset += count;
         }
 
-        let l_current_skip_nb_bytes = if let Some(skip_op) = p_stream.m_skip_fn {
-            match skip_op {
-                StreamSkipOp::Legacy(skip_fn) => skip_fn(p_size, p_stream.m_user_data),
-            }
-        } else {
-            -1
-        };
-        if l_current_skip_nb_bytes == -1 {
-            event::opj_event_msg(
-                p_event_mgr,
-                event::EventKind::Info,
-                c"Stream reached its end !\n",
-            );
-
-            p_stream.m_status = StreamStatus::Input(StreamInputStatus::End);
-            p_stream.m_byte_offset += l_skip_nb_bytes;
-            return if l_skip_nb_bytes == 0 {
-                Err(StreamError::End { completed: 0 })
-            } else {
-                Err(StreamError::End {
-                    completed: l_skip_nb_bytes,
-                })
-            };
-        }
-        p_size -= l_current_skip_nb_bytes;
-        l_skip_nb_bytes += l_current_skip_nb_bytes;
+        Ok(buffer.len())
     }
 
-    p_stream.m_byte_offset += l_skip_nb_bytes;
+    fn flush(&mut self, _events: &mut dyn event::EventReporter) -> Result<(), StreamError> {
+        if self.status == StreamOutputStatus::Error {
+            return Err(StreamError::Error { completed: 0 });
+        }
 
-    Ok(StreamSkip {
-        bytes: l_skip_nb_bytes,
-    })
+        if !self.buffered.is_empty() {
+            let end = self.pos + self.buffered.len();
+            if end > self.data.len() {
+                self.data.resize(end, 0);
+            }
+            self.data[self.pos..end].copy_from_slice(&self.buffered);
+            self.pos = end;
+            self.buffered.clear();
+        }
+
+        Ok(())
+    }
+
+    fn skip(
+        &mut self,
+        byte_count: i64,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<StreamSkip, StreamError> {
+        assert!(byte_count >= 0);
+        if self.status == StreamOutputStatus::Error {
+            return Err(StreamError::Error { completed: 0 });
+        }
+
+        self.flush(events)?;
+        let new_pos = self.pos.saturating_add(byte_count as usize);
+        if new_pos > self.data.len() {
+            self.data.resize(new_pos, 0);
+        }
+        self.pos = new_pos;
+        self.byte_offset += byte_count;
+        Ok(StreamSkip { bytes: byte_count })
+    }
+
+    fn seek(
+        &mut self,
+        byte_offset: i64,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<(), StreamError> {
+        if byte_offset < 0 {
+            self.status = StreamOutputStatus::Error;
+            return Err(StreamError::Error { completed: 0 });
+        }
+
+        self.flush(events)?;
+        let pos = byte_offset as usize;
+        if pos > self.data.len() {
+            self.data.resize(pos, 0);
+        }
+        self.pos = pos;
+        self.byte_offset = byte_offset;
+        Ok(())
+    }
+
+    fn tell(&self) -> i64 {
+        self.byte_offset
+    }
+
+    fn remaining(&self) -> i64 {
+        (self.data.len() as i64).saturating_sub(self.byte_offset)
+    }
+
+    fn has_seek(&self) -> bool {
+        true
+    }
 }
 
-/// Original C function: `opj_stream_write_skip` (openjpeg/src/lib/openjp2/cio.c:538).
-///
-/// # Safety
-///
-/// `Stream::m_current_data` must point into the owned stream buffer, and any installed legacy
-/// skip/write callback must honor the OpenJPEG stream callback contract.
-pub unsafe fn opj_stream_write_skip(
-    p_stream: &mut Stream,
-    mut p_size: i64,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<StreamSkip, StreamError> {
-    let mut l_skip_nb_bytes: i64 = 0;
-
-    if p_stream.m_status == StreamStatus::Output(StreamOutputStatus::Error) {
-        return Err(StreamError::Error { completed: 0 });
+impl FileOutputStream {
+    /// Creates or truncates a seekable output stream at a filesystem path.
+    pub fn from_path(path: impl AsRef<Path>) -> std::io::Result<Self> {
+        Ok(Self::from_file(File::create(path)?))
     }
 
-    if opj_stream_flush(p_stream, p_event_mgr).is_err() {
-        p_stream.m_status = StreamStatus::Output(StreamOutputStatus::Error);
-        p_stream.m_bytes_in_buffer = 0;
-        return Err(StreamError::Error { completed: 0 });
+    /// Creates a seekable output stream from an already-open file.
+    pub fn from_file(file: File) -> Self {
+        Self {
+            file,
+            byte_offset: 0,
+            status: StreamOutputStatus::Active,
+        }
     }
 
-    while p_size > 0 {
-        let l_current_skip_nb_bytes = if let Some(skip_op) = p_stream.m_skip_fn {
-            match skip_op {
-                StreamSkipOp::Legacy(skip_fn) => skip_fn(p_size, p_stream.m_user_data),
+    /// Flushes pending output and returns the owned file handle.
+    pub fn into_inner(
+        mut self,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<File, StreamError> {
+        self.flush(events)?;
+        Ok(self.file)
+    }
+}
+
+impl CodecStream for FileOutputStream {
+    fn read(
+        &mut self,
+        _buffer: &mut [u8],
+        _events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError> {
+        Err(StreamError::End { completed: 0 })
+    }
+
+    fn write(
+        &mut self,
+        buffer: &[u8],
+        events: &mut dyn event::EventReporter,
+    ) -> Result<usize, StreamError> {
+        if self.status == StreamOutputStatus::Error {
+            return Err(StreamError::Error { completed: 0 });
+        }
+
+        match self.file.write(buffer) {
+            Ok(count) => {
+                self.byte_offset += count as i64;
+                Ok(count)
             }
-        } else {
-            -1
-        };
-
-        if l_current_skip_nb_bytes == -1 {
-            event::opj_event_msg(p_event_mgr, event::EventKind::Info, c"Stream error!\n");
-
-            p_stream.m_status = StreamStatus::Output(StreamOutputStatus::Error);
-            p_stream.m_byte_offset += l_skip_nb_bytes;
-            return if l_skip_nb_bytes == 0 {
+            Err(_) => {
+                self.status = StreamOutputStatus::Error;
+                events.emit(event::EventKind::Info, c"Stream error!\n");
                 Err(StreamError::Error { completed: 0 })
-            } else {
-                Err(StreamError::Error {
-                    completed: l_skip_nb_bytes,
-                })
-            };
+            }
         }
-        p_size -= l_current_skip_nb_bytes;
-        l_skip_nb_bytes += l_current_skip_nb_bytes;
     }
 
-    p_stream.m_byte_offset += l_skip_nb_bytes;
+    fn flush(&mut self, events: &mut dyn event::EventReporter) -> Result<(), StreamError> {
+        if self.status == StreamOutputStatus::Error {
+            return Err(StreamError::Error { completed: 0 });
+        }
 
-    Ok(StreamSkip {
-        bytes: l_skip_nb_bytes,
-    })
-}
+        if self.file.flush().is_err() {
+            self.status = StreamOutputStatus::Error;
+            events.emit(event::EventKind::Info, c"Error on writing stream!\n");
+            Err(StreamError::Error { completed: 0 })
+        } else {
+            Ok(())
+        }
+    }
 
-/// Original C function: `opj_stream_tell` (openjpeg/src/lib/openjp2/cio.c:579).
-pub fn opj_stream_tell(p_stream: &Stream) -> i64 {
-    p_stream.m_byte_offset
-}
+    fn skip(
+        &mut self,
+        byte_count: i64,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<StreamSkip, StreamError> {
+        assert!(byte_count >= 0);
+        let target = self.byte_offset + byte_count;
+        self.seek(target, events)?;
+        Ok(StreamSkip { bytes: byte_count })
+    }
 
-/// Original C function: `opj_stream_get_number_byte_left` (openjpeg/src/lib/openjp2/cio.c:584).
-pub fn opj_stream_get_number_byte_left(p_stream: &Stream) -> i64 {
-    assert!(p_stream.m_byte_offset >= 0);
-    assert!(p_stream.m_user_data_length >= p_stream.m_byte_offset as u64);
-    if p_stream.m_user_data_length != 0 {
-        p_stream.m_user_data_length as i64 - p_stream.m_byte_offset
-    } else {
+    fn seek(
+        &mut self,
+        byte_offset: i64,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<(), StreamError> {
+        if byte_offset < 0 || self.status == StreamOutputStatus::Error {
+            self.status = StreamOutputStatus::Error;
+            return Err(StreamError::Error { completed: 0 });
+        }
+
+        if self.file.seek(SeekFrom::Start(byte_offset as u64)).is_err() {
+            self.status = StreamOutputStatus::Error;
+            events.emit(event::EventKind::Info, c"Stream error!\n");
+            Err(StreamError::Error { completed: 0 })
+        } else {
+            self.byte_offset = byte_offset;
+            Ok(())
+        }
+    }
+
+    fn tell(&self) -> i64 {
+        self.byte_offset
+    }
+
+    fn remaining(&self) -> i64 {
         0
     }
-}
 
-/// Original C function: `opj_stream_skip` (openjpeg/src/lib/openjp2/cio.c:593).
-///
-/// # Safety
-///
-/// Dispatches to the configured legacy skip callback, which must honor the OpenJPEG stream
-/// callback contract.
-pub unsafe fn opj_stream_skip(
-    p_stream: &mut Stream,
-    p_size: i64,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<StreamSkip, StreamError> {
-    assert!(p_size >= 0);
-    if let Some(opj_skip) = p_stream.m_opj_skip {
-        opj_skip(p_stream, p_size, p_event_mgr)
-    } else {
-        Err(StreamError::MissingCallback)
+    fn has_seek(&self) -> bool {
+        true
     }
-}
-
-/// Original C function: `opj_stream_read_seek` (openjpeg/src/lib/openjp2/cio.c:600).
-///
-/// # Safety
-///
-/// Any installed legacy seek callback must honor the OpenJPEG stream callback contract.
-pub unsafe fn opj_stream_read_seek(
-    p_stream: &mut Stream,
-    p_size: i64,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<(), StreamError> {
-    let _ = p_event_mgr;
-    p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-    p_stream.m_bytes_in_buffer = 0;
-
-    let seek_ok = p_stream
-        .m_seek_fn
-        .map(|seek_op| match seek_op {
-            StreamSeekOp::Legacy(seek_fn) => seek_fn(p_size, p_stream.m_user_data),
-        })
-        .unwrap_or(false);
-    if !seek_ok {
-        p_stream.m_status = StreamStatus::Input(StreamInputStatus::End);
-        Err(StreamError::End { completed: 0 })
-    } else {
-        p_stream.m_status = StreamStatus::Input(StreamInputStatus::Active);
-        p_stream.m_byte_offset = p_size;
-        Ok(())
-    }
-}
-
-/// Original C function: `opj_stream_write_seek` (openjpeg/src/lib/openjp2/cio.c:620).
-///
-/// # Safety
-///
-/// `Stream::m_current_data` must point into the owned stream buffer, and any installed legacy
-/// seek/write callback must honor the OpenJPEG stream callback contract.
-pub unsafe fn opj_stream_write_seek(
-    p_stream: &mut Stream,
-    p_size: i64,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<(), StreamError> {
-    if opj_stream_flush(p_stream, p_event_mgr).is_err() {
-        p_stream.m_status = StreamStatus::Output(StreamOutputStatus::Error);
-        return Err(StreamError::Error { completed: 0 });
-    }
-
-    p_stream.m_current_data = p_stream.m_stored_data.as_mut_ptr();
-    p_stream.m_bytes_in_buffer = 0;
-
-    let seek_ok = p_stream
-        .m_seek_fn
-        .map(|seek_op| match seek_op {
-            StreamSeekOp::Legacy(seek_fn) => seek_fn(p_size, p_stream.m_user_data),
-        })
-        .unwrap_or(false);
-    if !seek_ok {
-        p_stream.m_status = StreamStatus::Output(StreamOutputStatus::Error);
-        Err(StreamError::Error { completed: 0 })
-    } else {
-        p_stream.m_byte_offset = p_size;
-        Ok(())
-    }
-}
-
-/// Original C function: `opj_stream_seek` (openjpeg/src/lib/openjp2/cio.c:641).
-///
-/// # Safety
-///
-/// Dispatches to the configured legacy seek callback, which must honor the OpenJPEG stream
-/// callback contract.
-pub unsafe fn opj_stream_seek(
-    p_stream: &mut Stream,
-    p_size: i64,
-    p_event_mgr: *mut event::opj_event_mgr,
-) -> Result<(), StreamError> {
-    assert!(p_size >= 0);
-    if let Some(opj_seek) = p_stream.m_opj_seek {
-        opj_seek(p_stream, p_size, p_event_mgr)
-    } else {
-        Err(StreamError::MissingCallback)
-    }
-}
-
-/// Original C function: `opj_stream_has_seek` (openjpeg/src/lib/openjp2/cio.c:648).
-pub fn opj_stream_has_seek(p_stream: &Stream) -> bool {
-    p_stream.m_seek_fn.is_some()
 }

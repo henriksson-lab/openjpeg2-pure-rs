@@ -6,6 +6,7 @@ use core::ptr::NonNull;
 const J2K_CCP_CBLKSTY_VSC: u32 = 0x08;
 static mut ONLY_CLEANUP_PASS_IS_DECODED: bool = false;
 
+/// Errors returned by high-throughput code-block cleanup decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HtDecodeError {
     InvalidMelSegmentSequence,
@@ -191,6 +192,7 @@ const VLC_TBL1: [u16; 1024] = [
 
 // Translation scaffold for OpenJPEG core module `ht_dec`.
 
+/// MEL segment decoder state for HT cleanup pass decoding.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct dec_mel {
     /// C type: `u8 *`
@@ -211,6 +213,7 @@ pub struct dec_mel {
     pub runs: u64,
 }
 
+/// Reverse bit-reader state used by HT cleanup pass decoding.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct rev_struct {
     /// C type: `u8 *`
@@ -225,6 +228,7 @@ pub struct rev_struct {
     pub unstuff: i32,
 }
 
+/// Forward bit-reader state used by HT cleanup pass decoding.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct frwd_struct {
     /// C type: `u8 *`
@@ -474,10 +478,8 @@ pub unsafe fn rev_read(vlcp: &mut rev_struct) {
 
 /// Original C function: `rev_init` (openjpeg/src/lib/openjp2/ht_dec.c:475).
 ///
-/// # Safety
-/// `data` must point to the HT cleanup-pass byte buffer for the `lcup`/`scup` range.
-pub unsafe fn rev_init(vlcp: &mut rev_struct, data: *mut u8, lcup: i32, scup: i32) {
-    vlcp.data = data.offset((lcup - 2) as isize);
+unsafe fn rev_init(vlcp: &mut rev_struct, data: &mut [u8], lcup: i32, scup: i32) {
+    vlcp.data = data.as_mut_ptr().add((lcup - 2) as usize);
     vlcp.size = scup - 2;
 
     let d = *vlcp.data as u32;
@@ -573,10 +575,8 @@ pub unsafe fn rev_read_mrp(mrp: &mut rev_struct) {
 
 /// Original C function: `rev_init_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:627).
 ///
-/// # Safety
-/// `data` must point to the HT codeblock byte buffer for the `lcup`/`len2` range.
-pub unsafe fn rev_init_mrp(mrp: &mut rev_struct, data: *mut u8, lcup: i32, len2: i32) {
-    mrp.data = data.offset((lcup + len2 - 1) as isize);
+unsafe fn rev_init_mrp(mrp: &mut rev_struct, data: &mut [u8], lcup: i32, len2: i32) {
+    mrp.data = data.as_mut_ptr().add((lcup + len2 - 1) as usize);
     mrp.size = len2;
     mrp.unstuff = 1;
     mrp.bits = 0;
@@ -811,14 +811,12 @@ pub unsafe fn frwd_read(msp: &mut frwd_struct) {
 
 /// Original C function: `frwd_init` (openjpeg/src/lib/openjp2/ht_dec.c:971).
 ///
-/// # Safety
-/// `data` must point to the forward-readable byte buffer described by `size`.
-pub unsafe fn frwd_init(msp: &mut frwd_struct, data: *mut u8, size: i32, x: u32) {
-    msp.data = data;
+unsafe fn frwd_init(msp: &mut frwd_struct, data: &mut [u8], x: u32) {
+    msp.data = data.as_mut_ptr();
     msp.tmp = 0;
     msp.bits = 0;
     msp.unstuff = 0;
-    msp.size = size;
+    msp.size = data.len() as i32;
     msp.x = x;
     assert!(msp.x == 0 || msp.x == 0xFF);
 
@@ -889,18 +887,17 @@ pub fn opj_t1_allocate_buffers(t1: &mut t1::T1, w: u32, h: u32) {
 
 /// Original C function: `opj_t1_ht_decode_cblk` (openjpeg/src/lib/openjp2/ht_dec.c:1132).
 pub unsafe fn opj_t1_ht_decode_cblk(
-    t1: *mut t1::T1,
+    t1: &mut t1::T1,
     cblk: *mut tcd::opj_tcd_cblk_dec,
     orient: u32,
     roishift: u32,
     cblksty: u32,
-    p_manager: Option<NonNull<event::EventManager>>,
+    p_manager: NonNull<dyn event::EventReporter>,
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
 ) -> bool {
     let _ = orient;
     let _ = check_pterm;
-    let p_manager = p_manager.map_or(ptr::null_mut(), |manager| manager.as_ptr());
 
     let mut mel: dec_mel = dec_mel {
         data: ::core::ptr::null_mut::<u8>(),
@@ -945,22 +942,17 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let mut qinf: [u32; 2] = [0; 2];
     let stripe_causal: bool = cblksty & J2K_CCP_CBLKSTY_VSC as u32 != 0 as u32;
     if roishift != 0 as u32 {
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_lock(p_manager_mutex);
-        }
-        event::opj_event_msg(
-            p_manager,
+        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let mut manager = p_manager;
+        manager.as_mut().emit(
             event::EventKind::Error,
             c"We do not support ROI in decoding HT codeblocks
 ",
         );
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_unlock(p_manager_mutex);
-        }
         return false;
     }
     opj_t1_allocate_buffers(
-        &mut *t1,
+        t1,
         ((*cblk).x1 - (*cblk).x0) as u32,
         ((*cblk).y1 - (*cblk).y0) as u32,
     );
@@ -979,15 +971,12 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         i = i.wrapping_add(1);
     }
     let cblkdata: *mut u8;
-    if (*cblk).numchunks > 1 as u32 || (*t1).mustuse_cblkdatabuffer {
-        if cblk_len > (*t1).cblkdatabuffersize {
-            (*t1).cblkdatabuffer.resize(cblk_len as usize, 0);
-            (*t1).cblkdatabuffersize = cblk_len;
+    if (*cblk).numchunks > 1 as u32 || t1.mustuse_cblkdatabuffer {
+        if cblk_len > t1.cblkdatabuffersize {
+            t1.cblkdatabuffer.resize(cblk_len as usize, 0);
+            t1.cblkdatabuffersize = cblk_len;
         }
-        cblkdata = (*t1).cblkdatabuffer.as_mut_ptr();
-        if cblkdata.is_null() {
-            return false;
-        }
+        cblkdata = t1.cblkdatabuffer.as_mut_ptr();
         cblk_len = 0 as u32;
         let mut i_0: u32 = 0 as u32;
         while i_0 < (*cblk).numchunks {
@@ -1007,7 +996,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         return true;
     }
     let coded_data: *mut u8 = cblkdata as *mut u8;
-    let decoded_data: *mut u32 = (*t1).data as *mut u32;
+    let decoded_data: *mut u32 = t1.data as *mut u32;
     let mut num_passes: u32 = if (*cblk).numsegs > 0 as u32 {
         (*(*cblk).segs.offset(0 as i32 as isize)).real_num_passes
     } else {
@@ -1033,7 +1022,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let width: i32 = (*cblk).x1 - (*cblk).x0;
     let height: i32 = (*cblk).y1 - (*cblk).y0;
     let stride: i32 = width;
-    let pflags: *mut u32 = (*t1).flags as *mut u32;
+    let pflags: *mut u32 = t1.flags as *mut u32;
     let sigma1: *mut u32 = pflags;
     let sigma2: *mut u32 = sigma1.offset(132 as i32 as isize);
     let mbr1: *mut u32 = sigma2.offset(132 as i32 as isize);
@@ -1041,75 +1030,56 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let mut sip: *mut u32 = sigma1;
     let mut sip_shift: u32 = 0 as u32;
     if num_passes > 1 as u32 && lengths2 == 0 as u32 {
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_lock(p_manager_mutex);
-        }
-        event::opj_event_msg(
-            p_manager,
+        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let mut manager = p_manager;
+        manager.as_mut().emit(
             event::EventKind::Warning,
             c"A malformed codeblock that has more than one coding pass, but zero length for 2nd and potentially the 3rd pass in an HT codeblock.
-");
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_unlock(p_manager_mutex);
-        }
+",
+        );
         num_passes = 1 as u32;
     }
     if num_passes > 3 as u32 {
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_lock(p_manager_mutex);
-        }
-        event::opj_event_msg(
-            p_manager,
+        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let mut manager = p_manager;
+        manager.as_mut().emit(
             event::EventKind::Error,
             c"We do not support more than 3 coding passes in an HT codeblock; This codeblocks has %d passes.
-");
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_unlock(p_manager_mutex);
-        }
+",
+        );
         return false;
     }
     if (*cblk).mb > 30 as u32 {
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_lock(p_manager_mutex);
-        }
-        event::opj_event_msg(
-            p_manager,
+        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let mut manager = p_manager;
+        manager.as_mut().emit(
             event::EventKind::Error,
             c"32 bits are not enough to decode this codeblock, since the number of bitplane, %d, is larger than 30.
-");
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_unlock(p_manager_mutex);
-        }
+",
+        );
         return false;
     }
     if zero_bplanes > (*cblk).mb {
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_lock(p_manager_mutex);
-        }
-        event::opj_event_msg(
-            p_manager,
+        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let mut manager = p_manager;
+        manager.as_mut().emit(
             event::EventKind::Error,
             c"Malformed HT codeblock. Decoding this codeblock is stopped. There are %d zero bitplanes in %d bitplanes.
-");
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_unlock(p_manager_mutex);
-        }
+",
+        );
         return false;
     } else if zero_bplanes == (*cblk).mb && num_passes > 1 as u32 {
         if !ONLY_CLEANUP_PASS_IS_DECODED {
-            if p_manager_mutex.is_some() {
-                thread::opj_mutex_lock(p_manager_mutex);
-            }
+            let _manager_guard =
+                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
             if !ONLY_CLEANUP_PASS_IS_DECODED {
                 ONLY_CLEANUP_PASS_IS_DECODED = true;
-                event::opj_event_msg(
-                    p_manager,
+                let mut manager = p_manager;
+                manager.as_mut().emit(
                     event::EventKind::Warning,
                     c"Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
-");
-            }
-            if p_manager_mutex.is_some() {
-                thread::opj_mutex_unlock(p_manager_mutex);
+",
+                );
             }
         }
         num_passes = 1 as u32;
@@ -1117,64 +1087,59 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let p: u32 = (*cblk).numbps;
     let zero_bplanes_p1: u32 = zero_bplanes.wrapping_add(1 as u32);
     if lengths1 < 2 as u32 || lengths1 > cblk_len || lengths1.wrapping_add(lengths2) > cblk_len {
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_lock(p_manager_mutex);
-        }
-        event::opj_event_msg(
-            p_manager,
+        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let mut manager = p_manager;
+        manager.as_mut().emit(
             event::EventKind::Error,
             c"Malformed HT codeblock. Invalid codeblock length values.
 ",
         );
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_unlock(p_manager_mutex);
-        }
         return false;
     }
     let lcup: i32 = lengths1 as i32;
     let scup: i32 = ((*coded_data.offset((lcup - 1 as i32) as isize) as i32) << 4 as i32)
         + (*coded_data.offset((lcup - 2 as i32) as isize) as i32 & 0xf as i32);
     if scup < 2 as i32 || scup > lcup || scup > 4079 as i32 {
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_lock(p_manager_mutex);
-        }
-        event::opj_event_msg(
-            p_manager,
+        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let mut manager = p_manager;
+        manager.as_mut().emit(
             event::EventKind::Error,
             c"Malformed HT codeblock. One of the following condition is not met: 2 <= Scup <= min(Lcup, 4079)
-");
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_unlock(p_manager_mutex);
-        }
+",
+        );
         return false;
     }
     if mel_init(&mut mel, coded_data, lcup, scup).is_err() {
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_lock(p_manager_mutex);
-        }
-        event::opj_event_msg(
-            p_manager,
+        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let mut manager = p_manager;
+        manager.as_mut().emit(
             event::EventKind::Error,
             c"Malformed HT codeblock. Incorrect MEL segment sequence.
 ",
         );
-        if p_manager_mutex.is_some() {
-            thread::opj_mutex_unlock(p_manager_mutex);
-        }
         return false;
     }
-    rev_init(&mut vlc, coded_data, lcup, scup);
-    frwd_init(&mut magsgn, coded_data, lcup - scup, 0xff as u32);
+    let coded_data_slice = core::slice::from_raw_parts_mut(coded_data, cblk_len as usize);
+    rev_init(&mut vlc, coded_data_slice, lcup, scup);
+    frwd_init(
+        &mut magsgn,
+        &mut coded_data_slice[..(lcup - scup) as usize],
+        0xff as u32,
+    );
     if num_passes > 1 as u32 {
         frwd_init(
             &mut sigprop,
-            coded_data.offset(lengths1 as isize),
-            lengths2 as i32,
+            &mut coded_data_slice[lengths1 as usize..lengths1.wrapping_add(lengths2) as usize],
             0 as u32,
         );
     }
     if num_passes > 2 as u32 {
-        rev_init_mrp(&mut magref, coded_data, lengths1 as i32, lengths2 as i32);
+        rev_init_mrp(
+            &mut magref,
+            coded_data_slice,
+            lengths1 as i32,
+            lengths2 as i32,
+        );
     }
     let line_state: *mut u8 = mbr2.offset(132 as i32 as isize) as *mut u8;
     let mut lsp: *mut u8 = line_state;
@@ -1259,17 +1224,14 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         }
         let (consumed_bits, U_q) = decode_init_uvlc(vlc_val, uvlc_mode);
         if U_q[0 as i32 as usize] > zero_bplanes_p1 || U_q[1 as i32 as usize] > zero_bplanes_p1 {
-            if p_manager_mutex.is_some() {
-                thread::opj_mutex_lock(p_manager_mutex);
-            }
-            event::opj_event_msg(
-                p_manager,
+            let _manager_guard =
+                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+            let mut manager = p_manager;
+            manager.as_mut().emit(
                 event::EventKind::Error,
                 c"Malformed HT codeblock. Decoding this codeblock is stopped. U_q is larger than zero bitplanes + 1 
-");
-            if p_manager_mutex.is_some() {
-                thread::opj_mutex_unlock(p_manager_mutex);
-            }
+",
+            );
             return false;
         }
         rev_advance(&mut vlc, consumed_bits);
@@ -1287,17 +1249,14 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             & !locs
             != 0
         {
-            if p_manager_mutex.is_some() {
-                thread::opj_mutex_lock(p_manager_mutex);
-            }
-            event::opj_event_msg(
-                p_manager,
+            let _manager_guard =
+                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+            let mut manager = p_manager;
+            manager.as_mut().emit(
                 event::EventKind::Error,
                 c"Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
-");
-            if p_manager_mutex.is_some() {
-                thread::opj_mutex_unlock(p_manager_mutex);
-            }
+",
+            );
             return false;
         }
         if qinf[0 as i32 as usize] & 0x10 as u32 != 0 {
@@ -1571,17 +1530,14 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             if U_q_0[0 as i32 as usize] > zero_bplanes_p1
                 || U_q_0[1 as i32 as usize] > zero_bplanes_p1
             {
-                if p_manager_mutex.is_some() {
-                    thread::opj_mutex_lock(p_manager_mutex);
-                }
-                event::opj_event_msg(
-                    p_manager,
+                let _manager_guard =
+                    p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                let mut manager = p_manager;
+                manager.as_mut().emit(
                     event::EventKind::Error,
                     c"Malformed HT codeblock. Decoding this codeblock is stopped. U_q islarger than bitplanes + 1 
-");
-                if p_manager_mutex.is_some() {
-                    thread::opj_mutex_unlock(p_manager_mutex);
-                }
+",
+                );
                 return false;
             }
             ls0 = *lsp.offset(2 as i32 as isize);
@@ -1602,17 +1558,14 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                 & !locs_0
                 != 0
             {
-                if p_manager_mutex.is_some() {
-                    thread::opj_mutex_lock(p_manager_mutex);
-                }
-                event::opj_event_msg(
-                    p_manager,
+                let _manager_guard =
+                    p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                let mut manager = p_manager;
+                manager.as_mut().emit(
                     event::EventKind::Error,
                     c"Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
-");
-                if p_manager_mutex.is_some() {
-                    thread::opj_mutex_unlock(p_manager_mutex);
-                }
+",
+                );
                 return false;
             }
             if qinf[0 as i32 as usize] & 0x10 as u32 != 0 {

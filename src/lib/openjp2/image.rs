@@ -1,8 +1,9 @@
-use super::{j2k, openjpeg, opj_intmath};
+use super::{j2k, openjpeg};
 use core::ptr;
 
 // Translation scaffold for OpenJPEG core module `image`.
 
+/// Errors returned while creating or resizing image component buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageError {
     ComponentDataOverflow,
@@ -63,32 +64,27 @@ pub fn opj_image_comp_header_update(p_image_header: &mut openjpeg::opj_image, p_
     let mut l_comp_x1: u32;
     let mut l_comp_y1: u32;
 
-    l_x0 = opj_intmath::opj_uint_max(p_cp.tx0, p_image_header.x0);
-    l_y0 = opj_intmath::opj_uint_max(p_cp.ty0, p_image_header.y0);
+    l_x0 = p_cp.tx0.max(p_image_header.x0);
+    l_y0 = p_cp.ty0.max(p_image_header.y0);
     l_x1 = p_cp
         .tx0
         .wrapping_add((p_cp.tw.wrapping_sub(1)).wrapping_mul(p_cp.tdx));
     l_y1 = p_cp
         .ty0
         .wrapping_add((p_cp.th.wrapping_sub(1)).wrapping_mul(p_cp.tdy));
-    l_x1 = opj_intmath::opj_uint_min(
-        opj_intmath::opj_uint_adds(l_x1, p_cp.tdx),
-        p_image_header.x1,
-    );
-    l_y1 = opj_intmath::opj_uint_min(
-        opj_intmath::opj_uint_adds(l_y1, p_cp.tdy),
-        p_image_header.y1,
-    );
+    l_x1 = l_x1.saturating_add(p_cp.tdx).min(p_image_header.x1);
+    l_y1 = l_y1.saturating_add(p_cp.tdy).min(p_image_header.y1);
 
     let mut i = 0usize;
     while i < p_image_header.numcomps as usize {
         let l_img_comp = &mut p_image_header.comps_storage[i];
-        l_comp_x0 = opj_intmath::opj_uint_ceildiv(l_x0, l_img_comp.dx);
-        l_comp_y0 = opj_intmath::opj_uint_ceildiv(l_y0, l_img_comp.dy);
-        l_comp_x1 = opj_intmath::opj_uint_ceildiv(l_x1, l_img_comp.dx);
-        l_comp_y1 = opj_intmath::opj_uint_ceildiv(l_y1, l_img_comp.dy);
-        l_width = opj_intmath::opj_uint_ceildivpow2(l_comp_x1 - l_comp_x0, l_img_comp.factor);
-        l_height = opj_intmath::opj_uint_ceildivpow2(l_comp_y1 - l_comp_y0, l_img_comp.factor);
+        l_comp_x0 = l_x0.div_ceil(l_img_comp.dx);
+        l_comp_y0 = l_y0.div_ceil(l_img_comp.dy);
+        l_comp_x1 = l_x1.div_ceil(l_img_comp.dx);
+        l_comp_y1 = l_y1.div_ceil(l_img_comp.dy);
+        let scale = 1u64 << l_img_comp.factor;
+        l_width = u64::from(l_comp_x1 - l_comp_x0).div_ceil(scale) as u32;
+        l_height = u64::from(l_comp_y1 - l_comp_y0).div_ceil(scale) as u32;
         l_img_comp.w = l_width;
         l_img_comp.h = l_height;
         l_img_comp.x0 = l_comp_x0;
@@ -144,7 +140,7 @@ pub fn opj_copy_image_header(
             p_image_src.icc_profile_storage[..p_image_dest.icc_profile_len as usize].to_vec();
         p_image_dest.icc_profile_buf = p_image_dest.icc_profile_storage.as_mut_ptr();
     } else {
-        p_image_dest.icc_profile_storage.clear();
+        p_image_dest.icc_profile_storage = Vec::new();
         p_image_dest.icc_profile_buf = ptr::null_mut();
     }
 }

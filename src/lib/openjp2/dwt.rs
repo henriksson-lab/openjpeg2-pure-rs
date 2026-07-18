@@ -1,4 +1,4 @@
-use super::{j2k, opj_intmath, sparse_array, tcd, thread};
+use super::{j2k, sparse_array, tcd, thread};
 use core::mem::size_of;
 use std::ptr::NonNull;
 
@@ -7,6 +7,7 @@ use std::ptr::NonNull;
 const NB_ELTS_V8: usize = 8;
 const PARALLEL_COLS_53: usize = 8;
 
+/// Errors returned by discrete wavelet transform setup or execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DwtError {
     BufferSizeOverflow,
@@ -50,6 +51,7 @@ const OPJ_DWT_NORMS_REAL: [[f64; 10]; 4] = [
     ],
 ];
 
+/// Integer 5-3 wavelet line workspace and split low/high dimensions.
 #[derive(Clone, Debug, Default)]
 pub struct DwtLocal {
     /// C type: `i32 *`
@@ -63,6 +65,7 @@ pub struct DwtLocal {
     pub cas: i32,
 }
 
+/// Floating-point 9-7 wavelet vector workspace and active window bounds.
 #[derive(Clone, Debug, Default)]
 pub struct V8DwtLocal {
     /// C type: `V8 *`
@@ -84,6 +87,7 @@ pub struct V8DwtLocal {
     pub win_h_x1: u32,
 }
 
+/// Fixed-width vector of 9-7 wavelet coefficients.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct V8 {
     pub f: [f32; NB_ELTS_V8],
@@ -94,6 +98,7 @@ pub type opj_encode_and_deinterleave_v_fnptr_type =
 pub type opj_encode_and_deinterleave_h_one_row_fnptr_type =
     unsafe fn(*mut i32, *mut i32, u32, bool);
 
+/// Horizontal 5-3 DWT encode job executed by the thread pool.
 #[derive(Debug)]
 pub struct DwtEncodeHJob {
     pub h: DwtLocal,
@@ -105,6 +110,7 @@ pub struct DwtEncodeHJob {
     pub p_function: opj_encode_and_deinterleave_h_one_row_fnptr_type,
 }
 
+/// Vertical 5-3 DWT encode job executed by the thread pool.
 #[derive(Debug)]
 pub struct DwtEncodeVJob {
     pub v: DwtLocal,
@@ -116,6 +122,7 @@ pub struct DwtEncodeVJob {
     pub p_encode_and_deinterleave_v: opj_encode_and_deinterleave_v_fnptr_type,
 }
 
+/// Horizontal 5-3 DWT decode job executed by the thread pool.
 #[derive(Debug)]
 pub struct DwtDecodeHJob {
     pub h: DwtLocal,
@@ -126,6 +133,7 @@ pub struct DwtDecodeHJob {
     pub max_j: u32,
 }
 
+/// Vertical 5-3 DWT decode job executed by the thread pool.
 #[derive(Debug)]
 pub struct DwtDecodeVJob {
     pub v: DwtLocal,
@@ -136,6 +144,7 @@ pub struct DwtDecodeVJob {
     pub max_j: u32,
 }
 
+/// Horizontal 9-7 DWT decode job executed over vectorized rows.
 #[derive(Debug)]
 pub struct Dwt97DecodeHJob {
     pub h: V8DwtLocal,
@@ -145,6 +154,7 @@ pub struct Dwt97DecodeHJob {
     pub nb_rows: u32,
 }
 
+/// Vertical 9-7 DWT decode job executed over vectorized columns.
 #[derive(Debug)]
 pub struct Dwt97DecodeVJob {
     pub v: V8DwtLocal,
@@ -336,10 +346,7 @@ pub unsafe fn opj_idwt53_h_cas0(tmp: *mut i32, sn: i32, len: i32, tiledp: *mut i
         d1n = *in_odd.add(j as usize);
         s0n = s1n - ((d1c + d1n + 2) >> 2);
         *tmp.add(i as usize) = s0c;
-        *tmp.add((i + 1) as usize) = opj_intmath::opj_int_add_no_overflow(
-            d1c,
-            opj_intmath::opj_int_add_no_overflow(s0c, s0n) >> 1,
-        );
+        *tmp.add((i + 1) as usize) = d1c.wrapping_add(s0c.wrapping_add(s0n) >> 1);
         i += 2;
         j += 1;
     }
@@ -370,10 +377,7 @@ pub unsafe fn opj_idwt53_h_cas1(tmp: *mut i32, sn: i32, len: i32, tiledp: *mut i
         let s2 = *in_even.add((j + 1) as usize);
         let dn = *in_odd.add(j as usize) - ((s1 + s2 + 2) >> 2);
         *tmp.add(i as usize) = dc;
-        *tmp.add((i + 1) as usize) = opj_intmath::opj_int_add_no_overflow(
-            s1,
-            opj_intmath::opj_int_add_no_overflow(dn, dc) >> 1,
-        );
+        *tmp.add((i + 1) as usize) = s1.wrapping_add(dn.wrapping_add(dc) >> 1);
         dc = dn;
         s1 = s2;
         i += 2;
@@ -486,16 +490,9 @@ pub unsafe fn opj_idwt3_v_cas0(
         let s0c = s0n;
         s1n = *tiledp_col.add((j + 1) as usize * stride);
         d1n = *tiledp_col.add((sn + j + 1) as usize * stride);
-        s0n = opj_intmath::opj_int_sub_no_overflow(
-            s1n,
-            opj_intmath::opj_int_add_no_overflow(opj_intmath::opj_int_add_no_overflow(d1c, d1n), 2)
-                >> 2,
-        );
+        s0n = s1n.wrapping_sub(d1c.wrapping_add(d1n).wrapping_add(2) >> 2);
         *tmp.add(i as usize) = s0c;
-        *tmp.add((i + 1) as usize) = opj_intmath::opj_int_add_no_overflow(
-            d1c,
-            opj_intmath::opj_int_add_no_overflow(s0c, s0n) >> 1,
-        );
+        *tmp.add((i + 1) as usize) = d1c.wrapping_add(s0c.wrapping_add(s0n) >> 1);
         i += 2;
         j += 1;
     }
@@ -629,7 +626,7 @@ pub unsafe fn opj_dwt_encode_step1_combined(
     c2: f32,
 ) {
     let mut i = 0;
-    let iters_common = opj_intmath::opj_uint_min(iters_c1, iters_c2);
+    let iters_common = iters_c1.min(iters_c2);
     assert!((iters_c1 as i32 - iters_c2 as i32).abs() <= 1);
     while i + 3 < iters_common {
         *fw.add(0) *= c1;
@@ -658,7 +655,7 @@ pub unsafe fn opj_dwt_encode_step1_combined(
 
 /// Original C function: `opj_dwt_encode_step2` (openjpeg/src/lib/openjp2/dwt.c:1235).
 pub unsafe fn opj_dwt_encode_step2(fl: *mut f32, mut fw: *mut f32, end: u32, m: u32, c: f32) {
-    let imax = opj_intmath::opj_uint_min(end, m);
+    let imax = end.min(m);
     if imax > 0 {
         *fw.offset(-1) += (*fl + *fw) * c;
         fw = fw.add(2);
@@ -695,28 +692,28 @@ pub unsafe fn opj_dwt_encode_1_real(w: *mut f32, dn: i32, sn: i32, cas: i32) {
         w.add(a),
         w.add(b + 1),
         dn as u32,
-        opj_intmath::opj_int_min(dn, sn - b as i32) as u32,
+        dn.min(sn - b as i32) as u32,
         OPJ_DWT_ALPHA,
     );
     opj_dwt_encode_step2(
         w.add(b),
         w.add(a + 1),
         sn as u32,
-        opj_intmath::opj_int_min(sn, dn - a as i32) as u32,
+        sn.min(dn - a as i32) as u32,
         OPJ_DWT_BETA,
     );
     opj_dwt_encode_step2(
         w.add(a),
         w.add(b + 1),
         dn as u32,
-        opj_intmath::opj_int_min(dn, sn - b as i32) as u32,
+        dn.min(sn - b as i32) as u32,
         OPJ_DWT_GAMMA,
     );
     opj_dwt_encode_step2(
         w.add(b),
         w.add(a + 1),
         sn as u32,
-        opj_intmath::opj_int_min(sn, dn - a as i32) as u32,
+        sn.min(dn - a as i32) as u32,
         OPJ_DWT_DELTA,
     );
     if a == 0 {
@@ -732,8 +729,9 @@ pub fn opj_dwt_encode_stepsize(
     numbps: i32,
     bandno_stepsize: &mut j2k::opj_stepsize,
 ) {
-    let p = opj_intmath::opj_int_floorlog2(stepsize) - 13;
-    let n = 11 - opj_intmath::opj_int_floorlog2(stepsize);
+    let floor_log2 = stepsize.checked_ilog2().unwrap_or(0) as i32;
+    let p = floor_log2 - 13;
+    let n = 11 - floor_log2;
     bandno_stepsize.mant = (if n < 0 { stepsize >> -n } else { stepsize << n }) & 0x7ff;
     bandno_stepsize.expn = numbps - p;
 }
@@ -1066,7 +1064,7 @@ pub unsafe fn opj_v8dwt_encode_step1(fw: *mut f32, end: u32, cst: f32) {
 
 /// Original C function: `opj_v8dwt_encode_step2` (openjpeg/src/lib/openjp2/dwt.c:1816).
 pub unsafe fn opj_v8dwt_encode_step2(fl: *mut f32, mut fw: *mut f32, end: u32, m: u32, cst: f32) {
-    let imax = opj_intmath::opj_uint_min(end, m);
+    let imax = end.min(m);
     if imax > 0 {
         for c in 0..NB_ELTS_V8 {
             *fw.offset(-(NB_ELTS_V8 as isize)).add(c) += (*fl.add(c) + *fw.add(c)) * cst;
@@ -1119,28 +1117,28 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
         tmp.add(a * NB_ELTS_V8),
         tmp.add((b + 1) * NB_ELTS_V8),
         dn as u32,
-        opj_intmath::opj_int_min(dn, sn - b as i32) as u32,
+        dn.min(sn - b as i32) as u32,
         OPJ_DWT_ALPHA,
     );
     opj_v8dwt_encode_step2(
         tmp.add(b * NB_ELTS_V8),
         tmp.add((a + 1) * NB_ELTS_V8),
         sn as u32,
-        opj_intmath::opj_int_min(sn, dn - a as i32) as u32,
+        sn.min(dn - a as i32) as u32,
         OPJ_DWT_BETA,
     );
     opj_v8dwt_encode_step2(
         tmp.add(a * NB_ELTS_V8),
         tmp.add((b + 1) * NB_ELTS_V8),
         dn as u32,
-        opj_intmath::opj_int_min(dn, sn - b as i32) as u32,
+        dn.min(sn - b as i32) as u32,
         OPJ_DWT_GAMMA,
     );
     opj_v8dwt_encode_step2(
         tmp.add(b * NB_ELTS_V8),
         tmp.add((a + 1) * NB_ELTS_V8),
         sn as u32,
-        opj_intmath::opj_int_min(sn, dn - a as i32) as u32,
+        sn.min(dn - a as i32) as u32,
         OPJ_DWT_DELTA,
     );
     opj_v8dwt_encode_step1(tmp.add(b * NB_ELTS_V8), dn as u32, OPJ_K);
@@ -1311,11 +1309,11 @@ pub unsafe fn opj_dwt_encode_procedure(
 
 /// Original C function: `opj_dwt_encode` (openjpeg/src/lib/openjp2/dwt.c:2125).
 pub unsafe fn opj_dwt_encode(
-    p_tcd: *mut tcd::opj_tcd,
+    p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
 ) -> Result<(), DwtError> {
     opj_dwt_encode_procedure(
-        (*p_tcd).thread_pool,
+        p_tcd.thread_pool,
         tilec,
         opj_dwt_encode_and_deinterleave_v,
         opj_dwt_encode_and_deinterleave_h_one_row,
@@ -1324,12 +1322,12 @@ pub unsafe fn opj_dwt_encode(
 
 /// Original C function: `opj_dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:2136).
 pub unsafe fn opj_dwt_decode(
-    p_tcd: *mut tcd::opj_tcd,
+    p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Result<(), DwtError> {
-    if (*p_tcd).whole_tile_decoding {
-        opj_dwt_decode_tile((*p_tcd).thread_pool, tilec, numres)
+    if p_tcd.whole_tile_decoding {
+        opj_dwt_decode_tile(p_tcd.thread_pool, tilec, numres)
     } else {
         opj_dwt_decode_partial_tile(tilec, numres)
     }
@@ -1348,11 +1346,11 @@ pub fn opj_dwt_getnorm(mut level: u32, orient: u32) -> f64 {
 
 /// Original C function: `opj_dwt_encode_real` (openjpeg/src/lib/openjp2/dwt.c:2165).
 pub unsafe fn opj_dwt_encode_real(
-    p_tcd: *mut tcd::opj_tcd,
+    p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
 ) -> Result<(), DwtError> {
     opj_dwt_encode_procedure(
-        (*p_tcd).thread_pool,
+        p_tcd.thread_pool,
         tilec,
         opj_dwt_encode_and_deinterleave_v_real,
         opj_dwt_encode_and_deinterleave_h_one_row_real,
@@ -1421,7 +1419,7 @@ pub fn opj_dwt_max_resolution(resolutions: &[tcd::opj_tcd_resolution]) -> u32 {
         .map(|resolution| {
             let w = (resolution.x1 - resolution.x0) as u32;
             let h = (resolution.y1 - resolution.y0) as u32;
-            opj_intmath::opj_uint_max(w, h)
+            w.max(h)
         })
         .max()
         .unwrap_or(0)
@@ -1833,21 +1831,12 @@ pub unsafe fn opj_dwt_decode_partial_1(
     } else {
         let mut i = win_l_x0;
         while i < win_l_x1 {
-            d!(i) = opj_intmath::opj_int_sub_no_overflow(
-                d!(i),
-                opj_intmath::opj_int_add_no_overflow(
-                    opj_intmath::opj_int_add_no_overflow(ss_!(i), ss_!(i + 1)),
-                    2,
-                ) >> 2,
-            );
+            d!(i) = d!(i).wrapping_sub(ss_!(i).wrapping_add(ss_!(i + 1)).wrapping_add(2) >> 2);
             i += 1;
         }
         i = win_h_x0;
         while i < win_h_x1 {
-            s!(i) = opj_intmath::opj_int_add_no_overflow(
-                s!(i),
-                opj_intmath::opj_int_add_no_overflow(dd_!(i), dd_!(i - 1)) >> 1,
-            );
+            s!(i) = s!(i).wrapping_add(dd_!(i).wrapping_add(dd_!(i - 1)) >> 1);
             i += 1;
         }
     }
@@ -1975,15 +1964,11 @@ pub unsafe fn opj_dwt_decode_partial_1_parallel(
         let mut i = win_l_x0;
         while i < win_l_x1 {
             for off in 0..4 {
-                d_off!(i, off) = opj_intmath::opj_int_sub_no_overflow(
-                    d_off!(i, off),
-                    opj_intmath::opj_int_add_no_overflow(
-                        opj_intmath::opj_int_add_no_overflow(
-                            ss__off!(i, off),
-                            ss__off!(i + 1, off),
-                        ),
-                        2,
-                    ) >> 2,
+                d_off!(i, off) = d_off!(i, off).wrapping_sub(
+                    ss__off!(i, off)
+                        .wrapping_add(ss__off!(i + 1, off))
+                        .wrapping_add(2)
+                        >> 2,
                 );
             }
             i += 1;
@@ -1991,11 +1976,8 @@ pub unsafe fn opj_dwt_decode_partial_1_parallel(
         i = win_h_x0;
         while i < win_h_x1 {
             for off in 0..4 {
-                s_off!(i, off) = opj_intmath::opj_int_add_no_overflow(
-                    s_off!(i, off),
-                    opj_intmath::opj_int_add_no_overflow(dd__off!(i, off), dd__off!(i - 1, off))
-                        >> 1,
-                );
+                s_off!(i, off) = s_off!(i, off)
+                    .wrapping_add(dd__off!(i, off).wrapping_add(dd__off!(i - 1, off)) >> 1);
             }
             i += 1;
         }
@@ -2029,7 +2011,7 @@ pub unsafe fn opj_dwt_get_band_coordinates(
         } else if tcx0 <= (1u32 << (nb - 1)) * x0b {
             0
         } else {
-            opj_intmath::opj_uint_ceildivpow2(tcx0 - (1u32 << (nb - 1)) * x0b, nb)
+            u64::from(tcx0 - (1u32 << (nb - 1)) * x0b).div_ceil(1u64 << nb) as u32
         };
     }
     if !tby0.is_null() {
@@ -2038,7 +2020,7 @@ pub unsafe fn opj_dwt_get_band_coordinates(
         } else if tcy0 <= (1u32 << (nb - 1)) * y0b {
             0
         } else {
-            opj_intmath::opj_uint_ceildivpow2(tcy0 - (1u32 << (nb - 1)) * y0b, nb)
+            u64::from(tcy0 - (1u32 << (nb - 1)) * y0b).div_ceil(1u64 << nb) as u32
         };
     }
     if !tbx1.is_null() {
@@ -2047,7 +2029,7 @@ pub unsafe fn opj_dwt_get_band_coordinates(
         } else if tcx1 <= (1u32 << (nb - 1)) * x0b {
             0
         } else {
-            opj_intmath::opj_uint_ceildivpow2(tcx1 - (1u32 << (nb - 1)) * x0b, nb)
+            u64::from(tcx1 - (1u32 << (nb - 1)) * x0b).div_ceil(1u64 << nb) as u32
         };
     }
     if !tby1.is_null() {
@@ -2056,7 +2038,7 @@ pub unsafe fn opj_dwt_get_band_coordinates(
         } else if tcy1 <= (1u32 << (nb - 1)) * y0b {
             0
         } else {
-            opj_intmath::opj_uint_ceildivpow2(tcy1 - (1u32 << (nb - 1)) * y0b, nb)
+            u64::from(tcy1 - (1u32 << (nb - 1)) * y0b).div_ceil(1u64 << nb) as u32
         };
     }
 }
@@ -2068,9 +2050,9 @@ pub unsafe fn opj_dwt_segment_grow(
     start: *mut u32,
     end: *mut u32,
 ) {
-    *start = opj_intmath::opj_uint_subs(*start, filter_width);
-    *end = opj_intmath::opj_uint_adds(*end, filter_width);
-    *end = opj_intmath::opj_uint_min(*end, max_size);
+    *start = (*start).saturating_sub(filter_width);
+    *end = (*end).saturating_add(filter_width);
+    *end = (*end).min(max_size);
 }
 
 /// Original C function: `opj_dwt_init_sparse_array` (openjpeg/src/lib/openjp2/dwt.c:2788).
@@ -2081,12 +2063,7 @@ pub unsafe fn opj_dwt_init_sparse_array(
     let tr_max = (*tilec).resolutions.add(numres as usize - 1);
     let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
     let h = ((*tr_max).y1 - (*tr_max).y0) as u32;
-    let sa = sparse_array::opj_sparse_array_int32_create(
-        w,
-        h,
-        opj_intmath::opj_uint_min(w, 64),
-        opj_intmath::opj_uint_min(h, 64),
-    );
+    let sa = sparse_array::opj_sparse_array_int32_create(w, h, w.min(64), h.min(64));
     let Ok(mut sa) = sa else {
         return None;
     };
@@ -2274,14 +2251,14 @@ pub unsafe fn opj_dwt_decode_partial_tile(
         let tr_hl_x0 = (*tr).bands[0].x0 as u32;
         let tr_lh_y0 = (*tr).bands[1].y0 as u32;
 
-        win_ll_x0 = opj_intmath::opj_uint_subs(win_ll_x0, tr_ll_x0);
-        win_ll_y0 = opj_intmath::opj_uint_subs(win_ll_y0, tr_ll_y0);
-        win_ll_x1 = opj_intmath::opj_uint_subs(win_ll_x1, tr_ll_x0);
-        win_ll_y1 = opj_intmath::opj_uint_subs(win_ll_y1, tr_ll_y0);
-        win_hl_x0 = opj_intmath::opj_uint_subs(win_hl_x0, tr_hl_x0);
-        win_hl_x1 = opj_intmath::opj_uint_subs(win_hl_x1, tr_hl_x0);
-        win_lh_y0 = opj_intmath::opj_uint_subs(win_lh_y0, tr_lh_y0);
-        win_lh_y1 = opj_intmath::opj_uint_subs(win_lh_y1, tr_lh_y0);
+        win_ll_x0 = win_ll_x0.saturating_sub(tr_ll_x0);
+        win_ll_y0 = win_ll_y0.saturating_sub(tr_ll_y0);
+        win_ll_x1 = win_ll_x1.saturating_sub(tr_ll_x0);
+        win_ll_y1 = win_ll_y1.saturating_sub(tr_ll_y0);
+        win_hl_x0 = win_hl_x0.saturating_sub(tr_hl_x0);
+        win_hl_x1 = win_hl_x1.saturating_sub(tr_hl_x0);
+        win_lh_y0 = win_lh_y0.saturating_sub(tr_lh_y0);
+        win_lh_y1 = win_lh_y1.saturating_sub(tr_lh_y0);
 
         opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
         opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
@@ -2290,36 +2267,24 @@ pub unsafe fn opj_dwt_decode_partial_tile(
 
         let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
             (
-                opj_intmath::opj_uint_min(2 * win_ll_x0, 2 * win_hl_x0 + 1),
-                opj_intmath::opj_uint_min(
-                    opj_intmath::opj_uint_max(2 * win_ll_x1, 2 * win_hl_x1 + 1),
-                    rw,
-                ),
+                2 * win_ll_x0.min(2 * win_hl_x0 + 1),
+                (2 * win_ll_x1.max(2 * win_hl_x1 + 1)).min(rw),
             )
         } else {
             (
-                opj_intmath::opj_uint_min(2 * win_hl_x0, 2 * win_ll_x0 + 1),
-                opj_intmath::opj_uint_min(
-                    opj_intmath::opj_uint_max(2 * win_hl_x1, 2 * win_ll_x1 + 1),
-                    rw,
-                ),
+                2 * win_hl_x0.min(2 * win_ll_x0 + 1),
+                (2 * win_hl_x1.max(2 * win_ll_x1 + 1)).min(rw),
             )
         };
         let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
             (
-                opj_intmath::opj_uint_min(2 * win_ll_y0, 2 * win_lh_y0 + 1),
-                opj_intmath::opj_uint_min(
-                    opj_intmath::opj_uint_max(2 * win_ll_y1, 2 * win_lh_y1 + 1),
-                    rh,
-                ),
+                2 * win_ll_y0.min(2 * win_lh_y0 + 1),
+                (2 * win_ll_y1.max(2 * win_lh_y1 + 1)).min(rh),
             )
         } else {
             (
-                opj_intmath::opj_uint_min(2 * win_lh_y0, 2 * win_ll_y0 + 1),
-                opj_intmath::opj_uint_min(
-                    opj_intmath::opj_uint_max(2 * win_lh_y1, 2 * win_ll_y1 + 1),
-                    rh,
-                ),
+                2 * win_lh_y0.min(2 * win_ll_y0 + 1),
+                (2 * win_lh_y1.max(2 * win_ll_y1 + 1)).min(rh),
             )
         };
 
@@ -2376,7 +2341,7 @@ pub unsafe fn opj_dwt_decode_partial_tile(
 
         let mut i = win_tr_x0;
         while i < win_tr_x1 {
-            let nb_cols = opj_intmath::opj_uint_min(4, win_tr_x1 - i);
+            let nb_cols = 4.min(win_tr_x1 - i);
             opj_dwt_interleave_partial_v(
                 v.mem,
                 v.cas,
@@ -2697,7 +2662,7 @@ pub unsafe fn opj_v8dwt_decode_step2(
 ) {
     let mut fl = l as *mut f32;
     let mut fw = w as *mut f32;
-    let imax = opj_intmath::opj_uint_min(end, m);
+    let imax = end.min(m);
     if start > 0 {
         fw = fw.add(2 * NB_ELTS_V8 * start as usize);
         fl = fw.sub(2 * NB_ELTS_V8);
@@ -2756,7 +2721,7 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
         (*dwt).wavelet.offset(a + 1),
         (*dwt).win_l_x0,
         (*dwt).win_l_x1,
-        opj_intmath::opj_int_min((*dwt).sn, (*dwt).dn - a as i32) as u32,
+        (*dwt).sn.min((*dwt).dn - a as i32) as u32,
         -OPJ_DWT_DELTA,
     );
     opj_v8dwt_decode_step2(
@@ -2764,7 +2729,7 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
         (*dwt).wavelet.offset(b + 1),
         (*dwt).win_h_x0,
         (*dwt).win_h_x1,
-        opj_intmath::opj_int_min((*dwt).dn, (*dwt).sn - b as i32) as u32,
+        (*dwt).dn.min((*dwt).sn - b as i32) as u32,
         -OPJ_DWT_GAMMA,
     );
     opj_v8dwt_decode_step2(
@@ -2772,7 +2737,7 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
         (*dwt).wavelet.offset(a + 1),
         (*dwt).win_l_x0,
         (*dwt).win_l_x1,
-        opj_intmath::opj_int_min((*dwt).sn, (*dwt).dn - a as i32) as u32,
+        (*dwt).sn.min((*dwt).dn - a as i32) as u32,
         -OPJ_DWT_BETA,
     );
     opj_v8dwt_decode_step2(
@@ -2780,7 +2745,7 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
         (*dwt).wavelet.offset(b + 1),
         (*dwt).win_h_x0,
         (*dwt).win_h_x1,
-        opj_intmath::opj_int_min((*dwt).dn, (*dwt).sn - b as i32) as u32,
+        (*dwt).dn.min((*dwt).sn - b as i32) as u32,
         -OPJ_DWT_ALPHA,
     );
 }
@@ -3023,7 +2988,7 @@ pub unsafe fn opj_dwt_decode_tile_97(
                 j -= NB_ELTS_V8 as u32;
             }
         } else {
-            let mut num_jobs = opj_intmath::opj_uint_max((num_threads as u32) / 2, 2);
+            let mut num_jobs = (num_threads as u32) / 2.max(2);
             if (rw / NB_ELTS_V8 as u32) < num_jobs {
                 num_jobs = rw / NB_ELTS_V8 as u32;
             }
@@ -3208,14 +3173,14 @@ pub unsafe fn opj_dwt_decode_partial_97(
         let tr_hl_x0 = (*tr).bands[0].x0 as u32;
         let tr_lh_y0 = (*tr).bands[1].y0 as u32;
 
-        win_ll_x0 = opj_intmath::opj_uint_subs(win_ll_x0, tr_ll_x0);
-        win_ll_y0 = opj_intmath::opj_uint_subs(win_ll_y0, tr_ll_y0);
-        win_ll_x1 = opj_intmath::opj_uint_subs(win_ll_x1, tr_ll_x0);
-        win_ll_y1 = opj_intmath::opj_uint_subs(win_ll_y1, tr_ll_y0);
-        win_hl_x0 = opj_intmath::opj_uint_subs(win_hl_x0, tr_hl_x0);
-        win_hl_x1 = opj_intmath::opj_uint_subs(win_hl_x1, tr_hl_x0);
-        win_lh_y0 = opj_intmath::opj_uint_subs(win_lh_y0, tr_lh_y0);
-        win_lh_y1 = opj_intmath::opj_uint_subs(win_lh_y1, tr_lh_y0);
+        win_ll_x0 = win_ll_x0.saturating_sub(tr_ll_x0);
+        win_ll_y0 = win_ll_y0.saturating_sub(tr_ll_y0);
+        win_ll_x1 = win_ll_x1.saturating_sub(tr_ll_x0);
+        win_ll_y1 = win_ll_y1.saturating_sub(tr_ll_y0);
+        win_hl_x0 = win_hl_x0.saturating_sub(tr_hl_x0);
+        win_hl_x1 = win_hl_x1.saturating_sub(tr_hl_x0);
+        win_lh_y0 = win_lh_y0.saturating_sub(tr_lh_y0);
+        win_lh_y1 = win_lh_y1.saturating_sub(tr_lh_y0);
 
         opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
         opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
@@ -3224,36 +3189,24 @@ pub unsafe fn opj_dwt_decode_partial_97(
 
         let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
             (
-                opj_intmath::opj_uint_min(2 * win_ll_x0, 2 * win_hl_x0 + 1),
-                opj_intmath::opj_uint_min(
-                    opj_intmath::opj_uint_max(2 * win_ll_x1, 2 * win_hl_x1 + 1),
-                    rw,
-                ),
+                2 * win_ll_x0.min(2 * win_hl_x0 + 1),
+                (2 * win_ll_x1.max(2 * win_hl_x1 + 1)).min(rw),
             )
         } else {
             (
-                opj_intmath::opj_uint_min(2 * win_hl_x0, 2 * win_ll_x0 + 1),
-                opj_intmath::opj_uint_min(
-                    opj_intmath::opj_uint_max(2 * win_hl_x1, 2 * win_ll_x1 + 1),
-                    rw,
-                ),
+                2 * win_hl_x0.min(2 * win_ll_x0 + 1),
+                (2 * win_hl_x1.max(2 * win_ll_x1 + 1)).min(rw),
             )
         };
         let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
             (
-                opj_intmath::opj_uint_min(2 * win_ll_y0, 2 * win_lh_y0 + 1),
-                opj_intmath::opj_uint_min(
-                    opj_intmath::opj_uint_max(2 * win_ll_y1, 2 * win_lh_y1 + 1),
-                    rh,
-                ),
+                2 * win_ll_y0.min(2 * win_lh_y0 + 1),
+                (2 * win_ll_y1.max(2 * win_lh_y1 + 1)).min(rh),
             )
         } else {
             (
-                opj_intmath::opj_uint_min(2 * win_lh_y0, 2 * win_ll_y0 + 1),
-                opj_intmath::opj_uint_min(
-                    opj_intmath::opj_uint_max(2 * win_lh_y1, 2 * win_ll_y1 + 1),
-                    rh,
-                ),
+                2 * win_lh_y0.min(2 * win_ll_y0 + 1),
+                (2 * win_lh_y1.max(2 * win_ll_y1 + 1)).min(rh),
             )
         };
 
@@ -3268,12 +3221,7 @@ pub unsafe fn opj_dwt_decode_partial_97(
                 || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
                     && j < win_lh_y1 + v.sn as u32)
             {
-                opj_v8dwt_interleave_partial_h(
-                    &mut h,
-                    &mut sa,
-                    j,
-                    opj_intmath::opj_uint_min(NB_ELTS_V8 as u32, rh - j),
-                );
+                opj_v8dwt_interleave_partial_h(&mut h, &mut sa, j, (NB_ELTS_V8 as u32).min(rh - j));
                 opj_v8dwt_decode(&mut h);
                 let h_wavelet_width = win_tr_x1 - win_tr_x0;
                 let h_wavelet_height = NB_ELTS_V8 as u32;
@@ -3342,7 +3290,7 @@ pub unsafe fn opj_dwt_decode_partial_97(
 
         j = win_tr_x0;
         while j < win_tr_x1 {
-            let nb_elts = opj_intmath::opj_uint_min(NB_ELTS_V8 as u32, win_tr_x1 - j);
+            let nb_elts = (NB_ELTS_V8 as u32).min(win_tr_x1 - j);
             opj_v8dwt_interleave_partial_v(&mut v, &mut sa, j, nb_elts);
             opj_v8dwt_decode(&mut v);
 
@@ -3395,12 +3343,12 @@ pub unsafe fn opj_dwt_decode_partial_97(
 
 /// Original C function: `opj_dwt_decode_real` (openjpeg/src/lib/openjp2/dwt.c:4070).
 pub unsafe fn opj_dwt_decode_real(
-    p_tcd: *mut tcd::opj_tcd,
+    p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Result<(), DwtError> {
-    if (*p_tcd).whole_tile_decoding {
-        opj_dwt_decode_tile_97((*p_tcd).thread_pool, tilec, numres)
+    if p_tcd.whole_tile_decoding {
+        opj_dwt_decode_tile_97(p_tcd.thread_pool, tilec, numres)
     } else {
         opj_dwt_decode_partial_97(tilec, numres)
     }

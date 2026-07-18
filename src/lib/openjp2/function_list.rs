@@ -4,29 +4,34 @@ use super::{cio, event};
 
 const OPJ_VALIDATION_SIZE: usize = 10;
 
-// Still unsafe because registered J2K/JP2 procedures currently dereference raw
-// codec, stream, and event-manager pointers at their module boundaries.
-pub type Procedure<C> = unsafe fn(*mut C, *mut cio::Stream, *mut event::opj_event_mgr) -> bool;
+/// Executable codec procedure used by J2K/JP2 setup pipelines.
+pub trait Procedure<C> {
+    fn run(
+        &mut self,
+        codec: &mut C,
+        stream: &mut dyn cio::CodecStream,
+        events: &mut dyn event::EventReporter,
+    ) -> Result<(), ProcedureError>;
+}
 
-#[derive(Clone, Debug)]
+/// Failure returned by a codec setup/read/write procedure.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProcedureError;
+
+/// Ordered procedure pipeline for codec validation and execution phases.
+#[derive(Default)]
 pub struct ProcedureList<C> {
-    pub procedures: Vec<Procedure<C>>,
+    pub procedures: Vec<Box<dyn Procedure<C>>>,
 }
 
-impl<C> Default for ProcedureList<C> {
-    fn default() -> Self {
-        Self {
-            procedures: Vec::with_capacity(OPJ_VALIDATION_SIZE),
+impl<C: 'static> ProcedureList<C> {
+    pub fn add<P>(&mut self, procedure: P)
+    where
+        P: Procedure<C> + 'static,
+    {
+        if self.procedures.capacity() == 0 {
+            self.procedures.reserve(OPJ_VALIDATION_SIZE);
         }
-    }
-}
-
-impl<C> ProcedureList<C> {
-    pub fn add(&mut self, procedure: Procedure<C>) {
-        self.procedures.push(procedure);
-    }
-
-    pub fn clear(&mut self) {
-        self.procedures.clear();
+        self.procedures.push(Box::new(procedure));
     }
 }

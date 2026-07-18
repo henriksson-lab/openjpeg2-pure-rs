@@ -1,4 +1,4 @@
-use super::{bio, event, j2k, openjpeg, opj_intmath, pi, tcd, tgt};
+use super::{bio, event, j2k, openjpeg, pi, tcd, tgt};
 use core::{mem::size_of, ptr};
 use openjpeg::opj_prog_order::Unknown;
 const OPJ_PROFILE_CINEMA_4K: u16 = 0x0004;
@@ -11,12 +11,14 @@ const OPJ_J2K_DEFAULT_NB_SEGS: u32 = 10;
 
 // Translation scaffold for OpenJPEG core module `t2`.
 
+/// Tier-2 packet encoding mode.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum T2Mode {
     ThresholdCalculation,
     FinalPass,
 }
 
+/// Errors returned while encoding or decoding tier-2 packets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum T2Error {
     PacketIterator,
@@ -28,18 +30,18 @@ pub enum T2Error {
     ComponentSizeExceeded,
 }
 
+/// Result of parsing one packet header.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PacketHeader {
     pub data_present: bool,
     pub bytes_read: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct T2 {
-    /// C type: `opj_image_t *`
-    pub image: *mut openjpeg::opj_image,
-    /// C type: `opj_cp_t *`
-    pub cp: *mut j2k::opj_cp,
+/// Tier-2 packet coder state linking image geometry and coding parameters.
+#[derive(Debug)]
+pub struct T2<'a> {
+    image: &'a mut openjpeg::opj_image,
+    cp: &'a mut j2k::opj_cp,
 }
 
 /// Original C function: `opj_t2_putcommacode` (openjpeg/src/lib/openjp2/t2.c:167).
@@ -107,24 +109,24 @@ pub fn opj_t2_getnumpasses(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError>
 /// `p_dest`, and any optional codestream/marker-info pointers must be valid for
 /// the packet encode operation and match the tile layout.
 pub unsafe fn opj_t2_encode_packets(
-    p_t2: &mut T2,
+    p_t2: &mut T2<'_>,
     p_tile_no: u32,
-    p_tile: *mut tcd::opj_tcd_tile,
+    p_tile: &mut tcd::opj_tcd_tile,
     p_maxlayers: u32,
-    p_dest: *mut u8,
-    mut p_max_len: u32,
+    p_dest: &mut [u8],
     cstr_info: *mut openjpeg::opj_codestream_info,
     p_marker_info: *mut tcd::opj_tcd_marker_info,
     p_tp_num: u32,
     p_tp_pos: i32,
     p_pino: u32,
     p_t2_mode: T2Mode,
-    mut p_manager: Option<&mut event::EventManager>,
+    p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, T2Error> {
-    let mut l_current_data = p_dest;
+    let mut l_current_data = p_dest.as_mut_ptr();
+    let mut p_max_len = p_dest.len() as u32;
     let mut data_written = 0;
-    let l_image = p_t2.image;
-    let l_cp = p_t2.cp;
+    let l_image = p_t2.image as *mut openjpeg::opj_image;
+    let l_cp = p_t2.cp as *mut j2k::opj_cp;
     let l_tcp = ((*l_cp).tcps as *mut j2k::opj_tcp).add(p_tile_no as usize);
     let pocno = if (*l_cp).rsiz == OPJ_PROFILE_CINEMA_4K {
         2
@@ -137,31 +139,31 @@ pub unsafe fn opj_t2_encode_packets(
     } else {
         1
     };
-    let l_nb_pocs = (*l_tcp).numpocs + 1;
-
-    let l_pi = pi::opj_pi_initialise_encode(
-        l_image,
-        l_cp,
+    let mut l_pi = match pi::opj_pi_initialise_encode(
+        &*l_image,
+        &mut *l_cp,
         p_tile_no,
         p_t2_mode,
-        p_manager.as_deref_mut(),
-    );
-    if l_pi.is_null() {
-        return Err(T2Error::PacketIterator);
-    }
+        &mut *p_manager,
+    ) {
+        Some(pi) => pi,
+        None => return Err(T2Error::PacketIterator),
+    };
+    let l_pi_ptr = l_pi.as_mut_ptr();
 
     if p_t2_mode == T2Mode::ThresholdCalculation {
         let mut compno = 0;
         while compno < l_max_comp {
             let mut l_comp_len = 0;
-            let mut l_current_pi = l_pi;
+            let mut l_current_pi = l_pi_ptr;
             let mut poc = 0;
             while poc < pocno {
                 let l_tp_num = compno;
-                pi::opj_pi_create_encode(l_pi, l_cp, p_tile_no, poc, l_tp_num, p_tp_pos, p_t2_mode);
+                pi::opj_pi_create_encode(
+                    l_pi_ptr, &mut *l_cp, p_tile_no, poc, l_tp_num, p_tp_pos, p_t2_mode,
+                );
 
                 if (*l_current_pi).poc.prg == Unknown {
-                    pi::opj_pi_destroy(l_pi, l_nb_pocs);
                     return Err(T2Error::UnknownProgression);
                 }
                 while pi::opj_pi_next(&mut *l_current_pi) {
@@ -169,17 +171,14 @@ pub unsafe fn opj_t2_encode_packets(
                         let l_nb_bytes = match opj_t2_encode_packet(
                             p_tile_no,
                             p_tile,
-                            l_tcp,
-                            l_current_pi,
-                            l_current_data,
-                            p_max_len,
+                            &mut *l_tcp,
+                            &mut *l_current_pi,
+                            core::slice::from_raw_parts_mut(l_current_data, p_max_len as usize),
                             cstr_info,
                             p_t2_mode,
-                            p_manager.as_deref_mut(),
                         ) {
                             Ok(bytes_written) => bytes_written,
                             Err(err) => {
-                                pi::opj_pi_destroy(l_pi, l_nb_pocs);
                                 return Err(err);
                             }
                         };
@@ -190,7 +189,6 @@ pub unsafe fn opj_t2_encode_packets(
                     }
                 }
                 if (*l_enc).m_max_comp_size != 0 && l_comp_len > (*l_enc).m_max_comp_size {
-                    pi::opj_pi_destroy(l_pi, l_nb_pocs);
                     return Err(T2Error::ComponentSizeExceeded);
                 }
                 l_current_pi = l_current_pi.add(1);
@@ -199,11 +197,12 @@ pub unsafe fn opj_t2_encode_packets(
             compno += 1;
         }
     } else {
-        pi::opj_pi_create_encode(l_pi, l_cp, p_tile_no, p_pino, p_tp_num, p_tp_pos, p_t2_mode);
+        pi::opj_pi_create_encode(
+            l_pi_ptr, &mut *l_cp, p_tile_no, p_pino, p_tp_num, p_tp_pos, p_t2_mode,
+        );
 
-        let l_current_pi = l_pi.add(p_pino as usize);
+        let l_current_pi = l_pi_ptr.add(p_pino as usize);
         if (*l_current_pi).poc.prg == Unknown {
-            pi::opj_pi_destroy(l_pi, l_nb_pocs);
             return Err(T2Error::UnknownProgression);
         }
 
@@ -211,7 +210,7 @@ pub unsafe fn opj_t2_encode_packets(
             assert!((*p_marker_info).packet_count == 0);
             assert!((&(*p_marker_info).p_packet_size).is_empty());
             (*p_marker_info).p_packet_size =
-                vec![0; pi::opj_get_encoding_packet_count(l_image, l_cp, p_tile_no) as usize];
+                vec![0; pi::opj_get_encoding_packet_count(&*l_image, &*l_cp, p_tile_no) as usize];
         }
 
         while pi::opj_pi_next(&mut *l_current_pi) {
@@ -219,17 +218,14 @@ pub unsafe fn opj_t2_encode_packets(
                 let l_nb_bytes = match opj_t2_encode_packet(
                     p_tile_no,
                     p_tile,
-                    l_tcp,
-                    l_current_pi,
-                    l_current_data,
-                    p_max_len,
+                    &mut *l_tcp,
+                    &mut *l_current_pi,
+                    core::slice::from_raw_parts_mut(l_current_data, p_max_len as usize),
                     cstr_info,
                     p_t2_mode,
-                    p_manager.as_deref_mut(),
                 ) {
                     Ok(bytes_written) => bytes_written,
                     Err(err) => {
-                        pi::opj_pi_destroy(l_pi, l_nb_pocs);
                         return Err(err);
                     }
                 };
@@ -264,12 +260,11 @@ pub unsafe fn opj_t2_encode_packets(
                     }
                     (*cstr_info).packno += 1;
                 }
-                (*p_tile).packno += 1;
+                p_tile.packno += 1;
             }
         }
     }
 
-    pi::opj_pi_destroy(l_pi, l_nb_pocs);
     Ok(data_written)
 }
 
@@ -284,35 +279,38 @@ pub fn opj_null_jas_fprintf() {}
 /// to live translated codec state. Packet buffers must be valid for the lengths
 /// advertised by the surrounding codestream structures.
 pub unsafe fn opj_t2_decode_packets(
-    tcd: *mut tcd::opj_tcd,
-    p_t2: &mut T2,
+    p_t2: &mut T2<'_>,
     p_tile_no: u32,
-    p_tile: *mut tcd::opj_tcd_tile,
-    p_src: *mut u8,
-    mut p_max_len: u32,
+    p_tile: &mut tcd::opj_tcd_tile,
+    win_x0: u32,
+    win_y0: u32,
+    win_x1: u32,
+    win_y1: u32,
+    p_src: &[u8],
     p_cstr_index: *mut openjpeg::opj_codestream_info_v2,
-    mut p_manager: Option<&mut event::EventManager>,
+    p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, T2Error> {
-    let mut l_current_data = p_src;
-    let l_image = p_t2.image;
-    let l_cp = p_t2.cp;
-    let l_tcp = ((*p_t2.cp).tcps as *mut j2k::opj_tcp).add(p_tile_no as usize);
-    let l_nb_pocs = (*l_tcp).numpocs + 1;
+    let mut l_current_data = p_src.as_ptr() as *mut u8;
+    let mut p_max_len = p_src.len() as u32;
+    let p_src_ptr = p_src.as_ptr() as *mut u8;
+    let l_image = p_t2.image as *mut openjpeg::opj_image;
+    let l_cp = p_t2.cp as *mut j2k::opj_cp;
+    let l_tcp = (p_t2.cp.tcps as *mut j2k::opj_tcp).add(p_tile_no as usize);
     let l_pack_info = ptr::null_mut();
     let _ = p_cstr_index;
 
-    let l_pi = pi::opj_pi_create_decode(l_image, l_cp, p_tile_no, p_manager.as_deref_mut());
-    if l_pi.is_null() {
-        return Err(T2Error::PacketIterator);
-    }
+    let mut l_pi = match pi::opj_pi_create_decode(&*l_image, &*l_cp, p_tile_no, &mut *p_manager) {
+        Some(pi) => pi,
+        None => return Err(T2Error::PacketIterator),
+    };
+    let l_pi_ptr = l_pi.as_mut_ptr();
 
-    let mut l_current_pi = l_pi;
+    let mut l_current_pi = l_pi_ptr;
     let mut pino = 0;
     while pino <= (*l_tcp).numpocs {
         let mut l_img_comp: *mut openjpeg::opj_image_comp;
 
         if (*l_current_pi).poc.prg == Unknown {
-            pi::opj_pi_destroy(l_pi, l_nb_pocs);
             return Err(T2Error::UnknownProgression);
         }
         let mut first_pass_failed = vec![true; (*l_image).numcomps as usize];
@@ -323,7 +321,8 @@ pub unsafe fn opj_t2_decode_packets(
             if (*l_current_pi).layno >= (*l_tcp).num_layers_to_decode {
                 skip_packet = true;
             } else {
-                let tilec = (&mut (*p_tile).comps)
+                let tilec = p_tile
+                    .comps
                     .as_mut_ptr()
                     .add((*l_current_pi).compno as usize);
                 if (*l_current_pi).resno >= (*tilec).minimum_num_resolutions {
@@ -338,7 +337,13 @@ pub unsafe fn opj_t2_decode_packets(
                         let prec = ((*band).precincts as *mut tcd::opj_tcd_precinct)
                             .add((*l_current_pi).precno as usize);
                         if tcd::opj_tcd_is_subband_area_of_interest(
-                            tcd,
+                            &*l_tcp,
+                            &*l_image,
+                            p_tile,
+                            win_x0,
+                            win_y0,
+                            win_x1,
+                            win_y1,
                             (*l_current_pi).compno,
                             (*l_current_pi).resno,
                             (*band).bandno,
@@ -360,38 +365,32 @@ pub unsafe fn opj_t2_decode_packets(
                 let bytes_read = match opj_t2_decode_packet(
                     p_t2,
                     p_tile,
-                    l_tcp,
-                    l_current_pi,
-                    l_current_data,
-                    p_max_len,
+                    &mut *l_tcp,
+                    &mut *l_current_pi,
+                    core::slice::from_raw_parts(l_current_data, p_max_len as usize),
                     l_pack_info,
-                    p_manager.as_deref_mut(),
                 ) {
                     Ok(bytes_read) => bytes_read,
                     Err(err) => {
-                        pi::opj_pi_destroy(l_pi, l_nb_pocs);
                         return Err(err);
                     }
                 };
                 l_img_comp = ((*l_image).comps as *mut openjpeg::opj_image_comp)
                     .add((*l_current_pi).compno as usize);
                 (*l_img_comp).resno_decoded =
-                    opj_intmath::opj_uint_max((*l_current_pi).resno, (*l_img_comp).resno_decoded);
+                    (*l_current_pi).resno.max((*l_img_comp).resno_decoded);
                 bytes_read
             } else {
                 match opj_t2_skip_packet(
                     p_t2,
                     p_tile,
-                    l_tcp,
-                    l_current_pi,
-                    l_current_data,
-                    p_max_len,
+                    &mut *l_tcp,
+                    &mut *l_current_pi,
+                    core::slice::from_raw_parts(l_current_data, p_max_len as usize),
                     l_pack_info,
-                    p_manager.as_deref_mut(),
                 ) {
                     Ok(bytes_read) => bytes_read,
                     Err(err) => {
-                        pi::opj_pi_destroy(l_pi, l_nb_pocs);
                         return Err(err);
                     }
                 }
@@ -415,12 +414,14 @@ pub unsafe fn opj_t2_decode_packets(
         pino += 1;
     }
 
-    pi::opj_pi_destroy(l_pi, l_nb_pocs);
-    Ok(l_current_data.offset_from(p_src) as u32)
+    Ok(l_current_data.offset_from(p_src_ptr) as u32)
 }
 
 /// Original C function: `opj_t2_create` (openjpeg/src/lib/openjp2/t2.c:599).
-pub fn opj_t2_create(p_image: *mut openjpeg::opj_image, p_cp: *mut j2k::opj_cp) -> Box<T2> {
+pub fn opj_t2_create<'a>(
+    p_image: &'a mut openjpeg::opj_image,
+    p_cp: &'a mut j2k::opj_cp,
+) -> Box<T2<'a>> {
     Box::new(T2 {
         image: p_image,
         cp: p_cp,
@@ -434,49 +435,30 @@ pub fn opj_t2_create(p_image: *mut openjpeg::opj_image, p_cp: *mut j2k::opj_cp) 
 /// Tile, TCP, PI, source-buffer, and data-read pointers must be live and
 /// mutually consistent with the current packet iterator position.
 pub unsafe fn opj_t2_decode_packet(
-    p_t2: &mut T2,
-    p_tile: *mut tcd::opj_tcd_tile,
-    p_tcp: *mut j2k::opj_tcp,
-    p_pi: *mut pi::PiIterator,
-    mut p_src: *mut u8,
-    mut p_max_length: u32,
+    p_t2: &mut T2<'_>,
+    p_tile: &mut tcd::opj_tcd_tile,
+    p_tcp: &mut j2k::opj_tcp,
+    p_pi: &mut pi::PiIterator<'_>,
+    p_src: &[u8],
     p_pack_info: *mut openjpeg::opj_packet_info,
-    mut p_manager: Option<&mut event::EventManager>,
 ) -> Result<u32, T2Error> {
     let mut l_nb_total_bytes_read = 0;
-
-    let header = match opj_t2_read_packet_header(
-        p_t2,
-        p_tile,
-        p_tcp,
-        p_pi,
-        p_src,
-        p_max_length,
-        p_pack_info,
-        p_manager.as_deref_mut(),
-    ) {
+    let header = match opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info) {
         Ok(header) => header,
         Err(err) => return Err(err),
     };
 
-    p_src = p_src.add(header.bytes_read as usize);
     l_nb_total_bytes_read += header.bytes_read;
-    p_max_length -= header.bytes_read;
 
     if header.data_present {
-        let l_nb_bytes_read = match opj_t2_read_packet_data(
-            p_t2,
-            p_tile,
-            p_pi,
-            p_src,
-            p_max_length,
-            p_manager.as_deref_mut(),
-        ) {
-            Ok(bytes_read) => bytes_read,
-            Err(_) => {
-                return Err(T2Error::SegmentTooLong);
-            }
-        };
+        let l_nb_bytes_read =
+            match opj_t2_read_packet_data(p_t2, p_tile, p_pi, &p_src[header.bytes_read as usize..])
+            {
+                Ok(bytes_read) => bytes_read,
+                Err(_) => {
+                    return Err(T2Error::SegmentTooLong);
+                }
+            };
         l_nb_total_bytes_read += l_nb_bytes_read;
     }
 
@@ -491,32 +473,29 @@ pub unsafe fn opj_t2_decode_packet(
 /// mutually consistent with the current packet iterator position.
 pub unsafe fn opj_t2_encode_packet(
     tileno: u32,
-    tile: *mut tcd::opj_tcd_tile,
-    tcp: *mut j2k::opj_tcp,
-    pi: *mut pi::PiIterator,
-    dest: *mut u8,
-    mut length: u32,
+    tile: &mut tcd::opj_tcd_tile,
+    tcp: &mut j2k::opj_tcp,
+    pi: &mut pi::PiIterator<'_>,
+    dest: &mut [u8],
     cstr_info: *mut openjpeg::opj_codestream_info,
     p_t2_mode: T2Mode,
-    p_manager: Option<&mut event::EventManager>,
 ) -> Result<u32, T2Error> {
-    let p_manager = p_manager.map_or(ptr::null_mut(), |manager| {
-        manager as *mut event::EventManager
-    });
-    let mut c = dest;
-    let compno = (*pi).compno;
-    let resno = (*pi).resno;
-    let precno = (*pi).precno;
-    let layno = (*pi).layno;
-    let tilec = (&mut (*tile).comps).as_mut_ptr().add(compno as usize);
+    let dest_ptr = dest.as_mut_ptr();
+    let mut c = dest_ptr;
+    let mut length = dest.len() as u32;
+    let compno = pi.compno;
+    let resno = pi.resno;
+    let precno = pi.precno;
+    let layno = pi.layno;
+    let tilec = tile.comps.as_mut_ptr().add(compno as usize);
     let res = ((*tilec).resolutions as *mut tcd::opj_tcd_resolution).add(resno as usize);
     let packet_empty = false;
+    let mut manager = pi.manager;
 
-    if ((*tcp).csty & J2K_CP_CSTY_SOP) != 0 {
+    if (tcp.csty & J2K_CP_CSTY_SOP) != 0 {
         if length < 6 {
             if p_t2_mode == T2Mode::FinalPass {
-                event::opj_event_msg(
-                    p_manager,
+                manager.as_mut().emit(
                     event::EventKind::Error,
                     c"opj_t2_encode_packet(): insufficient output buffer\n",
                 );
@@ -527,8 +506,8 @@ pub unsafe fn opj_t2_encode_packet(
         *c.add(1) = 145;
         *c.add(2) = 0;
         *c.add(3) = 4;
-        *c.add(4) = (((*tile).packno >> 8) & 0xff) as u8;
-        *c.add(5) = ((*tile).packno & 0xff) as u8;
+        *c.add(4) = ((tile.packno >> 8) & 0xff) as u8;
+        *c.add(5) = (tile.packno & 0xff) as u8;
         c = c.add(6);
         length -= 6;
     }
@@ -539,8 +518,7 @@ pub unsafe fn opj_t2_encode_packet(
         while bandno < (*res).numbands {
             if !tcd::opj_tcd_is_band_empty(&*band) {
                 if precno >= (*res).pw * (*res).ph {
-                    event::opj_event_msg(
-                        p_manager,
+                    manager.as_mut().emit(
                         event::EventKind::Error,
                         c"opj_t2_encode_packet(): invalid precinct\n",
                     );
@@ -571,14 +549,6 @@ pub unsafe fn opj_t2_encode_packet(
         }
     }
 
-    if c.is_null() && length != 0 {
-        event::opj_event_msg(
-            p_manager,
-            event::EventKind::Error,
-            c"opj_t2_encode_packet(): null packet header buffer\n",
-        );
-        return Err(T2Error::PacketHeader);
-    }
     let mut empty_bio_header = [];
     let bio_header = if length == 0 {
         &mut empty_bio_header[..]
@@ -595,8 +565,7 @@ pub unsafe fn opj_t2_encode_packet(
     while !packet_empty && bandno < (*res).numbands {
         if !tcd::opj_tcd_is_band_empty(&*band) {
             if precno >= (*res).pw * (*res).ph {
-                event::opj_event_msg(
-                    p_manager,
+                manager.as_mut().emit(
                     event::EventKind::Error,
                     c"opj_t2_encode_packet(): invalid precinct\n",
                 );
@@ -625,9 +594,9 @@ pub unsafe fn opj_t2_encode_packet(
             cblkno = 0;
             while cblkno < l_nb_blocks {
                 let layer = ((*cblk).layers as *mut tcd::opj_tcd_layer).add(layno as usize);
-                let mut increment = 0;
-                let mut nump = 0;
-                let mut len = 0;
+                let mut increment = 0u32;
+                let mut nump = 0u32;
+                let mut len = 0u32;
 
                 if (*cblk).numpasses == 0 {
                     if tgt::opj_tgt_encode(
@@ -672,11 +641,10 @@ pub unsafe fn opj_t2_encode_packet(
                     nump += 1;
                     len += (*pass).len;
                     if (*pass).term != 0 || passno == ((*cblk).numpasses + (*layer).numpasses) - 1 {
-                        increment = opj_intmath::opj_int_max(
-                            increment as i32,
-                            opj_intmath::opj_int_floorlog2(len as i32) + 1
+                        increment = (increment as i32).max(
+                            len.checked_ilog2().unwrap_or(0) as i32 + 1
                                 - ((*cblk).numlenbits as i32
-                                    + opj_intmath::opj_int_floorlog2(nump as i32)),
+                                    + nump.checked_ilog2().unwrap_or(0) as i32),
                         ) as u32;
                         len = 0;
                         nump = 0;
@@ -698,7 +666,7 @@ pub unsafe fn opj_t2_encode_packet(
                         if bio::opj_bio_write(
                             &mut bio,
                             len,
-                            (*cblk).numlenbits + opj_intmath::opj_int_floorlog2(nump as i32) as u32,
+                            (*cblk).numlenbits + nump.checked_ilog2().unwrap_or(0),
                         )
                         .is_err()
                         {
@@ -725,11 +693,10 @@ pub unsafe fn opj_t2_encode_packet(
     c = c.add(l_nb_bytes as usize);
     length -= l_nb_bytes;
 
-    if ((*tcp).csty & J2K_CP_CSTY_EPH) != 0 {
+    if (tcp.csty & J2K_CP_CSTY_EPH) != 0 {
         if length < 2 {
             if p_t2_mode == T2Mode::FinalPass {
-                event::opj_event_msg(
-                    p_manager,
+                manager.as_mut().emit(
                     event::EventKind::Error,
                     c"opj_t2_encode_packet(): insufficient output buffer\n",
                 );
@@ -745,7 +712,7 @@ pub unsafe fn opj_t2_encode_packet(
     if !cstr_info.is_null() && (*cstr_info).index_write != 0 {
         let info_tl = (*cstr_info).tile.add(tileno as usize);
         let info_pk = (*info_tl).packet.add((*cstr_info).packno as usize);
-        (*info_pk).end_ph_pos = c.offset_from(dest) as i64;
+        (*info_pk).end_ph_pos = c.offset_from(dest_ptr) as i64;
     }
 
     band = (*res).bands.as_mut_ptr();
@@ -768,8 +735,7 @@ pub unsafe fn opj_t2_encode_packet(
                 }
                 if (*layer).len > length {
                     if p_t2_mode == T2Mode::FinalPass {
-                        event::opj_event_msg(
-                            p_manager,
+                        manager.as_mut().emit(
                             event::EventKind::Error,
                             c"opj_t2_encode_packet(): insufficient output buffer\n",
                         );
@@ -799,8 +765,8 @@ pub unsafe fn opj_t2_encode_packet(
         bandno += 1;
     }
 
-    assert!(c >= dest);
-    Ok(c.offset_from(dest) as u32)
+    assert!(c >= dest_ptr);
+    Ok(c.offset_from(dest_ptr) as u32)
 }
 
 /// Original C function: `opj_t2_skip_packet` (openjpeg/src/lib/openjp2/t2.c:1008).
@@ -810,42 +776,25 @@ pub unsafe fn opj_t2_encode_packet(
 /// Tile, TCP, PI, source-buffer, and data-read pointers must be live and
 /// mutually consistent with the current packet iterator position.
 pub unsafe fn opj_t2_skip_packet(
-    p_t2: &mut T2,
-    p_tile: *mut tcd::opj_tcd_tile,
-    p_tcp: *mut j2k::opj_tcp,
-    p_pi: *mut pi::PiIterator,
-    p_src: *mut u8,
-    p_max_length: u32,
+    p_t2: &mut T2<'_>,
+    p_tile: &mut tcd::opj_tcd_tile,
+    p_tcp: &mut j2k::opj_tcp,
+    p_pi: &mut pi::PiIterator<'_>,
+    p_src: &[u8],
     p_pack_info: *mut openjpeg::opj_packet_info,
-    mut p_manager: Option<&mut event::EventManager>,
 ) -> Result<u32, T2Error> {
     let mut l_nb_total_bytes_read = 0;
 
-    let header = match opj_t2_read_packet_header(
-        p_t2,
-        p_tile,
-        p_tcp,
-        p_pi,
-        p_src,
-        p_max_length,
-        p_pack_info,
-        p_manager.as_deref_mut(),
-    ) {
+    let header = match opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info) {
         Ok(header) => header,
         Err(err) => return Err(err),
     };
 
     l_nb_total_bytes_read += header.bytes_read;
-    let p_max_length = p_max_length - header.bytes_read;
+    let p_max_length = (p_src.len() as u32) - header.bytes_read;
 
     if header.data_present {
-        let l_nb_bytes_read = match opj_t2_skip_packet_data(
-            p_t2,
-            p_tile,
-            p_pi,
-            p_max_length,
-            p_manager.as_deref_mut(),
-        ) {
+        let l_nb_bytes_read = match opj_t2_skip_packet_data(p_t2, p_tile, p_pi, p_max_length) {
             Ok(bytes_read) => bytes_read,
             Err(_) => {
                 return Err(T2Error::SegmentTooLong);
@@ -863,40 +812,38 @@ pub unsafe fn opj_t2_skip_packet(
 /// Tile, TCP, PI, packet-header, modified-length, and data-present pointers must
 /// be valid for the packet header currently selected by the iterator.
 pub unsafe fn opj_t2_read_packet_header(
-    p_t2: &mut T2,
-    p_tile: *mut tcd::opj_tcd_tile,
-    p_tcp: *mut j2k::opj_tcp,
-    p_pi: *mut pi::PiIterator,
-    p_src_data: *mut u8,
-    p_max_length: u32,
+    p_t2: &mut T2<'_>,
+    p_tile: &mut tcd::opj_tcd_tile,
+    p_tcp: &mut j2k::opj_tcp,
+    p_pi: &mut pi::PiIterator<'_>,
+    p_src_data: &[u8],
     p_pack_info: *mut openjpeg::opj_packet_info,
-    p_manager: Option<&mut event::EventManager>,
 ) -> Result<PacketHeader, T2Error> {
-    let p_manager = p_manager.map_or(ptr::null_mut(), |manager| {
-        manager as *mut event::EventManager
-    });
-    let mut l_current_data = p_src_data;
-    let l_cp = p_t2.cp;
-    let l_res = ((*(&mut (*p_tile).comps)
-        .as_mut_ptr()
-        .add((*p_pi).compno as usize))
-    .resolutions as *mut tcd::opj_tcd_resolution)
-        .add((*p_pi).resno as usize);
+    let p_src_ptr = p_src_data.as_ptr() as *mut u8;
+    let p_max_length = p_src_data.len() as u32;
+    let mut l_current_data = p_src_ptr;
+    let l_cp = p_t2.cp as *mut j2k::opj_cp;
+    let l_res = ((*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize)).resolutions
+        as *mut tcd::opj_tcd_resolution)
+        .add(p_pi.resno as usize);
+    let mut manager = p_pi.manager;
 
-    if (*p_pi).layno == 0 {
+    if p_pi.layno == 0 {
         let mut l_band = (*l_res).bands.as_mut_ptr();
         let mut bandno = 0;
         while bandno < (*l_res).numbands {
             if !tcd::opj_tcd_is_band_empty(&*l_band) {
-                if !((*p_pi).precno
+                if !(p_pi.precno
                     < ((*l_band).precincts_data_size as usize / size_of::<tcd::opj_tcd_precinct>())
                         as u32)
                 {
-                    event::opj_event_msg(p_manager, event::EventKind::Error, c"Invalid precinct\n");
+                    manager
+                        .as_mut()
+                        .emit(event::EventKind::Error, c"Invalid precinct\n");
                     return Err(T2Error::PacketHeader);
                 }
-                let l_prc = ((*l_band).precincts as *mut tcd::opj_tcd_precinct)
-                    .add((*p_pi).precno as usize);
+                let l_prc =
+                    ((*l_band).precincts as *mut tcd::opj_tcd_precinct).add(p_pi.precno as usize);
                 tgt::opj_tgt_reset((*l_prc).incltree.as_mut().unwrap());
                 tgt::opj_tgt_reset((*l_prc).imsbtree.as_mut().unwrap());
                 let mut l_cblk = match (*l_prc).cblks {
@@ -917,19 +864,16 @@ pub unsafe fn opj_t2_read_packet_header(
         }
     }
 
-    if ((*p_tcp).csty & J2K_CP_CSTY_SOP) != 0 {
+    if (p_tcp.csty & J2K_CP_CSTY_SOP) != 0 {
         if p_max_length < 6 {
-            event::opj_event_msg(
-                p_manager,
+            manager.as_mut().emit(
                 event::EventKind::Warning,
                 c"Not enough space for expected SOP marker\n",
             );
         } else if *l_current_data != 0xff || *l_current_data.add(1) != 0x91 {
-            event::opj_event_msg(
-                p_manager,
-                event::EventKind::Warning,
-                c"Expected SOP marker\n",
-            );
+            manager
+                .as_mut()
+                .emit(event::EventKind::Warning, c"Expected SOP marker\n");
         } else {
             l_current_data = l_current_data.add(6);
         }
@@ -943,22 +887,21 @@ pub unsafe fn opj_t2_read_packet_header(
         l_header_data_start = &mut (*l_cp).ppm_data;
         l_header_data = *l_header_data_start;
         l_modified_length_ptr = &mut (*l_cp).ppm_len;
-    } else if (*p_tcp).ppt {
-        l_header_data_start = &mut (*p_tcp).ppt_data;
+    } else if p_tcp.ppt {
+        l_header_data_start = &mut p_tcp.ppt_data;
         l_header_data = *l_header_data_start;
-        l_modified_length_ptr = &mut (*p_tcp).ppt_len;
+        l_modified_length_ptr = &mut p_tcp.ppt_len;
     } else {
         l_header_data_start = &mut l_current_data;
         l_header_data = *l_header_data_start;
-        l_remaining_length = p_src_data
+        l_remaining_length = p_src_ptr
             .add(p_max_length as usize)
             .offset_from(l_header_data) as u32;
         l_modified_length_ptr = &mut l_remaining_length;
     }
 
     if l_header_data.is_null() && *l_modified_length_ptr != 0 {
-        event::opj_event_msg(
-            p_manager,
+        manager.as_mut().emit(
             event::EventKind::Error,
             c"opj_t2_decode_packet(): null packet header buffer\n",
         );
@@ -980,17 +923,18 @@ pub unsafe fn opj_t2_read_packet_header(
             return Err(T2Error::PacketHeader);
         }
         l_header_data = l_header_data.add(bio::opj_bio_numbytes(&l_bio) as usize);
-        if ((*p_tcp).csty & J2K_CP_CSTY_EPH) != 0 {
+        if (p_tcp.csty & J2K_CP_CSTY_EPH) != 0 {
             if (*l_modified_length_ptr - l_header_data.offset_from(*l_header_data_start) as u32) < 2
             {
-                event::opj_event_msg(
-                    p_manager,
+                manager.as_mut().emit(
                     event::EventKind::Error,
                     c"Not enough space for required EPH marker\n",
                 );
                 return Err(T2Error::PacketHeader);
             } else if *l_header_data != 0xff || *l_header_data.add(1) != 0x92 {
-                event::opj_event_msg(p_manager, event::EventKind::Error, c"Expected EPH marker\n");
+                manager
+                    .as_mut()
+                    .emit(event::EventKind::Error, c"Expected EPH marker\n");
                 return Err(T2Error::PacketHeader);
             } else {
                 l_header_data = l_header_data.add(2);
@@ -1000,19 +944,18 @@ pub unsafe fn opj_t2_read_packet_header(
         *l_modified_length_ptr -= l_header_length;
         *l_header_data_start = (*l_header_data_start).add(l_header_length as usize);
         if !p_pack_info.is_null() {
-            (*p_pack_info).end_ph_pos = l_current_data.offset_from(p_src_data) as i64;
+            (*p_pack_info).end_ph_pos = l_current_data.offset_from(p_src_ptr) as i64;
         }
         return Ok(PacketHeader {
             data_present: false,
-            bytes_read: l_current_data.offset_from(p_src_data) as u32,
+            bytes_read: l_current_data.offset_from(p_src_ptr) as u32,
         });
     }
 
     let mut l_band = (*l_res).bands.as_mut_ptr();
     let mut bandno = 0;
     while bandno < (*l_res).numbands {
-        let l_prc =
-            ((*l_band).precincts as *mut tcd::opj_tcd_precinct).add((*p_pi).precno as usize);
+        let l_prc = ((*l_band).precincts as *mut tcd::opj_tcd_precinct).add(p_pi.precno as usize);
         if tcd::opj_tcd_is_band_empty(&*l_band) {
             l_band = l_band.add(1);
             bandno += 1;
@@ -1030,7 +973,7 @@ pub unsafe fn opj_t2_read_packet_header(
                     &mut l_bio,
                     (*l_prc).incltree.as_mut().unwrap(),
                     cblkno,
-                    ((*p_pi).layno + 1) as i32,
+                    (p_pi.layno + 1) as i32,
                 ) {
                     Ok(value) => value,
                     Err(_) => return Err(T2Error::PacketHeader),
@@ -1081,7 +1024,7 @@ pub unsafe fn opj_t2_read_packet_header(
             };
             (*l_cblk).numlenbits += l_increment;
             let mut l_segno = 0;
-            let tccp = ((*p_tcp).tccps as *mut j2k::opj_tccp).add((*p_pi).compno as usize);
+            let tccp = (p_tcp.tccps as *mut j2k::opj_tccp).add(p_pi.compno as usize);
 
             if (*l_cblk).numsegs == 0 {
                 opj_t2_init_seg(&mut *l_cblk, l_segno, (*tccp).cblksty, true);
@@ -1101,14 +1044,12 @@ pub unsafe fn opj_t2_read_packet_header(
                     (*seg).numnewpasses = if l_segno == 0 { 1 } else { n as u32 };
                 } else {
                     (*seg).numnewpasses =
-                        opj_intmath::opj_int_min(((*seg).maxpasses - (*seg).numpasses) as i32, n)
-                            as u32;
+                        (((*seg).maxpasses - (*seg).numpasses) as i32).min(n) as u32;
                 }
                 let bit_number =
-                    (*l_cblk).numlenbits + opj_intmath::opj_uint_floorlog2((*seg).numnewpasses);
+                    (*l_cblk).numlenbits + (*seg).numnewpasses.checked_ilog2().unwrap_or(0);
                 if bit_number > 32 {
-                    event::opj_event_msg(
-                        p_manager,
+                    manager.as_mut().emit(
                         event::EventKind::Error,
                         c"Invalid bit number in opj_t2_read_packet_header()\n",
                     );
@@ -1137,16 +1078,17 @@ pub unsafe fn opj_t2_read_packet_header(
     }
     l_header_data = l_header_data.add(bio::opj_bio_numbytes(&l_bio) as usize);
 
-    if ((*p_tcp).csty & J2K_CP_CSTY_EPH) != 0 {
+    if (p_tcp.csty & J2K_CP_CSTY_EPH) != 0 {
         if (*l_modified_length_ptr - l_header_data.offset_from(*l_header_data_start) as u32) < 2 {
-            event::opj_event_msg(
-                p_manager,
+            manager.as_mut().emit(
                 event::EventKind::Error,
                 c"Not enough space for required EPH marker\n",
             );
             return Err(T2Error::PacketHeader);
         } else if *l_header_data != 0xff || *l_header_data.add(1) != 0x92 {
-            event::opj_event_msg(p_manager, event::EventKind::Error, c"Expected EPH marker\n");
+            manager
+                .as_mut()
+                .emit(event::EventKind::Error, c"Expected EPH marker\n");
             return Err(T2Error::PacketHeader);
         } else {
             l_header_data = l_header_data.add(2);
@@ -1160,11 +1102,11 @@ pub unsafe fn opj_t2_read_packet_header(
     *l_modified_length_ptr -= l_header_length;
     *l_header_data_start = (*l_header_data_start).add(l_header_length as usize);
     if !p_pack_info.is_null() {
-        (*p_pack_info).end_ph_pos = l_current_data.offset_from(p_src_data) as i64;
+        (*p_pack_info).end_ph_pos = l_current_data.offset_from(p_src_ptr) as i64;
     }
     Ok(PacketHeader {
         data_present: true,
-        bytes_read: l_current_data.offset_from(p_src_data) as u32,
+        bytes_read: l_current_data.offset_from(p_src_ptr) as u32,
     })
 }
 
@@ -1175,29 +1117,24 @@ pub unsafe fn opj_t2_read_packet_header(
 /// Tile, PI, packet source buffer, data-read, and optional packet-info pointers
 /// must be valid and consistent with the packet header just decoded.
 pub unsafe fn opj_t2_read_packet_data(
-    p_t2: &mut T2,
-    p_tile: *mut tcd::opj_tcd_tile,
-    p_pi: *mut pi::PiIterator,
-    p_src_data: *mut u8,
-    p_max_length: u32,
-    p_manager: Option<&mut event::EventManager>,
+    p_t2: &mut T2<'_>,
+    p_tile: &mut tcd::opj_tcd_tile,
+    p_pi: &mut pi::PiIterator<'_>,
+    p_src_data: &[u8],
 ) -> Result<u32, T2Error> {
-    let p_manager = p_manager.map_or(ptr::null_mut(), |manager| {
-        manager as *mut event::EventManager
-    });
-    let mut l_current_data = p_src_data;
-    let l_res = ((*(&mut (*p_tile).comps)
-        .as_mut_ptr()
-        .add((*p_pi).compno as usize))
-    .resolutions as *mut tcd::opj_tcd_resolution)
-        .add((*p_pi).resno as usize);
+    let p_src_ptr = p_src_data.as_ptr() as *mut u8;
+    let p_max_length = p_src_data.len() as u32;
+    let mut l_current_data = p_src_ptr;
+    let l_res = ((*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize)).resolutions
+        as *mut tcd::opj_tcd_resolution)
+        .add(p_pi.resno as usize);
     let mut partial_buffer = false;
+    let mut manager = p_pi.manager;
 
     let mut l_band = (*l_res).bands.as_mut_ptr();
     let mut bandno = 0;
     while bandno < (*l_res).numbands {
-        let l_prc =
-            ((*l_band).precincts as *mut tcd::opj_tcd_precinct).add((*p_pi).precno as usize);
+        let l_prc = ((*l_band).precincts as *mut tcd::opj_tcd_precinct).add(p_pi.precno as usize);
         if ((*l_band).x1 - (*l_band).x0 == 0) || ((*l_band).y1 - (*l_band).y0 == 0) {
             l_band = l_band.add(1);
             bandno += 1;
@@ -1240,22 +1177,18 @@ pub unsafe fn opj_t2_read_packet_data(
                 if (l_current_data as usize).wrapping_add((*l_seg).newlen as usize)
                     < l_current_data as usize
                     || l_current_data.add((*l_seg).newlen as usize)
-                        > p_src_data.add(p_max_length as usize)
+                        > p_src_ptr.add(p_max_length as usize)
                     || partial_buffer
                 {
-                    if (*p_t2.cp).strict {
-                        event::opj_event_msg(
-                            p_manager,
-                            event::EventKind::Error,
-                            c"read: segment too long\n",
-                        );
+                    if p_t2.cp.strict {
+                        manager
+                            .as_mut()
+                            .emit(event::EventKind::Error, c"read: segment too long\n");
                         return Err(T2Error::SegmentTooLong);
                     } else {
-                        event::opj_event_msg(
-                            p_manager,
-                            event::EventKind::Warning,
-                            c"read: segment too long\n",
-                        );
+                        manager
+                            .as_mut()
+                            .emit(event::EventKind::Warning, c"read: segment too long\n");
                         partial_buffer = true;
                         (*l_cblk).corrupted = true;
                         (*l_cblk).numchunks = 0;
@@ -1301,7 +1234,7 @@ pub unsafe fn opj_t2_read_packet_data(
     let data_read = if partial_buffer {
         p_max_length
     } else {
-        l_current_data.offset_from(p_src_data) as u32
+        l_current_data.offset_from(p_src_ptr) as u32
     };
     Ok(data_read)
 }
@@ -1313,26 +1246,20 @@ pub unsafe fn opj_t2_read_packet_data(
 /// Tile, PI, source buffer, and data-read pointers must be valid and consistent
 /// with the packet header just skipped.
 pub unsafe fn opj_t2_skip_packet_data(
-    p_t2: &mut T2,
-    p_tile: *mut tcd::opj_tcd_tile,
-    p_pi: *mut pi::PiIterator,
+    p_t2: &mut T2<'_>,
+    p_tile: &mut tcd::opj_tcd_tile,
+    p_pi: &mut pi::PiIterator<'_>,
     p_max_length: u32,
-    p_manager: Option<&mut event::EventManager>,
 ) -> Result<u32, T2Error> {
-    let p_manager = p_manager.map_or(ptr::null_mut(), |manager| {
-        manager as *mut event::EventManager
-    });
     let mut data_read = 0;
-    let l_res = ((*(&mut (*p_tile).comps)
-        .as_mut_ptr()
-        .add((*p_pi).compno as usize))
-    .resolutions as *mut tcd::opj_tcd_resolution)
-        .add((*p_pi).resno as usize);
+    let l_res = ((*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize)).resolutions
+        as *mut tcd::opj_tcd_resolution)
+        .add(p_pi.resno as usize);
+    let mut manager = p_pi.manager;
     let mut l_band = (*l_res).bands.as_mut_ptr();
     let mut bandno = 0;
     while bandno < (*l_res).numbands {
-        let l_prc =
-            ((*l_band).precincts as *mut tcd::opj_tcd_precinct).add((*p_pi).precno as usize);
+        let l_prc = ((*l_band).precincts as *mut tcd::opj_tcd_precinct).add(p_pi.precno as usize);
         if ((*l_band).x1 - (*l_band).x0 == 0) || ((*l_band).y1 - (*l_band).y0 == 0) {
             l_band = l_band.add(1);
             bandno += 1;
@@ -1366,19 +1293,15 @@ pub unsafe fn opj_t2_skip_packet_data(
                 if (data_read + (*l_seg).newlen) < data_read
                     || (data_read + (*l_seg).newlen) > p_max_length
                 {
-                    if (*p_t2.cp).strict {
-                        event::opj_event_msg(
-                            p_manager,
-                            event::EventKind::Error,
-                            c"skip: segment too long\n",
-                        );
+                    if p_t2.cp.strict {
+                        manager
+                            .as_mut()
+                            .emit(event::EventKind::Error, c"skip: segment too long\n");
                         return Err(T2Error::SegmentTooLong);
                     } else {
-                        event::opj_event_msg(
-                            p_manager,
-                            event::EventKind::Warning,
-                            c"skip: segment too long\n",
-                        );
+                        manager
+                            .as_mut()
+                            .emit(event::EventKind::Warning, c"skip: segment too long\n");
                         return Ok(p_max_length);
                     }
                 }
