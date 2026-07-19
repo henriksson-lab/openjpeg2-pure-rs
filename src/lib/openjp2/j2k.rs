@@ -1516,283 +1516,260 @@ pub fn opj_j2k_write_siz(
 }
 
 /// Original C function: `opj_j2k_read_siz` (openjpeg/src/lib/openjp2/j2k.c:2074).
-pub unsafe fn opj_j2k_read_siz(
+pub fn opj_j2k_read_siz(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
-        let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
-        let l_cp = &mut p_j2k.m_cp;
+    let p_header_size = p_header_data.len() as u32;
+    let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
+    let l_cp = &mut p_j2k.m_cp;
 
-        if p_header_size < 36 {
-            p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
-            return 0;
-        }
+    if p_header_size < 36 {
+        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
+        return 0;
+    }
 
-        let l_remaining_size = p_header_size - 36;
-        let l_nb_comp = l_remaining_size / 3;
-        let l_nb_comp_remain = l_remaining_size % 3;
-        if l_nb_comp_remain != 0 {
-            p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
-            return 0;
-        }
+    let l_remaining_size = p_header_size - 36;
+    let l_nb_comp = l_remaining_size / 3;
+    let l_nb_comp_remain = l_remaining_size % 3;
+    if l_nb_comp_remain != 0 {
+        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
+        return 0;
+    }
 
-        let mut offset = 0usize;
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-        l_cp.rsiz = l_tmp as u16;
-        l_image.x1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        l_image.y1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        l_image.x0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        l_image.y0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        l_cp.tdx = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        l_cp.tdy = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        l_cp.tx0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        l_cp.ty0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
+    let mut offset = 0usize;
+    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+    offset += 2;
+    l_cp.rsiz = l_tmp as u16;
+    l_image.x1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    l_image.y1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    l_image.x0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    l_image.y0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    l_cp.tdx = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    l_cp.tdy = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    l_cp.tx0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    l_cp.ty0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+    offset += 2;
 
-        if l_tmp < 16385 {
-            l_image.numcomps = l_tmp;
-        } else {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error with SIZ marker: number of component is illegal\n",
-            );
-            return 0;
-        }
+    if l_tmp < 16385 {
+        l_image.numcomps = l_tmp;
+    } else {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error with SIZ marker: number of component is illegal\n",
+        );
+        return 0;
+    }
 
-        if l_image.numcomps != l_nb_comp {
-            p_manager.emit(event::EventKind::Error, c"Error with SIZ marker: number of component is not compatible with the remaining number of parameters\n");
-            return 0;
-        }
+    if l_image.numcomps != l_nb_comp {
+        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker: number of component is not compatible with the remaining number of parameters\n");
+        return 0;
+    }
 
-        if l_image.x0 >= l_image.x1 || l_image.y0 >= l_image.y1 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error with SIZ marker: negative or zero image size\n",
-            );
-            return 0;
-        }
+    if l_image.x0 >= l_image.x1 || l_image.y0 >= l_image.y1 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error with SIZ marker: negative or zero image size\n",
+        );
+        return 0;
+    }
 
-        if l_cp.tdx == 0 || l_cp.tdy == 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error with SIZ marker: invalid tile size\n",
-            );
-            return 0;
-        }
+    if l_cp.tdx == 0 || l_cp.tdy == 0 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error with SIZ marker: invalid tile size\n",
+        );
+        return 0;
+    }
 
-        let l_tx1 = l_cp.tx0.saturating_add(l_cp.tdx);
-        let l_ty1 = l_cp.ty0.saturating_add(l_cp.tdy);
-        if l_cp.tx0 > l_image.x0
-            || l_cp.ty0 > l_image.y0
-            || l_tx1 <= l_image.x0
-            || l_ty1 <= l_image.y0
+    let l_tx1 = l_cp.tx0.saturating_add(l_cp.tdx);
+    let l_ty1 = l_cp.ty0.saturating_add(l_cp.tdy);
+    if l_cp.tx0 > l_image.x0 || l_cp.ty0 > l_image.y0 || l_tx1 <= l_image.x0 || l_ty1 <= l_image.y0
+    {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error with SIZ marker: illegal tile offset\n",
+        );
+        return 0;
+    }
+
+    if p_j2k.dump_state == 0 {
+        let siz_w = l_image.x1 - l_image.x0;
+        let siz_h = l_image.y1 - l_image.y0;
+        if p_j2k.ihdr_w > 0 && p_j2k.ihdr_h > 0 && (p_j2k.ihdr_w != siz_w || p_j2k.ihdr_h != siz_h)
         {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error with SIZ marker: illegal tile offset\n",
+                c"Error with SIZ marker: IHDR dimensions do not match SIZ dimensions\n",
+            );
+            return 0;
+        }
+    }
+
+    l_image.comps_storage = vec![openjpeg::opj_image_comp::default(); l_image.numcomps as usize];
+    l_image.comps = l_image.comps_storage.as_mut_ptr();
+
+    let mut l_prec0 = 0u32;
+    let mut l_sgnd0 = 0u32;
+    for i in 0..l_image.numcomps as usize {
+        let l_img_comp = &mut l_image.comps_storage[i];
+        let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        l_img_comp.prec = (tmp & 0x7f) + 1;
+        l_img_comp.sgnd = tmp >> 7;
+
+        if p_j2k.dump_state == 0 {
+            if i == 0 {
+                l_prec0 = l_img_comp.prec;
+                l_sgnd0 = l_img_comp.sgnd;
+            } else if !l_cp.allow_different_bit_depth_sign
+                && (l_img_comp.prec != l_prec0 || l_img_comp.sgnd != l_sgnd0)
+            {
+                p_manager.emit(event::EventKind::Warning, c"Despite JP2 BPC!=255, precision and/or sgnd values differ between components\n");
+            }
+        }
+
+        let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        l_img_comp.dx = tmp;
+        let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        l_img_comp.dy = tmp;
+
+        if l_img_comp.dx < 1 || l_img_comp.dx > 255 || l_img_comp.dy < 1 || l_img_comp.dy > 255 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Invalid component dx/dy values in SIZ marker\n",
             );
             return 0;
         }
 
-        if p_j2k.dump_state == 0 {
-            let siz_w = l_image.x1 - l_image.x0;
-            let siz_h = l_image.y1 - l_image.y0;
-            if p_j2k.ihdr_w > 0
-                && p_j2k.ihdr_h > 0
-                && (p_j2k.ihdr_w != siz_w || p_j2k.ihdr_h != siz_h)
-            {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Error with SIZ marker: IHDR dimensions do not match SIZ dimensions\n",
-                );
-                return 0;
-            }
-        }
-
-        l_image.comps_storage =
-            vec![openjpeg::opj_image_comp::default(); l_image.numcomps as usize];
-        l_image.comps = l_image.comps_storage.as_mut_ptr();
-
-        let mut l_img_comp = l_image.comps;
-        let mut l_prec0 = 0u32;
-        let mut l_sgnd0 = 0u32;
-        let mut i = 0u32;
-        while i < l_image.numcomps {
-            let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-            (*l_img_comp).prec = (tmp & 0x7f) + 1;
-            (*l_img_comp).sgnd = tmp >> 7;
-
-            if p_j2k.dump_state == 0 {
-                if i == 0 {
-                    l_prec0 = (*l_img_comp).prec;
-                    l_sgnd0 = (*l_img_comp).sgnd;
-                } else if !l_cp.allow_different_bit_depth_sign
-                    && ((*l_img_comp).prec != l_prec0 || (*l_img_comp).sgnd != l_sgnd0)
-                {
-                    p_manager.emit(event::EventKind::Warning, c"Despite JP2 BPC!=255, precision and/or sgnd values differ between components\n");
-                }
-            }
-
-            let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-            (*l_img_comp).dx = tmp;
-            let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-            (*l_img_comp).dy = tmp;
-
-            if (*l_img_comp).dx < 1
-                || (*l_img_comp).dx > 255
-                || (*l_img_comp).dy < 1
-                || (*l_img_comp).dy > 255
-            {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Invalid component dx/dy values in SIZ marker\n",
-                );
-                return 0;
-            }
-
-            if (*l_img_comp).prec > 31 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Invalid component precision in SIZ marker\n",
-                );
-                return 0;
-            }
-
-            (*l_img_comp).resno_decoded = 0;
-            (*l_img_comp).factor = l_cp.m_specific_param.m_dec.m_reduce;
-            l_img_comp = l_img_comp.add(1);
-            i += 1;
-        }
-
-        if l_cp.tdx == 0 || l_cp.tdy == 0 {
+        if l_img_comp.prec > 31 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Invalid component precision in SIZ marker\n",
+            );
             return 0;
         }
 
-        l_cp.tw = (l_image.x1 - l_cp.tx0).div_ceil(l_cp.tdx);
-        l_cp.th = (l_image.y1 - l_cp.ty0).div_ceil(l_cp.tdy);
+        l_img_comp.resno_decoded = 0;
+        l_img_comp.factor = l_cp.m_specific_param.m_dec.m_reduce;
+    }
 
-        if l_cp.tw == 0 || l_cp.th == 0 || l_cp.tw > 65535 / l_cp.th {
-            p_manager.emit(event::EventKind::Error, c"Invalid number of tiles\n");
-            return 0;
+    if l_cp.tdx == 0 || l_cp.tdy == 0 {
+        return 0;
+    }
+
+    l_cp.tw = (l_image.x1 - l_cp.tx0).div_ceil(l_cp.tdx);
+    l_cp.th = (l_image.y1 - l_cp.ty0).div_ceil(l_cp.tdy);
+
+    if l_cp.tw == 0 || l_cp.th == 0 || l_cp.tw > 65535 / l_cp.th {
+        p_manager.emit(event::EventKind::Error, c"Invalid number of tiles\n");
+        return 0;
+    }
+    let l_nb_tiles = l_cp.tw.wrapping_mul(l_cp.th);
+
+    if p_j2k.m_specific_param.m_decoder.m_discard_tiles {
+        p_j2k.m_specific_param.m_decoder.m_start_tile_x =
+            (p_j2k.m_specific_param.m_decoder.m_start_tile_x - l_cp.tx0) / l_cp.tdx;
+        p_j2k.m_specific_param.m_decoder.m_start_tile_y =
+            (p_j2k.m_specific_param.m_decoder.m_start_tile_y - l_cp.ty0) / l_cp.tdy;
+        p_j2k.m_specific_param.m_decoder.m_end_tile_x =
+            (p_j2k.m_specific_param.m_decoder.m_end_tile_x - l_cp.tx0).div_ceil(l_cp.tdx);
+        p_j2k.m_specific_param.m_decoder.m_end_tile_y =
+            (p_j2k.m_specific_param.m_decoder.m_end_tile_y - l_cp.ty0).div_ceil(l_cp.tdy);
+    } else {
+        p_j2k.m_specific_param.m_decoder.m_start_tile_x = 0;
+        p_j2k.m_specific_param.m_decoder.m_start_tile_y = 0;
+        p_j2k.m_specific_param.m_decoder.m_end_tile_x = l_cp.tw;
+        p_j2k.m_specific_param.m_decoder.m_end_tile_y = l_cp.th;
+    }
+
+    l_cp.tcps_storage
+        .resize(l_nb_tiles as usize, opj_tcp::default());
+    l_cp.tcps = l_cp.tcps_storage.as_mut_ptr();
+
+    let l_default_tcp = p_j2k
+        .m_specific_param
+        .m_decoder
+        .m_default_tcp_storage
+        .as_deref_mut()
+        .unwrap();
+    l_default_tcp
+        .tccps_storage
+        .resize(l_image.numcomps as usize, opj_tccp::default());
+    l_default_tcp.tccps = l_default_tcp.tccps_storage.as_mut_ptr();
+    for i in 0..l_image.numcomps as usize {
+        let tccp = &mut l_default_tcp.tccps_storage[i];
+        tccp.stepsizes_storage
+            .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
+        tccp.stepsizes = tccp.stepsizes_storage.as_mut_ptr();
+        tccp.prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
+        tccp.prcw = tccp.prcw_storage.as_mut_ptr();
+        tccp.prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
+        tccp.prch = tccp.prch_storage.as_mut_ptr();
+    }
+
+    l_default_tcp.m_mct_records_storage.resize(
+        OPJ_J2K_MCT_DEFAULT_NB_RECORDS as usize,
+        opj_mct_data::default(),
+    );
+    l_default_tcp.m_mct_records = l_default_tcp.m_mct_records_storage.as_mut_ptr();
+    l_default_tcp.m_nb_max_mct_records = OPJ_J2K_MCT_DEFAULT_NB_RECORDS;
+
+    l_default_tcp.m_mcc_records_storage.resize(
+        OPJ_J2K_MCC_DEFAULT_NB_RECORDS as usize,
+        opj_simple_mcc_decorrelation_data::default(),
+    );
+    l_default_tcp.m_mcc_records = l_default_tcp.m_mcc_records_storage.as_mut_ptr();
+    l_default_tcp.m_nb_max_mcc_records = OPJ_J2K_MCC_DEFAULT_NB_RECORDS;
+
+    for i in 0..l_image.numcomps as usize {
+        if l_image.comps_storage[i].sgnd == 0 {
+            l_default_tcp.tccps_storage[i].m_dc_level_shift =
+                1i32 << (l_image.comps_storage[i].prec - 1);
         }
-        let l_nb_tiles = l_cp.tw.wrapping_mul(l_cp.th);
+    }
 
-        if p_j2k.m_specific_param.m_decoder.m_discard_tiles {
-            p_j2k.m_specific_param.m_decoder.m_start_tile_x =
-                (p_j2k.m_specific_param.m_decoder.m_start_tile_x - l_cp.tx0) / l_cp.tdx;
-            p_j2k.m_specific_param.m_decoder.m_start_tile_y =
-                (p_j2k.m_specific_param.m_decoder.m_start_tile_y - l_cp.ty0) / l_cp.tdy;
-            p_j2k.m_specific_param.m_decoder.m_end_tile_x =
-                (p_j2k.m_specific_param.m_decoder.m_end_tile_x - l_cp.tx0).div_ceil(l_cp.tdx);
-            p_j2k.m_specific_param.m_decoder.m_end_tile_y =
-                (p_j2k.m_specific_param.m_decoder.m_end_tile_y - l_cp.ty0).div_ceil(l_cp.tdy);
-        } else {
-            p_j2k.m_specific_param.m_decoder.m_start_tile_x = 0;
-            p_j2k.m_specific_param.m_decoder.m_start_tile_y = 0;
-            p_j2k.m_specific_param.m_decoder.m_end_tile_x = l_cp.tw;
-            p_j2k.m_specific_param.m_decoder.m_end_tile_y = l_cp.th;
-        }
-
-        l_cp.tcps_storage
-            .resize(l_nb_tiles as usize, opj_tcp::default());
-        l_cp.tcps = l_cp.tcps_storage.as_mut_ptr();
-
-        let l_default_tcp = p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp;
-        (*l_default_tcp)
+    for i in 0..l_nb_tiles as usize {
+        let l_current_tile_param = &mut l_cp.tcps_storage[i];
+        l_current_tile_param
             .tccps_storage
             .resize(l_image.numcomps as usize, opj_tccp::default());
-        (*l_default_tcp).tccps = (*l_default_tcp).tccps_storage.as_mut_ptr();
-        i = 0;
-        while i < l_image.numcomps {
-            let tccp = (*l_default_tcp).tccps.add(i as usize);
-            (*tccp)
-                .stepsizes_storage
+        l_current_tile_param.tccps = l_current_tile_param.tccps_storage.as_mut_ptr();
+        for j in 0..l_image.numcomps as usize {
+            let tccp = &mut l_current_tile_param.tccps_storage[j];
+            tccp.stepsizes_storage
                 .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
-            (*tccp).stepsizes = (*tccp).stepsizes_storage.as_mut_ptr();
-            (*tccp).prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-            (*tccp).prcw = (*tccp).prcw_storage.as_mut_ptr();
-            (*tccp).prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-            (*tccp).prch = (*tccp).prch_storage.as_mut_ptr();
-            i += 1;
+            tccp.stepsizes = tccp.stepsizes_storage.as_mut_ptr();
+            tccp.prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
+            tccp.prcw = tccp.prcw_storage.as_mut_ptr();
+            tccp.prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
+            tccp.prch = tccp.prch_storage.as_mut_ptr();
         }
-
-        (*l_default_tcp).m_mct_records_storage.resize(
-            OPJ_J2K_MCT_DEFAULT_NB_RECORDS as usize,
-            opj_mct_data::default(),
-        );
-        (*l_default_tcp).m_mct_records = (*l_default_tcp).m_mct_records_storage.as_mut_ptr();
-        (*l_default_tcp).m_nb_max_mct_records = OPJ_J2K_MCT_DEFAULT_NB_RECORDS;
-
-        (*l_default_tcp).m_mcc_records_storage.resize(
-            OPJ_J2K_MCC_DEFAULT_NB_RECORDS as usize,
-            opj_simple_mcc_decorrelation_data::default(),
-        );
-        (*l_default_tcp).m_mcc_records = (*l_default_tcp).m_mcc_records_storage.as_mut_ptr();
-        (*l_default_tcp).m_nb_max_mcc_records = OPJ_J2K_MCC_DEFAULT_NB_RECORDS;
-
-        i = 0;
-        while i < l_image.numcomps {
-            let comp = l_image.comps.add(i as usize);
-            if (*comp).sgnd == 0 {
-                (*(*l_default_tcp).tccps.add(i as usize)).m_dc_level_shift =
-                    1i32 << ((*comp).prec - 1);
-            }
-            i += 1;
-        }
-
-        let mut l_current_tile_param = l_cp.tcps;
-        i = 0;
-        while i < l_nb_tiles {
-            (*l_current_tile_param)
-                .tccps_storage
-                .resize(l_image.numcomps as usize, opj_tccp::default());
-            (*l_current_tile_param).tccps = (*l_current_tile_param).tccps_storage.as_mut_ptr();
-            let mut j = 0;
-            while j < l_image.numcomps {
-                let tccp = (*l_current_tile_param).tccps.add(j as usize);
-                (*tccp)
-                    .stepsizes_storage
-                    .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
-                (*tccp).stepsizes = (*tccp).stepsizes_storage.as_mut_ptr();
-                (*tccp).prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-                (*tccp).prcw = (*tccp).prcw_storage.as_mut_ptr();
-                (*tccp).prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-                (*tccp).prch = (*tccp).prch_storage.as_mut_ptr();
-                j += 1;
-            }
-
-            l_current_tile_param = l_current_tile_param.add(1);
-            i += 1;
-        }
-
-        image::opj_image_comp_header_update(l_image, l_cp);
-        opj_j2k_allocate_tile_element_cstr_index(p_j2k);
-
-        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MH;
-
-        1
     }
+
+    image::opj_image_comp_header_update(l_image, l_cp);
+    // Safety: opj_j2k_allocate_tile_element_cstr_index still builds the
+    // cstr_index via raw pointers; the l_image/l_cp/l_default_tcp field
+    // borrows above have all ended here.
+    unsafe {
+        opj_j2k_allocate_tile_element_cstr_index(p_j2k);
+    }
+
+    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MH;
+
+    1
 }
 
 /// Original C function: `opj_j2k_write_com` (openjpeg/src/lib/openjp2/j2k.c:2498).
