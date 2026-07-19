@@ -1237,7 +1237,7 @@ pub fn opj_set_decoded_resolution_factor(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private` until destruction.
             jp2::opj_jp2_set_decoded_resolution_factor(
@@ -1369,7 +1369,7 @@ pub fn opj_encoder_set_extra_options(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
             jp2::opj_jp2_encoder_set_extra_options(
@@ -1444,7 +1444,7 @@ pub fn opj_encode(
             // only for the remaining translated J2K boundary.
             j2k::opj_j2k_encode(j2k.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; the stream reference is converted
             // only for the remaining translated JP2 boundary.
@@ -1579,7 +1579,7 @@ pub fn opj_write_tile(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
             jp2::opj_jp2_write_tile(
