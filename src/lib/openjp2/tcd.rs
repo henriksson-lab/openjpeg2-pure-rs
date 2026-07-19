@@ -2514,31 +2514,40 @@ pub fn opj_tcd_dwt_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
 ///
 /// `p_tcd` must contain valid TCP/TCD/image pointers and tile code-block state
 /// accepted by the lower T1 encoder.
-pub unsafe fn opj_tcd_t1_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
-    unsafe {
-        let l_tcp = p_tcd.tcp;
-        let (l_mct_norms, l_mct_numcomps) = if (*l_tcp).mct == 1 {
-            let tccps = (*l_tcp).tccps;
-            if (*tccps).qmfbid == 0 {
+pub fn opj_tcd_t1_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
+    let tp = p_tcd.thread_pool;
+    let tcp_ptr = p_tcd.tcp;
+    let image_ptr = p_tcd.image;
+
+    // Safety: p_tcd.tcp / p_tcd.image are borrowed views into the live cp / image.
+    let (l_mct_norms, l_mct_numcomps): (*const f64, u32) = unsafe {
+        let tcp = &*tcp_ptr;
+        if tcp.mct == 1 {
+            if tcp.tccps_storage[0].qmfbid == 0 {
                 (mct::opj_mct_get_mct_norms_real().as_ptr(), 3)
             } else {
                 (mct::opj_mct_get_mct_norms().as_ptr(), 3)
             }
         } else {
-            ((*l_tcp).mct_norms as *const f64, (*p_tcd.image).numcomps)
-        };
-
-        if t1::opj_t1_encode_cblks(
-            p_tcd.thread_pool,
-            &mut *(*p_tcd.tcd_image).tiles,
-            &*l_tcp,
-            l_mct_norms,
-            l_mct_numcomps,
-        ) {
-            Ok(())
-        } else {
-            Err(TcdError::T1EncodeFailed)
+            (tcp.mct_norms as *const f64, (*image_ptr).numcomps)
         }
+    };
+
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_mut()
+        .unwrap()
+        .tile_storage
+        .as_mut()
+        .unwrap();
+
+    // Safety: opj_t1_encode_cblks is still an unsafe function; tcp_ptr is the borrowed
+    // cp tcp (disjoint from the tile taken from tcd_image_storage).
+    let ok = unsafe { t1::opj_t1_encode_cblks(tp, tile, &*tcp_ptr, l_mct_norms, l_mct_numcomps) };
+    if ok {
+        Ok(())
+    } else {
+        Err(TcdError::T1EncodeFailed)
     }
 }
 
