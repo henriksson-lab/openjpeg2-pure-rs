@@ -20,18 +20,38 @@ alters output (should be rare — most refactors must be output-preserving).
 Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add`,
 1 `static mut`.** Target: drive these toward zero, module by module.
 
-**STATUS: `unsafe fn` count 435 → 31 (−93%).** Fully-safe modules (0 `unsafe fn`):
-`j2k`, `tcd`, `mqc`, `jp2`, `ht_dec`, plus `bio`/`tgt`/`image`/`invert`/`pi`(next).
+**STATUS: `unsafe fn` count 435 → 28 (−94%).** Fully-safe modules (0 `unsafe fn`):
+`j2k`, `tcd`, `mqc`, `jp2`, `ht_dec`, `bio`, `tgt`, `image`, `invert`, `cio`,
+`mct`, `sparse_array`, `thread` — i.e. everything except the tier-1/DWT hot core.
 The final relabel wave used the key lever: with `#![deny(unsafe_op_in_unsafe_fn)]`
 every unsafe op already sits in an explicit block, so **any `unsafe fn` with no
 raw-pointer argument** relabels to a safe `pub fn` behaviour-neutrally — its
 borrowed-struct-pointer derefs stay in localized, `# Safety`-documented blocks
-whose invariants are upheld by codec construction. The **31 remaining** all take a
-genuine raw-pointer *argument*: `t1` (8, flag/data plane buffers + `decode_cblks`
-self-alias), `t2` (2, `cstr_info`/`marker_info`), `dwt` (17, scratch/interleave
-buffers with deliberate aliasing), `pi` (4, the iterator array). These need the
-arg retyped to a slice/`Option<&mut>` — the deep P2 buffer-aliasing work, done
-case by case with gate verification.
+whose invariants are upheld by codec construction (verified byte-exact by the
+gates after every wave).
+
+The **28 remaining** all take a genuine raw-pointer *argument* and form the
+irreducible buffer core:
+- `dwt` (17): `idwt53_h/v` (+ SIMD), `encode_and_deinterleave_*`, `interleave_*`,
+  `v8dwt_*`, `decode_partial_1*`. These take scratch (`tmp`/`mem`) and data
+  (`tiledp`/`array`) buffer pointers; many are invoked through **fn-pointer
+  types** (`opj_encode_and_deinterleave_*_fnptr_type`), so retyping a signature
+  cascades to the type alias and all siblings. The v8 interleave functions also
+  have the documented uncertain-input-length hazard.
+- `t1` (8): `update_flags` + the sig/ref/cln **pass-step** fns take `flagsp`/
+  `datap` into the flag/data planes with deliberate **double-buffered aliasing**
+  (`cur_sig`/`nxt_sig` by `y&4`); `decode_cblks` is the `tilec ⊂ tcd` self-alias;
+  `encode_cblks` threads `mct_norms` into thread jobs.
+- `t2` (2): `encode_packets`/`encode_packet` — `cstr_info`/`marker_info` raw
+  optional-output pointers, dereferenced only on the **gate-uncovered**
+  packet-info-recording / PLT paths.
+- `pi` (1): `create_encode` — the `*mut PiIterator` iterator-array arg.
+
+Retyping these to slices/`Option<&mut>` is the genuine deep P2 work: it must
+restructure the aliasing (split_at_mut for the disjoint flag planes; explicit
+index math where buffers legitimately overlap), coordinate fn-pointer type
+changes, and be done case-by-case with gate verification — not a mechanical
+relabel.
 
 ## Phases (ordered: safest/highest-leverage first)
 
