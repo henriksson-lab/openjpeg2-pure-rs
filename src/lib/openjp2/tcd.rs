@@ -795,7 +795,7 @@ pub fn opj_tcd_rateallocate(
         tile.numpix = tile_numpix;
     }
 
-    let cstr_info_raw = cstr_info
+    let cstr_info_raw: *mut openjpeg::opj_codestream_info = cstr_info
         .as_deref_mut()
         .map_or(ptr::null_mut(), |cstr_info| cstr_info as *mut _);
 
@@ -876,8 +876,8 @@ pub fn opj_tcd_rateallocate(
                             &mut *tcd_tile,
                             layno + 1,
                             &mut dest[..maxlen as usize],
-                            cstr_info_raw,
-                            ptr::null_mut(),
+                            cstr_info_raw.as_mut(),
+                            None,
                             cur_tp_num,
                             tp_pos,
                             cur_pino,
@@ -2592,22 +2592,20 @@ pub fn opj_tcd_t2_encode(
     p_marker_info: Option<&mut opj_tcd_marker_info>,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, TcdError> {
-    let cstr_info_raw = p_cstr_info.map_or(ptr::null_mut(), |cstr_info| cstr_info as *mut _);
-    let marker_info_raw =
-        p_marker_info.map_or(ptr::null_mut(), |marker_info| marker_info as *mut _);
-    // Borrowed p_tcd.image/cp/tcp/tcd_image derefs + the still-unsafe
-    // opj_t2_encode_packets call stay in this localized block.
+    // Borrowed p_tcd.image/cp/tcp/tcd_image derefs stay in this localized block;
+    // opj_t2_encode_packets now takes Option<&mut> index/marker args.
     unsafe {
         let mut l_t2 = t2::opj_t2_create(&mut *p_tcd.image, &mut *p_tcd.cp);
+        let tile = &mut *(*p_tcd.tcd_image).tiles;
 
         t2::opj_t2_encode_packets(
             &mut l_t2,
             p_tcd.tcd_tileno,
-            &mut *(*p_tcd.tcd_image).tiles,
+            tile,
             (*p_tcd.tcp).numlayers,
             p_dest_data,
-            cstr_info_raw,
-            marker_info_raw,
+            p_cstr_info,
+            p_marker_info,
             p_tcd.tp_num,
             p_tcd.tp_pos,
             p_tcd.cur_pino,

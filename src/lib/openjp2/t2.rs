@@ -112,14 +112,14 @@ pub fn opj_t2_getnumpasses(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError>
 /// `p_t2` must expose live image and coding-parameter pointers. `p_tile`,
 /// `p_dest`, and any optional codestream/marker-info pointers must be valid for
 /// the packet encode operation and match the tile layout.
-pub unsafe fn opj_t2_encode_packets(
+pub fn opj_t2_encode_packets(
     p_t2: &mut T2<'_>,
     p_tile_no: u32,
     p_tile: &mut tcd::opj_tcd_tile,
     p_maxlayers: u32,
     p_dest: &mut [u8],
-    cstr_info: *mut openjpeg::opj_codestream_info,
-    p_marker_info: *mut tcd::opj_tcd_marker_info,
+    mut cstr_info: Option<&mut openjpeg::opj_codestream_info>,
+    mut p_marker_info: Option<&mut tcd::opj_tcd_marker_info>,
     p_tp_num: u32,
     p_tp_pos: i32,
     p_pino: u32,
@@ -179,7 +179,7 @@ pub unsafe fn opj_t2_encode_packets(
                                 &mut *l_tcp,
                                 &mut *l_current_pi,
                                 core::slice::from_raw_parts_mut(l_current_data, p_max_len as usize),
-                                cstr_info,
+                                cstr_info.as_deref_mut(),
                                 p_t2_mode,
                             ) {
                                 Ok(bytes_written) => bytes_written,
@@ -211,14 +211,16 @@ pub unsafe fn opj_t2_encode_packets(
                 return Err(T2Error::UnknownProgression);
             }
 
-            if !p_marker_info.is_null() && (*p_marker_info).need_plt {
-                assert!((*p_marker_info).packet_count == 0);
-                assert!((*p_marker_info).p_packet_size.is_empty());
-                (*p_marker_info).p_packet_size = vec![
-                    0;
-                    pi::opj_get_encoding_packet_count(&*l_image, &*l_cp, p_tile_no)
-                        as usize
-                ];
+            if let Some(mi) = p_marker_info.as_deref_mut() {
+                if mi.need_plt {
+                    assert!(mi.packet_count == 0);
+                    assert!(mi.p_packet_size.is_empty());
+                    mi.p_packet_size = vec![
+                        0;
+                        pi::opj_get_encoding_packet_count(&*l_image, &*l_cp, p_tile_no)
+                            as usize
+                    ];
+                }
             }
 
             while pi::opj_pi_next(&mut *l_current_pi) {
@@ -229,7 +231,7 @@ pub unsafe fn opj_t2_encode_packets(
                         &mut *l_tcp,
                         &mut *l_current_pi,
                         core::slice::from_raw_parts_mut(l_current_data, p_max_len as usize),
-                        cstr_info,
+                        cstr_info.as_deref_mut(),
                         p_t2_mode,
                     ) {
                         Ok(bytes_written) => bytes_written,
@@ -242,21 +244,21 @@ pub unsafe fn opj_t2_encode_packets(
                     p_max_len -= l_nb_bytes;
                     data_written += l_nb_bytes;
 
-                    if !p_marker_info.is_null() && (*p_marker_info).need_plt {
-                        let marker_info = &mut *p_marker_info;
-                        (&mut marker_info.p_packet_size)[marker_info.packet_count as usize] =
-                            l_nb_bytes;
-                        marker_info.packet_count += 1;
+                    if let Some(mi) = p_marker_info.as_deref_mut() {
+                        if mi.need_plt {
+                            mi.p_packet_size[mi.packet_count as usize] = l_nb_bytes;
+                            mi.packet_count += 1;
+                        }
                     }
 
-                    if !cstr_info.is_null() {
-                        if (*cstr_info).index_write != 0 {
-                            let info_tl = (*cstr_info).tile.add(p_tile_no as usize);
-                            let info_pk = (*info_tl).packet.add((*cstr_info).packno as usize);
-                            if (*cstr_info).packno == 0 {
+                    if let Some(ci) = cstr_info.as_deref_mut() {
+                        if ci.index_write != 0 {
+                            let info_tl = ci.tile.add(p_tile_no as usize);
+                            let info_pk = (*info_tl).packet.add(ci.packno as usize);
+                            if ci.packno == 0 {
                                 (*info_pk).start_pos = ((*info_tl).end_header + 1) as i64;
                             } else {
-                                let prev = (*info_tl).packet.add((*cstr_info).packno as usize - 1);
+                                let prev = (*info_tl).packet.add(ci.packno as usize - 1);
                                 // C ternary: keep start_pos when (tp_on|POC) && start_pos!=0,
                                 // else take prev.end_pos+1. The keep branch is a no-op, so only
                                 // assign in the else case.
@@ -269,7 +271,7 @@ pub unsafe fn opj_t2_encode_packets(
                             (*info_pk).end_pos = (*info_pk).start_pos + l_nb_bytes as i64 - 1;
                             (*info_pk).end_ph_pos += (*info_pk).start_pos - 1;
                         }
-                        (*cstr_info).packno += 1;
+                        ci.packno += 1;
                     }
                     p_tile.packno += 1;
                 }
@@ -479,13 +481,13 @@ pub fn opj_t2_decode_packet(
 ///
 /// Tile, TCP, PI, destination-buffer, and data-written pointers must be live and
 /// mutually consistent with the current packet iterator position.
-pub unsafe fn opj_t2_encode_packet(
+pub fn opj_t2_encode_packet(
     tileno: u32,
     tile: &mut tcd::opj_tcd_tile,
     tcp: &mut j2k::opj_tcp,
     pi: &mut pi::PiIterator<'_>,
     dest: &mut [u8],
-    cstr_info: *mut openjpeg::opj_codestream_info,
+    mut cstr_info: Option<&mut openjpeg::opj_codestream_info>,
     p_t2_mode: T2Mode,
 ) -> Result<u32, T2Error> {
     unsafe {
@@ -730,10 +732,12 @@ pub unsafe fn opj_t2_encode_packet(
             length -= 2;
         }
 
-        if !cstr_info.is_null() && (*cstr_info).index_write != 0 {
-            let info_tl = (*cstr_info).tile.add(tileno as usize);
-            let info_pk = (*info_tl).packet.add((*cstr_info).packno as usize);
-            (*info_pk).end_ph_pos = c.offset_from(dest_ptr) as i64;
+        if let Some(ci) = cstr_info.as_deref_mut() {
+            if ci.index_write != 0 {
+                let info_tl = ci.tile.add(tileno as usize);
+                let info_pk = (*info_tl).packet.add(ci.packno as usize);
+                (*info_pk).end_ph_pos = c.offset_from(dest_ptr) as i64;
+            }
         }
 
         band = (*res).bands.as_mut_ptr();
@@ -774,12 +778,14 @@ pub unsafe fn opj_t2_encode_packet(
                     c = c.add((*layer).len as usize);
                     length -= (*layer).len;
 
-                    if !cstr_info.is_null() && (*cstr_info).index_write != 0 {
-                        let info_tl = (*cstr_info).tile.add(tileno as usize);
-                        let info_pk = (*info_tl).packet.add((*cstr_info).packno as usize);
-                        (*info_pk).disto += (*layer).disto;
-                        if (*cstr_info).d_max < (*info_pk).disto {
-                            (*cstr_info).d_max = (*info_pk).disto;
+                    if let Some(ci) = cstr_info.as_deref_mut() {
+                        if ci.index_write != 0 {
+                            let info_tl = ci.tile.add(tileno as usize);
+                            let info_pk = (*info_tl).packet.add(ci.packno as usize);
+                            (*info_pk).disto += (*layer).disto;
+                            if ci.d_max < (*info_pk).disto {
+                                ci.d_max = (*info_pk).disto;
+                            }
                         }
                     }
                     cblk = cblk.add(1);
