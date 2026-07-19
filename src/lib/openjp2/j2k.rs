@@ -3748,49 +3748,48 @@ pub fn opj_j2k_write_eoc(
 }
 
 /// Original C function: `opj_j2k_read_rgn` (openjpeg/src/lib/openjp2/j2k.c:5237).
-pub unsafe fn opj_j2k_read_rgn(
+pub fn opj_j2k_read_rgn(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
-        let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-        let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
+    let p_header_size = p_header_data.len() as u32;
+    let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+    let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
 
-        if p_header_size != 2u32.wrapping_add(l_comp_room) {
-            p_manager.emit(event::EventKind::Error, c"Error reading RGN marker\n");
-            return 0;
-        }
-
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref_mut()
-                .unwrap() as *mut opj_tcp
-        };
-
-        let mut offset = 0usize;
-        let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
-        offset += l_comp_room as usize;
-        let _l_roi_sty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-
-        if l_comp_no >= l_nb_comp {
-            p_manager.emit(event::EventKind::Error, c"bad component number in RGN\n");
-            return 0;
-        }
-
-        let l_tccp = (*l_tcp).tccps.add(l_comp_no as usize);
-        let l_roishift = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        (*l_tccp).roishift = l_roishift as i32;
-
-        1
+    if p_header_size != 2u32.wrapping_add(l_comp_room) {
+        p_manager.emit(event::EventKind::Error, c"Error reading RGN marker\n");
+        return 0;
     }
+
+    let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
+    let mut offset = 0usize;
+    let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
+    offset += l_comp_room as usize;
+    let _l_roi_sty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    offset += 1;
+
+    if l_comp_no >= l_nb_comp {
+        p_manager.emit(event::EventKind::Error, c"bad component number in RGN\n");
+        return 0;
+    }
+
+    let l_roishift = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    let l_tccp = if is_tph {
+        let tile = p_j2k.m_current_tile_number as usize;
+        &mut p_j2k.m_cp.tcps_storage[tile].tccps_storage[l_comp_no as usize]
+    } else {
+        &mut p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref_mut()
+            .unwrap()
+            .tccps_storage[l_comp_no as usize]
+    };
+    l_tccp.roishift = l_roishift as i32;
+
+    1
 }
 
 /// Original C function: `opj_j2k_get_tp_stride` (openjpeg/src/lib/openjp2/j2k.c:5311).
