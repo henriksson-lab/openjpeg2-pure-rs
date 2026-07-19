@@ -66,6 +66,19 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
   - [ ] modules `mqc` (decode path — `bp`/`start` are raw cursors over *borrowed*
     code-block buffers; needs threaded slices/offsets, P4-adjacent), `t1`, `tcd`
     (borrowed `image`/`tcp`/`tcd_image`), `t2`.
+    - [~] `tcd` partial: the read-only size calculators (`get_decoded_tile_size`,
+      `get_encoder_input_buffer_size`) are now `pub fn` — `tcd_image`/`tiles`/
+      `resolutions`/`comps` all have storage siblings, so only the one borrowed
+      `p_tcd.image` deref stays in a documented `unsafe` block (25 → 23).
+    - **BOUNDARY (verified by the round-trip gate):** the tile-component **sample
+      buffers** are NOT safely indexable via `data_storage`. `tilecomp.data` is only
+      *sometimes* `data_storage.as_mut_ptr()` — `owns_data` can be false, the buffer
+      may be externally provided, and `data_storage` can be reallocated leaving `data`
+      pointing at the previous allocation (byte-exact C reads the stale `data`). So the
+      data-walking functions (`dc_level_shift_encode/decode`, `mct_encode/decode`, the
+      dwt/t1 dispatchers) must keep using `data`/`data_win` until `opj_tcd` gets a real
+      owned-buffer model — do **not** blind-swap them to `data_storage[..]` (a naive
+      attempt failed round-trip 9/9 and was reverted).
     **Refined understanding of the c2rust `*mut T` + `Vec` storage pattern:**
     - When the raw `field` is just a cached `field_storage.as_mut_ptr()`, code that
       does `(*field.add(i)).x` can be rewritten as `field_storage[i].x` — **safe,
