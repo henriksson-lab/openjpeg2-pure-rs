@@ -76,21 +76,6 @@ fn component_data(comp: &openjpeg::opj_image_comp) -> &[i32] {
     }
 }
 
-fn sample_to_u8(value: i32, comp: &openjpeg::opj_image_comp) -> u8 {
-    let mut value = value;
-    if comp.sgnd != 0 && comp.prec > 0 {
-        value = value.saturating_add(1i32.checked_shl(comp.prec - 1).unwrap_or(0));
-    }
-
-    if comp.prec > 8 {
-        value >>= comp.prec - 8;
-    } else if comp.prec < 8 {
-        value = value.saturating_mul(1i32.checked_shl(8 - comp.prec).unwrap_or(1));
-    }
-
-    value.clamp(0, 255) as u8
-}
-
 fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
     if image.numcomps == 0 || image.comps.is_null() {
         return Err("decoded image has no components".to_string());
@@ -106,43 +91,69 @@ fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
     let mut file = fs::File::create(output)
         .map_err(|err| format!("failed to create {}: {err}", output.display()))?;
 
-    if image.numcomps >= 3 {
-        writeln!(file, "P6\n{width} {height}\n255")
-            .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
-        let red = component_data(&comps[0]);
-        let green = component_data(&comps[1]);
-        let blue = component_data(&comps[2]);
+    // Mirror the reference `opj_decompress`: `.ppm` writes an interleaved RGB
+    // triple, any other extension (`.pgm`) writes the first component only.
+    let want_ppm = output
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("ppm"));
+
+    if image.numcomps >= 3 && want_ppm {
+        // C `imagetopnm` PPM path: full precision, 16-bit big-endian when prec > 8.
+        let prec = comps[0].prec;
+        let max = ((1u32 << prec) - 1) as i32;
+        let two_bytes = prec > 8;
+        let chans = [&comps[0], &comps[1], &comps[2]];
+        let data: Vec<&[i32]> = chans.iter().map(|c| component_data(c)).collect();
         let pixels = width * height;
-        if red.len() < pixels || green.len() < pixels || blue.len() < pixels {
+        if data.iter().any(|d| d.len() < pixels) {
             return Err("decoded RGB component data is shorter than image dimensions".to_string());
         }
-        let mut row = Vec::with_capacity(width * 3);
+        writeln!(file, "P6\n{width} {height}\n{max}")
+            .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
+        let mut row = Vec::with_capacity(width * 3 * if two_bytes { 2 } else { 1 });
         for y in 0..height {
             row.clear();
             for x in 0..width {
                 let idx = y * width + x;
-                row.push(sample_to_u8(red[idx], &comps[0]));
-                row.push(sample_to_u8(green[idx], &comps[1]));
-                row.push(sample_to_u8(blue[idx], &comps[2]));
+                for (c, comp) in chans.iter().enumerate() {
+                    let adjust = if comp.sgnd != 0 { 1i32 << (prec - 1) } else { 0 };
+                    let v = (data[c][idx] + adjust).clamp(0, max);
+                    if two_bytes {
+                        row.push((v >> 8) as u8);
+                    }
+                    row.push(v as u8);
+                }
             }
             file.write_all(&row)
                 .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
         }
     } else {
-        writeln!(file, "P5\n{width} {height}\n255")
-            .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
-        let gray = component_data(&comps[0]);
+        // Mirror the reference `imagetopnm`: full-precision samples, 16-bit
+        // big-endian when prec > 8, with the true maxval in the header.
+        let comp = &comps[0];
+        let prec = comp.prec;
+        let max = ((1u32 << prec) - 1) as i32;
+        let adjust = if comp.sgnd != 0 { 1i32 << (prec - 1) } else { 0 };
+        let gray = component_data(comp);
         let pixels = width * height;
         if gray.len() < pixels {
             return Err(
                 "decoded grayscale component data is shorter than image dimensions".to_string(),
             );
         }
-        let mut row = Vec::with_capacity(width);
+        writeln!(file, "P5\n{width} {height}\n{max}")
+            .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
+        let two_bytes = prec > 8;
+        let mut row = Vec::with_capacity(width * if two_bytes { 2 } else { 1 });
         for y in 0..height {
             row.clear();
             for x in 0..width {
-                row.push(sample_to_u8(gray[y * width + x], &comps[0]));
+                let v = (gray[y * width + x] + adjust).clamp(0, max);
+                if two_bytes {
+                    row.push((v >> 8) as u8);
+                }
+                row.push(v as u8);
             }
             file.write_all(&row)
                 .map_err(|err| format!("failed to write {}: {err}", output.display()))?;

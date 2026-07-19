@@ -1970,9 +1970,9 @@ pub unsafe fn opj_t1_clbl_decode_processor(
     let thread::ThreadJobPayload::T1Decode(mut job) = payload else {
         panic!("unexpected thread job payload for opj_t1_clbl_decode_processor");
     };
-    let cblk = (*job).cblk;
+    let cblk = job.cblk;
 
-    if !(*job).whole_tile_decoding {
+    if !job.whole_tile_decoding {
         let cblk_w = ((*cblk).x1 - (*cblk).x0) as u32;
         let cblk_h = ((*cblk).y1 - (*cblk).y0) as u32;
         (*cblk).decoded_data_storage = vec![0; (cblk_w as usize).wrapping_mul(cblk_h as usize)];
@@ -1986,9 +1986,9 @@ pub unsafe fn opj_t1_clbl_decode_processor(
         (*cblk).decoded_data = ptr::null_mut();
     }
 
-    let resno = (*job).resno;
-    let band = (*job).band;
-    let tilec = (*job).tilec;
+    let resno = job.resno;
+    let band = job.band;
+    let tilec = job.tilec;
     let tile_w = ((*(*tilec)
         .resolutions
         .add((*tilec).minimum_num_resolutions as usize - 1))
@@ -1997,34 +1997,34 @@ pub unsafe fn opj_t1_clbl_decode_processor(
         .add((*tilec).minimum_num_resolutions as usize - 1))
     .x0) as u32;
 
-    if !*(*job).pret.as_ref() {
+    if !*job.pret.as_ref() {
         return;
     }
 
     if thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).is_none() {
         let new_t1 = opj_t1_create(false);
         if thread::opj_tls_set(tls, OPJ_TLS_KEY_T1, new_t1).is_err() {
-            let mut manager = (*job).p_manager;
+            let mut manager = job.p_manager;
             manager
                 .as_mut()
                 .emit(event::EventKind::Error, c"Unable to set t1 handle as TLS\n");
-            *(*job).pret.as_mut() = false;
+            *job.pret.as_mut() = false;
             return;
         }
     }
     let t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).expect("T1 TLS was just initialized");
-    t1.mustuse_cblkdatabuffer = (*job).mustuse_cblkdatabuffer;
+    t1.mustuse_cblkdatabuffer = job.mustuse_cblkdatabuffer;
 
-    let decode_result = if ((*job).cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
+    let decode_result = if (job.cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
         if ht_dec::opj_t1_ht_decode_cblk(
             t1,
             cblk,
             (*band).bandno,
-            (*job).roishift as u32,
-            (*job).cblksty,
-            (*job).p_manager,
-            (*job).p_manager_mutex,
-            (*job).check_pterm,
+            job.roishift as u32,
+            job.cblksty,
+            job.p_manager,
+            job.p_manager_mutex,
+            job.check_pterm,
         ) {
             Ok(())
         } else {
@@ -2035,15 +2035,15 @@ pub unsafe fn opj_t1_clbl_decode_processor(
             t1,
             cblk,
             (*band).bandno,
-            (*job).roishift as u32,
-            (*job).cblksty,
-            (*job).p_manager,
-            (*job).p_manager_mutex,
-            (*job).check_pterm,
+            job.roishift as u32,
+            job.cblksty,
+            job.p_manager,
+            job.p_manager_mutex,
+            job.check_pterm,
         )
     };
     if decode_result.is_err() {
-        *(*job).pret.as_mut() = false;
+        *job.pret.as_mut() = false;
         return;
     }
 
@@ -2066,8 +2066,8 @@ pub unsafe fn opj_t1_clbl_decode_processor(
     let cblk_w = t1.w;
     let cblk_h = t1.h;
 
-    if (*job).roishift != 0 {
-        if (*job).roishift >= 31 {
+    if job.roishift != 0 {
+        if job.roishift >= 31 {
             let mut j = 0;
             while j < cblk_h {
                 let mut i = 0;
@@ -2078,7 +2078,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
                 j += 1;
             }
         } else {
-            let thresh: i32 = 1 << (*job).roishift;
+            let thresh: i32 = 1 << job.roishift;
             let mut j = 0;
             while j < cblk_h {
                 let mut i = 0;
@@ -2087,7 +2087,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
                     let val = *p;
                     let mut mag = val.abs();
                     if mag >= thresh {
-                        mag >>= (*job).roishift;
+                        mag >>= job.roishift;
                         *p = if val < 0 { -mag } else { mag };
                     }
                     i += 1;
@@ -2101,7 +2101,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
 
     if !(*cblk).decoded_data.is_null() {
         let cblk_size = cblk_w * cblk_h;
-        if (*job).qmfbid == 1 {
+        if job.qmfbid == 1 {
             let mut i = 0;
             while i < cblk_size {
                 *datap.add(i as usize) /= 2;
@@ -2120,7 +2120,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
                 i += 1;
             }
         }
-    } else if (*job).qmfbid == 1 {
+    } else if job.qmfbid == 1 {
         let tiledp = (*tilec).data.add(
             (y as usize)
                 .wrapping_mul(tile_w as usize)
@@ -2493,22 +2493,22 @@ pub unsafe fn opj_t1_cblk_encode_processor(
     let thread::ThreadJobPayload::T1Encode(mut job) = payload else {
         panic!("unexpected thread job payload for opj_t1_cblk_encode_processor");
     };
-    let cblk = (*job).cblk;
-    let band = (*job).band;
-    let tilec = (*job).tilec;
-    let resno = (*job).resno;
+    let cblk = job.cblk;
+    let band = job.band;
+    let tilec = job.tilec;
+    let resno = job.resno;
     let tile_w = ((*tilec).x1 - (*tilec).x0) as u32;
     let mut x = (*cblk).x0 - (*band).x0;
     let mut y = (*cblk).y0 - (*band).y0;
 
-    if !*(*job).pret.as_ref() {
+    if !*job.pret.as_ref() {
         return;
     }
 
     if thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).is_none() {
         let new_t1 = opj_t1_create(true);
         if thread::opj_tls_set(tls, OPJ_TLS_KEY_T1, new_t1).is_err() {
-            *(*job).pret.as_mut() = false;
+            *job.pret.as_mut() = false;
             return;
         }
     }
@@ -2537,15 +2537,14 @@ pub unsafe fn opj_t1_cblk_encode_processor(
             .wrapping_add(x as usize),
     );
 
-    if (*job).qmfbid == 1 {
+    if job.qmfbid == 1 {
         let tiledp_u = tiledp as *mut u32;
         let mut t1data = t1.data as *mut u32;
         let mut j: u32 = 0;
         while j < (cblk_h & !3u32) {
             let mut i: u32 = 0;
             while i < cblk_w {
-                *t1data.add(0) =
-                    *tiledp_u.add(((j + 0) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
+                *t1data.add(0) = *tiledp_u.add((j * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
                 *t1data.add(1) =
                     *tiledp_u.add(((j + 1) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
                 *t1data.add(2) =
@@ -2577,7 +2576,7 @@ pub unsafe fn opj_t1_cblk_encode_processor(
             let mut i: u32 = 0;
             while i < cblk_w {
                 *t1data.add(0) = opj_includes::opj_lrintf(
-                    (*tiledp_f.add(((j + 0) * tile_w + i) as usize) / (*band).stepsize)
+                    (*tiledp_f.add((j * tile_w + i) as usize) / (*band).stepsize)
                         * (1 << T1_NMSEDEC_FRACBITS) as f32,
                 ) as i32;
                 *t1data.add(1) = opj_includes::opj_lrintf(
@@ -2618,19 +2617,19 @@ pub unsafe fn opj_t1_cblk_encode_processor(
         t1,
         cblk,
         (*band).bandno,
-        (*job).compno,
+        job.compno,
         (*tilec).numresolutions - 1 - resno,
-        (*job).qmfbid,
+        job.qmfbid,
         (*band).stepsize as f64,
-        (*job).cblksty,
-        (*job).tile_numcomps,
-        (*job).mct_norms,
-        (*job).mct_numcomps,
+        job.cblksty,
+        job.tile_numcomps,
+        job.mct_norms,
+        job.mct_numcomps,
     );
-    let _distortion_guard = (*job)
+    let _distortion_guard = job
         .mutex
         .map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
-    *(*job).tile_distortion.as_ptr() += cumwmsedec;
+    *job.tile_distortion.as_ptr() += cumwmsedec;
 }
 
 /// Original C function: `opj_t1_encode_cblks` (openjpeg/src/lib/openjp2/t1.c:2452).
@@ -2778,7 +2777,7 @@ pub unsafe fn opj_t1_encode_cblk(
                     tmp = i32::MIN + 1;
                 }
                 max = max.max(-tmp);
-                let tmp_unsigned = ((-tmp as u32) | 0x8000_0000u32) as u32;
+                let tmp_unsigned = (-tmp as u32) | 0x8000_0000u32;
                 core::ptr::copy_nonoverlapping(
                     &tmp_unsigned as *const u32 as *const u8,
                     datap as *mut u8,

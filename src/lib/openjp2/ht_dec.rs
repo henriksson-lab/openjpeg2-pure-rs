@@ -245,394 +245,375 @@ pub struct frwd_struct {
     pub x: u32,
 }
 
-/// Original C function: `population_count` (openjpeg/src/lib/openjp2/ht_dec.c:79).
-pub fn population_count(mut val: u32) -> u32 {
-    val = val.wrapping_sub((val >> 1) & 0x55555555);
-    val = ((val >> 2) & 0x33333333).wrapping_add(val & 0x33333333);
-    val = ((val >> 4).wrapping_add(val)) & 0x0f0f0f0f;
-    val = val.wrapping_add(val >> 8);
-    val = val.wrapping_add(val >> 16);
-    val & 0x0000003f
-}
-
-/// Original C function: `count_leading_zeros` (openjpeg/src/lib/openjp2/ht_dec.c:107).
-pub fn count_leading_zeros(mut val: u32) -> u32 {
-    val |= val >> 1;
-    val |= val >> 2;
-    val |= val >> 4;
-    val |= val >> 8;
-    val |= val >> 16;
-    32u32.wrapping_sub(population_count(val))
-}
-
 /// Original C function: `read_le_uint32` (openjpeg/src/lib/openjp2/ht_dec.c:131).
 pub fn read_le_uint32(data_in: &[u8]) -> u32 {
     assert!(data_in.len() >= 4);
     u32::from_le_bytes([data_in[0], data_in[1], data_in[2], data_in[3]])
 }
 
-/// Original C function: `mel_read` (openjpeg/src/lib/openjp2/ht_dec.c:177).
-///
-/// # Safety
-/// `melp.data` must point to at least the remaining MEL bytes described by `melp.size`.
-pub unsafe fn mel_read(melp: &mut dec_mel) {
-    let mut val = 0xFFFF_FFFFu32;
-    let mut bits: i32;
-    let mut t: u32;
-    let mut unstuff: i32;
+impl dec_mel {
+    /// Original C function: `mel_read` (openjpeg/src/lib/openjp2/ht_dec.c:177).
+    ///
+    /// # Safety
+    /// `self.data` must point to at least the remaining MEL bytes described by `self.size`.
+    pub unsafe fn read(&mut self) {
+        let mut val = 0xFFFF_FFFFu32;
+        let mut bits: i32;
+        let mut t: u32;
+        let mut unstuff: i32;
 
-    if melp.bits > 32 {
-        return;
-    }
+        if self.bits > 32 {
+            return;
+        }
 
-    if melp.size > 4 {
-        val = read_le_uint32(core::slice::from_raw_parts(melp.data, 4));
-        melp.data = melp.data.add(4);
-        melp.size -= 4;
-    } else if melp.size > 0 {
-        let mut i = 0;
-        while melp.size > 1 {
-            let v = *melp.data as u32;
-            melp.data = melp.data.add(1);
+        if self.size > 4 {
+            val = read_le_uint32(core::slice::from_raw_parts(self.data, 4));
+            self.data = self.data.add(4);
+            self.size -= 4;
+        } else if self.size > 0 {
+            let mut i = 0;
+            while self.size > 1 {
+                let v = *self.data as u32;
+                self.data = self.data.add(1);
+                let m = !(0xFFu32 << i);
+                val = (val & m) | (v << i);
+                self.size -= 1;
+                i += 8;
+            }
+            let mut v = *self.data as u32;
+            self.data = self.data.add(1);
+            v |= 0xF;
             let m = !(0xFFu32 << i);
             val = (val & m) | (v << i);
-            melp.size -= 1;
-            i += 8;
+            self.size -= 1;
         }
-        let mut v = *melp.data as u32;
-        melp.data = melp.data.add(1);
-        v |= 0xF;
-        let m = !(0xFFu32 << i);
-        val = (val & m) | (v << i);
-        melp.size -= 1;
+
+        bits = 32 - self.unstuff;
+
+        t = val & 0xFF;
+        unstuff = ((val & 0xFF) == 0xFF) as i32;
+        bits -= unstuff;
+        t <<= 8 - unstuff;
+
+        t |= (val >> 8) & 0xFF;
+        unstuff = (((val >> 8) & 0xFF) == 0xFF) as i32;
+        bits -= unstuff;
+        t <<= 8 - unstuff;
+
+        t |= (val >> 16) & 0xFF;
+        unstuff = (((val >> 16) & 0xFF) == 0xFF) as i32;
+        bits -= unstuff;
+        t <<= 8 - unstuff;
+
+        t |= (val >> 24) & 0xFF;
+        self.unstuff = (((val >> 24) & 0xFF) == 0xFF) as i32;
+
+        self.tmp |= (t as u64) << (64 - bits - self.bits);
+        self.bits += bits;
     }
 
-    bits = 32 - melp.unstuff;
+    /// Original C function: `mel_decode` (openjpeg/src/lib/openjp2/ht_dec.c:259).
+    ///
+    /// # Safety
+    /// The cursor must satisfy the same byte-buffer validity requirements as `mel_read`.
+    pub unsafe fn decode(&mut self) {
+        const MEL_EXP: [i32; 13] = [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 5];
 
-    t = val & 0xFF;
-    unstuff = ((val & 0xFF) == 0xFF) as i32;
-    bits -= unstuff;
-    t <<= 8 - unstuff;
-
-    t |= (val >> 8) & 0xFF;
-    unstuff = (((val >> 8) & 0xFF) == 0xFF) as i32;
-    bits -= unstuff;
-    t <<= 8 - unstuff;
-
-    t |= (val >> 16) & 0xFF;
-    unstuff = (((val >> 16) & 0xFF) == 0xFF) as i32;
-    bits -= unstuff;
-    t <<= 8 - unstuff;
-
-    t |= (val >> 24) & 0xFF;
-    melp.unstuff = (((val >> 24) & 0xFF) == 0xFF) as i32;
-
-    melp.tmp |= (t as u64) << (64 - bits - melp.bits);
-    melp.bits += bits;
-}
-
-/// Original C function: `mel_decode` (openjpeg/src/lib/openjp2/ht_dec.c:259).
-///
-/// # Safety
-/// The cursor must satisfy the same byte-buffer validity requirements as `mel_read`.
-pub unsafe fn mel_decode(melp: &mut dec_mel) {
-    const MEL_EXP: [i32; 13] = [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 5];
-
-    if melp.bits < 6 {
-        mel_read(melp);
-    }
-
-    while melp.bits >= 6 && melp.num_runs < 8 {
-        let mut eval = MEL_EXP[melp.k as usize];
-        let mut run;
-        if (melp.tmp & (1u64 << 63)) != 0 {
-            run = 1 << eval;
-            run -= 1;
-            melp.k = if melp.k + 1 < 12 { melp.k + 1 } else { 12 };
-            melp.tmp <<= 1;
-            melp.bits -= 1;
-            run <<= 1;
-        } else {
-            run = (melp.tmp >> (63 - eval)) as i32 & ((1 << eval) - 1);
-            melp.k = if melp.k - 1 > 0 { melp.k - 1 } else { 0 };
-            melp.tmp <<= eval + 1;
-            melp.bits -= eval + 1;
-            run = (run << 1) + 1;
+        if self.bits < 6 {
+            self.read();
         }
-        eval = melp.num_runs * 7;
-        melp.runs &= !(0x3Fu64 << eval);
-        melp.runs |= (run as u64) << eval;
-        melp.num_runs += 1;
-    }
-}
 
-/// Original C function: `mel_init` (openjpeg/src/lib/openjp2/ht_dec.c:309).
-///
-/// # Safety
-/// `bbuf` must point to the HT cleanup-pass byte buffer for the `lcup`/`scup` range.
-pub unsafe fn mel_init(
-    melp: &mut dec_mel,
-    bbuf: *mut u8,
-    lcup: i32,
-    scup: i32,
-) -> Result<(), HtDecodeError> {
-    melp.data = bbuf.offset((lcup - scup) as isize);
-    melp.bits = 0;
-    melp.tmp = 0;
-    melp.unstuff = 0;
-    melp.size = scup - 1;
-    melp.k = 0;
-    melp.num_runs = 0;
-    melp.runs = 0;
-
-    let num = 4 - ((melp.data as isize) & 0x3) as i32;
-    for _ in 0..num {
-        let d;
-        let d_bits;
-
-        if melp.unstuff != 0 && *melp.data > 0x8F {
-            return Err(HtDecodeError::InvalidMelSegmentSequence);
-        }
-        d = if melp.size > 0 {
-            *melp.data as u64
-        } else {
-            0xFF
-        };
-        let d = if melp.size == 1 { d | 0xF } else { d };
-        if melp.size > 0 {
-            melp.data = melp.data.add(1);
-        }
-        melp.size -= 1;
-        d_bits = 8 - melp.unstuff;
-        melp.tmp = (melp.tmp << d_bits) | d;
-        melp.bits += d_bits;
-        melp.unstuff = ((d & 0xFF) == 0xFF) as i32;
-    }
-    melp.tmp <<= 64 - melp.bits;
-    Ok(())
-}
-
-/// Original C function: `mel_get_run` (openjpeg/src/lib/openjp2/ht_dec.c:359).
-///
-/// # Safety
-/// The cursor must satisfy the same byte-buffer validity requirements as `mel_read`.
-pub unsafe fn mel_get_run(melp: &mut dec_mel) -> i32 {
-    if melp.num_runs == 0 {
-        mel_decode(melp);
-    }
-
-    let t = (melp.runs & 0x7F) as i32;
-    melp.runs >>= 7;
-    melp.num_runs -= 1;
-    t
-}
-
-/// Original C function: `rev_read` (openjpeg/src/lib/openjp2/ht_dec.c:407).
-///
-/// # Safety
-/// `vlcp.data` must point inside the reverse-readable VLC byte buffer described by `vlcp.size`.
-pub unsafe fn rev_read(vlcp: &mut rev_struct) {
-    let mut val = 0u32;
-    let mut tmp;
-    let mut bits;
-    let mut unstuff;
-
-    if vlcp.bits > 32 {
-        return;
-    }
-    if vlcp.size > 3 {
-        val = read_le_uint32(core::slice::from_raw_parts(vlcp.data.offset(-3), 4));
-        vlcp.data = vlcp.data.offset(-4);
-        vlcp.size -= 4;
-    } else if vlcp.size > 0 {
-        let mut i = 24;
-        while vlcp.size > 0 {
-            let v = *vlcp.data as u32;
-            vlcp.data = vlcp.data.offset(-1);
-            val |= v << i;
-            vlcp.size -= 1;
-            i -= 8;
+        while self.bits >= 6 && self.num_runs < 8 {
+            let mut eval = MEL_EXP[self.k as usize];
+            let mut run;
+            if (self.tmp & (1u64 << 63)) != 0 {
+                run = 1 << eval;
+                run -= 1;
+                self.k = if self.k + 1 < 12 { self.k + 1 } else { 12 };
+                self.tmp <<= 1;
+                self.bits -= 1;
+                run <<= 1;
+            } else {
+                run = (self.tmp >> (63 - eval)) as i32 & ((1 << eval) - 1);
+                self.k = if self.k - 1 > 0 { self.k - 1 } else { 0 };
+                self.tmp <<= eval + 1;
+                self.bits -= eval + 1;
+                run = (run << 1) + 1;
+            }
+            eval = self.num_runs * 7;
+            self.runs &= !(0x3Fu64 << eval);
+            self.runs |= (run as u64) << eval;
+            self.num_runs += 1;
         }
     }
 
-    tmp = val >> 24;
-    bits = 8 - ((vlcp.unstuff != 0 && (((val >> 24) & 0x7F) == 0x7F)) as u32);
-    unstuff = ((val >> 24) > 0x8F) as i32;
+    /// Original C function: `mel_init` (openjpeg/src/lib/openjp2/ht_dec.c:309).
+    ///
+    /// # Safety
+    /// `bbuf` must point to the HT cleanup-pass byte buffer for the `lcup`/`scup` range.
+    pub unsafe fn init(
+        &mut self,
+        bbuf: *mut u8,
+        lcup: i32,
+        scup: i32,
+    ) -> Result<(), HtDecodeError> {
+        self.data = bbuf.offset((lcup - scup) as isize);
+        self.bits = 0;
+        self.tmp = 0;
+        self.unstuff = 0;
+        self.size = scup - 1;
+        self.k = 0;
+        self.num_runs = 0;
+        self.runs = 0;
 
-    tmp |= ((val >> 16) & 0xFF) << bits;
-    bits += 8 - ((unstuff != 0 && (((val >> 16) & 0x7F) == 0x7F)) as u32);
-    unstuff = (((val >> 16) & 0xFF) > 0x8F) as i32;
-
-    tmp |= ((val >> 8) & 0xFF) << bits;
-    bits += 8 - ((unstuff != 0 && (((val >> 8) & 0x7F) == 0x7F)) as u32);
-    unstuff = (((val >> 8) & 0xFF) > 0x8F) as i32;
-
-    tmp |= (val & 0xFF) << bits;
-    bits += 8 - ((unstuff != 0 && ((val & 0x7F) == 0x7F)) as u32);
-    unstuff = ((val & 0xFF) > 0x8F) as i32;
-
-    vlcp.tmp |= (tmp as u64) << vlcp.bits;
-    vlcp.bits += bits;
-    vlcp.unstuff = unstuff;
-}
-
-/// Original C function: `rev_init` (openjpeg/src/lib/openjp2/ht_dec.c:475).
-///
-unsafe fn rev_init(vlcp: &mut rev_struct, data: &mut [u8], lcup: i32, scup: i32) {
-    vlcp.data = data.as_mut_ptr().add((lcup - 2) as usize);
-    vlcp.size = scup - 2;
-
-    let d = *vlcp.data as u32;
-    vlcp.data = vlcp.data.offset(-1);
-    vlcp.tmp = (d >> 4) as u64;
-    vlcp.bits = 4 - ((vlcp.tmp & 7) == 7) as u32;
-    vlcp.unstuff = ((d | 0xF) > 0x8F) as i32;
-
-    let num = 1 + ((vlcp.data as isize) & 0x3) as i32;
-    let tnum = if num < vlcp.size { num } else { vlcp.size };
-    for _ in 0..tnum {
-        let d = *vlcp.data as u64;
-        vlcp.data = vlcp.data.offset(-1);
-        let d_bits = 8 - ((vlcp.unstuff != 0 && ((d & 0x7F) == 0x7F)) as u32);
-        vlcp.tmp |= d << vlcp.bits;
-        vlcp.bits += d_bits;
-        vlcp.unstuff = (d > 0x8F) as i32;
-    }
-    vlcp.size -= tnum;
-    rev_read(vlcp);
-}
-
-/// Original C function: `rev_fetch` (openjpeg/src/lib/openjp2/ht_dec.c:520).
-///
-/// # Safety
-/// The cursor must satisfy the same byte-buffer validity requirements as `rev_read`.
-pub unsafe fn rev_fetch(vlcp: &mut rev_struct) -> u32 {
-    if vlcp.bits < 32 {
-        rev_read(vlcp);
-        if vlcp.bits < 32 {
-            rev_read(vlcp);
+        let num = 4 - ((self.data as isize) & 0x3) as i32;
+        for _ in 0..num {
+            if self.unstuff != 0 && *self.data > 0x8F {
+                return Err(HtDecodeError::InvalidMelSegmentSequence);
+            }
+            let d = if self.size > 0 {
+                *self.data as u64
+            } else {
+                0xFF
+            };
+            let d = if self.size == 1 { d | 0xF } else { d };
+            if self.size > 0 {
+                self.data = self.data.add(1);
+            }
+            self.size -= 1;
+            let d_bits = 8 - self.unstuff;
+            self.tmp = (self.tmp << d_bits) | d;
+            self.bits += d_bits;
+            self.unstuff = ((d & 0xFF) == 0xFF) as i32;
         }
+        self.tmp <<= 64 - self.bits;
+        Ok(())
     }
-    vlcp.tmp as u32
-}
 
-/// Original C function: `rev_advance` (openjpeg/src/lib/openjp2/ht_dec.c:538).
-pub fn rev_advance(vlcp: &mut rev_struct, num_bits: u32) -> u32 {
-    assert!(num_bits <= vlcp.bits);
-    vlcp.tmp >>= num_bits;
-    vlcp.bits -= num_bits;
-    vlcp.tmp as u32
-}
-
-/// Original C function: `rev_read_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:558).
-///
-/// # Safety
-/// `mrp.data` must point inside the reverse-readable MRP byte buffer described by `mrp.size`.
-pub unsafe fn rev_read_mrp(mrp: &mut rev_struct) {
-    let mut val = 0u32;
-    let mut tmp;
-    let mut bits;
-    let mut unstuff;
-
-    if mrp.bits > 32 {
-        return;
-    }
-    if mrp.size > 3 {
-        val = read_le_uint32(core::slice::from_raw_parts(mrp.data.offset(-3), 4));
-        mrp.data = mrp.data.offset(-4);
-        mrp.size -= 4;
-    } else if mrp.size > 0 {
-        let mut i = 24;
-        while mrp.size > 0 {
-            let v = *mrp.data as u32;
-            mrp.data = mrp.data.offset(-1);
-            val |= v << i;
-            mrp.size -= 1;
-            i -= 8;
+    /// Original C function: `mel_get_run` (openjpeg/src/lib/openjp2/ht_dec.c:359).
+    ///
+    /// # Safety
+    /// The cursor must satisfy the same byte-buffer validity requirements as `mel_read`.
+    pub unsafe fn get_run(&mut self) -> i32 {
+        if self.num_runs == 0 {
+            self.decode();
         }
+
+        let t = (self.runs & 0x7F) as i32;
+        self.runs >>= 7;
+        self.num_runs -= 1;
+        t
     }
-
-    tmp = val >> 24;
-    bits = 8 - ((mrp.unstuff != 0 && (((val >> 24) & 0x7F) == 0x7F)) as u32);
-    unstuff = ((val >> 24) > 0x8F) as i32;
-
-    tmp |= ((val >> 16) & 0xFF) << bits;
-    bits += 8 - ((unstuff != 0 && (((val >> 16) & 0x7F) == 0x7F)) as u32);
-    unstuff = (((val >> 16) & 0xFF) > 0x8F) as i32;
-
-    tmp |= ((val >> 8) & 0xFF) << bits;
-    bits += 8 - ((unstuff != 0 && (((val >> 8) & 0x7F) == 0x7F)) as u32);
-    unstuff = (((val >> 8) & 0xFF) > 0x8F) as i32;
-
-    tmp |= (val & 0xFF) << bits;
-    bits += 8 - ((unstuff != 0 && ((val & 0x7F) == 0x7F)) as u32);
-    unstuff = ((val & 0xFF) > 0x8F) as i32;
-
-    mrp.tmp |= (tmp as u64) << mrp.bits;
-    mrp.bits += bits;
-    mrp.unstuff = unstuff;
 }
 
-/// Original C function: `rev_init_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:627).
-///
-unsafe fn rev_init_mrp(mrp: &mut rev_struct, data: &mut [u8], lcup: i32, len2: i32) {
-    mrp.data = data.as_mut_ptr().add((lcup + len2 - 1) as usize);
-    mrp.size = len2;
-    mrp.unstuff = 1;
-    mrp.bits = 0;
-    mrp.tmp = 0;
+impl rev_struct {
+    /// Original C function: `rev_read` (openjpeg/src/lib/openjp2/ht_dec.c:407).
+    ///
+    /// # Safety
+    /// `self.data` must point inside the reverse-readable VLC byte buffer described by `self.size`.
+    pub unsafe fn read(&mut self) {
+        let mut val = 0u32;
+        let mut tmp;
+        let mut bits;
+        let mut unstuff;
 
-    let num = 1 + ((mrp.data as isize) & 0x3) as i32;
-    for _ in 0..num {
-        let d = if mrp.size > 0 {
-            let d = *mrp.data as u64;
-            mrp.data = mrp.data.offset(-1);
-            d
-        } else {
-            0
-        };
-        mrp.size -= 1;
-        let d_bits = 8 - ((mrp.unstuff != 0 && ((d & 0x7F) == 0x7F)) as u32);
-        mrp.tmp |= d << mrp.bits;
-        mrp.bits += d_bits;
-        mrp.unstuff = (d > 0x8F) as i32;
-    }
-    rev_read_mrp(mrp);
-}
-
-/// Original C function: `rev_fetch_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:665).
-///
-/// # Safety
-/// The cursor must satisfy the same byte-buffer validity requirements as `rev_read_mrp`.
-pub unsafe fn rev_fetch_mrp(mrp: &mut rev_struct) -> u32 {
-    if mrp.bits < 32 {
-        rev_read_mrp(mrp);
-        if mrp.bits < 32 {
-            rev_read_mrp(mrp);
+        if self.bits > 32 {
+            return;
         }
-    }
-    mrp.tmp as u32
-}
+        if self.size > 3 {
+            val = read_le_uint32(core::slice::from_raw_parts(self.data.offset(-3), 4));
+            self.data = self.data.offset(-4);
+            self.size -= 4;
+        } else if self.size > 0 {
+            let mut i = 24;
+            while self.size > 0 {
+                let v = *self.data as u32;
+                self.data = self.data.offset(-1);
+                val |= v << i;
+                self.size -= 1;
+                i -= 8;
+            }
+        }
 
-/// Original C function: `rev_advance_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:683).
-pub fn rev_advance_mrp(mrp: &mut rev_struct, num_bits: u32) -> u32 {
-    assert!(num_bits <= mrp.bits);
-    mrp.tmp >>= num_bits;
-    mrp.bits -= num_bits;
-    mrp.tmp as u32
+        tmp = val >> 24;
+        bits = 8 - ((self.unstuff != 0 && (((val >> 24) & 0x7F) == 0x7F)) as u32);
+        unstuff = ((val >> 24) > 0x8F) as i32;
+
+        tmp |= ((val >> 16) & 0xFF) << bits;
+        bits += 8 - ((unstuff != 0 && (((val >> 16) & 0x7F) == 0x7F)) as u32);
+        unstuff = (((val >> 16) & 0xFF) > 0x8F) as i32;
+
+        tmp |= ((val >> 8) & 0xFF) << bits;
+        bits += 8 - ((unstuff != 0 && (((val >> 8) & 0x7F) == 0x7F)) as u32);
+        unstuff = (((val >> 8) & 0xFF) > 0x8F) as i32;
+
+        tmp |= (val & 0xFF) << bits;
+        bits += 8 - ((unstuff != 0 && ((val & 0x7F) == 0x7F)) as u32);
+        unstuff = ((val & 0xFF) > 0x8F) as i32;
+
+        self.tmp |= (tmp as u64) << self.bits;
+        self.bits += bits;
+        self.unstuff = unstuff;
+    }
+
+    /// Original C function: `rev_init` (openjpeg/src/lib/openjp2/ht_dec.c:475).
+    ///
+    unsafe fn init(&mut self, data: &mut [u8], lcup: i32, scup: i32) {
+        self.data = data.as_mut_ptr().add((lcup - 2) as usize);
+        self.size = scup - 2;
+
+        let d = *self.data as u32;
+        self.data = self.data.offset(-1);
+        self.tmp = (d >> 4) as u64;
+        self.bits = 4 - ((self.tmp & 7) == 7) as u32;
+        self.unstuff = ((d | 0xF) > 0x8F) as i32;
+
+        let num = 1 + ((self.data as isize) & 0x3) as i32;
+        let tnum = if num < self.size { num } else { self.size };
+        for _ in 0..tnum {
+            let d = *self.data as u64;
+            self.data = self.data.offset(-1);
+            let d_bits = 8 - ((self.unstuff != 0 && ((d & 0x7F) == 0x7F)) as u32);
+            self.tmp |= d << self.bits;
+            self.bits += d_bits;
+            self.unstuff = (d > 0x8F) as i32;
+        }
+        self.size -= tnum;
+        self.read();
+    }
+
+    /// Original C function: `rev_fetch` (openjpeg/src/lib/openjp2/ht_dec.c:520).
+    ///
+    /// # Safety
+    /// The cursor must satisfy the same byte-buffer validity requirements as `rev_read`.
+    pub unsafe fn fetch(&mut self) -> u32 {
+        if self.bits < 32 {
+            self.read();
+            if self.bits < 32 {
+                self.read();
+            }
+        }
+        self.tmp as u32
+    }
+
+    /// Original C function: `rev_advance` (openjpeg/src/lib/openjp2/ht_dec.c:538).
+    pub fn advance(&mut self, num_bits: u32) -> u32 {
+        assert!(num_bits <= self.bits);
+        self.tmp >>= num_bits;
+        self.bits -= num_bits;
+        self.tmp as u32
+    }
+
+    /// Original C function: `rev_read_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:558).
+    ///
+    /// # Safety
+    /// `self.data` must point inside the reverse-readable MRP byte buffer described by `self.size`.
+    pub unsafe fn read_mrp(&mut self) {
+        let mut val = 0u32;
+        let mut tmp;
+        let mut bits;
+        let mut unstuff;
+
+        if self.bits > 32 {
+            return;
+        }
+        if self.size > 3 {
+            val = read_le_uint32(core::slice::from_raw_parts(self.data.offset(-3), 4));
+            self.data = self.data.offset(-4);
+            self.size -= 4;
+        } else if self.size > 0 {
+            let mut i = 24;
+            while self.size > 0 {
+                let v = *self.data as u32;
+                self.data = self.data.offset(-1);
+                val |= v << i;
+                self.size -= 1;
+                i -= 8;
+            }
+        }
+
+        tmp = val >> 24;
+        bits = 8 - ((self.unstuff != 0 && (((val >> 24) & 0x7F) == 0x7F)) as u32);
+        unstuff = ((val >> 24) > 0x8F) as i32;
+
+        tmp |= ((val >> 16) & 0xFF) << bits;
+        bits += 8 - ((unstuff != 0 && (((val >> 16) & 0x7F) == 0x7F)) as u32);
+        unstuff = (((val >> 16) & 0xFF) > 0x8F) as i32;
+
+        tmp |= ((val >> 8) & 0xFF) << bits;
+        bits += 8 - ((unstuff != 0 && (((val >> 8) & 0x7F) == 0x7F)) as u32);
+        unstuff = (((val >> 8) & 0xFF) > 0x8F) as i32;
+
+        tmp |= (val & 0xFF) << bits;
+        bits += 8 - ((unstuff != 0 && ((val & 0x7F) == 0x7F)) as u32);
+        unstuff = ((val & 0xFF) > 0x8F) as i32;
+
+        self.tmp |= (tmp as u64) << self.bits;
+        self.bits += bits;
+        self.unstuff = unstuff;
+    }
+
+    /// Original C function: `rev_init_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:627).
+    ///
+    unsafe fn init_mrp(&mut self, data: &mut [u8], lcup: i32, len2: i32) {
+        self.data = data.as_mut_ptr().add((lcup + len2 - 1) as usize);
+        self.size = len2;
+        self.unstuff = 1;
+        self.bits = 0;
+        self.tmp = 0;
+
+        let num = 1 + ((self.data as isize) & 0x3) as i32;
+        for _ in 0..num {
+            let d = if self.size > 0 {
+                let d = *self.data as u64;
+                self.data = self.data.offset(-1);
+                d
+            } else {
+                0
+            };
+            self.size -= 1;
+            let d_bits = 8 - ((self.unstuff != 0 && ((d & 0x7F) == 0x7F)) as u32);
+            self.tmp |= d << self.bits;
+            self.bits += d_bits;
+            self.unstuff = (d > 0x8F) as i32;
+        }
+        self.read_mrp();
+    }
+
+    /// Original C function: `rev_fetch_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:665).
+    ///
+    /// # Safety
+    /// The cursor must satisfy the same byte-buffer validity requirements as `rev_read_mrp`.
+    pub unsafe fn fetch_mrp(&mut self) -> u32 {
+        if self.bits < 32 {
+            self.read_mrp();
+            if self.bits < 32 {
+                self.read_mrp();
+            }
+        }
+        self.tmp as u32
+    }
+
+    /// Original C function: `rev_advance_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:683).
+    pub fn advance_mrp(&mut self, num_bits: u32) -> u32 {
+        assert!(num_bits <= self.bits);
+        self.tmp >>= num_bits;
+        self.bits -= num_bits;
+        self.tmp as u32
+    }
 }
 
 /// Original C function: `decode_init_uvlc` (openjpeg/src/lib/openjp2/ht_dec.c:703).
 pub fn decode_init_uvlc(mut vlc: u32, mode: u32) -> (u32, [u32; 2]) {
     const DEC: [u8; 8] = [
         3 | (5 << 2) | (5 << 5),
-        1 | (0 << 2) | (1 << 5),
-        2 | (0 << 2) | (2 << 5),
-        1 | (0 << 2) | (1 << 5),
+        1 | (1 << 5),
+        2 | (2 << 5),
+        1 | (1 << 5),
         3 | (1 << 2) | (3 << 5),
-        1 | (0 << 2) | (1 << 5),
-        2 | (0 << 2) | (2 << 5),
-        1 | (0 << 2) | (1 << 5),
+        1 | (1 << 5),
+        2 | (2 << 5),
+        1 | (1 << 5),
     ];
 
     let mut consumed_bits = 0;
@@ -712,13 +693,13 @@ pub fn decode_init_uvlc(mut vlc: u32, mode: u32) -> (u32, [u32; 2]) {
 pub fn decode_noninit_uvlc(mut vlc: u32, mode: u32) -> (u32, [u32; 2]) {
     const DEC: [u8; 8] = [
         3 | (5 << 2) | (5 << 5),
-        1 | (0 << 2) | (1 << 5),
-        2 | (0 << 2) | (2 << 5),
-        1 | (0 << 2) | (1 << 5),
+        1 | (1 << 5),
+        2 | (2 << 5),
+        1 | (1 << 5),
         3 | (1 << 2) | (3 << 5),
-        1 | (0 << 2) | (1 << 5),
-        2 | (0 << 2) | (2 << 5),
-        1 | (0 << 2) | (1 << 5),
+        1 | (1 << 5),
+        2 | (2 << 5),
+        1 | (1 << 5),
     ];
 
     let mut consumed_bits = 0;
@@ -762,100 +743,124 @@ pub fn decode_noninit_uvlc(mut vlc: u32, mode: u32) -> (u32, [u32; 2]) {
     (consumed_bits, u)
 }
 
-/// Original C function: `frwd_read` (openjpeg/src/lib/openjp2/ht_dec.c:912).
-///
-/// # Safety
-/// `msp.data` must point inside the forward-readable byte buffer described by `msp.size`.
-pub unsafe fn frwd_read(msp: &mut frwd_struct) {
-    assert!(msp.bits <= 32);
+impl frwd_struct {
+    /// Original C function: `frwd_read` (openjpeg/src/lib/openjp2/ht_dec.c:912).
+    ///
+    /// # Safety
+    /// `self.data` must point inside the forward-readable byte buffer described by `self.size`.
+    pub unsafe fn read(&mut self) {
+        assert!(self.bits <= 32);
 
-    let mut val;
-    if msp.size > 3 {
-        val = read_le_uint32(core::slice::from_raw_parts(msp.data, 4));
-        msp.data = msp.data.add(4);
-        msp.size -= 4;
-    } else if msp.size > 0 {
-        let mut i = 0;
-        val = if msp.x != 0 { 0xFFFF_FFFF } else { 0 };
-        while msp.size > 0 {
-            let v = *msp.data as u32;
-            msp.data = msp.data.add(1);
-            let m = !(0xFFu32 << i);
-            val = (val & m) | (v << i);
-            msp.size -= 1;
-            i += 8;
-        }
-    } else {
-        val = if msp.x != 0 { 0xFFFF_FFFF } else { 0 };
-    }
-
-    let mut bits = 8 - (msp.unstuff != 0) as u32;
-    let mut t = val & 0xFF;
-    let mut unstuff = ((val & 0xFF) == 0xFF) as i32;
-
-    t |= ((val >> 8) & 0xFF) << bits;
-    bits += 8 - (unstuff != 0) as u32;
-    unstuff = (((val >> 8) & 0xFF) == 0xFF) as i32;
-
-    t |= ((val >> 16) & 0xFF) << bits;
-    bits += 8 - (unstuff != 0) as u32;
-    unstuff = (((val >> 16) & 0xFF) == 0xFF) as i32;
-
-    t |= ((val >> 24) & 0xFF) << bits;
-    bits += 8 - (unstuff != 0) as u32;
-    msp.unstuff = (((val >> 24) & 0xFF) == 0xFF) as i32;
-
-    msp.tmp |= (t as u64) << msp.bits;
-    msp.bits += bits;
-}
-
-/// Original C function: `frwd_init` (openjpeg/src/lib/openjp2/ht_dec.c:971).
-///
-unsafe fn frwd_init(msp: &mut frwd_struct, data: &mut [u8], x: u32) {
-    msp.data = data.as_mut_ptr();
-    msp.tmp = 0;
-    msp.bits = 0;
-    msp.unstuff = 0;
-    msp.size = data.len() as i32;
-    msp.x = x;
-    assert!(msp.x == 0 || msp.x == 0xFF);
-
-    let num = 4 - ((msp.data as isize) & 0x3) as i32;
-    for _ in 0..num {
-        let d = if msp.size > 0 {
-            let d = *msp.data as u64;
-            msp.data = msp.data.add(1);
-            d
+        let mut val;
+        if self.size > 3 {
+            val = read_le_uint32(core::slice::from_raw_parts(self.data, 4));
+            self.data = self.data.add(4);
+            self.size -= 4;
+        } else if self.size > 0 {
+            let mut i = 0;
+            val = if self.x != 0 { 0xFFFF_FFFF } else { 0 };
+            while self.size > 0 {
+                let v = *self.data as u32;
+                self.data = self.data.add(1);
+                let m = !(0xFFu32 << i);
+                val = (val & m) | (v << i);
+                self.size -= 1;
+                i += 8;
+            }
         } else {
-            msp.x as u64
-        };
-        msp.size -= 1;
-        msp.tmp |= d << msp.bits;
-        msp.bits += 8 - (msp.unstuff != 0) as u32;
-        msp.unstuff = ((d & 0xFF) == 0xFF) as i32;
-    }
-    frwd_read(msp);
-}
-
-/// Original C function: `frwd_advance` (openjpeg/src/lib/openjp2/ht_dec.c:1007).
-pub fn frwd_advance(msp: &mut frwd_struct, num_bits: u32) {
-    assert!(num_bits <= msp.bits);
-    msp.tmp >>= num_bits;
-    msp.bits -= num_bits;
-}
-
-/// Original C function: `frwd_fetch` (openjpeg/src/lib/openjp2/ht_dec.c:1020).
-///
-/// # Safety
-/// The cursor must satisfy the same byte-buffer validity requirements as `frwd_read`.
-pub unsafe fn frwd_fetch(msp: &mut frwd_struct) -> u32 {
-    if msp.bits < 32 {
-        frwd_read(msp);
-        if msp.bits < 32 {
-            frwd_read(msp);
+            val = if self.x != 0 { 0xFFFF_FFFF } else { 0 };
         }
+
+        let mut bits = 8 - (self.unstuff != 0) as u32;
+        let mut t = val & 0xFF;
+        let mut unstuff = ((val & 0xFF) == 0xFF) as i32;
+
+        t |= ((val >> 8) & 0xFF) << bits;
+        bits += 8 - (unstuff != 0) as u32;
+        unstuff = (((val >> 8) & 0xFF) == 0xFF) as i32;
+
+        t |= ((val >> 16) & 0xFF) << bits;
+        bits += 8 - (unstuff != 0) as u32;
+        unstuff = (((val >> 16) & 0xFF) == 0xFF) as i32;
+
+        t |= ((val >> 24) & 0xFF) << bits;
+        bits += 8 - (unstuff != 0) as u32;
+        self.unstuff = (((val >> 24) & 0xFF) == 0xFF) as i32;
+
+        self.tmp |= (t as u64) << self.bits;
+        self.bits += bits;
     }
-    msp.tmp as u32
+
+    /// Original C function: `frwd_init` (openjpeg/src/lib/openjp2/ht_dec.c:971).
+    ///
+    unsafe fn init(&mut self, data: &mut [u8], x: u32) {
+        self.data = data.as_mut_ptr();
+        self.tmp = 0;
+        self.bits = 0;
+        self.unstuff = 0;
+        self.size = data.len() as i32;
+        self.x = x;
+        assert!(self.x == 0 || self.x == 0xFF);
+
+        let num = 4 - ((self.data as isize) & 0x3) as i32;
+        for _ in 0..num {
+            let d = if self.size > 0 {
+                let d = *self.data as u64;
+                self.data = self.data.add(1);
+                d
+            } else {
+                self.x as u64
+            };
+            self.size -= 1;
+            self.tmp |= d << self.bits;
+            self.bits += 8 - (self.unstuff != 0) as u32;
+            self.unstuff = ((d & 0xFF) == 0xFF) as i32;
+        }
+        self.read();
+    }
+
+    /// Original C function: `frwd_advance` (openjpeg/src/lib/openjp2/ht_dec.c:1007).
+    pub fn advance(&mut self, num_bits: u32) {
+        assert!(num_bits <= self.bits);
+        self.tmp >>= num_bits;
+        self.bits -= num_bits;
+    }
+
+    /// Original C function: `frwd_fetch` (openjpeg/src/lib/openjp2/ht_dec.c:1020).
+    ///
+    /// # Safety
+    /// The cursor must satisfy the same byte-buffer validity requirements as `frwd_read`.
+    pub unsafe fn fetch(&mut self) -> u32 {
+        if self.bits < 32 {
+            self.read();
+            if self.bits < 32 {
+                self.read();
+            }
+        }
+        self.tmp as u32
+    }
+
+    /// Decodes one HT cleanup-pass MagSgn sample for sample index `k` (0..=3)
+    /// of a quad whose VLC quad-info is `qinf` and unsigned-magnitude bound is
+    /// `u_q`, with `p` the number of bitplanes.
+    ///
+    /// This is the innermost, per-sample computation that the C cleanup loop
+    /// (`opj_t1_ht_decode_cblk`) writes out by hand once per sample. Returns the
+    /// packed 32-bit value to store at the sample position, together with `v_n`,
+    /// which the caller still needs for the line-state (`E`) updates.
+    ///
+    /// # Safety
+    /// Same byte-buffer validity requirements as [`frwd_struct::fetch`].
+    pub unsafe fn decode_mag_sample(&mut self, u_q: u32, qinf: u32, k: u32, p: u32) -> (u32, u32) {
+        let ms_val = self.fetch();
+        let m_n = u_q.wrapping_sub((qinf >> (12 + k)) & 1);
+        self.advance(m_n);
+        let mut v_n = ms_val & ((1u32 << m_n).wrapping_sub(1));
+        v_n |= ((qinf & (0x100 << k)) >> (8 + k)) << m_n;
+        v_n |= 1;
+        let stored = (ms_val << 31) | v_n.wrapping_add(2) << p.wrapping_sub(1);
+        (stored, v_n)
+    }
 }
 
 /// Original C function: `opj_t1_allocate_buffers` (openjpeg/src/lib/openjp2/ht_dec.c:1039).
@@ -940,8 +945,8 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         unstuff: 0,
     };
     let mut qinf: [u32; 2] = [0; 2];
-    let stripe_causal: bool = cblksty & J2K_CCP_CBLKSTY_VSC as u32 != 0 as u32;
-    if roishift != 0 as u32 {
+    let stripe_causal: bool = cblksty & J2K_CCP_CBLKSTY_VSC != 0;
+    if roishift != 0 {
         let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
         let mut manager = p_manager;
         manager.as_mut().emit(
@@ -956,80 +961,72 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         ((*cblk).x1 - (*cblk).x0) as u32,
         ((*cblk).y1 - (*cblk).y0) as u32,
     );
-    if (*cblk).mb == 0 as u32 {
+    if (*cblk).mb == 0 {
         return true;
     }
-    let zero_bplanes: u32 = (*cblk)
-        .mb
-        .wrapping_add(1 as u32)
-        .wrapping_sub((*cblk).numbps);
-    let mut cblk_len: u32 = 0 as u32;
-    let mut i: u32 = 0 as u32;
+    let zero_bplanes: u32 = (*cblk).mb.wrapping_add(1).wrapping_sub((*cblk).numbps);
+    let mut cblk_len: u32 = 0;
+    let mut i: u32 = 0;
     while i < (*cblk).numchunks {
-        cblk_len = (cblk_len as u32).wrapping_add((*(*cblk).chunks.offset(i as isize)).len as u32)
-            as u32 as u32;
+        cblk_len = cblk_len.wrapping_add((*(*cblk).chunks.offset(i as isize)).len);
         i = i.wrapping_add(1);
     }
     let cblkdata: *mut u8;
-    if (*cblk).numchunks > 1 as u32 || t1.mustuse_cblkdatabuffer {
+    if (*cblk).numchunks > 1 || t1.mustuse_cblkdatabuffer {
         if cblk_len > t1.cblkdatabuffersize {
             t1.cblkdatabuffer.resize(cblk_len as usize, 0);
             t1.cblkdatabuffersize = cblk_len;
         }
         cblkdata = t1.cblkdatabuffer.as_mut_ptr();
-        cblk_len = 0 as u32;
-        let mut i_0: u32 = 0 as u32;
+        cblk_len = 0;
+        let mut i_0: u32 = 0;
         while i_0 < (*cblk).numchunks {
             ptr::copy_nonoverlapping(
                 (*(*cblk).chunks.offset(i_0 as isize)).data,
                 cblkdata.offset(cblk_len as isize),
                 (*(*cblk).chunks.offset(i_0 as isize)).len as usize,
             );
-            cblk_len = (cblk_len as u32)
-                .wrapping_add((*(*cblk).chunks.offset(i_0 as isize)).len as u32)
-                as u32 as u32;
+            cblk_len = cblk_len.wrapping_add((*(*cblk).chunks.offset(i_0 as isize)).len);
             i_0 = i_0.wrapping_add(1);
         }
-    } else if (*cblk).numchunks == 1 as u32 {
-        cblkdata = (*(*cblk).chunks.offset(0 as i32 as isize)).data;
+    } else if (*cblk).numchunks == 1 {
+        cblkdata = (*(*cblk).chunks.offset(0)).data;
     } else {
         return true;
     }
-    let coded_data: *mut u8 = cblkdata as *mut u8;
+    let coded_data: *mut u8 = cblkdata;
     let decoded_data: *mut u32 = t1.data as *mut u32;
-    let mut num_passes: u32 = if (*cblk).numsegs > 0 as u32 {
-        (*(*cblk).segs.offset(0 as i32 as isize)).real_num_passes
+    let mut num_passes: u32 = if (*cblk).numsegs > 0 {
+        (*(*cblk).segs.offset(0)).real_num_passes
     } else {
-        0 as u32
+        0
     };
-    num_passes = (num_passes as u32).wrapping_add(
-        (if (*cblk).numsegs > 1 as u32 {
-            (*(*cblk).segs.offset(1 as i32 as isize)).real_num_passes
-        } else {
-            0 as u32
-        }) as u32,
-    ) as u32 as u32;
-    let lengths1: u32 = if num_passes > 0 as u32 {
-        (*(*cblk).segs.offset(0 as i32 as isize)).len
+    num_passes = num_passes.wrapping_add(if (*cblk).numsegs > 1 {
+        (*(*cblk).segs.offset(1)).real_num_passes
     } else {
-        0 as u32
+        0
+    });
+    let lengths1: u32 = if num_passes > 0 {
+        (*(*cblk).segs.offset(0)).len
+    } else {
+        0
     };
-    let lengths2: u32 = if num_passes > 1 as u32 {
-        (*(*cblk).segs.offset(1 as i32 as isize)).len
+    let lengths2: u32 = if num_passes > 1 {
+        (*(*cblk).segs.offset(1)).len
     } else {
-        0 as u32
+        0
     };
     let width: i32 = (*cblk).x1 - (*cblk).x0;
     let height: i32 = (*cblk).y1 - (*cblk).y0;
     let stride: i32 = width;
-    let pflags: *mut u32 = t1.flags as *mut u32;
+    let pflags: *mut u32 = t1.flags;
     let sigma1: *mut u32 = pflags;
-    let sigma2: *mut u32 = sigma1.offset(132 as i32 as isize);
-    let mbr1: *mut u32 = sigma2.offset(132 as i32 as isize);
-    let mbr2: *mut u32 = mbr1.offset(132 as i32 as isize);
+    let sigma2: *mut u32 = sigma1.offset(132);
+    let mbr1: *mut u32 = sigma2.offset(132);
+    let mbr2: *mut u32 = mbr1.offset(132);
     let mut sip: *mut u32 = sigma1;
-    let mut sip_shift: u32 = 0 as u32;
-    if num_passes > 1 as u32 && lengths2 == 0 as u32 {
+    let mut sip_shift: u32 = 0;
+    if num_passes > 1 && lengths2 == 0 {
         let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
         let mut manager = p_manager;
         manager.as_mut().emit(
@@ -1037,9 +1034,9 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             c"A malformed codeblock that has more than one coding pass, but zero length for 2nd and potentially the 3rd pass in an HT codeblock.
 ",
         );
-        num_passes = 1 as u32;
+        num_passes = 1;
     }
-    if num_passes > 3 as u32 {
+    if num_passes > 3 {
         let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
         let mut manager = p_manager;
         manager.as_mut().emit(
@@ -1049,7 +1046,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         );
         return false;
     }
-    if (*cblk).mb > 30 as u32 {
+    if (*cblk).mb > 30 {
         let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
         let mut manager = p_manager;
         manager.as_mut().emit(
@@ -1068,7 +1065,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
 ",
         );
         return false;
-    } else if zero_bplanes == (*cblk).mb && num_passes > 1 as u32 {
+    } else if zero_bplanes == (*cblk).mb && num_passes > 1 {
         if !ONLY_CLEANUP_PASS_IS_DECODED {
             let _manager_guard =
                 p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
@@ -1082,11 +1079,11 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                 );
             }
         }
-        num_passes = 1 as u32;
+        num_passes = 1;
     }
     let p: u32 = (*cblk).numbps;
-    let zero_bplanes_p1: u32 = zero_bplanes.wrapping_add(1 as u32);
-    if lengths1 < 2 as u32 || lengths1 > cblk_len || lengths1.wrapping_add(lengths2) > cblk_len {
+    let zero_bplanes_p1: u32 = zero_bplanes.wrapping_add(1);
+    if lengths1 < 2 || lengths1 > cblk_len || lengths1.wrapping_add(lengths2) > cblk_len {
         let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
         let mut manager = p_manager;
         manager.as_mut().emit(
@@ -1097,9 +1094,9 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         return false;
     }
     let lcup: i32 = lengths1 as i32;
-    let scup: i32 = ((*coded_data.offset((lcup - 1 as i32) as isize) as i32) << 4 as i32)
-        + (*coded_data.offset((lcup - 2 as i32) as isize) as i32 & 0xf as i32);
-    if scup < 2 as i32 || scup > lcup || scup > 4079 as i32 {
+    let scup: i32 = ((*coded_data.offset((lcup - 1) as isize) as i32) << 4)
+        + (*coded_data.offset((lcup - 2) as isize) as i32 & 0xf);
+    if scup < 2 || scup > lcup || scup > 4079 {
         let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
         let mut manager = p_manager;
         manager.as_mut().emit(
@@ -1109,7 +1106,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         );
         return false;
     }
-    if mel_init(&mut mel, coded_data, lcup, scup).is_err() {
+    if mel.init(coded_data, lcup, scup).is_err() {
         let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
         let mut manager = p_manager;
         manager.as_mut().emit(
@@ -1120,110 +1117,68 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         return false;
     }
     let coded_data_slice = core::slice::from_raw_parts_mut(coded_data, cblk_len as usize);
-    rev_init(&mut vlc, coded_data_slice, lcup, scup);
-    frwd_init(
-        &mut magsgn,
-        &mut coded_data_slice[..(lcup - scup) as usize],
-        0xff as u32,
-    );
-    if num_passes > 1 as u32 {
-        frwd_init(
-            &mut sigprop,
+    vlc.init(coded_data_slice, lcup, scup);
+    magsgn.init(&mut coded_data_slice[..(lcup - scup) as usize], 0xff);
+    if num_passes > 1 {
+        sigprop.init(
             &mut coded_data_slice[lengths1 as usize..lengths1.wrapping_add(lengths2) as usize],
-            0 as u32,
+            0,
         );
     }
-    if num_passes > 2 as u32 {
-        rev_init_mrp(
-            &mut magref,
-            coded_data_slice,
-            lengths1 as i32,
-            lengths2 as i32,
-        );
+    if num_passes > 2 {
+        magref.init_mrp(coded_data_slice, lengths1 as i32, lengths2 as i32);
     }
-    let line_state: *mut u8 = mbr2.offset(132 as i32 as isize) as *mut u8;
+    let line_state: *mut u8 = mbr2.offset(132) as *mut u8;
     let mut lsp: *mut u8 = line_state;
-    *lsp.offset(0 as i32 as isize) = 0 as u8;
-    let mut run: i32 = mel_get_run(&mut mel);
-    qinf[1 as i32 as usize] = 0 as u32;
-    qinf[0 as i32 as usize] = qinf[1 as i32 as usize];
-    let mut c_q: u32 = 0 as u32;
+    *lsp.offset(0) = 0;
+    let mut run: i32 = mel.get_run();
+    qinf[1] = 0;
+    qinf[0] = qinf[1];
+    let mut c_q: u32 = 0;
     let mut sp: *mut u32 = decoded_data;
-    let mut x: i32 = 0 as i32 as i32;
+    let mut x: i32 = 0_i32;
     while x < width {
-        let mut m_n: u32;
         let mut v_n: u32;
-        let mut ms_val: u32;
         let mut locs: u32;
-        let mut vlc_val: u32 = rev_fetch(&mut vlc);
-        qinf[0 as i32 as usize] =
-            VLC_TBL0[(c_q << 7 as i32 | vlc_val & 0x7f as u32) as usize] as u32;
-        if c_q == 0 as u32 {
-            run -= 2 as i32;
-            qinf[0 as i32 as usize] = if run == -(1 as i32) {
-                qinf[0 as i32 as usize]
-            } else {
-                0 as u32
-            };
-            if run < 0 as i32 {
-                run = mel_get_run(&mut mel);
+        let mut vlc_val: u32 = vlc.fetch();
+        qinf[0] = VLC_TBL0[(c_q << 7 | vlc_val & 0x7f) as usize] as u32;
+        if c_q == 0 {
+            run -= 2;
+            qinf[0] = if run == -(1) { qinf[0] } else { 0 };
+            if run < 0 {
+                run = mel.get_run();
             }
         }
-        c_q = (qinf[0 as i32 as usize] & 0x10 as u32) >> 4 as i32
-            | (qinf[0 as i32 as usize] & 0xe0 as u32) >> 5 as i32;
-        vlc_val = rev_advance(&mut vlc, qinf[0 as i32 as usize] & 0x7 as u32);
-        *sip = (*sip as u32
-            | (((qinf[0 as i32 as usize] & 0x30 as u32) >> 4 as i32
-                | (qinf[0 as i32 as usize] & 0xc0 as u32) >> 2 as i32)
-                << sip_shift) as u32) as u32;
-        qinf[1 as i32 as usize] = 0 as u32;
-        if (x + 2 as i32) < width {
-            qinf[1 as i32 as usize] =
-                VLC_TBL0[(c_q << 7 as i32 | vlc_val & 0x7f as u32) as usize] as u32;
-            if c_q == 0 as u32 {
-                run -= 2 as i32;
-                qinf[1 as i32 as usize] = if run == -(1 as i32) {
-                    qinf[1 as i32 as usize]
-                } else {
-                    0 as u32
-                };
-                if run < 0 as i32 {
-                    run = mel_get_run(&mut mel);
+        c_q = (qinf[0] & 0x10) >> 4 | (qinf[0] & 0xe0) >> 5;
+        vlc_val = vlc.advance(qinf[0] & 0x7);
+        *sip |= ((qinf[0] & 0x30) >> 4 | (qinf[0] & 0xc0) >> 2) << sip_shift;
+        qinf[1] = 0;
+        if (x + 2) < width {
+            qinf[1] = VLC_TBL0[(c_q << 7 | vlc_val & 0x7f) as usize] as u32;
+            if c_q == 0 {
+                run -= 2;
+                qinf[1] = if run == -(1) { qinf[1] } else { 0 };
+                if run < 0 {
+                    run = mel.get_run();
                 }
             }
-            c_q = (qinf[1 as i32 as usize] & 0x10 as u32) >> 4 as i32
-                | (qinf[1 as i32 as usize] & 0xe0 as u32) >> 5 as i32;
-            vlc_val = rev_advance(&mut vlc, qinf[1 as i32 as usize] & 0x7 as u32);
+            c_q = (qinf[1] & 0x10) >> 4 | (qinf[1] & 0xe0) >> 5;
+            vlc_val = vlc.advance(qinf[1] & 0x7);
         }
-        *sip = (*sip as u32
-            | ((qinf[1 as i32 as usize] & 0x30 as u32
-                | (qinf[1 as i32 as usize] & 0xc0 as u32) << 2 as i32)
-                << (4 as u32).wrapping_add(sip_shift)) as u32) as u32;
-        sip = sip.offset(
-            (if x & 0x7 as i32 != 0 {
-                1 as i32
-            } else {
-                0 as i32
-            }) as isize,
-        );
-        sip_shift = (sip_shift as u32 ^ 0x10 as u32) as u32;
-        let mut uvlc_mode = (qinf[0 as i32 as usize] & 0x8 as u32) >> 3 as i32
-            | (qinf[1 as i32 as usize] & 0x8 as u32) >> 2 as i32;
-        if uvlc_mode == 3 as u32 {
-            run -= 2 as i32;
-            uvlc_mode = (uvlc_mode as u32).wrapping_add(
-                (if run == -(1 as i32) {
-                    1 as i32
-                } else {
-                    0 as i32
-                }) as u32,
-            ) as u32 as u32;
-            if run < 0 as i32 {
-                run = mel_get_run(&mut mel);
+        *sip |= (qinf[1] & 0x30 | (qinf[1] & 0xc0) << 2) << (4u32).wrapping_add(sip_shift);
+        sip = sip.offset((if x & 0x7 != 0 { 1 } else { 0 }) as isize);
+        sip_shift ^= 0x10;
+        let mut uvlc_mode = (qinf[0] & 0x8) >> 3 | (qinf[1] & 0x8) >> 2;
+        if uvlc_mode == 3 {
+            run -= 2;
+            uvlc_mode =
+                uvlc_mode.wrapping_add((if run == -(1) { 1 } else { 0 }) as u32) as u32 as u32;
+            if run < 0 {
+                run = mel.get_run();
             }
         }
         let (consumed_bits, U_q) = decode_init_uvlc(vlc_val, uvlc_mode);
-        if U_q[0 as i32 as usize] > zero_bplanes_p1 || U_q[1 as i32 as usize] > zero_bplanes_p1 {
+        if U_q[0] > zero_bplanes_p1 || U_q[1] > zero_bplanes_p1 {
             let _manager_guard =
                 p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
             let mut manager = p_manager;
@@ -1234,21 +1189,13 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             );
             return false;
         }
-        rev_advance(&mut vlc, consumed_bits);
-        locs = 0xff as u32;
-        if x + 4 as i32 > width {
-            locs >>= x + 4 as i32 - width << 1 as i32;
+        vlc.advance(consumed_bits);
+        locs = 0xff;
+        if x + 4 > width {
+            locs >>= (x + 4 - width) << 1;
         }
-        locs = if height > 1 as i32 {
-            locs
-        } else {
-            locs & 0x55 as u32
-        };
-        if ((qinf[0 as i32 as usize] & 0xf0 as u32) >> 4 as i32
-            | qinf[1 as i32 as usize] & 0xf0 as u32)
-            & !locs
-            != 0
-        {
+        locs = if height > 1 { locs } else { locs & 0x55 };
+        if ((qinf[0] & 0xf0) >> 4 | qinf[1] & 0xf0) & !locs != 0 {
             let _manager_guard =
                 p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
             let mut manager = p_manager;
@@ -1259,277 +1206,144 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             );
             return false;
         }
-        if qinf[0 as i32 as usize] & 0x10 as u32 != 0 {
-            ms_val = frwd_fetch(&mut magsgn);
-            m_n = U_q[0 as i32 as usize]
-                .wrapping_sub(qinf[0 as i32 as usize] >> 12 as i32 & 1 as u32);
-            frwd_advance(&mut magsgn, m_n);
-            let val = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
-            v_n = (v_n as u32
-                | (((qinf[0 as i32 as usize] & 0x100 as u32) >> 8 as i32) << m_n) as u32)
-                as u32;
-            v_n = (v_n as u32 | 1 as u32) as u32;
-            *sp.offset(0 as i32 as isize) =
-                val | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-        } else if locs & 0x1 as u32 != 0 {
-            *sp.offset(0 as i32 as isize) = 0 as u32;
+        if qinf[0] & 0x10 != 0 {
+            let (stored, _) = magsgn.decode_mag_sample(U_q[0], qinf[0], 0, p);
+            *sp.offset(0) = stored;
+        } else if locs & 0x1 != 0 {
+            *sp.offset(0) = 0;
         }
-        if qinf[0 as i32 as usize] & 0x20 as u32 != 0 {
-            ms_val = frwd_fetch(&mut magsgn);
-            m_n = U_q[0 as i32 as usize]
-                .wrapping_sub(qinf[0 as i32 as usize] >> 13 as i32 & 1 as u32);
-            frwd_advance(&mut magsgn, m_n);
-            let val_0 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
-            v_n = (v_n as u32
-                | (((qinf[0 as i32 as usize] & 0x200 as u32) >> 9 as i32) << m_n) as u32)
-                as u32;
-            v_n = (v_n as u32 | 1 as u32) as u32;
-            *sp.offset(stride as isize) =
-                val_0 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-            let t = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as u32;
-            v_n = (32 as u32).wrapping_sub(count_leading_zeros(v_n));
-            *lsp.offset(0 as i32 as isize) = (0x80 as u32 | (if t > v_n { t } else { v_n })) as u8;
-        } else if locs & 0x2 as u32 != 0 {
-            *sp.offset(stride as isize) = 0 as u32;
+        if qinf[0] & 0x20 != 0 {
+            let (stored, vn) = magsgn.decode_mag_sample(U_q[0], qinf[0], 1, p);
+            *sp.offset(stride as isize) = stored;
+            v_n = vn;
+            let t = (*lsp.offset(0) as i32 & 0x7f) as u32;
+            v_n = (32u32).wrapping_sub(v_n.leading_zeros());
+            *lsp.offset(0) = (0x80 | (if t > v_n { t } else { v_n })) as u8;
+        } else if locs & 0x2 != 0 {
+            *sp.offset(stride as isize) = 0;
         }
         lsp = lsp.offset(1);
         sp = sp.offset(1);
-        if qinf[0 as i32 as usize] & 0x40 as u32 != 0 {
-            ms_val = frwd_fetch(&mut magsgn);
-            m_n = U_q[0 as i32 as usize]
-                .wrapping_sub(qinf[0 as i32 as usize] >> 14 as i32 & 1 as u32);
-            frwd_advance(&mut magsgn, m_n);
-            let val_1 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
-            v_n = (v_n as u32
-                | (((qinf[0 as i32 as usize] & 0x400 as u32) >> 10 as i32) << m_n) as u32)
-                as u32;
-            v_n = (v_n as u32 | 1 as u32) as u32;
-            *sp.offset(0 as i32 as isize) =
-                val_1 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-        } else if locs & 0x4 as u32 != 0 {
-            *sp.offset(0 as i32 as isize) = 0 as u32;
+        if qinf[0] & 0x40 != 0 {
+            let (stored, _) = magsgn.decode_mag_sample(U_q[0], qinf[0], 2, p);
+            *sp.offset(0) = stored;
+        } else if locs & 0x4 != 0 {
+            *sp.offset(0) = 0;
         }
-        *lsp.offset(0 as i32 as isize) = 0 as u8;
-        if qinf[0 as i32 as usize] & 0x80 as u32 != 0 {
-            ms_val = frwd_fetch(&mut magsgn);
-            m_n = U_q[0 as i32 as usize]
-                .wrapping_sub(qinf[0 as i32 as usize] >> 15 as i32 & 1 as u32);
-            frwd_advance(&mut magsgn, m_n);
-            let val_2 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
-            v_n = (v_n as u32
-                | (((qinf[0 as i32 as usize] & 0x800 as u32) >> 11 as i32) << m_n) as u32)
-                as u32;
-            v_n = (v_n as u32 | 1 as u32) as u32;
-            *sp.offset(stride as isize) =
-                val_2 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-            *lsp.offset(0 as i32 as isize) =
-                (0x80 as u32 | (32 as u32).wrapping_sub(count_leading_zeros(v_n))) as u8;
-        } else if locs & 0x8 as u32 != 0 {
-            *sp.offset(stride as isize) = 0 as u32;
+        *lsp.offset(0) = 0;
+        if qinf[0] & 0x80 != 0 {
+            let (stored, vn) = magsgn.decode_mag_sample(U_q[0], qinf[0], 3, p);
+            *sp.offset(stride as isize) = stored;
+            v_n = vn;
+            *lsp.offset(0) = (0x80 | (32u32).wrapping_sub(v_n.leading_zeros())) as u8;
+        } else if locs & 0x8 != 0 {
+            *sp.offset(stride as isize) = 0;
         }
         sp = sp.offset(1);
-        if qinf[1 as i32 as usize] & 0x10 as u32 != 0 {
-            ms_val = frwd_fetch(&mut magsgn);
-            m_n = U_q[1 as i32 as usize]
-                .wrapping_sub(qinf[1 as i32 as usize] >> 12 as i32 & 1 as u32);
-            frwd_advance(&mut magsgn, m_n);
-            let val_3 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
-            v_n = (v_n as u32
-                | (((qinf[1 as i32 as usize] & 0x100 as u32) >> 8 as i32) << m_n) as u32)
-                as u32;
-            v_n = (v_n as u32 | 1 as u32) as u32;
-            *sp.offset(0 as i32 as isize) =
-                val_3 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-        } else if locs & 0x10 as u32 != 0 {
-            *sp.offset(0 as i32 as isize) = 0 as u32;
+        if qinf[1] & 0x10 != 0 {
+            let (stored, _) = magsgn.decode_mag_sample(U_q[1], qinf[1], 0, p);
+            *sp.offset(0) = stored;
+        } else if locs & 0x10 != 0 {
+            *sp.offset(0) = 0;
         }
-        if qinf[1 as i32 as usize] & 0x20 as u32 != 0 {
-            ms_val = frwd_fetch(&mut magsgn);
-            m_n = U_q[1 as i32 as usize]
-                .wrapping_sub(qinf[1 as i32 as usize] >> 13 as i32 & 1 as u32);
-            frwd_advance(&mut magsgn, m_n);
-            let val_4 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
-            v_n = (v_n as u32
-                | (((qinf[1 as i32 as usize] & 0x200 as u32) >> 9 as i32) << m_n) as u32)
-                as u32;
-            v_n = (v_n as u32 | 1 as u32) as u32;
-            *sp.offset(stride as isize) =
-                val_4 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-            let t_0 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as u32;
-            v_n = (32 as u32).wrapping_sub(count_leading_zeros(v_n));
-            *lsp.offset(0 as i32 as isize) =
-                (0x80 as u32 | (if t_0 > v_n { t_0 } else { v_n })) as u8;
-        } else if locs & 0x20 as u32 != 0 {
-            *sp.offset(stride as isize) = 0 as u32;
+        if qinf[1] & 0x20 != 0 {
+            let (stored, vn) = magsgn.decode_mag_sample(U_q[1], qinf[1], 1, p);
+            *sp.offset(stride as isize) = stored;
+            v_n = vn;
+            let t_0 = (*lsp.offset(0) as i32 & 0x7f) as u32;
+            v_n = (32u32).wrapping_sub(v_n.leading_zeros());
+            *lsp.offset(0) = (0x80 | (if t_0 > v_n { t_0 } else { v_n })) as u8;
+        } else if locs & 0x20 != 0 {
+            *sp.offset(stride as isize) = 0;
         }
         lsp = lsp.offset(1);
         sp = sp.offset(1);
-        if qinf[1 as i32 as usize] & 0x40 as u32 != 0 {
-            ms_val = frwd_fetch(&mut magsgn);
-            m_n = U_q[1 as i32 as usize]
-                .wrapping_sub(qinf[1 as i32 as usize] >> 14 as i32 & 1 as u32);
-            frwd_advance(&mut magsgn, m_n);
-            let val_5 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
-            v_n = (v_n as u32
-                | (((qinf[1 as i32 as usize] & 0x400 as u32) >> 10 as i32) << m_n) as u32)
-                as u32;
-            v_n = (v_n as u32 | 1 as u32) as u32;
-            *sp.offset(0 as i32 as isize) =
-                val_5 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-        } else if locs & 0x40 as u32 != 0 {
-            *sp.offset(0 as i32 as isize) = 0 as u32;
+        if qinf[1] & 0x40 != 0 {
+            let (stored, _) = magsgn.decode_mag_sample(U_q[1], qinf[1], 2, p);
+            *sp.offset(0) = stored;
+        } else if locs & 0x40 != 0 {
+            *sp.offset(0) = 0;
         }
-        *lsp.offset(0 as i32 as isize) = 0 as u8;
-        if qinf[1 as i32 as usize] & 0x80 as u32 != 0 {
-            ms_val = frwd_fetch(&mut magsgn);
-            m_n = U_q[1 as i32 as usize]
-                .wrapping_sub(qinf[1 as i32 as usize] >> 15 as i32 & 1 as u32);
-            frwd_advance(&mut magsgn, m_n);
-            let val_6 = ms_val << 31 as i32;
-            v_n = ms_val & ((1 as u32) << m_n).wrapping_sub(1 as u32);
-            v_n = (v_n as u32
-                | (((qinf[1 as i32 as usize] & 0x800 as u32) >> 11 as i32) << m_n) as u32)
-                as u32;
-            v_n = (v_n as u32 | 1 as u32) as u32;
-            *sp.offset(stride as isize) =
-                val_6 | v_n.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-            *lsp.offset(0 as i32 as isize) =
-                (0x80 as u32 | (32 as u32).wrapping_sub(count_leading_zeros(v_n))) as u8;
-        } else if locs & 0x80 as u32 != 0 {
-            *sp.offset(stride as isize) = 0 as u32;
+        *lsp.offset(0) = 0;
+        if qinf[1] & 0x80 != 0 {
+            let (stored, vn) = magsgn.decode_mag_sample(U_q[1], qinf[1], 3, p);
+            *sp.offset(stride as isize) = stored;
+            v_n = vn;
+            *lsp.offset(0) = (0x80 | (32u32).wrapping_sub(v_n.leading_zeros())) as u8;
+        } else if locs & 0x80 != 0 {
+            *sp.offset(stride as isize) = 0;
         }
         sp = sp.offset(1);
-        x = (x as i32 + 4 as i32) as i32;
+        x += 4;
     }
-    let mut y: i32 = 2 as i32 as i32;
+    let mut y: i32 = 2_i32;
     while y < height {
-        sip_shift = (sip_shift as u32 ^ 0x2 as u32) as u32;
-        sip_shift = (sip_shift as u32 & 0xffffffef as u32) as u32;
-        let mut sip_0: *mut u32 = if y & 0x4 as i32 != 0 { sigma2 } else { sigma1 };
+        sip_shift ^= 0x2;
+        sip_shift &= 0xffffffef;
+        let mut sip_0: *mut u32 = if y & 0x4 != 0 { sigma2 } else { sigma1 };
         lsp = line_state;
-        let mut ls0: u8 = *lsp.offset(0 as i32 as isize);
-        *lsp.offset(0 as i32 as isize) = 0 as u8;
+        let mut ls0: u8 = *lsp.offset(0);
+        *lsp.offset(0) = 0;
         sp = decoded_data.offset((y * stride) as isize);
-        c_q = 0 as u32;
-        let mut x_0: i32 = 0 as i32 as i32;
+        c_q = 0;
+        let mut x_0: i32 = 0_i32;
         while x_0 < width {
-            let mut m_n_0: u32;
             let mut v_n_0: u32;
-            let mut ms_val_0: u32;
             let mut locs_0: u32;
-            c_q = (c_q as u32 | (ls0 as i32 >> 7 as i32) as u32) as u32;
-            c_q = (c_q as u32
-                | (*lsp.offset(1 as i32 as isize) as i32 >> 5 as i32 & 0x4 as i32) as u32)
-                as u32;
-            let mut vlc_val: u32 = rev_fetch(&mut vlc);
-            qinf[0 as i32 as usize] =
-                VLC_TBL1[(c_q << 7 as i32 | vlc_val & 0x7f as u32) as usize] as u32;
-            if c_q == 0 as u32 {
-                run -= 2 as i32;
-                qinf[0 as i32 as usize] = if run == -(1 as i32) {
-                    qinf[0 as i32 as usize]
-                } else {
-                    0 as u32
-                };
-                if run < 0 as i32 {
-                    run = mel_get_run(&mut mel);
+            c_q |= (ls0 as i32 >> 7) as u32;
+            c_q |= (*lsp.offset(1) as i32 >> 5 & 0x4) as u32;
+            let mut vlc_val: u32 = vlc.fetch();
+            qinf[0] = VLC_TBL1[(c_q << 7 | vlc_val & 0x7f) as usize] as u32;
+            if c_q == 0 {
+                run -= 2;
+                qinf[0] = if run == -(1) { qinf[0] } else { 0 };
+                if run < 0 {
+                    run = mel.get_run();
                 }
             }
-            c_q = (qinf[0 as i32 as usize] & 0x40 as u32) >> 5 as i32
-                | (qinf[0 as i32 as usize] & 0x80 as u32) >> 6 as i32;
-            vlc_val = rev_advance(&mut vlc, qinf[0 as i32 as usize] & 0x7 as u32);
-            *sip_0 = (*sip_0 as u32
-                | (((qinf[0 as i32 as usize] & 0x30 as u32) >> 4 as i32
-                    | (qinf[0 as i32 as usize] & 0xc0 as u32) >> 2 as i32)
-                    << sip_shift) as u32) as u32;
-            qinf[1 as i32 as usize] = 0 as u32;
-            if (x_0 + 2 as i32) < width {
-                c_q = (c_q as u32 | (*lsp.offset(1 as i32 as isize) as i32 >> 7 as i32) as u32)
-                    as u32;
-                c_q = (c_q as u32
-                    | (*lsp.offset(2 as i32 as isize) as i32 >> 5 as i32 & 0x4 as i32) as u32)
-                    as u32;
-                qinf[1 as i32 as usize] =
-                    VLC_TBL1[(c_q << 7 as i32 | vlc_val & 0x7f as u32) as usize] as u32;
-                if c_q == 0 as u32 {
-                    run -= 2 as i32;
-                    qinf[1 as i32 as usize] = if run == -(1 as i32) {
-                        qinf[1 as i32 as usize]
-                    } else {
-                        0 as u32
-                    };
-                    if run < 0 as i32 {
-                        run = mel_get_run(&mut mel);
+            c_q = (qinf[0] & 0x40) >> 5 | (qinf[0] & 0x80) >> 6;
+            vlc_val = vlc.advance(qinf[0] & 0x7);
+            *sip_0 |= ((qinf[0] & 0x30) >> 4 | (qinf[0] & 0xc0) >> 2) << sip_shift;
+            qinf[1] = 0;
+            if (x_0 + 2) < width {
+                c_q |= (*lsp.offset(1) as i32 >> 7) as u32;
+                c_q |= (*lsp.offset(2) as i32 >> 5 & 0x4) as u32;
+                qinf[1] = VLC_TBL1[(c_q << 7 | vlc_val & 0x7f) as usize] as u32;
+                if c_q == 0 {
+                    run -= 2;
+                    qinf[1] = if run == -(1) { qinf[1] } else { 0 };
+                    if run < 0 {
+                        run = mel.get_run();
                     }
                 }
-                c_q = (qinf[1 as i32 as usize] & 0x40 as u32) >> 5 as i32
-                    | (qinf[1 as i32 as usize] & 0x80 as u32) >> 6 as i32;
-                vlc_val = rev_advance(&mut vlc, qinf[1 as i32 as usize] & 0x7 as u32);
+                c_q = (qinf[1] & 0x40) >> 5 | (qinf[1] & 0x80) >> 6;
+                vlc_val = vlc.advance(qinf[1] & 0x7);
             }
-            *sip_0 = (*sip_0 as u32
-                | ((qinf[1 as i32 as usize] & 0x30 as u32
-                    | (qinf[1 as i32 as usize] & 0xc0 as u32) << 2 as i32)
-                    << (4 as u32).wrapping_add(sip_shift)) as u32) as u32;
-            sip_0 = sip_0.offset(
-                (if x_0 & 0x7 as i32 != 0 {
-                    1 as i32
-                } else {
-                    0 as i32
-                }) as isize,
-            );
-            sip_shift = (sip_shift as u32 ^ 0x10 as u32) as u32;
-            let uvlc_mode_0 = (qinf[0 as i32 as usize] & 0x8 as u32) >> 3 as i32
-                | (qinf[1 as i32 as usize] & 0x8 as u32) >> 2 as i32;
+            *sip_0 |= (qinf[1] & 0x30 | (qinf[1] & 0xc0) << 2) << (4u32).wrapping_add(sip_shift);
+            sip_0 = sip_0.offset((if x_0 & 0x7 != 0 { 1 } else { 0 }) as isize);
+            sip_shift ^= 0x10;
+            let uvlc_mode_0 = (qinf[0] & 0x8) >> 3 | (qinf[1] & 0x8) >> 2;
             let (consumed_bits_0, mut U_q_0) = decode_noninit_uvlc(vlc_val, uvlc_mode_0);
-            rev_advance(&mut vlc, consumed_bits_0);
-            if qinf[0 as i32 as usize]
-                & 0xf0 as u32
-                & (qinf[0 as i32 as usize] & 0xf0 as u32).wrapping_sub(1 as u32)
-                != 0
-            {
-                let mut E: u32 = ls0 as u32 & 0x7f as u32;
-                E = if E > *lsp.offset(1 as i32 as isize) as u32 & 0x7f as u32 {
+            vlc.advance(consumed_bits_0);
+            if qinf[0] & 0xf0 & (qinf[0] & 0xf0).wrapping_sub(1) != 0 {
+                let mut E: u32 = ls0 as u32 & 0x7f;
+                E = if E > *lsp.offset(1) as u32 & 0x7f {
                     E
                 } else {
-                    *lsp.offset(1 as i32 as isize) as u32 & 0x7f as u32
+                    *lsp.offset(1) as u32 & 0x7f
                 };
-                U_q_0[0 as i32 as usize] = (U_q_0[0 as i32 as usize] as u32).wrapping_add(
-                    (if E > 2 as u32 {
-                        E.wrapping_sub(2 as u32)
-                    } else {
-                        0 as u32
-                    }) as u32,
-                ) as u32 as u32;
+                U_q_0[0] = U_q_0[0].wrapping_add(if E > 2 { E.wrapping_sub(2) } else { 0 });
             }
-            if qinf[1 as i32 as usize]
-                & 0xf0 as u32
-                & (qinf[1 as i32 as usize] & 0xf0 as u32).wrapping_sub(1 as u32)
-                != 0
-            {
-                let mut E_0: u32 = *lsp.offset(1 as i32 as isize) as u32 & 0x7f as u32;
-                E_0 = if E_0 > *lsp.offset(2 as i32 as isize) as u32 & 0x7f as u32 {
+            if qinf[1] & 0xf0 & (qinf[1] & 0xf0).wrapping_sub(1) != 0 {
+                let mut E_0: u32 = *lsp.offset(1) as u32 & 0x7f;
+                E_0 = if E_0 > *lsp.offset(2) as u32 & 0x7f {
                     E_0
                 } else {
-                    *lsp.offset(2 as i32 as isize) as u32 & 0x7f as u32
+                    *lsp.offset(2) as u32 & 0x7f
                 };
-                U_q_0[1 as i32 as usize] = (U_q_0[1 as i32 as usize] as u32).wrapping_add(
-                    (if E_0 > 2 as u32 {
-                        E_0.wrapping_sub(2 as u32)
-                    } else {
-                        0 as u32
-                    }) as u32,
-                ) as u32 as u32;
+                U_q_0[1] = U_q_0[1].wrapping_add(if E_0 > 2 { E_0.wrapping_sub(2) } else { 0 });
             }
-            if U_q_0[0 as i32 as usize] > zero_bplanes_p1
-                || U_q_0[1 as i32 as usize] > zero_bplanes_p1
-            {
+            if U_q_0[0] > zero_bplanes_p1 || U_q_0[1] > zero_bplanes_p1 {
                 let _manager_guard =
                     p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
                 let mut manager = p_manager;
@@ -1540,24 +1354,20 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                 );
                 return false;
             }
-            ls0 = *lsp.offset(2 as i32 as isize);
-            let ref mut fresh14 = *lsp.offset(2 as i32 as isize);
-            *fresh14 = 0 as u8;
-            *lsp.offset(1 as i32 as isize) = *fresh14;
-            locs_0 = 0xff as u32;
-            if x_0 + 4 as i32 > width {
-                locs_0 >>= x_0 + 4 as i32 - width << 1 as i32;
+            ls0 = *lsp.offset(2);
+            let fresh14 = &mut *lsp.offset(2);
+            *fresh14 = 0;
+            *lsp.offset(1) = *fresh14;
+            locs_0 = 0xff;
+            if x_0 + 4 > width {
+                locs_0 >>= (x_0 + 4 - width) << 1;
             }
-            locs_0 = if y + 2 as i32 <= height {
+            locs_0 = if y + 2 <= height {
                 locs_0
             } else {
-                locs_0 & 0x55 as u32
+                locs_0 & 0x55
             };
-            if ((qinf[0 as i32 as usize] & 0xf0 as u32) >> 4 as i32
-                | qinf[1 as i32 as usize] & 0xf0 as u32)
-                & !locs_0
-                != 0
-            {
+            if ((qinf[0] & 0xf0) >> 4 | qinf[1] & 0xf0) & !locs_0 != 0 {
                 let _manager_guard =
                     p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
                 let mut manager = p_manager;
@@ -1568,892 +1378,669 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                 );
                 return false;
             }
-            if qinf[0 as i32 as usize] & 0x10 as u32 != 0 {
-                ms_val_0 = frwd_fetch(&mut magsgn);
-                m_n_0 = U_q_0[0 as i32 as usize]
-                    .wrapping_sub(qinf[0 as i32 as usize] >> 12 as i32 & 1 as u32);
-                frwd_advance(&mut magsgn, m_n_0);
-                let val_7 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
-                v_n_0 = (v_n_0 as u32
-                    | (((qinf[0 as i32 as usize] & 0x100 as u32) >> 8 as i32) << m_n_0) as u32)
-                    as u32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
-                *sp.offset(0 as i32 as isize) =
-                    val_7 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-            } else if locs_0 & 0x1 as u32 != 0 {
-                *sp.offset(0 as i32 as isize) = 0 as u32;
+            if qinf[0] & 0x10 != 0 {
+                let (stored, _) = magsgn.decode_mag_sample(U_q_0[0], qinf[0], 0, p);
+                *sp.offset(0) = stored;
+            } else if locs_0 & 0x1 != 0 {
+                *sp.offset(0) = 0;
             }
-            if qinf[0 as i32 as usize] & 0x20 as u32 != 0 {
-                ms_val_0 = frwd_fetch(&mut magsgn);
-                m_n_0 = U_q_0[0 as i32 as usize]
-                    .wrapping_sub(qinf[0 as i32 as usize] >> 13 as i32 & 1 as u32);
-                frwd_advance(&mut magsgn, m_n_0);
-                let val_8 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
-                v_n_0 = (v_n_0 as u32
-                    | (((qinf[0 as i32 as usize] & 0x200 as u32) >> 9 as i32) << m_n_0) as u32)
-                    as u32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
-                *sp.offset(stride as isize) =
-                    val_8 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-                let t_1 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as u32;
-                v_n_0 = (32 as u32).wrapping_sub(count_leading_zeros(v_n_0));
-                *lsp.offset(0 as i32 as isize) =
-                    (0x80 as u32 | (if t_1 > v_n_0 { t_1 } else { v_n_0 })) as u8;
-            } else if locs_0 & 0x2 as u32 != 0 {
-                *sp.offset(stride as isize) = 0 as u32;
+            if qinf[0] & 0x20 != 0 {
+                let (stored, vn) = magsgn.decode_mag_sample(U_q_0[0], qinf[0], 1, p);
+                *sp.offset(stride as isize) = stored;
+                v_n_0 = vn;
+                let t_1 = (*lsp.offset(0) as i32 & 0x7f) as u32;
+                v_n_0 = (32u32).wrapping_sub(v_n_0.leading_zeros());
+                *lsp.offset(0) = (0x80 | (if t_1 > v_n_0 { t_1 } else { v_n_0 })) as u8;
+            } else if locs_0 & 0x2 != 0 {
+                *sp.offset(stride as isize) = 0;
             }
             lsp = lsp.offset(1);
             sp = sp.offset(1);
-            if qinf[0 as i32 as usize] & 0x40 as u32 != 0 {
-                ms_val_0 = frwd_fetch(&mut magsgn);
-                m_n_0 = U_q_0[0 as i32 as usize]
-                    .wrapping_sub(qinf[0 as i32 as usize] >> 14 as i32 & 1 as u32);
-                frwd_advance(&mut magsgn, m_n_0);
-                let val_9 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
-                v_n_0 = (v_n_0 as u32
-                    | (((qinf[0 as i32 as usize] & 0x400 as u32) >> 10 as i32) << m_n_0) as u32)
-                    as u32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
-                *sp.offset(0 as i32 as isize) =
-                    val_9 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-            } else if locs_0 & 0x4 as u32 != 0 {
-                *sp.offset(0 as i32 as isize) = 0 as u32;
+            if qinf[0] & 0x40 != 0 {
+                let (stored, _) = magsgn.decode_mag_sample(U_q_0[0], qinf[0], 2, p);
+                *sp.offset(0) = stored;
+            } else if locs_0 & 0x4 != 0 {
+                *sp.offset(0) = 0;
             }
-            if qinf[0 as i32 as usize] & 0x80 as u32 != 0 {
-                ms_val_0 = frwd_fetch(&mut magsgn);
-                m_n_0 = U_q_0[0 as i32 as usize]
-                    .wrapping_sub(qinf[0 as i32 as usize] >> 15 as i32 & 1 as u32);
-                frwd_advance(&mut magsgn, m_n_0);
-                let val_10 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
-                v_n_0 = (v_n_0 as u32
-                    | (((qinf[0 as i32 as usize] & 0x800 as u32) >> 11 as i32) << m_n_0) as u32)
-                    as u32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
-                *sp.offset(stride as isize) =
-                    val_10 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-                *lsp.offset(0 as i32 as isize) =
-                    (0x80 as u32 | (32 as u32).wrapping_sub(count_leading_zeros(v_n_0))) as u8;
-            } else if locs_0 & 0x8 as u32 != 0 {
-                *sp.offset(stride as isize) = 0 as u32;
+            if qinf[0] & 0x80 != 0 {
+                let (stored, vn) = magsgn.decode_mag_sample(U_q_0[0], qinf[0], 3, p);
+                *sp.offset(stride as isize) = stored;
+                v_n_0 = vn;
+                *lsp.offset(0) = (0x80 | (32u32).wrapping_sub(v_n_0.leading_zeros())) as u8;
+            } else if locs_0 & 0x8 != 0 {
+                *sp.offset(stride as isize) = 0;
             }
             sp = sp.offset(1);
-            if qinf[1 as i32 as usize] & 0x10 as u32 != 0 {
-                ms_val_0 = frwd_fetch(&mut magsgn);
-                m_n_0 = U_q_0[1 as i32 as usize]
-                    .wrapping_sub(qinf[1 as i32 as usize] >> 12 as i32 & 1 as u32);
-                frwd_advance(&mut magsgn, m_n_0);
-                let val_11 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
-                v_n_0 = (v_n_0 as u32
-                    | (((qinf[1 as i32 as usize] & 0x100 as u32) >> 8 as i32) << m_n_0) as u32)
-                    as u32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
-                *sp.offset(0 as i32 as isize) =
-                    val_11 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-            } else if locs_0 & 0x10 as u32 != 0 {
-                *sp.offset(0 as i32 as isize) = 0 as u32;
+            if qinf[1] & 0x10 != 0 {
+                let (stored, _) = magsgn.decode_mag_sample(U_q_0[1], qinf[1], 0, p);
+                *sp.offset(0) = stored;
+            } else if locs_0 & 0x10 != 0 {
+                *sp.offset(0) = 0;
             }
-            if qinf[1 as i32 as usize] & 0x20 as u32 != 0 {
-                ms_val_0 = frwd_fetch(&mut magsgn);
-                m_n_0 = U_q_0[1 as i32 as usize]
-                    .wrapping_sub(qinf[1 as i32 as usize] >> 13 as i32 & 1 as u32);
-                frwd_advance(&mut magsgn, m_n_0);
-                let val_12 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
-                v_n_0 = (v_n_0 as u32
-                    | (((qinf[1 as i32 as usize] & 0x200 as u32) >> 9 as i32) << m_n_0) as u32)
-                    as u32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
-                *sp.offset(stride as isize) =
-                    val_12 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-                let t_2 = (*lsp.offset(0 as i32 as isize) as i32 & 0x7f as i32) as u32;
-                v_n_0 = (32 as u32).wrapping_sub(count_leading_zeros(v_n_0));
-                *lsp.offset(0 as i32 as isize) =
-                    (0x80 as u32 | (if t_2 > v_n_0 { t_2 } else { v_n_0 })) as u8;
-            } else if locs_0 & 0x20 as u32 != 0 {
-                *sp.offset(stride as isize) = 0 as u32;
+            if qinf[1] & 0x20 != 0 {
+                let (stored, vn) = magsgn.decode_mag_sample(U_q_0[1], qinf[1], 1, p);
+                *sp.offset(stride as isize) = stored;
+                v_n_0 = vn;
+                let t_2 = (*lsp.offset(0) as i32 & 0x7f) as u32;
+                v_n_0 = (32u32).wrapping_sub(v_n_0.leading_zeros());
+                *lsp.offset(0) = (0x80 | (if t_2 > v_n_0 { t_2 } else { v_n_0 })) as u8;
+            } else if locs_0 & 0x20 != 0 {
+                *sp.offset(stride as isize) = 0;
             }
             lsp = lsp.offset(1);
             sp = sp.offset(1);
-            if qinf[1 as i32 as usize] & 0x40 as u32 != 0 {
-                ms_val_0 = frwd_fetch(&mut magsgn);
-                m_n_0 = U_q_0[1 as i32 as usize]
-                    .wrapping_sub(qinf[1 as i32 as usize] >> 14 as i32 & 1 as u32);
-                frwd_advance(&mut magsgn, m_n_0);
-                let val_13 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
-                v_n_0 = (v_n_0 as u32
-                    | (((qinf[1 as i32 as usize] & 0x400 as u32) >> 10 as i32) << m_n_0) as u32)
-                    as u32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
-                *sp.offset(0 as i32 as isize) =
-                    val_13 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-            } else if locs_0 & 0x40 as u32 != 0 {
-                *sp.offset(0 as i32 as isize) = 0 as u32;
+            if qinf[1] & 0x40 != 0 {
+                let (stored, _) = magsgn.decode_mag_sample(U_q_0[1], qinf[1], 2, p);
+                *sp.offset(0) = stored;
+            } else if locs_0 & 0x40 != 0 {
+                *sp.offset(0) = 0;
             }
-            if qinf[1 as i32 as usize] & 0x80 as u32 != 0 {
-                ms_val_0 = frwd_fetch(&mut magsgn);
-                m_n_0 = U_q_0[1 as i32 as usize]
-                    .wrapping_sub(qinf[1 as i32 as usize] >> 15 as i32 & 1 as u32);
-                frwd_advance(&mut magsgn, m_n_0);
-                let val_14 = ms_val_0 << 31 as i32;
-                v_n_0 = ms_val_0 & ((1 as u32) << m_n_0).wrapping_sub(1 as u32);
-                v_n_0 = (v_n_0 as u32
-                    | (((qinf[1 as i32 as usize] & 0x800 as u32) >> 11 as i32) << m_n_0) as u32)
-                    as u32;
-                v_n_0 = (v_n_0 as u32 | 1 as u32) as u32;
-                *sp.offset(stride as isize) =
-                    val_14 | v_n_0.wrapping_add(2 as u32) << p.wrapping_sub(1 as u32);
-                *lsp.offset(0 as i32 as isize) =
-                    (0x80 as u32 | (32 as u32).wrapping_sub(count_leading_zeros(v_n_0))) as u8;
-            } else if locs_0 & 0x80 as u32 != 0 {
-                *sp.offset(stride as isize) = 0 as u32;
+            if qinf[1] & 0x80 != 0 {
+                let (stored, vn) = magsgn.decode_mag_sample(U_q_0[1], qinf[1], 3, p);
+                *sp.offset(stride as isize) = stored;
+                v_n_0 = vn;
+                *lsp.offset(0) = (0x80 | (32u32).wrapping_sub(v_n_0.leading_zeros())) as u8;
+            } else if locs_0 & 0x80 != 0 {
+                *sp.offset(stride as isize) = 0;
             }
             sp = sp.offset(1);
-            x_0 = (x_0 as i32 + 4 as i32) as i32;
+            x_0 += 4;
         }
-        y = (y as i32 + 2 as i32) as i32;
-        if num_passes > 1 as u32 && y & 3 as i32 == 0 as i32 {
-            if num_passes > 2 as u32 {
-                let mut cur_sig: *mut u32 = if y & 0x4 as i32 != 0 { sigma1 } else { sigma2 };
-                let dpp: *mut u32 = decoded_data.offset(((y - 4 as i32) * stride) as isize);
-                let half: u32 = (1 as u32) << p.wrapping_sub(2 as u32);
-                let mut i_1: i32 = 0 as i32 as i32;
+        y += 2;
+        if num_passes > 1 && y & 3 == 0 {
+            if num_passes > 2 {
+                let mut cur_sig: *mut u32 = if y & 0x4 != 0 { sigma1 } else { sigma2 };
+                let dpp: *mut u32 = decoded_data.offset(((y - 4) * stride) as isize);
+                let half: u32 = (1) << p.wrapping_sub(2);
+                let mut i_1: i32 = 0_i32;
                 while i_1 < width {
-                    let mut cwd: u32 = rev_fetch_mrp(&mut magref);
+                    let mut cwd: u32 = magref.fetch_mrp();
                     let fresh15 = cur_sig;
                     cur_sig = cur_sig.offset(1);
                     let sig: u32 = *fresh15;
-                    let mut col_mask: u32 = 0xf as u32;
+                    let mut col_mask: u32 = 0xf;
                     let mut dp: *mut u32 = dpp.offset(i_1 as isize);
                     if sig != 0 {
-                        let mut j: i32 = 0 as i32;
-                        while j < 8 as i32 {
+                        let mut j: i32 = 0;
+                        while j < 8 {
                             if sig & col_mask != 0 {
-                                let mut sample_mask: u32 = 0x11111111 as u32 & col_mask;
+                                let mut sample_mask: u32 = 0x11111111 & col_mask;
                                 if sig & sample_mask != 0 {
-                                    assert!(*dp.offset(0 as i32 as isize) != 0 as u32);
-                                    let sym: u32 = cwd & 1 as u32;
-                                    let ref mut fresh16 = *dp.offset(0 as i32 as isize);
-                                    *fresh16 = (*fresh16 as u32
-                                        ^ ((1 as u32).wrapping_sub(sym) << p.wrapping_sub(1 as u32))
-                                            as u32)
+                                    assert!(*dp.offset(0) != 0);
+                                    let sym: u32 = cwd & 1;
+                                    let fresh16 = &mut *dp.offset(0);
+                                    *fresh16 = (*fresh16
+                                        ^ ((1u32).wrapping_sub(sym) << p.wrapping_sub(1)) as u32)
                                         as u32;
-                                    let ref mut fresh17 = *dp.offset(0 as i32 as isize);
-                                    *fresh17 = (*fresh17 as u32 | half as u32) as u32;
-                                    cwd >>= 1 as i32;
+                                    let fresh17 = &mut *dp.offset(0);
+                                    *fresh17 |= half;
+                                    cwd >>= 1;
                                 }
-                                sample_mask = (sample_mask as u32).wrapping_add(sample_mask as u32)
-                                    as u32 as u32;
+                                sample_mask = sample_mask.wrapping_add(sample_mask);
                                 if sig & sample_mask != 0 {
-                                    assert!(*dp.offset(stride as isize) != 0 as u32);
-                                    let sym_0: u32 = cwd & 1 as u32;
-                                    let ref mut fresh18 = *dp.offset(stride as isize);
-                                    *fresh18 = (*fresh18 as u32
-                                        ^ ((1 as u32).wrapping_sub(sym_0)
-                                            << p.wrapping_sub(1 as u32))
-                                            as u32)
+                                    assert!(*dp.offset(stride as isize) != 0);
+                                    let sym_0: u32 = cwd & 1;
+                                    let fresh18 = &mut *dp.offset(stride as isize);
+                                    *fresh18 = (*fresh18
+                                        ^ ((1u32).wrapping_sub(sym_0) << p.wrapping_sub(1)) as u32)
                                         as u32;
-                                    let ref mut fresh19 = *dp.offset(stride as isize);
-                                    *fresh19 = (*fresh19 as u32 | half as u32) as u32;
-                                    cwd >>= 1 as i32;
+                                    let fresh19 = &mut *dp.offset(stride as isize);
+                                    *fresh19 |= half;
+                                    cwd >>= 1;
                                 }
-                                sample_mask = (sample_mask as u32).wrapping_add(sample_mask as u32)
-                                    as u32 as u32;
+                                sample_mask = sample_mask.wrapping_add(sample_mask);
                                 if sig & sample_mask != 0 {
-                                    assert!(*dp.offset((2 as i32 * stride) as isize) != 0 as u32);
-                                    let sym_1: u32 = cwd & 1 as u32;
-                                    let ref mut fresh20 = *dp.offset((2 as i32 * stride) as isize);
-                                    *fresh20 = (*fresh20 as u32
-                                        ^ ((1 as u32).wrapping_sub(sym_1)
-                                            << p.wrapping_sub(1 as u32))
-                                            as u32)
+                                    assert!(*dp.offset((2 * stride) as isize) != 0);
+                                    let sym_1: u32 = cwd & 1;
+                                    let fresh20 = &mut *dp.offset((2 * stride) as isize);
+                                    *fresh20 = (*fresh20
+                                        ^ ((1u32).wrapping_sub(sym_1) << p.wrapping_sub(1)) as u32)
                                         as u32;
-                                    let ref mut fresh21 = *dp.offset((2 as i32 * stride) as isize);
-                                    *fresh21 = (*fresh21 as u32 | half as u32) as u32;
-                                    cwd >>= 1 as i32;
+                                    let fresh21 = &mut *dp.offset((2 * stride) as isize);
+                                    *fresh21 |= half;
+                                    cwd >>= 1;
                                 }
-                                sample_mask = (sample_mask as u32).wrapping_add(sample_mask as u32)
-                                    as u32 as u32;
+                                sample_mask = sample_mask.wrapping_add(sample_mask);
                                 if sig & sample_mask != 0 {
-                                    assert!(*dp.offset((3 as i32 * stride) as isize) != 0 as u32);
-                                    let sym_2: u32 = cwd & 1 as u32;
-                                    let ref mut fresh22 = *dp.offset((3 as i32 * stride) as isize);
-                                    *fresh22 = (*fresh22 as u32
-                                        ^ ((1 as u32).wrapping_sub(sym_2)
-                                            << p.wrapping_sub(1 as u32))
-                                            as u32)
+                                    assert!(*dp.offset((3 * stride) as isize) != 0);
+                                    let sym_2: u32 = cwd & 1;
+                                    let fresh22 = &mut *dp.offset((3 * stride) as isize);
+                                    *fresh22 = (*fresh22
+                                        ^ ((1u32).wrapping_sub(sym_2) << p.wrapping_sub(1)) as u32)
                                         as u32;
-                                    let ref mut fresh23 = *dp.offset((3 as i32 * stride) as isize);
-                                    *fresh23 = (*fresh23 as u32 | half as u32) as u32;
-                                    cwd >>= 1 as i32;
+                                    let fresh23 = &mut *dp.offset((3 * stride) as isize);
+                                    *fresh23 |= half;
+                                    cwd >>= 1;
                                 }
                             }
-                            col_mask <<= 4 as i32;
+                            col_mask <<= 4;
                             j += 1;
                             dp = dp.offset(1);
                         }
                     }
-                    rev_advance_mrp(&mut magref, population_count(sig));
-                    i_1 = (i_1 as i32 + 8 as i32) as i32;
+                    magref.advance_mrp(sig.count_ones());
+                    i_1 += 8;
                 }
             }
-            if y >= 4 as i32 {
-                let mut sig_0: *mut u32 = if y & 0x4 as i32 != 0 { sigma1 } else { sigma2 };
-                let mut mbr: *mut u32 = if y & 0x4 as i32 != 0 { mbr1 } else { mbr2 };
-                let mut prev: u32 = 0 as u32;
-                let mut i_2: i32 = 0 as i32 as i32;
+            if y >= 4 {
+                let mut sig_0: *mut u32 = if y & 0x4 != 0 { sigma1 } else { sigma2 };
+                let mut mbr: *mut u32 = if y & 0x4 != 0 { mbr1 } else { mbr2 };
+                let mut prev: u32 = 0;
+                let mut i_2: i32 = 0_i32;
                 while i_2 < width {
-                    *mbr.offset(0 as i32 as isize) = *sig_0.offset(0 as i32 as isize);
-                    let ref mut fresh24 = *mbr.offset(0 as i32 as isize);
-                    *fresh24 = (*fresh24 as u32 | (prev >> 28 as i32) as u32) as u32;
-                    let ref mut fresh25 = *mbr.offset(0 as i32 as isize);
-                    *fresh25 = (*fresh25 as u32
-                        | (*sig_0.offset(0 as i32 as isize) << 4 as i32) as u32)
-                        as u32;
-                    let ref mut fresh26 = *mbr.offset(0 as i32 as isize);
-                    *fresh26 = (*fresh26 as u32
-                        | (*sig_0.offset(0 as i32 as isize) >> 4 as i32) as u32)
-                        as u32;
-                    let ref mut fresh27 = *mbr.offset(0 as i32 as isize);
-                    *fresh27 = (*fresh27 as u32
-                        | (*sig_0.offset(1 as i32 as isize) << 28 as i32) as u32)
-                        as u32;
-                    prev = *sig_0.offset(0 as i32 as isize);
-                    let t_3: u32 = *mbr.offset(0 as i32 as isize);
-                    let mut z: u32 = *mbr.offset(0 as i32 as isize);
-                    z = (z as u32 | ((t_3 & 0x77777777 as u32) << 1 as i32) as u32) as u32;
-                    z = (z as u32 | ((t_3 & 0xeeeeeeee as u32) >> 1 as i32) as u32) as u32;
-                    *mbr.offset(0 as i32 as isize) = z & !*sig_0.offset(0 as i32 as isize);
-                    i_2 = (i_2 as i32 + 8 as i32) as i32;
+                    *mbr.offset(0) = *sig_0.offset(0);
+                    let fresh24 = &mut *mbr.offset(0);
+                    *fresh24 |= prev >> 28;
+                    let fresh25 = &mut *mbr.offset(0);
+                    *fresh25 |= *sig_0.offset(0) << 4;
+                    let fresh26 = &mut *mbr.offset(0);
+                    *fresh26 |= *sig_0.offset(0) >> 4;
+                    let fresh27 = &mut *mbr.offset(0);
+                    *fresh27 |= *sig_0.offset(1) << 28;
+                    prev = *sig_0.offset(0);
+                    let t_3: u32 = *mbr.offset(0);
+                    let mut z: u32 = *mbr.offset(0);
+                    z |= (t_3 & 0x77777777) << 1;
+                    z |= (t_3 & 0xeeeeeeee) >> 1;
+                    *mbr.offset(0) = z & !*sig_0.offset(0);
+                    i_2 += 8;
                     mbr = mbr.offset(1);
                     sig_0 = sig_0.offset(1);
                 }
             }
-            if y >= 8 as i32 {
-                let mut cur_sig_0: *mut u32 = if y & 0x4 as i32 != 0 { sigma2 } else { sigma1 };
-                let mut cur_mbr: *mut u32 = if y & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
-                let mut nxt_sig: *mut u32 = if y & 0x4 as i32 != 0 { sigma1 } else { sigma2 };
-                let mut prev_0: u32 = 0 as u32;
-                let mut i_3: i32 = 0 as i32 as i32;
+            if y >= 8 {
+                let mut cur_sig_0: *mut u32 = if y & 0x4 != 0 { sigma2 } else { sigma1 };
+                let mut cur_mbr: *mut u32 = if y & 0x4 != 0 { mbr2 } else { mbr1 };
+                let mut nxt_sig: *mut u32 = if y & 0x4 != 0 { sigma1 } else { sigma2 };
+                let mut prev_0: u32 = 0;
+                let mut i_3: i32 = 0_i32;
                 while i_3 < width {
-                    let mut t_4: u32 = *nxt_sig.offset(0 as i32 as isize);
-                    t_4 = (t_4 as u32 | (prev_0 >> 28 as i32) as u32) as u32;
-                    t_4 = (t_4 as u32 | (*nxt_sig.offset(0 as i32 as isize) << 4 as i32) as u32)
-                        as u32;
-                    t_4 = (t_4 as u32 | (*nxt_sig.offset(0 as i32 as isize) >> 4 as i32) as u32)
-                        as u32;
-                    t_4 = (t_4 as u32 | (*nxt_sig.offset(1 as i32 as isize) << 28 as i32) as u32)
-                        as u32;
-                    prev_0 = *nxt_sig.offset(0 as i32 as isize);
+                    let mut t_4: u32 = *nxt_sig.offset(0);
+                    t_4 |= prev_0 >> 28;
+                    t_4 |= *nxt_sig.offset(0) << 4;
+                    t_4 |= *nxt_sig.offset(0) >> 4;
+                    t_4 |= *nxt_sig.offset(1) << 28;
+                    prev_0 = *nxt_sig.offset(0);
                     if !stripe_causal {
-                        let ref mut fresh28 = *cur_mbr.offset(0 as i32 as isize);
-                        *fresh28 = (*fresh28 as u32
-                            | ((t_4 & 0x11111111 as u32) << 3 as i32) as u32)
-                            as u32;
+                        let fresh28 = &mut *cur_mbr.offset(0);
+                        *fresh28 |= (t_4 & 0x11111111) << 3;
                     }
-                    let ref mut fresh29 = *cur_mbr.offset(0 as i32 as isize);
-                    *fresh29 =
-                        (*fresh29 as u32 & !*cur_sig_0.offset(0 as i32 as isize) as u32) as u32;
-                    i_3 = (i_3 as i32 + 8 as i32) as i32;
+                    let fresh29 = &mut *cur_mbr.offset(0);
+                    *fresh29 &= !*cur_sig_0.offset(0);
+                    i_3 += 8;
                     cur_mbr = cur_mbr.offset(1);
                     cur_sig_0 = cur_sig_0.offset(1);
                     nxt_sig = nxt_sig.offset(1);
                 }
-                cur_sig_0 = if y & 0x4 as i32 != 0 { sigma2 } else { sigma1 };
-                cur_mbr = if y & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
-                nxt_sig = if y & 0x4 as i32 != 0 { sigma1 } else { sigma2 };
-                let mut nxt_mbr: *mut u32 = if y & 0x4 as i32 != 0 { mbr1 } else { mbr2 };
-                let val_15: u32 = ((3 as u32) << p.wrapping_sub(2 as u32)) as u32;
-                i_3 = 0 as i32 as i32;
+                cur_sig_0 = if y & 0x4 != 0 { sigma2 } else { sigma1 };
+                cur_mbr = if y & 0x4 != 0 { mbr2 } else { mbr1 };
+                nxt_sig = if y & 0x4 != 0 { sigma1 } else { sigma2 };
+                let mut nxt_mbr: *mut u32 = if y & 0x4 != 0 { mbr1 } else { mbr2 };
+                let val_15: u32 = ((3) << p.wrapping_sub(2)) as u32;
+                i_3 = 0_i32;
                 while i_3 < width {
                     let mut mbr_0: u32 = *cur_mbr;
-                    let mut new_sig: u32 = 0 as u32;
+                    let mut new_sig: u32 = 0;
                     if mbr_0 != 0 {
-                        let mut n: i32 = 0 as i32 as i32;
-                        while n < 8 as i32 {
-                            let mut cwd_0: u32 = frwd_fetch(&mut sigprop);
-                            let mut cnt: u32 = 0 as u32;
+                        let mut n: i32 = 0_i32;
+                        while n < 8 {
+                            let mut cwd_0: u32 = sigprop.fetch();
+                            let mut cnt: u32 = 0;
                             let mut dp_0: *mut u32 =
-                                decoded_data.offset(((y - 8 as i32) * stride) as isize);
+                                decoded_data.offset(((y - 8) * stride) as isize);
                             dp_0 = dp_0.offset((i_3 + n) as isize);
-                            let mut col_mask_0: u32 = ((0xf as u32) << 4 as i32 * n) as u32;
-                            let inv_sig: u32 = !*cur_sig_0.offset(0 as i32 as isize);
-                            let end: i32 = if n + 4 as i32 + i_3 < width {
-                                n + 4 as i32
+                            let mut col_mask_0: u32 = ((0xf) << (4 * n)) as u32;
+                            let inv_sig: u32 = !*cur_sig_0.offset(0);
+                            let end: i32 = if n + 4 + i_3 < width {
+                                n + 4
                             } else {
                                 width - i_3
                             };
                             let mut j_0: i32 = n;
                             while j_0 < end {
-                                if !(col_mask_0 & mbr_0 == 0 as u32) {
-                                    let mut sample_mask_0: u32 = 0x11111111 as u32 & col_mask_0;
+                                if col_mask_0 & mbr_0 != 0 {
+                                    let mut sample_mask_0: u32 = 0x11111111 & col_mask_0;
                                     if mbr_0 & sample_mask_0 != 0 {
-                                        assert!(*dp_0.offset(0 as i32 as isize) == 0 as u32);
-                                        if cwd_0 & 1 as u32 != 0 {
-                                            new_sig =
-                                                (new_sig as u32 | sample_mask_0 as u32) as u32;
-                                            let t_5: u32 = ((0x32 as u32) << j_0 * 4 as i32) as u32;
-                                            mbr_0 = (mbr_0 as u32 | (t_5 & inv_sig) as u32) as u32;
+                                        assert!(*dp_0.offset(0) == 0);
+                                        if cwd_0 & 1 != 0 {
+                                            new_sig |= sample_mask_0;
+                                            let t_5: u32 = ((0x32) << (j_0 * 4)) as u32;
+                                            mbr_0 |= t_5 & inv_sig;
                                         }
-                                        cwd_0 >>= 1 as i32;
+                                        cwd_0 >>= 1;
                                         cnt = cnt.wrapping_add(1);
                                     }
-                                    sample_mask_0 =
-                                        (sample_mask_0 as u32).wrapping_add(sample_mask_0 as u32)
-                                            as u32 as u32;
+                                    sample_mask_0 = sample_mask_0.wrapping_add(sample_mask_0);
                                     if mbr_0 & sample_mask_0 != 0 {
-                                        assert!(*dp_0.offset(stride as isize) == 0 as u32);
-                                        if cwd_0 & 1 as u32 != 0 {
-                                            new_sig =
-                                                (new_sig as u32 | sample_mask_0 as u32) as u32;
-                                            let t_6: u32 = ((0x74 as u32) << j_0 * 4 as i32) as u32;
-                                            mbr_0 = (mbr_0 as u32 | (t_6 & inv_sig) as u32) as u32;
+                                        assert!(*dp_0.offset(stride as isize) == 0);
+                                        if cwd_0 & 1 != 0 {
+                                            new_sig |= sample_mask_0;
+                                            let t_6: u32 = ((0x74) << (j_0 * 4)) as u32;
+                                            mbr_0 |= t_6 & inv_sig;
                                         }
-                                        cwd_0 >>= 1 as i32;
+                                        cwd_0 >>= 1;
                                         cnt = cnt.wrapping_add(1);
                                     }
-                                    sample_mask_0 =
-                                        (sample_mask_0 as u32).wrapping_add(sample_mask_0 as u32)
-                                            as u32 as u32;
+                                    sample_mask_0 = sample_mask_0.wrapping_add(sample_mask_0);
                                     if mbr_0 & sample_mask_0 != 0 {
-                                        assert!(
-                                            *dp_0.offset((2 as i32 * stride) as isize) == 0 as u32
-                                        );
-                                        if cwd_0 & 1 as u32 != 0 {
-                                            new_sig =
-                                                (new_sig as u32 | sample_mask_0 as u32) as u32;
-                                            let t_7: u32 = ((0xe8 as u32) << j_0 * 4 as i32) as u32;
-                                            mbr_0 = (mbr_0 as u32 | (t_7 & inv_sig) as u32) as u32;
+                                        assert!(*dp_0.offset((2 * stride) as isize) == 0);
+                                        if cwd_0 & 1 != 0 {
+                                            new_sig |= sample_mask_0;
+                                            let t_7: u32 = ((0xe8) << (j_0 * 4)) as u32;
+                                            mbr_0 |= t_7 & inv_sig;
                                         }
-                                        cwd_0 >>= 1 as i32;
+                                        cwd_0 >>= 1;
                                         cnt = cnt.wrapping_add(1);
                                     }
-                                    sample_mask_0 =
-                                        (sample_mask_0 as u32).wrapping_add(sample_mask_0 as u32)
-                                            as u32 as u32;
+                                    sample_mask_0 = sample_mask_0.wrapping_add(sample_mask_0);
                                     if mbr_0 & sample_mask_0 != 0 {
-                                        assert!(
-                                            *dp_0.offset((3 as i32 * stride) as isize) == 0 as u32
-                                        );
-                                        if cwd_0 & 1 as u32 != 0 {
-                                            new_sig =
-                                                (new_sig as u32 | sample_mask_0 as u32) as u32;
-                                            let t_8: u32 = ((0xc0 as u32) << j_0 * 4 as i32) as u32;
-                                            mbr_0 = (mbr_0 as u32 | (t_8 & inv_sig) as u32) as u32;
+                                        assert!(*dp_0.offset((3 * stride) as isize) == 0);
+                                        if cwd_0 & 1 != 0 {
+                                            new_sig |= sample_mask_0;
+                                            let t_8: u32 = ((0xc0) << (j_0 * 4)) as u32;
+                                            mbr_0 |= t_8 & inv_sig;
                                         }
-                                        cwd_0 >>= 1 as i32;
+                                        cwd_0 >>= 1;
                                         cnt = cnt.wrapping_add(1);
                                     }
                                 }
                                 j_0 += 1;
                                 dp_0 = dp_0.offset(1);
-                                col_mask_0 <<= 4 as i32;
+                                col_mask_0 <<= 4;
                             }
-                            if new_sig & (0xffff as u32) << 4 as i32 * n != 0 {
+                            if new_sig & (0xffff) << (4 * n) != 0 {
                                 let mut dp_1: *mut u32 =
-                                    decoded_data.offset(((y - 8 as i32) * stride) as isize);
+                                    decoded_data.offset(((y - 8) * stride) as isize);
                                 dp_1 = dp_1.offset((i_3 + n) as isize);
-                                let mut col_mask_1: u32 = ((0xf as u32) << 4 as i32 * n) as u32;
+                                let mut col_mask_1: u32 = ((0xf) << (4 * n)) as u32;
                                 let mut j_1: i32 = n;
                                 while j_1 < end {
-                                    if !(col_mask_1 & new_sig == 0 as u32) {
-                                        let mut sample_mask_1: u32 = 0x11111111 as u32 & col_mask_1;
+                                    if col_mask_1 & new_sig != 0 {
+                                        let mut sample_mask_1: u32 = 0x11111111 & col_mask_1;
                                         if new_sig & sample_mask_1 != 0 {
-                                            assert!(*dp_1.offset(0 as i32 as isize) == 0 as u32);
-                                            let ref mut fresh30 = *dp_1.offset(0 as i32 as isize);
-                                            *fresh30 = (*fresh30 as u32
-                                                | ((cwd_0 & 1 as u32) << 31 as i32 | val_15) as u32)
+                                            assert!(*dp_1.offset(0) == 0);
+                                            let fresh30 = &mut *dp_1.offset(0);
+                                            *fresh30 = (*fresh30
+                                                | ((cwd_0 & 1) << 31 | val_15) as u32)
                                                 as u32;
-                                            cwd_0 >>= 1 as i32;
+                                            cwd_0 >>= 1;
                                             cnt = cnt.wrapping_add(1);
                                         }
-                                        sample_mask_1 = (sample_mask_1 as u32)
-                                            .wrapping_add(sample_mask_1 as u32)
-                                            as u32
-                                            as u32;
+                                        sample_mask_1 = sample_mask_1.wrapping_add(sample_mask_1);
                                         if new_sig & sample_mask_1 != 0 {
-                                            assert!(*dp_1.offset(stride as isize) == 0 as u32);
-                                            let ref mut fresh31 = *dp_1.offset(stride as isize);
-                                            *fresh31 = (*fresh31 as u32
-                                                | ((cwd_0 & 1 as u32) << 31 as i32 | val_15) as u32)
+                                            assert!(*dp_1.offset(stride as isize) == 0);
+                                            let fresh31 = &mut *dp_1.offset(stride as isize);
+                                            *fresh31 = (*fresh31
+                                                | ((cwd_0 & 1) << 31 | val_15) as u32)
                                                 as u32;
-                                            cwd_0 >>= 1 as i32;
+                                            cwd_0 >>= 1;
                                             cnt = cnt.wrapping_add(1);
                                         }
-                                        sample_mask_1 = (sample_mask_1 as u32)
-                                            .wrapping_add(sample_mask_1 as u32)
-                                            as u32
-                                            as u32;
+                                        sample_mask_1 = sample_mask_1.wrapping_add(sample_mask_1);
                                         if new_sig & sample_mask_1 != 0 {
-                                            assert!(
-                                                *dp_1.offset((2 as i32 * stride) as isize)
-                                                    == 0 as u32
-                                            );
-                                            let ref mut fresh32 =
-                                                *dp_1.offset((2 as i32 * stride) as isize);
-                                            *fresh32 = (*fresh32 as u32
-                                                | ((cwd_0 & 1 as u32) << 31 as i32 | val_15) as u32)
+                                            assert!(*dp_1.offset((2 * stride) as isize) == 0);
+                                            let fresh32 = &mut *dp_1.offset((2 * stride) as isize);
+                                            *fresh32 = (*fresh32
+                                                | ((cwd_0 & 1) << 31 | val_15) as u32)
                                                 as u32;
-                                            cwd_0 >>= 1 as i32;
+                                            cwd_0 >>= 1;
                                             cnt = cnt.wrapping_add(1);
                                         }
-                                        sample_mask_1 = (sample_mask_1 as u32)
-                                            .wrapping_add(sample_mask_1 as u32)
-                                            as u32
-                                            as u32;
+                                        sample_mask_1 = sample_mask_1.wrapping_add(sample_mask_1);
                                         if new_sig & sample_mask_1 != 0 {
-                                            assert!(
-                                                *dp_1.offset((3 as i32 * stride) as isize)
-                                                    == 0 as u32
-                                            );
-                                            let ref mut fresh33 =
-                                                *dp_1.offset((3 as i32 * stride) as isize);
-                                            *fresh33 = (*fresh33 as u32
-                                                | ((cwd_0 & 1 as u32) << 31 as i32 | val_15) as u32)
+                                            assert!(*dp_1.offset((3 * stride) as isize) == 0);
+                                            let fresh33 = &mut *dp_1.offset((3 * stride) as isize);
+                                            *fresh33 = (*fresh33
+                                                | ((cwd_0 & 1) << 31 | val_15) as u32)
                                                 as u32;
-                                            cwd_0 >>= 1 as i32;
+                                            cwd_0 >>= 1;
                                             cnt = cnt.wrapping_add(1);
                                         }
                                     }
                                     j_1 += 1;
                                     dp_1 = dp_1.offset(1);
-                                    col_mask_1 <<= 4 as i32;
+                                    col_mask_1 <<= 4;
                                 }
                             }
-                            frwd_advance(&mut sigprop, cnt);
-                            if n == 4 as i32 {
-                                let mut t_9: u32 = new_sig >> 28 as i32;
-                                t_9 = (t_9 as u32
-                                    | ((t_9 & 0xe as u32) >> 1 as i32
-                                        | (t_9 & 7 as u32) << 1 as i32)
-                                        as u32) as u32;
-                                let ref mut fresh34 = *cur_mbr.offset(1 as i32 as isize);
-                                *fresh34 = (*fresh34 as u32
-                                    | (t_9 & !*cur_sig_0.offset(1 as i32 as isize)) as u32)
-                                    as u32;
+                            sigprop.advance(cnt);
+                            if n == 4 {
+                                let mut t_9: u32 = new_sig >> 28;
+                                t_9 = t_9 | ((t_9 & 0xe) >> 1 | (t_9 & 7) << 1);
+                                let fresh34 = &mut *cur_mbr.offset(1);
+                                *fresh34 |= t_9 & !*cur_sig_0.offset(1);
                             }
-                            n = (n as i32 + 4 as i32) as i32;
+                            n += 4;
                         }
                     }
-                    new_sig = (new_sig as u32 | *cur_sig_0.offset(0 as i32 as isize) as u32) as u32;
-                    let ux: u32 = (new_sig & 0x88888888 as u32) >> 3 as i32;
-                    let tx: u32 = ux | ux << 4 as i32 | ux >> 4 as i32;
-                    if i_3 > 0 as i32 {
-                        let ref mut fresh35 = *nxt_mbr.offset(-(1 as i32) as isize);
-                        *fresh35 = (*fresh35 as u32
-                            | (ux << 28 as i32 & !*nxt_sig.offset(-(1 as i32) as isize)) as u32)
-                            as u32;
+                    new_sig |= *cur_sig_0.offset(0);
+                    let ux: u32 = (new_sig & 0x88888888) >> 3;
+                    let tx: u32 = ux | ux << 4 | ux >> 4;
+                    if i_3 > 0 {
+                        let fresh35 = &mut *nxt_mbr.offset(-1_isize);
+                        *fresh35 |= ux << 28 & !*nxt_sig.offset(-1_isize);
                     }
-                    let ref mut fresh36 = *nxt_mbr.offset(0 as i32 as isize);
-                    *fresh36 = (*fresh36 as u32 | (tx & !*nxt_sig.offset(0 as i32 as isize)) as u32)
-                        as u32;
-                    let ref mut fresh37 = *nxt_mbr.offset(1 as i32 as isize);
-                    *fresh37 = (*fresh37 as u32
-                        | (ux >> 28 as i32 & !*nxt_sig.offset(1 as i32 as isize)) as u32)
-                        as u32;
-                    i_3 = (i_3 as i32 + 8 as i32) as i32;
+                    let fresh36 = &mut *nxt_mbr.offset(0);
+                    *fresh36 |= tx & !*nxt_sig.offset(0);
+                    let fresh37 = &mut *nxt_mbr.offset(1);
+                    *fresh37 |= ux >> 28 & !*nxt_sig.offset(1);
+                    i_3 += 8;
                     cur_sig_0 = cur_sig_0.offset(1);
                     cur_mbr = cur_mbr.offset(1);
                     nxt_sig = nxt_sig.offset(1);
                     nxt_mbr = nxt_mbr.offset(1);
                 }
-                cur_sig_0 = if y & 0x4 as i32 != 0 { sigma2 } else { sigma1 };
+                cur_sig_0 = if y & 0x4 != 0 { sigma2 } else { sigma1 };
                 ptr::write_bytes(
                     cur_sig_0 as *mut u8,
                     0u8,
-                    (((width as u32).wrapping_add(7 as u32) >> 3 as i32).wrapping_add(1 as u32)
-                        << 2 as i32) as usize,
+                    (((width as u32).wrapping_add(7) >> 3).wrapping_add(1) << 2) as usize,
                 );
             }
         }
     }
-    if num_passes > 1 as u32 {
-        if num_passes > 2 as u32 && (height & 3 as i32 == 1 as i32 || height & 3 as i32 == 2 as i32)
-        {
-            let mut cur_sig_1: *mut u32 = if height & 0x4 as i32 != 0 {
-                sigma2
-            } else {
-                sigma1
-            };
-            let dpp_0: *mut u32 =
-                decoded_data.offset(((height & 0xfffffc as i32) * stride) as isize);
-            let half_0: u32 = (1 as u32) << p.wrapping_sub(2 as u32);
-            let mut i_4: i32 = 0 as i32 as i32;
+    if num_passes > 1 {
+        if num_passes > 2 && (height & 3 == 1 || height & 3 == 2) {
+            let mut cur_sig_1: *mut u32 = if height & 0x4 != 0 { sigma2 } else { sigma1 };
+            let dpp_0: *mut u32 = decoded_data.offset(((height & 0xfffffc) * stride) as isize);
+            let half_0: u32 = (1) << p.wrapping_sub(2);
+            let mut i_4: i32 = 0_i32;
             while i_4 < width {
-                let mut cwd_1: u32 = rev_fetch_mrp(&mut magref);
+                let mut cwd_1: u32 = magref.fetch_mrp();
                 let fresh38 = cur_sig_1;
                 cur_sig_1 = cur_sig_1.offset(1);
                 let sig_1: u32 = *fresh38;
-                let mut col_mask_2: u32 = 0xf as u32;
+                let mut col_mask_2: u32 = 0xf;
                 let mut dp_2: *mut u32 = dpp_0.offset(i_4 as isize);
                 if sig_1 != 0 {
-                    let mut j_2: i32 = 0 as i32;
-                    while j_2 < 8 as i32 {
+                    let mut j_2: i32 = 0;
+                    while j_2 < 8 {
                         if sig_1 & col_mask_2 != 0 {
-                            let mut sample_mask_2: u32 = 0x11111111 as u32 & col_mask_2;
+                            let mut sample_mask_2: u32 = 0x11111111 & col_mask_2;
                             if sig_1 & sample_mask_2 != 0 {
-                                assert!(*dp_2.offset(0 as i32 as isize) != 0 as u32);
-                                let sym_3: u32 = cwd_1 & 1 as u32;
-                                let ref mut fresh39 = *dp_2.offset(0 as i32 as isize);
-                                *fresh39 = (*fresh39 as u32
-                                    ^ ((1 as u32).wrapping_sub(sym_3) << p.wrapping_sub(1 as u32))
-                                        as u32) as u32;
-                                let ref mut fresh40 = *dp_2.offset(0 as i32 as isize);
-                                *fresh40 = (*fresh40 as u32 | half_0 as u32) as u32;
-                                cwd_1 >>= 1 as i32;
+                                assert!(*dp_2.offset(0) != 0);
+                                let sym_3: u32 = cwd_1 & 1;
+                                let fresh39 = &mut *dp_2.offset(0);
+                                *fresh39 = (*fresh39
+                                    ^ ((1u32).wrapping_sub(sym_3) << p.wrapping_sub(1)) as u32)
+                                    as u32;
+                                let fresh40 = &mut *dp_2.offset(0);
+                                *fresh40 |= half_0;
+                                cwd_1 >>= 1;
                             }
-                            sample_mask_2 = (sample_mask_2 as u32)
-                                .wrapping_add(sample_mask_2 as u32)
-                                as u32 as u32;
+                            sample_mask_2 = sample_mask_2.wrapping_add(sample_mask_2);
                             if sig_1 & sample_mask_2 != 0 {
-                                assert!(*dp_2.offset(stride as isize) != 0 as u32);
-                                let sym_4: u32 = cwd_1 & 1 as u32;
-                                let ref mut fresh41 = *dp_2.offset(stride as isize);
-                                *fresh41 = (*fresh41 as u32
-                                    ^ ((1 as u32).wrapping_sub(sym_4) << p.wrapping_sub(1 as u32))
-                                        as u32) as u32;
-                                let ref mut fresh42 = *dp_2.offset(stride as isize);
-                                *fresh42 = (*fresh42 as u32 | half_0 as u32) as u32;
-                                cwd_1 >>= 1 as i32;
+                                assert!(*dp_2.offset(stride as isize) != 0);
+                                let sym_4: u32 = cwd_1 & 1;
+                                let fresh41 = &mut *dp_2.offset(stride as isize);
+                                *fresh41 = (*fresh41
+                                    ^ ((1u32).wrapping_sub(sym_4) << p.wrapping_sub(1)) as u32)
+                                    as u32;
+                                let fresh42 = &mut *dp_2.offset(stride as isize);
+                                *fresh42 |= half_0;
+                                cwd_1 >>= 1;
                             }
-                            sample_mask_2 = (sample_mask_2 as u32)
-                                .wrapping_add(sample_mask_2 as u32)
-                                as u32 as u32;
+                            sample_mask_2 = sample_mask_2.wrapping_add(sample_mask_2);
                             if sig_1 & sample_mask_2 != 0 {
-                                assert!(*dp_2.offset((2 as i32 * stride) as isize) != 0 as u32);
-                                let sym_5: u32 = cwd_1 & 1 as u32;
-                                let ref mut fresh43 = *dp_2.offset((2 as i32 * stride) as isize);
-                                *fresh43 = (*fresh43 as u32
-                                    ^ ((1 as u32).wrapping_sub(sym_5) << p.wrapping_sub(1 as u32))
-                                        as u32) as u32;
-                                let ref mut fresh44 = *dp_2.offset((2 as i32 * stride) as isize);
-                                *fresh44 = (*fresh44 as u32 | half_0 as u32) as u32;
-                                cwd_1 >>= 1 as i32;
+                                assert!(*dp_2.offset((2 * stride) as isize) != 0);
+                                let sym_5: u32 = cwd_1 & 1;
+                                let fresh43 = &mut *dp_2.offset((2 * stride) as isize);
+                                *fresh43 = (*fresh43
+                                    ^ ((1u32).wrapping_sub(sym_5) << p.wrapping_sub(1)) as u32)
+                                    as u32;
+                                let fresh44 = &mut *dp_2.offset((2 * stride) as isize);
+                                *fresh44 |= half_0;
+                                cwd_1 >>= 1;
                             }
-                            sample_mask_2 = (sample_mask_2 as u32)
-                                .wrapping_add(sample_mask_2 as u32)
-                                as u32 as u32;
+                            sample_mask_2 = sample_mask_2.wrapping_add(sample_mask_2);
                             if sig_1 & sample_mask_2 != 0 {
-                                assert!(*dp_2.offset((3 as i32 * stride) as isize) != 0 as u32);
-                                let sym_6: u32 = cwd_1 & 1 as u32;
-                                let ref mut fresh45 = *dp_2.offset((3 as i32 * stride) as isize);
-                                *fresh45 = (*fresh45 as u32
-                                    ^ ((1 as u32).wrapping_sub(sym_6) << p.wrapping_sub(1 as u32))
-                                        as u32) as u32;
-                                let ref mut fresh46 = *dp_2.offset((3 as i32 * stride) as isize);
-                                *fresh46 = (*fresh46 as u32 | half_0 as u32) as u32;
-                                cwd_1 >>= 1 as i32;
+                                assert!(*dp_2.offset((3 * stride) as isize) != 0);
+                                let sym_6: u32 = cwd_1 & 1;
+                                let fresh45 = &mut *dp_2.offset((3 * stride) as isize);
+                                *fresh45 = (*fresh45
+                                    ^ ((1u32).wrapping_sub(sym_6) << p.wrapping_sub(1)) as u32)
+                                    as u32;
+                                let fresh46 = &mut *dp_2.offset((3 * stride) as isize);
+                                *fresh46 |= half_0;
+                                cwd_1 >>= 1;
                             }
                         }
-                        col_mask_2 <<= 4 as i32;
+                        col_mask_2 <<= 4;
                         j_2 += 1;
                         dp_2 = dp_2.offset(1);
                     }
                 }
-                rev_advance_mrp(&mut magref, population_count(sig_1));
-                i_4 = (i_4 as i32 + 8 as i32) as i32;
+                magref.advance_mrp(sig_1.count_ones());
+                i_4 += 8;
             }
         }
-        if height & 3 as i32 == 1 as i32 || height & 3 as i32 == 2 as i32 {
-            let mut sig_2: *mut u32 = if height & 0x4 as i32 != 0 {
-                sigma2
-            } else {
-                sigma1
-            };
-            let mut mbr_1: *mut u32 = if height & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
-            let mut prev_1: u32 = 0 as u32;
-            let mut i_5: i32 = 0 as i32 as i32;
+        if height & 3 == 1 || height & 3 == 2 {
+            let mut sig_2: *mut u32 = if height & 0x4 != 0 { sigma2 } else { sigma1 };
+            let mut mbr_1: *mut u32 = if height & 0x4 != 0 { mbr2 } else { mbr1 };
+            let mut prev_1: u32 = 0;
+            let mut i_5: i32 = 0_i32;
             while i_5 < width {
-                *mbr_1.offset(0 as i32 as isize) = *sig_2.offset(0 as i32 as isize);
-                let ref mut fresh47 = *mbr_1.offset(0 as i32 as isize);
-                *fresh47 = (*fresh47 as u32 | (prev_1 >> 28 as i32) as u32) as u32;
-                let ref mut fresh48 = *mbr_1.offset(0 as i32 as isize);
-                *fresh48 = (*fresh48 as u32 | (*sig_2.offset(0 as i32 as isize) << 4 as i32) as u32)
-                    as u32;
-                let ref mut fresh49 = *mbr_1.offset(0 as i32 as isize);
-                *fresh49 = (*fresh49 as u32 | (*sig_2.offset(0 as i32 as isize) >> 4 as i32) as u32)
-                    as u32;
-                let ref mut fresh50 = *mbr_1.offset(0 as i32 as isize);
-                *fresh50 = (*fresh50 as u32
-                    | (*sig_2.offset(1 as i32 as isize) << 28 as i32) as u32)
-                    as u32;
-                prev_1 = *sig_2.offset(0 as i32 as isize);
-                let t_10: u32 = *mbr_1.offset(0 as i32 as isize);
-                let mut z_0: u32 = *mbr_1.offset(0 as i32 as isize);
-                z_0 = (z_0 as u32 | ((t_10 & 0x77777777 as u32) << 1 as i32) as u32) as u32;
-                z_0 = (z_0 as u32 | ((t_10 & 0xeeeeeeee as u32) >> 1 as i32) as u32) as u32;
-                *mbr_1.offset(0 as i32 as isize) = z_0 & !*sig_2.offset(0 as i32 as isize);
-                i_5 = (i_5 as i32 + 8 as i32) as i32;
+                *mbr_1.offset(0) = *sig_2.offset(0);
+                let fresh47 = &mut *mbr_1.offset(0);
+                *fresh47 |= prev_1 >> 28;
+                let fresh48 = &mut *mbr_1.offset(0);
+                *fresh48 |= *sig_2.offset(0) << 4;
+                let fresh49 = &mut *mbr_1.offset(0);
+                *fresh49 |= *sig_2.offset(0) >> 4;
+                let fresh50 = &mut *mbr_1.offset(0);
+                *fresh50 |= *sig_2.offset(1) << 28;
+                prev_1 = *sig_2.offset(0);
+                let t_10: u32 = *mbr_1.offset(0);
+                let mut z_0: u32 = *mbr_1.offset(0);
+                z_0 |= (t_10 & 0x77777777) << 1;
+                z_0 |= (t_10 & 0xeeeeeeee) >> 1;
+                *mbr_1.offset(0) = z_0 & !*sig_2.offset(0);
+                i_5 += 8;
                 mbr_1 = mbr_1.offset(1);
                 sig_2 = sig_2.offset(1);
             }
         }
         let mut st: i32 = height;
-        st = (st as i32
-            - (if height > 6 as i32 {
-                (height + 1 as i32 & 3 as i32) + 3 as i32
-            } else {
-                height
-            }) as i32) as i32;
+        st -= if height > 6 {
+            ((height + 1) & 3) + 3
+        } else {
+            height
+        };
         let mut y_0: i32 = st;
         while y_0 < height {
-            let mut pattern: u32 = 0xffffffff as u32;
-            if height - y_0 == 3 as i32 {
-                pattern = 0x77777777 as u32 as u32;
-            } else if height - y_0 == 2 as i32 {
-                pattern = 0x33333333 as u32 as u32;
-            } else if height - y_0 == 1 as i32 {
-                pattern = 0x11111111 as u32 as u32;
+            let mut pattern: u32 = 0xffffffff;
+            if height - y_0 == 3 {
+                pattern = 0x77777777_u32;
+            } else if height - y_0 == 2 {
+                pattern = 0x33333333_u32;
+            } else if height - y_0 == 1 {
+                pattern = 0x11111111_u32;
             }
-            if height - y_0 > 4 as i32 {
-                let mut prev_2: u32 = 0 as u32;
-                let mut cur_sig_2: *mut u32 = if y_0 & 0x4 as i32 != 0 {
-                    sigma2
-                } else {
-                    sigma1
-                };
-                let mut cur_mbr_0: *mut u32 = if y_0 & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
-                let mut nxt_sig_0: *mut u32 = if y_0 & 0x4 as i32 != 0 {
-                    sigma1
-                } else {
-                    sigma2
-                };
-                let mut i_7: i32 = 0 as i32 as i32;
+            if height - y_0 > 4 {
+                let mut prev_2: u32 = 0;
+                let mut cur_sig_2: *mut u32 = if y_0 & 0x4 != 0 { sigma2 } else { sigma1 };
+                let mut cur_mbr_0: *mut u32 = if y_0 & 0x4 != 0 { mbr2 } else { mbr1 };
+                let mut nxt_sig_0: *mut u32 = if y_0 & 0x4 != 0 { sigma1 } else { sigma2 };
+                let mut i_7: i32 = 0_i32;
                 while i_7 < width {
-                    let mut t_11: u32 = *nxt_sig_0.offset(0 as i32 as isize);
-                    t_11 = (t_11 as u32 | (prev_2 >> 28 as i32) as u32) as u32;
-                    t_11 = (t_11 as u32 | (*nxt_sig_0.offset(0 as i32 as isize) << 4 as i32) as u32)
-                        as u32;
-                    t_11 = (t_11 as u32 | (*nxt_sig_0.offset(0 as i32 as isize) >> 4 as i32) as u32)
-                        as u32;
-                    t_11 = (t_11 as u32
-                        | (*nxt_sig_0.offset(1 as i32 as isize) << 28 as i32) as u32)
-                        as u32;
-                    prev_2 = *nxt_sig_0.offset(0 as i32 as isize);
+                    let mut t_11: u32 = *nxt_sig_0.offset(0);
+                    t_11 |= prev_2 >> 28;
+                    t_11 |= *nxt_sig_0.offset(0) << 4;
+                    t_11 |= *nxt_sig_0.offset(0) >> 4;
+                    t_11 |= *nxt_sig_0.offset(1) << 28;
+                    prev_2 = *nxt_sig_0.offset(0);
                     if !stripe_causal {
-                        let ref mut fresh51 = *cur_mbr_0.offset(0 as i32 as isize);
-                        *fresh51 = (*fresh51 as u32
-                            | ((t_11 & 0x11111111 as u32) << 3 as i32) as u32)
-                            as u32;
+                        let fresh51 = &mut *cur_mbr_0.offset(0);
+                        *fresh51 |= (t_11 & 0x11111111) << 3;
                     }
-                    let ref mut fresh52 = *cur_mbr_0.offset(0 as i32 as isize);
-                    *fresh52 =
-                        (*fresh52 as u32 & !*cur_sig_2.offset(0 as i32 as isize) as u32) as u32;
-                    i_7 = (i_7 as i32 + 8 as i32) as i32;
+                    let fresh52 = &mut *cur_mbr_0.offset(0);
+                    *fresh52 &= !*cur_sig_2.offset(0);
+                    i_7 += 8;
                     cur_mbr_0 = cur_mbr_0.offset(1);
                     cur_sig_2 = cur_sig_2.offset(1);
                     nxt_sig_0 = nxt_sig_0.offset(1);
                 }
             }
-            let mut cur_sig_2: *mut u32 = if y_0 & 0x4 as i32 != 0 {
-                sigma2
-            } else {
-                sigma1
-            };
-            let mut cur_mbr_0: *mut u32 = if y_0 & 0x4 as i32 != 0 { mbr2 } else { mbr1 };
-            let mut nxt_sig_0: *mut u32 = if y_0 & 0x4 as i32 != 0 {
-                sigma1
-            } else {
-                sigma2
-            };
-            let mut nxt_mbr_0: *mut u32 = if y_0 & 0x4 as i32 != 0 { mbr1 } else { mbr2 };
-            let val_16: u32 = ((3 as u32) << p.wrapping_sub(2 as u32)) as u32;
-            let mut i_6: i32 = 0 as i32 as i32;
+            let mut cur_sig_2: *mut u32 = if y_0 & 0x4 != 0 { sigma2 } else { sigma1 };
+            let mut cur_mbr_0: *mut u32 = if y_0 & 0x4 != 0 { mbr2 } else { mbr1 };
+            let mut nxt_sig_0: *mut u32 = if y_0 & 0x4 != 0 { sigma1 } else { sigma2 };
+            let mut nxt_mbr_0: *mut u32 = if y_0 & 0x4 != 0 { mbr1 } else { mbr2 };
+            let val_16: u32 = ((3) << p.wrapping_sub(2)) as u32;
+            let mut i_6: i32 = 0_i32;
             while i_6 < width {
                 let mut mbr_2: u32 = *cur_mbr_0 & pattern;
-                let mut new_sig_0: u32 = 0 as u32;
+                let mut new_sig_0: u32 = 0;
                 if mbr_2 != 0 {
-                    let mut n_0: i32 = 0 as i32 as i32;
-                    while n_0 < 8 as i32 {
-                        let mut cwd_2: u32 = frwd_fetch(&mut sigprop);
-                        let mut cnt_0: u32 = 0 as u32;
+                    let mut n_0: i32 = 0_i32;
+                    while n_0 < 8 {
+                        let mut cwd_2: u32 = sigprop.fetch();
+                        let mut cnt_0: u32 = 0;
                         let mut dp_3: *mut u32 = decoded_data.offset((y_0 * stride) as isize);
                         dp_3 = dp_3.offset((i_6 + n_0) as isize);
-                        let mut col_mask_3: u32 = ((0xf as u32) << 4 as i32 * n_0) as u32;
-                        let inv_sig_0: u32 = !*cur_sig_2.offset(0 as i32 as isize) & pattern;
-                        let end_0: i32 = if n_0 + 4 as i32 + i_6 < width {
-                            n_0 + 4 as i32
+                        let mut col_mask_3: u32 = ((0xf) << (4 * n_0)) as u32;
+                        let inv_sig_0: u32 = !*cur_sig_2.offset(0) & pattern;
+                        let end_0: i32 = if n_0 + 4 + i_6 < width {
+                            n_0 + 4
                         } else {
                             width - i_6
                         };
                         let mut j_3: i32 = n_0;
                         while j_3 < end_0 {
-                            if !(col_mask_3 & mbr_2 == 0 as u32) {
-                                let mut sample_mask_3: u32 = 0x11111111 as u32 & col_mask_3;
+                            if col_mask_3 & mbr_2 != 0 {
+                                let mut sample_mask_3: u32 = 0x11111111 & col_mask_3;
                                 if mbr_2 & sample_mask_3 != 0 {
-                                    assert!(*dp_3.offset(0 as i32 as isize) == 0 as u32);
-                                    if cwd_2 & 1 as u32 != 0 {
-                                        new_sig_0 =
-                                            (new_sig_0 as u32 | sample_mask_3 as u32) as u32;
-                                        let t_12: u32 = ((0x32 as u32) << j_3 * 4 as i32) as u32;
-                                        mbr_2 = (mbr_2 as u32 | (t_12 & inv_sig_0) as u32) as u32;
+                                    assert!(*dp_3.offset(0) == 0);
+                                    if cwd_2 & 1 != 0 {
+                                        new_sig_0 |= sample_mask_3;
+                                        let t_12: u32 = ((0x32) << (j_3 * 4)) as u32;
+                                        mbr_2 |= t_12 & inv_sig_0;
                                     }
-                                    cwd_2 >>= 1 as i32;
+                                    cwd_2 >>= 1;
                                     cnt_0 = cnt_0.wrapping_add(1);
                                 }
-                                sample_mask_3 = (sample_mask_3 as u32)
-                                    .wrapping_add(sample_mask_3 as u32)
-                                    as u32 as u32;
+                                sample_mask_3 = sample_mask_3.wrapping_add(sample_mask_3);
                                 if mbr_2 & sample_mask_3 != 0 {
-                                    assert!(*dp_3.offset(stride as isize) == 0 as u32);
-                                    if cwd_2 & 1 as u32 != 0 {
-                                        new_sig_0 =
-                                            (new_sig_0 as u32 | sample_mask_3 as u32) as u32;
-                                        let t_13: u32 = ((0x74 as u32) << j_3 * 4 as i32) as u32;
-                                        mbr_2 = (mbr_2 as u32 | (t_13 & inv_sig_0) as u32) as u32;
+                                    assert!(*dp_3.offset(stride as isize) == 0);
+                                    if cwd_2 & 1 != 0 {
+                                        new_sig_0 |= sample_mask_3;
+                                        let t_13: u32 = ((0x74) << (j_3 * 4)) as u32;
+                                        mbr_2 |= t_13 & inv_sig_0;
                                     }
-                                    cwd_2 >>= 1 as i32;
+                                    cwd_2 >>= 1;
                                     cnt_0 = cnt_0.wrapping_add(1);
                                 }
-                                sample_mask_3 = (sample_mask_3 as u32)
-                                    .wrapping_add(sample_mask_3 as u32)
-                                    as u32 as u32;
+                                sample_mask_3 = sample_mask_3.wrapping_add(sample_mask_3);
                                 if mbr_2 & sample_mask_3 != 0 {
-                                    assert!(*dp_3.offset((2 as i32 * stride) as isize) == 0 as u32);
-                                    if cwd_2 & 1 as u32 != 0 {
-                                        new_sig_0 =
-                                            (new_sig_0 as u32 | sample_mask_3 as u32) as u32;
-                                        let t_14: u32 = ((0xe8 as u32) << j_3 * 4 as i32) as u32;
-                                        mbr_2 = (mbr_2 as u32 | (t_14 & inv_sig_0) as u32) as u32;
+                                    assert!(*dp_3.offset((2 * stride) as isize) == 0);
+                                    if cwd_2 & 1 != 0 {
+                                        new_sig_0 |= sample_mask_3;
+                                        let t_14: u32 = ((0xe8) << (j_3 * 4)) as u32;
+                                        mbr_2 |= t_14 & inv_sig_0;
                                     }
-                                    cwd_2 >>= 1 as i32;
+                                    cwd_2 >>= 1;
                                     cnt_0 = cnt_0.wrapping_add(1);
                                 }
-                                sample_mask_3 = (sample_mask_3 as u32)
-                                    .wrapping_add(sample_mask_3 as u32)
-                                    as u32 as u32;
+                                sample_mask_3 = sample_mask_3.wrapping_add(sample_mask_3);
                                 if mbr_2 & sample_mask_3 != 0 {
-                                    assert!(*dp_3.offset((3 as i32 * stride) as isize) == 0 as u32);
-                                    if cwd_2 & 1 as u32 != 0 {
-                                        new_sig_0 =
-                                            (new_sig_0 as u32 | sample_mask_3 as u32) as u32;
-                                        let t_15: u32 = ((0xc0 as u32) << j_3 * 4 as i32) as u32;
-                                        mbr_2 = (mbr_2 as u32 | (t_15 & inv_sig_0) as u32) as u32;
+                                    assert!(*dp_3.offset((3 * stride) as isize) == 0);
+                                    if cwd_2 & 1 != 0 {
+                                        new_sig_0 |= sample_mask_3;
+                                        let t_15: u32 = ((0xc0) << (j_3 * 4)) as u32;
+                                        mbr_2 |= t_15 & inv_sig_0;
                                     }
-                                    cwd_2 >>= 1 as i32;
+                                    cwd_2 >>= 1;
                                     cnt_0 = cnt_0.wrapping_add(1);
                                 }
                             }
                             j_3 += 1;
                             dp_3 = dp_3.offset(1);
-                            col_mask_3 <<= 4 as i32;
+                            col_mask_3 <<= 4;
                         }
-                        if new_sig_0 & (0xffff as u32) << 4 as i32 * n_0 != 0 {
+                        if new_sig_0 & (0xffff) << (4 * n_0) != 0 {
                             let mut dp_4: *mut u32 = decoded_data.offset((y_0 * stride) as isize);
                             dp_4 = dp_4.offset((i_6 + n_0) as isize);
-                            let mut col_mask_4: u32 = ((0xf as u32) << 4 as i32 * n_0) as u32;
+                            let mut col_mask_4: u32 = ((0xf) << (4 * n_0)) as u32;
                             let mut j_4: i32 = n_0;
                             while j_4 < end_0 {
-                                if !(col_mask_4 & new_sig_0 == 0 as u32) {
-                                    let mut sample_mask_4: u32 = 0x11111111 as u32 & col_mask_4;
+                                if col_mask_4 & new_sig_0 != 0 {
+                                    let mut sample_mask_4: u32 = 0x11111111 & col_mask_4;
                                     if new_sig_0 & sample_mask_4 != 0 {
-                                        assert!(*dp_4.offset(0 as i32 as isize) == 0 as u32);
-                                        let ref mut fresh53 = *dp_4.offset(0 as i32 as isize);
-                                        *fresh53 = (*fresh53 as u32
-                                            | ((cwd_2 & 1 as u32) << 31 as i32 | val_16) as u32)
-                                            as u32;
-                                        cwd_2 >>= 1 as i32;
+                                        assert!(*dp_4.offset(0) == 0);
+                                        let fresh53 = &mut *dp_4.offset(0);
+                                        *fresh53 =
+                                            (*fresh53 | ((cwd_2 & 1) << 31 | val_16) as u32) as u32;
+                                        cwd_2 >>= 1;
                                         cnt_0 = cnt_0.wrapping_add(1);
                                     }
-                                    sample_mask_4 =
-                                        (sample_mask_4 as u32).wrapping_add(sample_mask_4 as u32)
-                                            as u32 as u32;
+                                    sample_mask_4 = sample_mask_4.wrapping_add(sample_mask_4);
                                     if new_sig_0 & sample_mask_4 != 0 {
-                                        assert!(*dp_4.offset(stride as isize) == 0 as u32);
-                                        let ref mut fresh54 = *dp_4.offset(stride as isize);
-                                        *fresh54 = (*fresh54 as u32
-                                            | ((cwd_2 & 1 as u32) << 31 as i32 | val_16) as u32)
-                                            as u32;
-                                        cwd_2 >>= 1 as i32;
+                                        assert!(*dp_4.offset(stride as isize) == 0);
+                                        let fresh54 = &mut *dp_4.offset(stride as isize);
+                                        *fresh54 =
+                                            (*fresh54 | ((cwd_2 & 1) << 31 | val_16) as u32) as u32;
+                                        cwd_2 >>= 1;
                                         cnt_0 = cnt_0.wrapping_add(1);
                                     }
-                                    sample_mask_4 =
-                                        (sample_mask_4 as u32).wrapping_add(sample_mask_4 as u32)
-                                            as u32 as u32;
+                                    sample_mask_4 = sample_mask_4.wrapping_add(sample_mask_4);
                                     if new_sig_0 & sample_mask_4 != 0 {
-                                        assert!(
-                                            *dp_4.offset((2 as i32 * stride) as isize) == 0 as u32
-                                        );
-                                        let ref mut fresh55 =
-                                            *dp_4.offset((2 as i32 * stride) as isize);
-                                        *fresh55 = (*fresh55 as u32
-                                            | ((cwd_2 & 1 as u32) << 31 as i32 | val_16) as u32)
-                                            as u32;
-                                        cwd_2 >>= 1 as i32;
+                                        assert!(*dp_4.offset((2 * stride) as isize) == 0);
+                                        let fresh55 = &mut *dp_4.offset((2 * stride) as isize);
+                                        *fresh55 =
+                                            (*fresh55 | ((cwd_2 & 1) << 31 | val_16) as u32) as u32;
+                                        cwd_2 >>= 1;
                                         cnt_0 = cnt_0.wrapping_add(1);
                                     }
-                                    sample_mask_4 =
-                                        (sample_mask_4 as u32).wrapping_add(sample_mask_4 as u32)
-                                            as u32 as u32;
+                                    sample_mask_4 = sample_mask_4.wrapping_add(sample_mask_4);
                                     if new_sig_0 & sample_mask_4 != 0 {
-                                        assert!(
-                                            *dp_4.offset((3 as i32 * stride) as isize) == 0 as u32
-                                        );
-                                        let ref mut fresh56 =
-                                            *dp_4.offset((3 as i32 * stride) as isize);
-                                        *fresh56 = (*fresh56 as u32
-                                            | ((cwd_2 & 1 as u32) << 31 as i32 | val_16) as u32)
-                                            as u32;
-                                        cwd_2 >>= 1 as i32;
+                                        assert!(*dp_4.offset((3 * stride) as isize) == 0);
+                                        let fresh56 = &mut *dp_4.offset((3 * stride) as isize);
+                                        *fresh56 =
+                                            (*fresh56 | ((cwd_2 & 1) << 31 | val_16) as u32) as u32;
+                                        cwd_2 >>= 1;
                                         cnt_0 = cnt_0.wrapping_add(1);
                                     }
                                 }
                                 j_4 += 1;
                                 dp_4 = dp_4.offset(1);
-                                col_mask_4 <<= 4 as i32;
+                                col_mask_4 <<= 4;
                             }
                         }
-                        frwd_advance(&mut sigprop, cnt_0);
-                        if n_0 == 4 as i32 {
-                            let mut t_16: u32 = new_sig_0 >> 28 as i32;
-                            t_16 = (t_16 as u32
-                                | ((t_16 & 0xe as u32) >> 1 as i32 | (t_16 & 7 as u32) << 1 as i32)
-                                    as u32) as u32;
-                            let ref mut fresh57 = *cur_mbr_0.offset(1 as i32 as isize);
-                            *fresh57 = (*fresh57 as u32
-                                | (t_16 & !*cur_sig_2.offset(1 as i32 as isize)) as u32)
-                                as u32;
+                        sigprop.advance(cnt_0);
+                        if n_0 == 4 {
+                            let mut t_16: u32 = new_sig_0 >> 28;
+                            t_16 = t_16 | ((t_16 & 0xe) >> 1 | (t_16 & 7) << 1);
+                            let fresh57 = &mut *cur_mbr_0.offset(1);
+                            *fresh57 |= t_16 & !*cur_sig_2.offset(1);
                         }
-                        n_0 = (n_0 as i32 + 4 as i32) as i32;
+                        n_0 += 4;
                     }
                 }
-                new_sig_0 = (new_sig_0 as u32 | *cur_sig_2.offset(0 as i32 as isize) as u32) as u32;
-                let ux_0: u32 = (new_sig_0 & 0x88888888 as u32) >> 3 as i32;
-                let tx_0: u32 = ux_0 | ux_0 << 4 as i32 | ux_0 >> 4 as i32;
-                if i_6 > 0 as i32 {
-                    let ref mut fresh58 = *nxt_mbr_0.offset(-(1 as i32) as isize);
-                    *fresh58 = (*fresh58 as u32
-                        | (ux_0 << 28 as i32 & !*nxt_sig_0.offset(-(1 as i32) as isize)) as u32)
-                        as u32;
+                new_sig_0 |= *cur_sig_2.offset(0);
+                let ux_0: u32 = (new_sig_0 & 0x88888888) >> 3;
+                let tx_0: u32 = ux_0 | ux_0 << 4 | ux_0 >> 4;
+                if i_6 > 0 {
+                    let fresh58 = &mut *nxt_mbr_0.offset(-1_isize);
+                    *fresh58 |= ux_0 << 28 & !*nxt_sig_0.offset(-1_isize);
                 }
-                let ref mut fresh59 = *nxt_mbr_0.offset(0 as i32 as isize);
-                *fresh59 = (*fresh59 as u32 | (tx_0 & !*nxt_sig_0.offset(0 as i32 as isize)) as u32)
-                    as u32;
-                let ref mut fresh60 = *nxt_mbr_0.offset(1 as i32 as isize);
-                *fresh60 = (*fresh60 as u32
-                    | (ux_0 >> 28 as i32 & !*nxt_sig_0.offset(1 as i32 as isize)) as u32)
-                    as u32;
-                i_6 = (i_6 as i32 + 8 as i32) as i32;
+                let fresh59 = &mut *nxt_mbr_0.offset(0);
+                *fresh59 |= tx_0 & !*nxt_sig_0.offset(0);
+                let fresh60 = &mut *nxt_mbr_0.offset(1);
+                *fresh60 |= ux_0 >> 28 & !*nxt_sig_0.offset(1);
+                i_6 += 8;
                 cur_sig_2 = cur_sig_2.offset(1);
                 cur_mbr_0 = cur_mbr_0.offset(1);
                 nxt_sig_0 = nxt_sig_0.offset(1);
                 nxt_mbr_0 = nxt_mbr_0.offset(1);
             }
-            y_0 = (y_0 as i32 + 4 as i32) as i32;
+            y_0 += 4;
         }
     }
-    let mut y_1: i32 = 0 as i32 as i32;
+    let mut y_1: i32 = 0_i32;
     while y_1 < height {
         let mut sp_0: *mut i32 = (decoded_data as *mut i32).offset((y_1 * stride) as isize);
-        let mut x_1: i32 = 0 as i32 as i32;
+        let mut x_1: i32 = 0_i32;
         while x_1 < width {
-            let val_17: i32 = *sp_0 & 0x7fffffff as i32;
-            *sp_0 = if *sp_0 as u32 & 0x80000000 as u32 != 0 {
+            let val_17: i32 = *sp_0 & 0x7fffffff;
+            *sp_0 = if *sp_0 as u32 & 0x80000000 != 0 {
                 -val_17
             } else {
                 val_17
@@ -2463,5 +2050,72 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         }
         y_1 += 1;
     }
-    return true;
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reference implementation of one MagSgn cleanup sample, transcribed
+    /// verbatim from the pre-refactor inline blocks (per-`k` literal constants),
+    /// so a mistake in `decode_mag_sample`'s `k`-parameterized formulas is caught.
+    fn ref_mag(ms_val: u32, u_q: u32, qinf: u32, k: u32, p: u32) -> (u32, u32) {
+        let (signbit_shift, sign_mask, sign_shift): (u32, u32, u32) = match k {
+            0 => (12, 0x100, 8),
+            1 => (13, 0x200, 9),
+            2 => (14, 0x400, 10),
+            3 => (15, 0x800, 11),
+            _ => unreachable!(),
+        };
+        let m_n = u_q.wrapping_sub(qinf >> signbit_shift & 1);
+        let val = ms_val << 31;
+        let mut v_n = ms_val & ((1u32 << m_n).wrapping_sub(1));
+        v_n |= ((qinf & sign_mask) >> sign_shift) << m_n;
+        v_n |= 1;
+        (val | v_n.wrapping_add(2) << p.wrapping_sub(1), v_n)
+    }
+
+    #[test]
+    fn decode_mag_sample_matches_reference() {
+        // Distinct byte buffers so the MagSgn fetch yields varied `ms_val`s.
+        let buffers: [&[u8]; 4] = [
+            &[0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0],
+            &[0xff, 0x00, 0xaa, 0x55, 0x01, 0x80, 0x7f, 0x3c],
+            &[0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            &[0xa5, 0x5a, 0xc3, 0x3c, 0xff, 0xfe, 0x10, 0x20],
+        ];
+        for buf in buffers {
+            for k in 0u32..4 {
+                // u_q >= 1 keeps m_n in [0, 30] as in real HT codeblocks.
+                for &u_q in &[1u32, 2, 5, 10, 20, 30] {
+                    for &qinf in &[
+                        0x0000u32, 0xffff, 0x1000, 0x2000, 0x4000, 0x8000, 0x0f00, 0x5a5a,
+                    ] {
+                        for &p in &[1u32, 8, 16, 30] {
+                            // Learn ms_val via an independent fetch on a fresh cursor.
+                            let mut probe = frwd_struct::default();
+                            let mut b1 = buf.to_vec();
+                            let ms_val = unsafe {
+                                probe.init(&mut b1, 0);
+                                probe.fetch()
+                            };
+                            let expected = ref_mag(ms_val, u_q, qinf, k, p);
+
+                            let mut msp = frwd_struct::default();
+                            let mut b2 = buf.to_vec();
+                            let got = unsafe {
+                                msp.init(&mut b2, 0);
+                                msp.decode_mag_sample(u_q, qinf, k, p)
+                            };
+                            assert_eq!(
+                                got, expected,
+                                "k={k} u_q={u_q} qinf={qinf:#x} p={p} ms_val={ms_val:#x}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

@@ -713,7 +713,7 @@ pub unsafe fn opj_jp2_apply_pclr(
     let mut i = 0u16;
     while i < nr_channels {
         let cmp = (*cmap.add(i as usize)).cmp;
-        let comps = (*image).comps as *mut openjpeg::opj_image_comp;
+        let comps = (*image).comps;
         if (*comps.add(cmp as usize)).data.is_null() {
             p_manager.emit(
                 event::EventKind::Error,
@@ -724,7 +724,7 @@ pub unsafe fn opj_jp2_apply_pclr(
         i += 1;
     }
 
-    let old_comps = (*image).comps as *mut openjpeg::opj_image_comp;
+    let old_comps = (*image).comps;
     let old_components =
         core::slice::from_raw_parts(old_comps, (*image).numcomps as usize).to_vec();
     let mut new_components = vec![openjpeg::opj_image_comp::default(); nr_channels as usize];
@@ -769,11 +769,11 @@ pub unsafe fn opj_jp2_apply_pclr(
         let cmp = (*cmap.add(i as usize)).cmp;
         let pcol = (*cmap.add(i as usize)).pcol as u16;
         let old_comp = &old_components[cmp as usize];
-        let src = old_comp.data as *mut i32;
+        let src = old_comp.data;
         let max = new_components[i as usize].w * new_components[i as usize].h;
 
         if (*cmap.add(i as usize)).mtyp == 0 {
-            let dst = new_components[i as usize].data as *mut i32;
+            let dst = new_components[i as usize].data;
             let mut j = 0u32;
             while j < max {
                 *dst.add(j as usize) = if old_comp.data_storage.is_empty() {
@@ -784,7 +784,7 @@ pub unsafe fn opj_jp2_apply_pclr(
                 j += 1;
             }
         } else {
-            let dst = new_components[pcol as usize].data as *mut i32;
+            let dst = new_components[pcol as usize].data;
             let mut j = 0u32;
             while j < max {
                 let mut k = if old_comp.data_storage.is_empty() {
@@ -965,7 +965,7 @@ pub unsafe fn opj_jp2_apply_cdef(
     let cdef = color.jp2_cdef.as_mut().unwrap();
     let info = cdef.info;
     let n = cdef.n;
-    let comps = (*image).comps as *mut openjpeg::opj_image_comp;
+    let comps = (*image).comps;
 
     let mut i = 0u16;
     while i < n {
@@ -1465,7 +1465,7 @@ pub unsafe fn opj_jp2_setup_encoder(
         .resize((*jp2).numcomps as usize, opj_jp2_comps::default());
     (*jp2).comps = (*jp2).comps_storage.as_mut_ptr();
 
-    let comps = image.comps as *mut openjpeg::opj_image_comp;
+    let comps = image.comps;
     (*jp2).h = image.y1 - image.y0;
     (*jp2).w = image.x1 - image.x0;
     let depth_0 = (*comps).prec - 1;
@@ -1914,7 +1914,7 @@ pub unsafe fn opj_jp2_start_compress(
 
 /// Original C function: `opj_jp2_find_handler` (openjpeg/src/lib/openjp2/jp2.c:2493).
 pub unsafe fn opj_jp2_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_handler> {
-    static JP2_HEADER: [opj_jp2_header_handler; 2] = [
+    static JP2_HEADER: [opj_jp2_header_handler; 3] = [
         opj_jp2_header_handler {
             id: JP2_JP,
             handler: opj_jp2_read_jp,
@@ -1922,6 +1922,10 @@ pub unsafe fn opj_jp2_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_
         opj_jp2_header_handler {
             id: JP2_FTYP,
             handler: opj_jp2_read_ftyp,
+        },
+        opj_jp2_header_handler {
+            id: JP2_JP2H,
+            handler: opj_jp2_read_jp2h,
         },
     ];
     let mut i = 0usize;

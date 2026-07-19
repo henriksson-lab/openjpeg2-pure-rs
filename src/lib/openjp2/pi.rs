@@ -799,7 +799,7 @@ pub unsafe fn opj_pi_create<'a>(
     manager: &'a mut dyn event::EventReporter,
 ) -> Box<[PiIterator<'a>]> {
     let manager = NonNull::from(manager);
-    let tcp = (cp.tcps as *mut j2k::opj_tcp).add(tileno as usize);
+    let tcp = cp.tcps.add(tileno as usize);
     let l_poc_bound = (*tcp).numpocs + 1;
     let mut l_pi_storage: Vec<PiIterator<'a>> = (0..l_poc_bound)
         .map(|_| PiIterator {
@@ -865,7 +865,7 @@ pub unsafe fn opj_pi_update_encode_poc_and_final(
     p_dx_min: u32,
     p_dy_min: u32,
 ) {
-    let l_tcp = (p_cp.tcps as *mut j2k::opj_tcp).add(p_tileno as usize);
+    let l_tcp = p_cp.tcps.add(p_tileno as usize);
     let l_poc_bound = (*l_tcp).numpocs + 1;
     let mut l_current_poc = (*l_tcp).pocs.as_mut_ptr();
     (*l_current_poc).comp_s = (*l_current_poc).compno0;
@@ -924,7 +924,7 @@ pub unsafe fn opj_pi_update_encode_not_poc(
     p_dx_min: u32,
     p_dy_min: u32,
 ) {
-    let l_tcp = (p_cp.tcps as *mut j2k::opj_tcp).add(p_tileno as usize);
+    let l_tcp = p_cp.tcps.add(p_tileno as usize);
     let l_poc_bound = (*l_tcp).numpocs + 1;
     let mut l_current_poc = (*l_tcp).pocs.as_mut_ptr();
     let mut pino = 0;
@@ -1068,7 +1068,7 @@ pub unsafe fn opj_pi_create_decode<'a>(
     manager: &'a mut dyn event::EventReporter,
 ) -> Option<Box<[PiIterator<'a>]>> {
     let numcomps = p_image.numcomps;
-    let l_tcp = (p_cp.tcps as *mut j2k::opj_tcp).add(p_tile_no as usize);
+    let l_tcp = p_cp.tcps.add(p_tile_no as usize);
     let l_bound = (*l_tcp).numpocs + 1;
     let l_data_stride = 4 * OPJ_J2K_MAXRLVLS;
     let mut l_tmp_data = vec![0u32; (l_data_stride * numcomps) as usize];
@@ -1162,7 +1162,7 @@ pub unsafe fn opj_pi_initialise_encode<'a>(
     manager: &'a mut dyn event::EventReporter,
 ) -> Option<Box<[PiIterator<'a>]>> {
     let numcomps = p_image.numcomps;
-    let l_tcp = (p_cp.tcps as *mut j2k::opj_tcp).add(p_tile_no as usize);
+    let l_tcp = p_cp.tcps.add(p_tile_no as usize);
     let l_bound = (*l_tcp).numpocs + 1;
     let l_data_stride = 4 * OPJ_J2K_MAXRLVLS;
     let mut l_tmp_data = vec![0u32; (l_data_stride * numcomps) as usize];
@@ -1272,7 +1272,7 @@ pub unsafe fn opj_pi_create_encode(
     tppos: i32,
     t2_mode: t2::T2Mode,
 ) {
-    let tcps = (cp.tcps as *mut j2k::opj_tcp).add(tileno as usize);
+    let tcps = cp.tcps.add(tileno as usize);
     let tcp = (*tcps).pocs.as_mut_ptr().add(pino as usize);
     let current_pi = pi.add(pino as usize);
     let prog_cstr = j2k::opj_j2k_convert_progression_order((*tcp).prg);
@@ -1539,7 +1539,7 @@ pub unsafe fn opj_pi_update_encoding_parameters(
     p_cp: &mut j2k::opj_cp,
     p_tile_no: u32,
 ) {
-    let l_tcp = (p_cp.tcps as *mut j2k::opj_tcp).add(p_tile_no as usize);
+    let l_tcp = p_cp.tcps.add(p_tile_no as usize);
     let encoding = opj_get_encoding_parameters(p_image, p_cp, p_tile_no);
     if (*l_tcp).poc {
         opj_pi_update_encode_poc_and_final(

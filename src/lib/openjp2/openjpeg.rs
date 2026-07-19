@@ -1144,7 +1144,7 @@ pub fn opj_read_tile_header(
             jp2::opj_jp2_read_tile_header(jp2.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
         }
         .map_err(|()| OpenJpegError::TileHeaderReadFailed),
-        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+        CodecPayload::None => Err(OpenJpegError::MissingCodec),
     }
 }
 

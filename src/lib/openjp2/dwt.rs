@@ -14,12 +14,12 @@ pub enum DwtError {
     SparseArray,
 }
 
-const OPJ_DWT_ALPHA: f32 = -1.586134342;
+const OPJ_DWT_ALPHA: f32 = -1.586_134_3;
 const OPJ_DWT_BETA: f32 = -0.052980118;
-const OPJ_DWT_GAMMA: f32 = 0.882911075;
-const OPJ_DWT_DELTA: f32 = 0.443506852;
-const OPJ_K: f32 = 1.230174105;
-const OPJ_INVK: f32 = 1.0 / 1.230174105;
+const OPJ_DWT_GAMMA: f32 = 0.882_911_1;
+const OPJ_DWT_DELTA: f32 = 0.443_506_87;
+const OPJ_K: f32 = 1.230_174_1;
+const OPJ_INVK: f32 = 1.0 / 1.230_174_1;
 
 const OPJ_DWT_NORMS: [[f64; 10]; 4] = [
     [
@@ -2691,7 +2691,7 @@ pub unsafe fn opj_v8dwt_decode_step2(
 
 /// Original C function: `opj_v8dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:3432).
 pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
-    let two_inv_k = 1.625732422f32;
+    let two_inv_k = 1.625_732_4_f32;
     let (a, b) = if (*dwt).cas == 0 {
         if !((*dwt).dn > 0 || (*dwt).sn > 1) {
             return;
