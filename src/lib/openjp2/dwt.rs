@@ -1544,8 +1544,8 @@ pub fn opj_dwt_decode_tile(
 }
 
 /// Original C function: `opj_dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:2454).
-pub unsafe fn opj_dwt_interleave_partial_h(
-    dest: *mut i32,
+pub fn opj_dwt_interleave_partial_h(
+    dest: &mut [i32],
     cas: i32,
     sa: &mut sparse_array::SparseArrayInt32,
     sa_line: u32,
@@ -1555,57 +1555,53 @@ pub unsafe fn opj_dwt_interleave_partial_h(
     win_h_x0: u32,
     win_h_x1: u32,
 ) {
-    unsafe {
-        let win_l_width = win_l_x1 - win_l_x0;
-        let win_h_width = win_h_x1 - win_h_x0;
-        let win_l_len = if win_l_width == 0 {
-            0
-        } else {
-            ((win_l_width - 1) * 2 + 1) as usize
-        };
-        let dest_l = core::slice::from_raw_parts_mut(
-            dest.add(cas as usize + 2 * win_l_x0 as usize),
-            win_l_len,
-        );
-        let mut ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
-            win_l_x0,
-            sa_line,
-            win_l_x1,
-            sa_line + 1,
-            dest_l,
-            2,
-            0,
-            true,
-        );
-        assert!(ret.is_ok());
-        let win_h_len = if win_h_width == 0 {
-            0
-        } else {
-            ((win_h_width - 1) * 2 + 1) as usize
-        };
-        let dest_h = core::slice::from_raw_parts_mut(
-            dest.add((1 - cas) as usize + 2 * win_h_x0 as usize),
-            win_h_len,
-        );
-        ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
-            sn + win_h_x0,
-            sa_line,
-            sn + win_h_x1,
-            sa_line + 1,
-            dest_h,
-            2,
-            0,
-            true,
-        );
-        assert!(ret.is_ok());
-    }
+    let win_l_width = win_l_x1 - win_l_x0;
+    let win_h_width = win_h_x1 - win_h_x0;
+    let win_l_len = if win_l_width == 0 {
+        0
+    } else {
+        ((win_l_width - 1) * 2 + 1) as usize
+    };
+    // dest_l / dest_h are disjoint (even/odd interleaved) sub-ranges used one
+    // after the other, so scoped &mut sub-slices suffice.
+    let l_off = cas as usize + 2 * win_l_x0 as usize;
+    let dest_l = &mut dest[l_off..l_off + win_l_len];
+    let mut ret = sparse_array::opj_sparse_array_int32_read(
+        sa,
+        win_l_x0,
+        sa_line,
+        win_l_x1,
+        sa_line + 1,
+        dest_l,
+        2,
+        0,
+        true,
+    );
+    assert!(ret.is_ok());
+    let win_h_len = if win_h_width == 0 {
+        0
+    } else {
+        ((win_h_width - 1) * 2 + 1) as usize
+    };
+    let h_off = (1 - cas) as usize + 2 * win_h_x0 as usize;
+    let dest_h = &mut dest[h_off..h_off + win_h_len];
+    ret = sparse_array::opj_sparse_array_int32_read(
+        sa,
+        sn + win_h_x0,
+        sa_line,
+        sn + win_h_x1,
+        sa_line + 1,
+        dest_h,
+        2,
+        0,
+        true,
+    );
+    assert!(ret.is_ok());
 }
 
 /// Original C function: `opj_dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:2481).
-pub unsafe fn opj_dwt_interleave_partial_v(
-    dest: *mut i32,
+pub fn opj_dwt_interleave_partial_v(
+    dest: &mut [i32],
     cas: i32,
     sa: &mut sparse_array::SparseArrayInt32,
     sa_col: u32,
@@ -1616,52 +1612,46 @@ pub unsafe fn opj_dwt_interleave_partial_v(
     win_h_y0: u32,
     win_h_y1: u32,
 ) {
-    unsafe {
-        let win_l_height = win_l_y1 - win_l_y0;
-        let win_h_height = win_h_y1 - win_h_y0;
-        let win_l_len = if win_l_height == 0 || nb_cols == 0 {
-            0
-        } else {
-            ((win_l_height - 1) * 8 + nb_cols) as usize
-        };
-        let dest_l = core::slice::from_raw_parts_mut(
-            dest.add(cas as usize * 4 + 2 * 4 * win_l_y0 as usize),
-            win_l_len,
-        );
-        let mut ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
-            sa_col,
-            win_l_y0,
-            sa_col + nb_cols,
-            win_l_y1,
-            dest_l,
-            1,
-            2 * 4,
-            true,
-        );
-        assert!(ret.is_ok());
-        let win_h_len = if win_h_height == 0 || nb_cols == 0 {
-            0
-        } else {
-            ((win_h_height - 1) * 8 + nb_cols) as usize
-        };
-        let dest_h = core::slice::from_raw_parts_mut(
-            dest.add((1 - cas) as usize * 4 + 2 * 4 * win_h_y0 as usize),
-            win_h_len,
-        );
-        ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
-            sa_col,
-            sn + win_h_y0,
-            sa_col + nb_cols,
-            sn + win_h_y1,
-            dest_h,
-            1,
-            2 * 4,
-            true,
-        );
-        assert!(ret.is_ok());
-    }
+    let win_l_height = win_l_y1 - win_l_y0;
+    let win_h_height = win_h_y1 - win_h_y0;
+    let win_l_len = if win_l_height == 0 || nb_cols == 0 {
+        0
+    } else {
+        ((win_l_height - 1) * 8 + nb_cols) as usize
+    };
+    let l_off = cas as usize * 4 + 2 * 4 * win_l_y0 as usize;
+    let dest_l = &mut dest[l_off..l_off + win_l_len];
+    let mut ret = sparse_array::opj_sparse_array_int32_read(
+        sa,
+        sa_col,
+        win_l_y0,
+        sa_col + nb_cols,
+        win_l_y1,
+        dest_l,
+        1,
+        2 * 4,
+        true,
+    );
+    assert!(ret.is_ok());
+    let win_h_len = if win_h_height == 0 || nb_cols == 0 {
+        0
+    } else {
+        ((win_h_height - 1) * 8 + nb_cols) as usize
+    };
+    let h_off = (1 - cas) as usize * 4 + 2 * 4 * win_h_y0 as usize;
+    let dest_h = &mut dest[h_off..h_off + win_h_len];
+    ret = sparse_array::opj_sparse_array_int32_read(
+        sa,
+        sa_col,
+        sn + win_h_y0,
+        sa_col + nb_cols,
+        sn + win_h_y1,
+        dest_h,
+        1,
+        2 * 4,
+        true,
+    );
+    assert!(ret.is_ok());
 }
 
 /// Original C function: `opj_dwt_decode_partial_1` (openjpeg/src/lib/openjp2/dwt.c:2508).
@@ -2229,7 +2219,7 @@ pub fn opj_dwt_decode_partial_tile(
                         *h.mem.add(win_tr_x1 as usize) = 0;
                     }
                     opj_dwt_interleave_partial_h(
-                        h.mem,
+                        &mut h.mem_storage,
                         h.cas,
                         &mut sa,
                         j,
@@ -2274,7 +2264,7 @@ pub fn opj_dwt_decode_partial_tile(
             while i < win_tr_x1 {
                 let nb_cols = 4.min(win_tr_x1 - i);
                 opj_dwt_interleave_partial_v(
-                    v.mem,
+                    &mut v.mem_storage,
                     v.cas,
                     &mut sa,
                     i,
