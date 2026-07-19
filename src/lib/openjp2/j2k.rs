@@ -7737,7 +7737,6 @@ pub unsafe fn opj_j2k_decode_tile(
             comps_indices_to_decode,
             core::slice::from_raw_parts((*l_tcp).m_data, (*l_tcp).m_data_size as usize),
             p_tile_index,
-            cstr_index as *mut openjpeg::opj_codestream_info_v2,
             p_manager,
         )
         .is_err()

@@ -299,7 +299,6 @@ pub unsafe fn opj_t2_decode_packets(
     win_x1: u32,
     win_y1: u32,
     p_src: &[u8],
-    p_cstr_index: *mut openjpeg::opj_codestream_info_v2,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, T2Error> {
     unsafe {
@@ -310,7 +309,6 @@ pub unsafe fn opj_t2_decode_packets(
         let l_cp = p_t2.cp as *mut j2k::opj_cp;
         let l_tcp = p_t2.cp.tcps.add(p_tile_no as usize);
         let l_pack_info = ptr::null_mut();
-        let _ = p_cstr_index;
 
         let mut l_pi = match pi::opj_pi_create_decode(&*l_image, &*l_cp, p_tile_no, &mut *p_manager)
         {
