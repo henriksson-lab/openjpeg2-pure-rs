@@ -160,10 +160,12 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       `check_poc_val` (slice-arg retype), `write_soc`, the whole dump chain
       (`j2k_dump`/`dump_mh_index`/dumps), `j2k_get_cstr_index` (Clone deep-copy),
       `move_data_from_codec_to_output_image`, `update_rates` (rate tables via
-      tcps_storage), and the SPCod/SQcd **read** body parsers
+      tcps_storage), the SPCod/SQcd **read** body parsers
       (`read_sp_cod_sp_coc`/`read_s_qcd_s_qcc`) via the scoped `&mut tccp`
-      select). **Crate-wide `unsafe fn` count 435 → 156 (~64%), spurious sweep
-      at a fixpoint (re-scanned crate-wide).**
+      select, and the whole **SIZ** path (`read_siz` — 278 lines, disjoint
+      `&mut` field borrows + storage indexing — plus
+      `allocate_tile_element_cstr_index`)). **Crate-wide `unsafe fn` count
+      435 → 154 (~65%), spurious sweep at a fixpoint (re-scanned crate-wide).**
       Remaining j2k unsafe is the harder tier: raw C-string fields
       (`m_cp.comment` in `write_com`), thinly gate-covered marker writers
       (tlm/rgn/mct-mcc-mco/cbd records), the `read_*` markers that alias `default_tcp`,
