@@ -257,9 +257,11 @@ pub unsafe fn opj_t2_encode_packets(
                                 (*info_pk).start_pos = ((*info_tl).end_header + 1) as i64;
                             } else {
                                 let prev = (*info_tl).packet.add((*cstr_info).packno as usize - 1);
-                                if ((*l_enc).m_tp_on || (*l_tcp).poc) && (*info_pk).start_pos != 0 {
-                                    (*info_pk).start_pos = (*info_pk).start_pos;
-                                } else {
+                                // C ternary: keep start_pos when (tp_on|POC) && start_pos!=0,
+                                // else take prev.end_pos+1. The keep branch is a no-op, so only
+                                // assign in the else case.
+                                if !(((*l_enc).m_tp_on || (*l_tcp).poc) && (*info_pk).start_pos != 0)
+                                {
                                     (*info_pk).start_pos = (*prev).end_pos + 1;
                                 }
                             }
@@ -1292,7 +1294,7 @@ pub unsafe fn opj_t2_skip_packet_data(
     p_max_length: u32,
 ) -> Result<u32, T2Error> {
     unsafe {
-        let mut data_read = 0;
+        let mut data_read = 0u32;
         let l_res = (*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize))
             .resolutions
             .add(p_pi.resno as usize);
@@ -1330,9 +1332,13 @@ pub unsafe fn opj_t2_skip_packet_data(
                     }
                 }
                 loop {
-                    if (data_read + (*l_seg).newlen) < data_read
-                        || (data_read + (*l_seg).newlen) > p_max_length
-                    {
+                    // C detected overflow with `a + b < a` (unsigned wrap); in Rust that
+                    // panics in debug, so use checked_add: overflow == too long.
+                    let too_long = match data_read.checked_add((*l_seg).newlen) {
+                        None => true,
+                        Some(sum) => sum > p_max_length,
+                    };
+                    if too_long {
                         if p_t2.cp.strict {
                             manager
                                 .as_mut()
