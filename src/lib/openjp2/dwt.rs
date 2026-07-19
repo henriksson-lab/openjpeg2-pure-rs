@@ -187,35 +187,6 @@ pub fn opj_dwt_deinterleave_h(a: &[i32], b: &mut [i32], dn: i32, sn: i32, cas: i
 // opj_dwt_decode_1/_1_) was dead in this translation (superseded by the idwt53
 // and v8 SIMD paths) and has been removed.
 
-/// Original C function: `loop_short_sse` (openjpeg/src/lib/openjp2/dwt.c:341).
-pub unsafe fn loop_short_sse(
-    len: i32,
-    lf_ptr: *mut *const i32,
-    hf_ptr: *mut *const i32,
-    out_ptr: *mut *mut i32,
-    prev_even: *mut i32,
-) -> i32 {
-    let batch = (len - 2) / 8;
-    for _ in 0..batch {
-        let lf = *lf_ptr;
-        let hf = *hf_ptr;
-        let out = *out_ptr;
-        let mut evens = [0i32; 4];
-        let mut odds = [0i32; 4];
-        for k in 0..4 {
-            evens[k] = *lf.add(k + 1) - ((*hf.add(k) + *hf.add(k + 1) + 2) >> 2);
-            let even_m1 = if k == 0 { *prev_even } else { evens[k - 1] };
-            odds[k] = *hf.add(k) + ((even_m1 + evens[k]) >> 1);
-            *out.add(2 * k) = even_m1;
-            *out.add(2 * k + 1) = odds[k];
-        }
-        *prev_even = evens[3];
-        *out_ptr = out.add(8);
-        *lf_ptr = lf.add(4);
-        *hf_ptr = hf.add(4);
-    }
-    batch
-}
 
 /// Original C function: `opj_idwt53_h_cas0` (openjpeg/src/lib/openjp2/dwt.c:386).
 pub unsafe fn opj_idwt53_h_cas0(tmp: *mut i32, sn: i32, len: i32, tiledp: *mut i32) {
@@ -307,19 +278,6 @@ pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
     }
 }
 
-/// Original C function: `opj_idwt53_v_final_memcpy` (openjpeg/src/lib/openjp2/dwt.c:751).
-pub unsafe fn opj_idwt53_v_final_memcpy(
-    tiledp_col: *mut i32,
-    tmp: *const i32,
-    len: i32,
-    stride: usize,
-) {
-    for i in 0..len {
-        for c in 0..PARALLEL_COLS_53 {
-            *tiledp_col.add(i as usize * stride + c) = *tmp.add(PARALLEL_COLS_53 * i as usize + c);
-        }
-    }
-}
 
 /// Original C function: `opj_idwt53_v_cas0_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:773).
 pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
