@@ -1034,72 +1034,60 @@ pub unsafe fn opj_jp2_apply_cdef(
 }
 
 /// Original C function: `opj_jp2_read_cdef` (openjpeg/src/lib/openjp2/jp2.c:1392).
-pub unsafe fn opj_jp2_read_cdef(
+pub fn opj_jp2_read_cdef(
     jp2: &mut opj_jp2,
     p_cdef_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let jp2 = jp2 as *mut opj_jp2;
-        let p_cdef_header_size = p_cdef_header_data.len() as u32;
+    let p_cdef_header_size = p_cdef_header_data.len() as u32;
 
-        if (*jp2).color.jp2_cdef.is_some() {
-            return false;
-        }
-
-        if p_cdef_header_size < 2 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Insufficient data for CDEF box.\n",
-            );
-            return false;
-        }
-
-        let mut offset = 0usize;
-
-        let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
-        offset += 2;
-
-        if l_value as u16 == 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Number of channel description is equal to zero in CDEF box.\n",
-            );
-            return false;
-        }
-
-        if p_cdef_header_size < 2 + (l_value as u16 as u32) * 6 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Insufficient data for CDEF box.\n",
-            );
-            return false;
-        }
-
-        let mut cdef = Box::new(opj_jp2_cdef::default());
-        cdef.info_storage
-            .resize(l_value as usize, opj_jp2_cdef_info::default());
-        cdef.info = cdef.info_storage.as_mut_ptr();
-        cdef.n = l_value as u16;
-        let cdef_info = cdef.info;
-
-        let mut i = 0u16;
-        while i < cdef.n {
-            let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
-            offset += 2;
-            (*cdef_info.add(i as usize)).cn = l_value as u16;
-            let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
-            offset += 2;
-            (*cdef_info.add(i as usize)).typ = l_value as u16;
-            let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
-            offset += 2;
-            (*cdef_info.add(i as usize)).asoc = l_value as u16;
-            i += 1;
-        }
-
-        (*jp2).color.jp2_cdef = Some(cdef);
-        true
+    if jp2.color.jp2_cdef.is_some() {
+        return false;
     }
+
+    if p_cdef_header_size < 2 {
+        p_manager.emit(event::EventKind::Error, c"Insufficient data for CDEF box.\n");
+        return false;
+    }
+
+    let mut offset = 0usize;
+
+    let l_value = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2);
+    offset += 2;
+
+    if l_value as u16 == 0 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Number of channel description is equal to zero in CDEF box.\n",
+        );
+        return false;
+    }
+
+    if p_cdef_header_size < 2 + (l_value as u16 as u32) * 6 {
+        p_manager.emit(event::EventKind::Error, c"Insufficient data for CDEF box.\n");
+        return false;
+    }
+
+    let mut cdef = Box::new(opj_jp2_cdef::default());
+    cdef.info_storage
+        .resize(l_value as usize, opj_jp2_cdef_info::default());
+    cdef.info = cdef.info_storage.as_mut_ptr();
+    cdef.n = l_value as u16;
+
+    for i in 0..cdef.n as usize {
+        let cn = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2) as u16;
+        offset += 2;
+        let typ = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2) as u16;
+        offset += 2;
+        let asoc = cio::opj_read_bytes_be_buf(&p_cdef_header_data[offset..], 2) as u16;
+        offset += 2;
+        cdef.info_storage[i].cn = cn;
+        cdef.info_storage[i].typ = typ;
+        cdef.info_storage[i].asoc = asoc;
+    }
+
+    jp2.color.jp2_cdef = Some(cdef);
+    true
 }
 
 /// Original C function: `opj_jp2_read_colr` (openjpeg/src/lib/openjp2/jp2.c:1464).
