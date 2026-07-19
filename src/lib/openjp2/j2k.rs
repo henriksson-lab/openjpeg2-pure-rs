@@ -2628,81 +2628,78 @@ pub fn opj_j2k_get_specific_header_sizes(p_j2k: &mut opj_j2k) -> u32 {
 }
 
 /// Original C function: `opj_j2k_read_poc` (openjpeg/src/lib/openjp2/j2k.c:3526).
-pub unsafe fn opj_j2k_read_poc(
+pub fn opj_j2k_read_poc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
-        let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-        let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
-        let l_chunk_size = 5u32.wrapping_add(2u32.wrapping_mul(l_comp_room));
-        let mut l_current_poc_nb = p_header_size / l_chunk_size;
-        let l_current_poc_remaining = p_header_size % l_chunk_size;
+    let p_header_size = p_header_data.len() as u32;
+    let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+    let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
+    let l_chunk_size = 5u32.wrapping_add(2u32.wrapping_mul(l_comp_room));
+    let mut l_current_poc_nb = p_header_size / l_chunk_size;
+    let l_current_poc_remaining = p_header_size % l_chunk_size;
 
-        if l_current_poc_nb == 0 || l_current_poc_remaining != 0 {
-            p_manager.emit(event::EventKind::Error, c"Error reading POC marker\n");
-            return 0;
-        }
-
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref_mut()
-                .unwrap() as *mut opj_tcp
-        };
-        let l_old_poc_nb = if (*l_tcp).poc {
-            (*l_tcp).numpocs.wrapping_add(1)
-        } else {
-            0
-        };
-        l_current_poc_nb = l_current_poc_nb.wrapping_add(l_old_poc_nb);
-
-        if l_current_poc_nb >= J2K_MAX_POCS {
-            p_manager.emit(event::EventKind::Error, c"Too many POCs\n");
-            return 0;
-        }
-
-        (*l_tcp).poc = true;
-
-        let mut l_current_poc = (*l_tcp).pocs.as_mut_ptr().add(l_old_poc_nb as usize);
-        let mut offset = 0usize;
-        for _ in l_old_poc_nb..l_current_poc_nb {
-            (*l_current_poc).resno0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-            (*l_current_poc).compno0 =
-                cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
-            offset += l_comp_room as usize;
-            (*l_current_poc).layno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-            (*l_current_poc).layno1 = (*l_current_poc).layno1.min((*l_tcp).numlayers);
-            offset += 2;
-            (*l_current_poc).resno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-            (*l_current_poc).compno1 =
-                cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
-            offset += l_comp_room as usize;
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-            (*l_current_poc).prg = match l_tmp {
-                0 => Lrcp,
-                1 => Rlcp,
-                2 => Rpcl,
-                3 => Pcrl,
-                4 => Cprl,
-                _ => Unknown,
-            };
-            (*l_current_poc).compno1 = (*l_current_poc).compno1.min(l_nb_comp);
-            l_current_poc = l_current_poc.add(1);
-        }
-
-        (*l_tcp).numpocs = l_current_poc_nb.wrapping_sub(1);
-        1
+    if l_current_poc_nb == 0 || l_current_poc_remaining != 0 {
+        p_manager.emit(event::EventKind::Error, c"Error reading POC marker\n");
+        return 0;
     }
+
+    let l_tcp: &mut opj_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+        let tile = p_j2k.m_current_tile_number as usize;
+        &mut p_j2k.m_cp.tcps_storage[tile]
+    } else {
+        p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref_mut()
+            .unwrap()
+    };
+    let l_old_poc_nb = if l_tcp.poc {
+        l_tcp.numpocs.wrapping_add(1)
+    } else {
+        0
+    };
+    l_current_poc_nb = l_current_poc_nb.wrapping_add(l_old_poc_nb);
+
+    if l_current_poc_nb >= J2K_MAX_POCS {
+        p_manager.emit(event::EventKind::Error, c"Too many POCs\n");
+        return 0;
+    }
+
+    l_tcp.poc = true;
+    let l_numlayers = l_tcp.numlayers;
+
+    let mut offset = 0usize;
+    for pocno in l_old_poc_nb..l_current_poc_nb {
+        let l_current_poc = &mut l_tcp.pocs[pocno as usize];
+        l_current_poc.resno0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        l_current_poc.compno0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
+        offset += l_comp_room as usize;
+        l_current_poc.layno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        l_current_poc.layno1 = l_current_poc.layno1.min(l_numlayers);
+        offset += 2;
+        l_current_poc.resno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        l_current_poc.compno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
+        offset += l_comp_room as usize;
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        l_current_poc.prg = match l_tmp {
+            0 => Lrcp,
+            1 => Rlcp,
+            2 => Rpcl,
+            3 => Pcrl,
+            4 => Cprl,
+            _ => Unknown,
+        };
+        l_current_poc.compno1 = l_current_poc.compno1.min(l_nb_comp);
+    }
+
+    l_tcp.numpocs = l_current_poc_nb.wrapping_sub(1);
+    1
 }
 
 /// Original C function: `opj_j2k_read_crg` (openjpeg/src/lib/openjp2/j2k.c:3617).
