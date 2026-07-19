@@ -1629,14 +1629,16 @@ pub fn opj_tcd_get_decoded_tile_size(
 }
 
 /// Original C function: `opj_tcd_encode_tile` (openjpeg/src/lib/openjp2/tcd.c:1449).
-pub unsafe fn opj_tcd_encode_tile(
+pub fn opj_tcd_encode_tile(
     p_tcd: &mut opj_tcd,
     p_tile_no: u32,
     p_dest: &mut [u8],
-    p_cstr_info: *mut openjpeg::opj_codestream_info,
-    p_marker_info: *mut opj_tcd_marker_info,
+    mut p_cstr_info: Option<&mut openjpeg::opj_codestream_info>,
+    p_marker_info: Option<&mut opj_tcd_marker_info>,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, TcdError> {
+    // Borrowed p_tcd.cp deref + the still-unsafe dc-shift/mct/t2 encode entry
+    // points stay in this localized block.
     unsafe {
         if p_tcd.cur_tp_num == 0 {
             p_tcd.tcd_tileno = p_tile_no;
@@ -1652,14 +1654,20 @@ pub unsafe fn opj_tcd_encode_tile(
             if opj_tcd_t1_encode(p_tcd).is_err() {
                 return Err(TcdError::T1EncodeFailed);
             }
-            opj_tcd_rate_allocate_encode(&mut *p_tcd, p_dest, p_cstr_info.as_mut(), p_manager);
+            opj_tcd_rate_allocate_encode(p_tcd, p_dest, p_cstr_info.as_deref_mut(), p_manager);
         }
 
-        if let Some(cstr_info) = p_cstr_info.as_mut() {
+        if let Some(cstr_info) = p_cstr_info.as_deref_mut() {
             cstr_info.index_write = 1;
         }
 
-        opj_tcd_t2_encode(p_tcd, p_dest, p_cstr_info, p_marker_info, p_manager)
+        // opj_tcd_t2_encode still takes raw optional index/marker pointers
+        // (last use of the Options, so consume them directly).
+        let cstr_info_raw =
+            p_cstr_info.map_or(ptr::null_mut(), |cstr_info| cstr_info as *mut _);
+        let marker_info_raw =
+            p_marker_info.map_or(ptr::null_mut(), |marker_info| marker_info as *mut _);
+        opj_tcd_t2_encode(p_tcd, p_dest, cstr_info_raw, marker_info_raw, p_manager)
     }
 }
 

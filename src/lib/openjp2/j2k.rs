@@ -3424,10 +3424,8 @@ pub unsafe fn opj_j2k_write_sod(
             p_tile_coder,
             p_j2k.m_current_tile_number,
             &mut p_data[2..2 + l_remaining_data as usize],
-            l_cstr_info,
-            marker_info
-                .as_deref_mut()
-                .map_or(core::ptr::null_mut(), |marker_info| marker_info as *mut _),
+            None,
+            marker_info.as_deref_mut(),
             p_manager,
         ) {
             Ok(bytes_written) => bytes_written,
