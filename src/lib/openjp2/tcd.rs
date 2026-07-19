@@ -1908,29 +1908,44 @@ pub fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Result<()
 }
 
 /// Original C function: `opj_tcd_t2_decode` (openjpeg/src/lib/openjp2/tcd.c:2009).
-pub unsafe fn opj_tcd_t2_decode(
+pub fn opj_tcd_t2_decode(
     p_tcd: &mut opj_tcd,
     p_src_data: &[u8],
     p_cstr_index: *mut openjpeg::opj_codestream_info_v2,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, TcdError> {
-    unsafe {
-        let mut l_t2 = t2::opj_t2_create(&mut *p_tcd.image, &mut *p_tcd.cp);
+    let image_ptr = p_tcd.image;
+    let cp_ptr = p_tcd.cp;
+    let tileno = p_tcd.tcd_tileno;
+    let (wx0, wy0, wx1, wy1) = (p_tcd.win_x0, p_tcd.win_y0, p_tcd.win_x1, p_tcd.win_y1);
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_mut()
+        .unwrap()
+        .tile_storage
+        .as_mut()
+        .unwrap();
+    // Safety: p_tcd.image / p_tcd.cp are borrowed views of the live image / cp;
+    // opj_t2_create ties them to the returned T2's lifetime.
+    let mut l_t2 = unsafe { t2::opj_t2_create(&mut *image_ptr, &mut *cp_ptr) };
 
+    // Safety: opj_t2_decode_packets is still an unsafe function; p_cstr_index is a
+    // raw optional index pointer forwarded unchanged.
+    unsafe {
         t2::opj_t2_decode_packets(
             &mut l_t2,
-            p_tcd.tcd_tileno,
-            &mut *(*p_tcd.tcd_image).tiles,
-            p_tcd.win_x0,
-            p_tcd.win_y0,
-            p_tcd.win_x1,
-            p_tcd.win_y1,
+            tileno,
+            tile,
+            wx0,
+            wy0,
+            wx1,
+            wy1,
             p_src_data,
             p_cstr_index,
             p_manager,
         )
-        .map_err(|_| TcdError::T2DecodeFailed)
     }
+    .map_err(|_| TcdError::T2DecodeFailed)
 }
 
 /// Original C function: `opj_tcd_t1_decode` (openjpeg/src/lib/openjp2/tcd.c:2044).
