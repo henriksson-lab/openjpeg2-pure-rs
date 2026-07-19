@@ -2280,26 +2280,27 @@ pub unsafe fn opj_j2k_write_qcd(
 }
 
 /// Original C function: `opj_j2k_read_qcd` (openjpeg/src/lib/openjp2/j2k.c:3069).
-pub unsafe fn opj_j2k_read_qcd(
+pub fn opj_j2k_read_qcd(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let mut p_header_size = p_header_data.len() as u32;
-        if opj_j2k_read_s_qcd_s_qcc(p_j2k, 0, p_header_data, &mut p_header_size, p_manager) == 0 {
-            p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
-            return 0;
-        }
-
-        if p_header_size != 0 {
-            p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
-            return 0;
-        }
-
-        opj_j2k_copy_tile_quantization_parameters(p_j2k);
-        1
+    let mut p_header_size = p_header_data.len() as u32;
+    // Safety: opj_j2k_read_s_qcd_s_qcc is still an unsafe function.
+    let ok =
+        unsafe { opj_j2k_read_s_qcd_s_qcc(p_j2k, 0, p_header_data, &mut p_header_size, p_manager) };
+    if ok == 0 {
+        p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
+        return 0;
     }
+
+    if p_header_size != 0 {
+        p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
+        return 0;
+    }
+
+    opj_j2k_copy_tile_quantization_parameters(p_j2k);
+    1
 }
 
 /// Original C function: `opj_j2k_write_qcc` (openjpeg/src/lib/openjp2/j2k.c:3097).
