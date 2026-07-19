@@ -2517,30 +2517,31 @@ pub unsafe fn opj_j2k_write_poc_in_memory(p_j2k: &mut opj_j2k, p_data: &mut [u8]
 }
 
 /// Original C function: `opj_j2k_get_max_poc_size` (openjpeg/src/lib/openjp2/j2k.c:3433).
-pub unsafe fn opj_j2k_get_max_poc_size(p_j2k: &opj_j2k) -> u32 {
-    let mut l_tcp = p_j2k.m_cp.tcps;
+pub fn opj_j2k_get_max_poc_size(p_j2k: &opj_j2k) -> u32 {
     let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
-    let mut l_max_poc = 0u32;
-
-    for _ in 0..l_nb_tiles {
-        l_max_poc = l_max_poc.max((*l_tcp).numpocs);
-        l_tcp = l_tcp.add(1);
-    }
-
-    l_max_poc = l_max_poc.wrapping_add(1);
+    let l_max_poc = p_j2k
+        .m_cp
+        .tcps_storage
+        .iter()
+        .take(l_nb_tiles as usize)
+        .map(|l_tcp| l_tcp.numpocs)
+        .max()
+        .unwrap_or(0)
+        .wrapping_add(1);
     4u32.wrapping_add(9u32.wrapping_mul(l_max_poc))
 }
 
 /// Original C function: `opj_j2k_get_max_toc_size` (openjpeg/src/lib/openjp2/j2k.c:3453).
-pub unsafe fn opj_j2k_get_max_toc_size(p_j2k: &opj_j2k) -> u32 {
-    let mut l_tcp = p_j2k.m_cp.tcps;
+pub fn opj_j2k_get_max_toc_size(p_j2k: &opj_j2k) -> u32 {
     let l_nb_tiles = p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th);
-    let mut l_max = 0u32;
-
-    for _ in 0..l_nb_tiles {
-        l_max = l_max.max((*l_tcp).m_nb_tile_parts);
-        l_tcp = l_tcp.add(1);
-    }
+    let l_max = p_j2k
+        .m_cp
+        .tcps_storage
+        .iter()
+        .take(l_nb_tiles as usize)
+        .map(|l_tcp| l_tcp.m_nb_tile_parts)
+        .max()
+        .unwrap_or(0);
 
     12u32.wrapping_mul(l_max)
 }
@@ -8379,14 +8380,9 @@ pub fn opj_j2k_create_cstr_index() -> Box<openjpeg::opj_codestream_index> {
 }
 
 /// Original C function: `opj_j2k_get_SPCod_SPCoc_size` (openjpeg/src/lib/openjp2/j2k.c:10791).
-pub unsafe fn opj_j2k_get_sp_cod_sp_coc_size(
-    p_j2k: &opj_j2k,
-    p_tile_no: u32,
-    p_comp_no: u32,
-) -> u32 {
+pub fn opj_j2k_get_sp_cod_sp_coc_size(p_j2k: &opj_j2k, p_tile_no: u32, p_comp_no: u32) -> u32 {
     let l_cp = &p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_tile_no as usize);
-    let l_tcp = &*l_tcp;
+    let l_tcp = &l_cp.tcps_storage[p_tile_no as usize];
     let l_tccp = &l_tcp.tccps_storage[p_comp_no as usize];
 
     if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
@@ -8654,10 +8650,9 @@ pub unsafe fn opj_j2k_copy_tile_component_parameters(p_j2k: &mut opj_j2k) {
 }
 
 /// Original C function: `opj_j2k_get_SQcd_SQcc_size` (openjpeg/src/lib/openjp2/j2k.c:11119).
-pub unsafe fn opj_j2k_get_s_qcd_s_qcc_size(p_j2k: &opj_j2k, p_tile_no: u32, p_comp_no: u32) -> u32 {
+pub fn opj_j2k_get_s_qcd_s_qcc_size(p_j2k: &opj_j2k, p_tile_no: u32, p_comp_no: u32) -> u32 {
     let l_cp = &p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_tile_no as usize);
-    let l_tcp = &*l_tcp;
+    let l_tcp = &l_cp.tcps_storage[p_tile_no as usize];
     let l_tccp = &l_tcp.tccps_storage[p_comp_no as usize];
     let l_num_bands = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
         1
