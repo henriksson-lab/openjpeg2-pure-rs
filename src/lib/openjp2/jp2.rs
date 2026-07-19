@@ -1956,7 +1956,7 @@ pub unsafe fn opj_jp2_start_compress(
 }
 
 /// Original C function: `opj_jp2_find_handler` (openjpeg/src/lib/openjp2/jp2.c:2493).
-pub unsafe fn opj_jp2_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_handler> {
+pub fn opj_jp2_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_handler> {
     static JP2_HEADER: [opj_jp2_header_handler; 3] = [
         opj_jp2_header_handler {
             id: JP2_JP,
@@ -1971,18 +1971,11 @@ pub unsafe fn opj_jp2_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_
             handler: opj_jp2_read_jp2h,
         },
     ];
-    let mut i = 0usize;
-    while i < JP2_HEADER.len() {
-        if JP2_HEADER[i].id == p_id {
-            return Some(&JP2_HEADER[i]);
-        }
-        i += 1;
-    }
-    None
+    JP2_HEADER.iter().find(|h| h.id == p_id)
 }
 
 /// Original C function: `opj_jp2_img_find_handler` (openjpeg/src/lib/openjp2/jp2.c:2513).
-pub unsafe fn opj_jp2_img_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_handler> {
+pub fn opj_jp2_img_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_handler> {
     static JP2_IMG_HEADER: [opj_jp2_header_handler; 6] = [
         opj_jp2_header_handler {
             id: JP2_IHDR,
@@ -2009,14 +2002,7 @@ pub unsafe fn opj_jp2_img_find_handler(p_id: u32) -> Option<&'static opj_jp2_hea
             handler: opj_jp2_read_cdef,
         },
     ];
-    let mut i = 0usize;
-    while i < JP2_IMG_HEADER.len() {
-        if JP2_IMG_HEADER[i].id == p_id {
-            return Some(&JP2_IMG_HEADER[i]);
-        }
-        i += 1;
-    }
-    None
+    JP2_IMG_HEADER.iter().find(|h| h.id == p_id)
 }
 
 /// Original C function: `opj_jp2_read_jp` (openjpeg/src/lib/openjp2/jp2.c:2537).
