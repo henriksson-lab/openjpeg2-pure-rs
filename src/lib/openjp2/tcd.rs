@@ -1744,7 +1744,12 @@ pub unsafe fn opj_tcd_decode_tile(
             }
         }
 
-        if opj_tcd_t2_decode(p_tcd, p_src, &mut *p_manager).is_err() {
+        // Surface p_tcd's borrowed image/cp views as typed refs for t2_decode.
+        // They point at separate caller-owned allocations (not into p_tcd), so
+        // holding them alongside &mut p_tcd is sound.
+        let p_image = &mut *p_tcd.image;
+        let p_cp = &mut *p_tcd.cp;
+        if opj_tcd_t2_decode(p_tcd, p_image, p_cp, p_src, &mut *p_manager).is_err() {
             return Err(TcdError::T2DecodeFailed);
         }
         if opj_tcd_t1_decode(p_tcd, &mut *p_manager).is_err() {
@@ -1909,11 +1914,11 @@ pub fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Result<()
 /// Original C function: `opj_tcd_t2_decode` (openjpeg/src/lib/openjp2/tcd.c:2009).
 pub unsafe fn opj_tcd_t2_decode(
     p_tcd: &mut opj_tcd,
+    p_image: &mut openjpeg::opj_image,
+    p_cp: &mut j2k::opj_cp,
     p_src_data: &[u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, TcdError> {
-    let image_ptr = p_tcd.image;
-    let cp_ptr = p_tcd.cp;
     let tileno = p_tcd.tcd_tileno;
     let (wx0, wy0, wx1, wy1) = (p_tcd.win_x0, p_tcd.win_y0, p_tcd.win_x1, p_tcd.win_y1);
     let tile = p_tcd
@@ -1923,9 +1928,9 @@ pub unsafe fn opj_tcd_t2_decode(
         .tile_storage
         .as_mut()
         .unwrap();
-    // Safety: p_tcd.image / p_tcd.cp are borrowed views of the live image / cp;
-    // opj_t2_create ties them to the returned T2's lifetime.
-    let mut l_t2 = unsafe { t2::opj_t2_create(&mut *image_ptr, &mut *cp_ptr) };
+    // image / cp are now passed as typed references (P4: no raw p_tcd.image /
+    // p_tcd.cp deref here); opj_t2_create ties them to the returned T2.
+    let mut l_t2 = t2::opj_t2_create(p_image, p_cp);
 
     // Safety: opj_t2_decode_packets is still an unsafe function.
     unsafe {
