@@ -897,59 +897,50 @@ pub fn opj_jp2_read_pclr(
 }
 
 /// Original C function: `opj_jp2_read_cmap` (openjpeg/src/lib/openjp2/jp2.c:1266).
-pub unsafe fn opj_jp2_read_cmap(
+pub fn opj_jp2_read_cmap(
     jp2: &mut opj_jp2,
     p_cmap_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let jp2 = jp2 as *mut opj_jp2;
-        let p_cmap_header_size = p_cmap_header_data.len() as u32;
+    let p_cmap_header_size = p_cmap_header_data.len() as u32;
 
-        let Some(pclr) = (*jp2).color.jp2_pclr.as_mut() else {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Need to read a PCLR box before the CMAP box.\n",
-            );
-            return false;
-        };
+    let Some(pclr) = jp2.color.jp2_pclr.as_mut() else {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Need to read a PCLR box before the CMAP box.\n",
+        );
+        return false;
+    };
 
-        if !pclr.cmap.is_null() {
-            p_manager.emit(event::EventKind::Error, c"Only one CMAP box is allowed.\n");
-            return false;
-        }
-
-        let nr_channels = pclr.nr_channels;
-        if p_cmap_header_size < nr_channels as u32 * 4 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Insufficient data for CMAP box.\n",
-            );
-            return false;
-        }
-
-        pclr.cmap_storage
-            .resize(nr_channels as usize, opj_jp2_cmap_comp::default());
-        let cmap = pclr.cmap_storage.as_mut_ptr();
-
-        let mut i = 0u8;
-        let mut offset = 0usize;
-        while i < nr_channels {
-            (*cmap.add(i as usize)).cmp =
-                cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 2) as u16;
-            offset += 2;
-            (*cmap.add(i as usize)).mtyp =
-                cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 1) as u8;
-            offset += 1;
-            (*cmap.add(i as usize)).pcol =
-                cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 1) as u8;
-            offset += 1;
-            i += 1;
-        }
-
-        pclr.cmap = cmap;
-        true
+    if !pclr.cmap.is_null() {
+        p_manager.emit(event::EventKind::Error, c"Only one CMAP box is allowed.\n");
+        return false;
     }
+
+    let nr_channels = pclr.nr_channels;
+    if p_cmap_header_size < nr_channels as u32 * 4 {
+        p_manager.emit(event::EventKind::Error, c"Insufficient data for CMAP box.\n");
+        return false;
+    }
+
+    pclr.cmap_storage
+        .resize(nr_channels as usize, opj_jp2_cmap_comp::default());
+
+    let mut offset = 0usize;
+    for i in 0..nr_channels as usize {
+        pclr.cmap_storage[i].cmp =
+            cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 2) as u16;
+        offset += 2;
+        pclr.cmap_storage[i].mtyp =
+            cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 1) as u8;
+        offset += 1;
+        pclr.cmap_storage[i].pcol =
+            cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 1) as u8;
+        offset += 1;
+    }
+
+    pclr.cmap = pclr.cmap_storage.as_mut_ptr();
+    true
 }
 
 /// Original C function: `opj_jp2_apply_cdef` (openjpeg/src/lib/openjp2/jp2.c:1329).
