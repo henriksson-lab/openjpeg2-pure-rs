@@ -2266,9 +2266,7 @@ pub fn opj_j2k_read_qcd(
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
     let mut p_header_size = p_header_data.len() as u32;
-    // Safety: opj_j2k_read_s_qcd_s_qcc is still an unsafe function.
-    let ok =
-        unsafe { opj_j2k_read_s_qcd_s_qcc(p_j2k, 0, p_header_data, &mut p_header_size, p_manager) };
+    let ok = opj_j2k_read_s_qcd_s_qcc(p_j2k, 0, p_header_data, &mut p_header_size, p_manager);
     if ok == 0 {
         p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
         return 0;
@@ -2415,16 +2413,13 @@ pub fn opj_j2k_read_qcc(
         return 0;
     }
 
-    // Safety: opj_j2k_read_s_qcd_s_qcc is still an unsafe function.
-    let ok = unsafe {
-        opj_j2k_read_s_qcd_s_qcc(
-            p_j2k,
-            l_comp_no,
-            &p_header_data[offset..],
-            &mut p_header_size,
-            p_manager,
-        )
-    };
+    let ok = opj_j2k_read_s_qcd_s_qcc(
+        p_j2k,
+        l_comp_no,
+        &p_header_data[offset..],
+        &mut p_header_size,
+        p_manager,
+    );
     if ok == 0 {
         p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
         return 0;
@@ -8838,98 +8833,95 @@ pub fn opj_j2k_write_s_qcd_s_qcc(
 }
 
 /// Original C function: `opj_j2k_read_SQcd_SQcc` (openjpeg/src/lib/openjp2/j2k.c:11273).
-pub unsafe fn opj_j2k_read_s_qcd_s_qcc(
+pub fn opj_j2k_read_s_qcd_s_qcc(
     p_j2k: &mut opj_j2k,
     p_comp_no: u32,
     p_header_data: &[u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref_mut()
-                .unwrap() as *mut opj_tcp
-        };
-        let l_tcp = &mut *l_tcp;
-        let l_tccp = &mut l_tcp.tccps_storage[p_comp_no as usize];
-        let mut offset = 0usize;
+    let state = p_j2k.m_specific_param.m_decoder.m_state;
+    let tile = p_j2k.m_current_tile_number as usize;
+    let l_tccp = if state == J2K_STATE_TPH {
+        &mut p_j2k.m_cp.tcps_storage[tile].tccps_storage[p_comp_no as usize]
+    } else {
+        &mut p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref_mut()
+            .unwrap()
+            .tccps_storage[p_comp_no as usize]
+    };
+    let mut offset = 0usize;
 
-        if *p_header_size < 1 || p_header_data.is_empty() {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error reading SQcd or SQcc element\n",
-            );
+    if *p_header_size < 1 || p_header_data.is_empty() {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error reading SQcd or SQcc element\n",
+        );
+        return 0;
+    }
+    *p_header_size -= 1;
+
+    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    offset += 1;
+
+    l_tccp.qntsty = l_tmp & 0x1f;
+    l_tccp.numgbits = l_tmp >> 5;
+    let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+        1
+    } else {
+        let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
+            *p_header_size
+        } else {
+            *p_header_size / 2
+        };
+        if l_num_band > OPJ_J2K_MAXBANDS {
+            p_manager.emit(event::EventKind::Warning, c"While reading CCP_QNTSTY element inside QCD or QCC marker segment, number of subbands is greater than OPJ_J2K_MAXBANDS; skipping the rest.\n");
+        }
+        l_num_band
+    };
+
+    if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
+        for l_band_no in 0..l_num_band {
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+            if l_band_no < OPJ_J2K_MAXBANDS {
+                l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 3) as i32;
+                l_tccp.stepsizes_storage[l_band_no as usize].mant = 0;
+            }
+        }
+
+        if *p_header_size < l_num_band {
             return 0;
         }
-        *p_header_size -= 1;
-
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-
-        l_tccp.qntsty = l_tmp & 0x1f;
-        l_tccp.numgbits = l_tmp >> 5;
-        let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
-            1
-        } else {
-            let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
-                *p_header_size
-            } else {
-                *p_header_size / 2
-            };
-            if l_num_band > OPJ_J2K_MAXBANDS {
-                p_manager.emit(event::EventKind::Warning, c"While reading CCP_QNTSTY element inside QCD or QCC marker segment, number of subbands is greater than OPJ_J2K_MAXBANDS; skipping the rest.\n");
-            }
-            l_num_band
-        };
-
-        if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
-            for l_band_no in 0..l_num_band {
-                let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-                offset += 1;
-                if l_band_no < OPJ_J2K_MAXBANDS {
-                    l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 3) as i32;
-                    l_tccp.stepsizes_storage[l_band_no as usize].mant = 0;
-                }
-            }
-
-            if *p_header_size < l_num_band {
-                return 0;
-            }
-            *p_header_size -= l_num_band;
-        } else {
-            for l_band_no in 0..l_num_band {
-                let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-                offset += 2;
-                if l_band_no < OPJ_J2K_MAXBANDS {
-                    l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 11) as i32;
-                    l_tccp.stepsizes_storage[l_band_no as usize].mant = (l_tmp & 0x7ff) as i32;
-                }
-            }
-
-            if *p_header_size < 2 * l_num_band {
-                return 0;
-            }
-            *p_header_size -= 2 * l_num_band;
-        }
-
-        if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
-            for l_band_no in 1..OPJ_J2K_MAXBANDS {
-                let l_expn = l_tccp.stepsizes_storage[0].expn - ((l_band_no - 1) / 3) as i32;
-                l_tccp.stepsizes_storage[l_band_no as usize].expn =
-                    if l_expn > 0 { l_expn } else { 0 };
-                l_tccp.stepsizes_storage[l_band_no as usize].mant =
-                    l_tccp.stepsizes_storage[0].mant;
+        *p_header_size -= l_num_band;
+    } else {
+        for l_band_no in 0..l_num_band {
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+            offset += 2;
+            if l_band_no < OPJ_J2K_MAXBANDS {
+                l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 11) as i32;
+                l_tccp.stepsizes_storage[l_band_no as usize].mant = (l_tmp & 0x7ff) as i32;
             }
         }
 
-        1
+        if *p_header_size < 2 * l_num_band {
+            return 0;
+        }
+        *p_header_size -= 2 * l_num_band;
     }
+
+    if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+        for l_band_no in 1..OPJ_J2K_MAXBANDS {
+            let l_expn = l_tccp.stepsizes_storage[0].expn - ((l_band_no - 1) / 3) as i32;
+            l_tccp.stepsizes_storage[l_band_no as usize].expn = if l_expn > 0 { l_expn } else { 0 };
+            l_tccp.stepsizes_storage[l_band_no as usize].mant = l_tccp.stepsizes_storage[0].mant;
+        }
+    }
+
+    1
 }
 
 /// Original C function: `opj_j2k_copy_tile_quantization_parameters` (openjpeg/src/lib/openjp2/j2k.c:11400).
