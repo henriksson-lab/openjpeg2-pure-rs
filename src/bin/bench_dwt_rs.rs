@@ -171,45 +171,34 @@ fn main() {
     tcd.image = &mut image;
     tcd.cp = ptr::null_mut();
 
-    let tilec = tcd_tile.comps.as_mut_ptr();
+    let numresolutions = tcd_tile.comps[0].numresolutions;
+    let whole = tcd.whole_tile_decoding;
+    let pool = tcd.thread_pool;
     let start = Instant::now();
-    unsafe {
+    {
+        let tilec = &mut tcd_tile.comps[0];
         let result = if args.decode {
             if args.irreversible {
-                dwt::opj_dwt_decode_real(
-                    tcd.whole_tile_decoding,
-                    tcd.thread_pool,
-                    tilec,
-                    (*tilec).numresolutions,
-                )
+                dwt::opj_dwt_decode_real(whole, pool, tilec, numresolutions)
             } else {
-                dwt::opj_dwt_decode(
-                    tcd.whole_tile_decoding,
-                    tcd.thread_pool,
-                    tilec,
-                    (*tilec).numresolutions,
-                )
+                dwt::opj_dwt_decode(whole, pool, tilec, numresolutions)
             }
         } else if args.irreversible {
-            dwt::opj_dwt_encode_real(tcd.thread_pool, tilec)
+            dwt::opj_dwt_encode_real(pool, tilec)
         } else {
-            dwt::opj_dwt_encode(tcd.thread_pool, tilec)
+            dwt::opj_dwt_encode(pool, tilec)
         };
         result.expect("DWT failed");
 
         if args.check && !args.irreversible {
+            let tilec = &mut tcd_tile.comps[0];
             if args.decode {
-                dwt::opj_dwt_encode(tcd.thread_pool, tilec).expect("check encode failed");
+                dwt::opj_dwt_encode(pool, tilec).expect("check encode failed");
             } else {
-                dwt::opj_dwt_decode(
-                    tcd.whole_tile_decoding,
-                    tcd.thread_pool,
-                    tilec,
-                    (*tilec).numresolutions,
-                )
-                .expect("check decode failed");
+                dwt::opj_dwt_decode(whole, pool, tilec, numresolutions)
+                    .expect("check decode failed");
             }
-            for (idx, value) in (*tilec).data_storage.iter().enumerate() {
+            for (idx, value) in tcd_tile.comps[0].data_storage.iter().enumerate() {
                 assert_eq!(*value, get_value(idx as u32), "difference at idx {idx}");
             }
         }

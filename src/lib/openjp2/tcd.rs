@@ -2031,16 +2031,11 @@ pub fn opj_tcd_dwt_decode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
             let image = &*image_ptr;
             image.comps_storage[compno].resno_decoded
         };
-        let tilec: *mut opj_tcd_tilecomp = &mut tile.comps[compno];
-        // Safety: the dwt decode entry points are still unsafe functions that walk
-        // `tilec`; nothing else aliases this component during the call. The p_tcd
-        // self-alias is gone now that dwt takes whole/thread_pool by value.
-        let res = unsafe {
-            if qmfbid == 1 {
-                dwt::opj_dwt_decode(whole, tp, tilec, resno_decoded + 1)
-            } else {
-                dwt::opj_dwt_decode_real(whole, tp, tilec, resno_decoded + 1)
-            }
+        let tilec = &mut tile.comps[compno];
+        let res = if qmfbid == 1 {
+            dwt::opj_dwt_decode(whole, tp, tilec, resno_decoded + 1)
+        } else {
+            dwt::opj_dwt_decode_real(whole, tp, tilec, resno_decoded + 1)
         };
         if res.is_err() {
             return Err(TcdError::DwtDecodeFailed);
@@ -2476,17 +2471,13 @@ pub fn opj_tcd_dwt_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
             let tcp = &*tcp_ptr;
             tcp.tccps_storage[compno].qmfbid
         };
-        let tilec: *mut opj_tcd_tilecomp = &mut tile.comps[compno];
-        // Safety: the dwt encode entry points are still unsafe functions that walk
-        // `tilec`; the p_tcd self-alias is gone now that dwt takes thread_pool by value.
-        let res = unsafe {
-            if qmfbid == 1 {
-                dwt::opj_dwt_encode(tp, tilec)
-            } else if qmfbid == 0 {
-                dwt::opj_dwt_encode_real(tp, tilec)
-            } else {
-                Ok(())
-            }
+        let tilec = &mut tile.comps[compno];
+        let res = if qmfbid == 1 {
+            dwt::opj_dwt_encode(tp, tilec)
+        } else if qmfbid == 0 {
+            dwt::opj_dwt_encode_real(tp, tilec)
+        } else {
+            Ok(())
         };
         if res.is_err() {
             return Err(TcdError::DwtEncodeFailed);

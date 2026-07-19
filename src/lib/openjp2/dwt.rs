@@ -1231,10 +1231,13 @@ pub unsafe fn opj_dwt_encode_procedure(
 }
 
 /// Original C function: `opj_dwt_encode` (openjpeg/src/lib/openjp2/dwt.c:2125).
-pub unsafe fn opj_dwt_encode(
+pub fn opj_dwt_encode(
     thread_pool: Option<NonNull<thread::RustThreadPool>>,
-    tilec: *mut tcd::opj_tcd_tilecomp,
+    tilec: &mut tcd::opj_tcd_tilecomp,
 ) -> Result<(), DwtError> {
+    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
+    // Safety: opj_dwt_encode_procedure still takes a raw `tilec`; the `&mut`
+    // parameter guarantees it is a live, exclusively-borrowed tile component.
     unsafe {
         opj_dwt_encode_procedure(
             thread_pool,
@@ -1246,12 +1249,15 @@ pub unsafe fn opj_dwt_encode(
 }
 
 /// Original C function: `opj_dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:2136).
-pub unsafe fn opj_dwt_decode(
+pub fn opj_dwt_decode(
     whole_tile_decoding: bool,
     thread_pool: Option<NonNull<thread::RustThreadPool>>,
-    tilec: *mut tcd::opj_tcd_tilecomp,
+    tilec: &mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Result<(), DwtError> {
+    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
+    // Safety: the DWT procedures still take a raw `tilec`; the `&mut` parameter
+    // guarantees it is a live, exclusively-borrowed tile component.
     unsafe {
         if whole_tile_decoding {
             opj_dwt_decode_tile(thread_pool, tilec, numres)
@@ -1273,10 +1279,13 @@ pub fn opj_dwt_getnorm(mut level: u32, orient: u32) -> f64 {
 }
 
 /// Original C function: `opj_dwt_encode_real` (openjpeg/src/lib/openjp2/dwt.c:2165).
-pub unsafe fn opj_dwt_encode_real(
+pub fn opj_dwt_encode_real(
     thread_pool: Option<NonNull<thread::RustThreadPool>>,
-    tilec: *mut tcd::opj_tcd_tilecomp,
+    tilec: &mut tcd::opj_tcd_tilecomp,
 ) -> Result<(), DwtError> {
+    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
+    // Safety: opj_dwt_encode_procedure still takes a raw `tilec`; the `&mut`
+    // parameter guarantees it is a live, exclusively-borrowed tile component.
     unsafe {
         opj_dwt_encode_procedure(
             thread_pool,
@@ -3257,12 +3266,15 @@ pub unsafe fn opj_dwt_decode_partial_97(
 }
 
 /// Original C function: `opj_dwt_decode_real` (openjpeg/src/lib/openjp2/dwt.c:4070).
-pub unsafe fn opj_dwt_decode_real(
+pub fn opj_dwt_decode_real(
     whole_tile_decoding: bool,
     thread_pool: Option<NonNull<thread::RustThreadPool>>,
-    tilec: *mut tcd::opj_tcd_tilecomp,
+    tilec: &mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Result<(), DwtError> {
+    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
+    // Safety: the 9/7 DWT procedures still take a raw `tilec`; the `&mut`
+    // parameter guarantees it is a live, exclusively-borrowed tile component.
     unsafe {
         if whole_tile_decoding {
             opj_dwt_decode_tile_97(thread_pool, tilec, numres)
