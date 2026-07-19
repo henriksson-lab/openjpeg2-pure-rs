@@ -4946,51 +4946,47 @@ pub unsafe fn opj_j2k_write_cbd(
 }
 
 /// Original C function: `opj_j2k_read_cbd` (openjpeg/src/lib/openjp2/j2k.c:6640).
-pub unsafe fn opj_j2k_read_cbd(
+pub fn opj_j2k_read_cbd(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
-        let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
-        let l_num_comp = l_image.numcomps;
+    let p_header_size = p_header_data.len() as u32;
+    let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
+    let l_num_comp = l_image.numcomps;
 
-        if p_header_size != l_num_comp.wrapping_add(2) {
-            p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
-            return 0;
-        }
-
-        let mut offset = 0usize;
-        let l_nb_comp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-
-        if l_nb_comp != l_num_comp {
-            p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
-            return 0;
-        }
-
-        let mut l_comp = l_image.comps;
-        for i in 0..l_num_comp {
-            let l_comp_def = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-
-            (*l_comp).sgnd = (l_comp_def >> 7) & 1;
-            (*l_comp).prec = (l_comp_def & 0x7f).wrapping_add(1);
-
-            if (*l_comp).prec > 31 {
-                let _ = i;
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Invalid values for component precision in CBD marker\n",
-                );
-                return 0;
-            }
-            l_comp = l_comp.add(1);
-        }
-
-        1
+    if p_header_size != l_num_comp.wrapping_add(2) {
+        p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
+        return 0;
     }
+
+    let mut offset = 0usize;
+    let l_nb_comp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+    offset += 2;
+
+    if l_nb_comp != l_num_comp {
+        p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
+        return 0;
+    }
+
+    for i in 0..l_num_comp as usize {
+        let l_comp_def = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+
+        let l_comp = &mut l_image.comps_storage[i];
+        l_comp.sgnd = (l_comp_def >> 7) & 1;
+        l_comp.prec = (l_comp_def & 0x7f).wrapping_add(1);
+
+        if l_comp.prec > 31 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Invalid values for component precision in CBD marker\n",
+            );
+            return 0;
+        }
+    }
+
+    1
 }
 
 /// Original C function: `opj_j2k_read_cap` (openjpeg/src/lib/openjp2/j2k.c:6701).
