@@ -290,44 +290,40 @@ pub fn opj_idwt53_h(dwt: &mut DwtLocal, tiledp: &mut [i32]) {
 }
 
 /// Original C function: `opj_idwt53_v_cas0_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:773).
-pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
-    tmp: *mut i32,
+pub fn opj_idwt53_v_cas0_mcols_simd(
+    tmp: &mut [i32],
     sn: i32,
     len: i32,
-    tiledp_col: *mut i32,
+    tiledp_col: &mut [i32],
     stride: usize,
 ) {
-    unsafe {
-        for c in 0..PARALLEL_COLS_53 {
-            opj_idwt3_v_cas0(
-                core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
-                sn,
-                len,
-                core::slice::from_raw_parts_mut(tiledp_col.add(c), (len as usize - 1) * stride + 1),
-                stride,
-            );
-        }
+    for c in 0..PARALLEL_COLS_53 {
+        opj_idwt3_v_cas0(
+            &mut tmp[c * len as usize..(c + 1) * len as usize],
+            sn,
+            len,
+            &mut tiledp_col[c..c + (len as usize - 1) * stride + 1],
+            stride,
+        );
     }
 }
 
 /// Original C function: `opj_idwt53_v_cas1_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:880).
-pub unsafe fn opj_idwt53_v_cas1_mcols_simd(
-    tmp: *mut i32,
+pub fn opj_idwt53_v_cas1_mcols_simd(
+    tmp: &mut [i32],
     sn: i32,
     len: i32,
-    tiledp_col: *mut i32,
+    tiledp_col: &mut [i32],
     stride: usize,
 ) {
-    unsafe {
-        for c in 0..PARALLEL_COLS_53 {
-            opj_idwt3_v_cas1(
-                core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
-                sn,
-                len,
-                core::slice::from_raw_parts_mut(tiledp_col.add(c), (len as usize - 1) * stride + 1),
-                stride,
-            );
-        }
+    for c in 0..PARALLEL_COLS_53 {
+        opj_idwt3_v_cas1(
+            &mut tmp[c * len as usize..(c + 1) * len as usize],
+            sn,
+            len,
+            &mut tiledp_col[c..c + (len as usize - 1) * stride + 1],
+            stride,
+        );
     }
 }
 
@@ -411,10 +407,11 @@ pub fn opj_idwt53_v(dwt: &DwtLocal, tiledp_col: &mut [i32], stride: usize, nb_co
     // h.mem, so it is NOT dwt.mem_storage) — access it via the raw pointer.
     if dwt.cas == 0 {
         if len > 1 && nb_cols == PARALLEL_COLS_53 as i32 {
-            // Safety: the SIMD leaf still takes raw scratch/column pointers.
-            unsafe {
-                opj_idwt53_v_cas0_mcols_simd(dwt.mem, sn, len, tiledp_col.as_mut_ptr(), stride);
-            }
+            // Safety: dwt.mem is the shared scratch, sized for PARALLEL_COLS_53 columns.
+            let tmp = unsafe {
+                core::slice::from_raw_parts_mut(dwt.mem, PARALLEL_COLS_53 * len as usize)
+            };
+            opj_idwt53_v_cas0_mcols_simd(tmp, sn, len, tiledp_col, stride);
             return;
         }
         if len > 1 {
@@ -444,10 +441,11 @@ pub fn opj_idwt53_v(dwt: &DwtLocal, tiledp_col: &mut [i32], stride: usize, nb_co
             return;
         }
         if len > 2 && nb_cols == PARALLEL_COLS_53 as i32 {
-            // Safety: the SIMD leaf still takes raw scratch/column pointers.
-            unsafe {
-                opj_idwt53_v_cas1_mcols_simd(dwt.mem, sn, len, tiledp_col.as_mut_ptr(), stride);
-            }
+            // Safety: dwt.mem is the shared scratch, sized for PARALLEL_COLS_53 columns.
+            let tmp = unsafe {
+                core::slice::from_raw_parts_mut(dwt.mem, PARALLEL_COLS_53 * len as usize)
+            };
+            opj_idwt53_v_cas1_mcols_simd(tmp, sn, len, tiledp_col, stride);
             return;
         }
         if len > 2 {
