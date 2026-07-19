@@ -1785,8 +1785,8 @@ pub fn opj_dwt_decode_partial_1(
 }
 
 /// Original C function: `opj_dwt_decode_partial_1_parallel` (openjpeg/src/lib/openjp2/dwt.c:2593).
-pub unsafe fn opj_dwt_decode_partial_1_parallel(
-    a: *mut i32,
+pub fn opj_dwt_decode_partial_1_parallel(
+    a: &mut [i32],
     nb_cols: u32,
     dn: i32,
     sn: i32,
@@ -1796,59 +1796,59 @@ pub unsafe fn opj_dwt_decode_partial_1_parallel(
     win_h_x0: i32,
     win_h_x1: i32,
 ) {
-    unsafe {
+    {
         let _ = nb_cols;
         macro_rules! s_off {
             ($i:expr, $off:expr) => {
-                *a.add(($i as usize) * 2 * 4 + $off as usize)
+                a[($i as usize) * 2 * 4 + $off as usize]
             };
         }
         macro_rules! d_off {
             ($i:expr, $off:expr) => {
-                *a.add((1 + ($i as usize) * 2) * 4 + $off as usize)
+                a[(1 + ($i as usize) * 2) * 4 + $off as usize]
             };
         }
         macro_rules! s__off {
             ($i:expr, $off:expr) => {
                 if $i < 0 {
-                    *a.add($off as usize)
+                    a[$off as usize]
                 } else if $i >= sn {
-                    *a.add(((sn - 1) as usize) * 2 * 4 + $off as usize)
+                    a[((sn - 1) as usize) * 2 * 4 + $off as usize]
                 } else {
-                    *a.add(($i as usize) * 2 * 4 + $off as usize)
+                    a[($i as usize) * 2 * 4 + $off as usize]
                 }
             };
         }
         macro_rules! d__off {
             ($i:expr, $off:expr) => {
                 if $i < 0 {
-                    *a.add(4 + $off as usize)
+                    a[4 + $off as usize]
                 } else if $i >= dn {
-                    *a.add((1 + ((dn - 1) as usize) * 2) * 4 + $off as usize)
+                    a[(1 + ((dn - 1) as usize) * 2) * 4 + $off as usize]
                 } else {
-                    *a.add((1 + ($i as usize) * 2) * 4 + $off as usize)
+                    a[(1 + ($i as usize) * 2) * 4 + $off as usize]
                 }
             };
         }
         macro_rules! ss__off {
             ($i:expr, $off:expr) => {
                 if $i < 0 {
-                    *a.add($off as usize)
+                    a[$off as usize]
                 } else if $i >= dn {
-                    *a.add(((dn - 1) as usize) * 2 * 4 + $off as usize)
+                    a[((dn - 1) as usize) * 2 * 4 + $off as usize]
                 } else {
-                    *a.add(($i as usize) * 2 * 4 + $off as usize)
+                    a[($i as usize) * 2 * 4 + $off as usize]
                 }
             };
         }
         macro_rules! dd__off {
             ($i:expr, $off:expr) => {
                 if $i < 0 {
-                    *a.add(4 + $off as usize)
+                    a[4 + $off as usize]
                 } else if $i >= sn {
-                    *a.add((1 + ((sn - 1) as usize) * 2) * 4 + $off as usize)
+                    a[(1 + ((sn - 1) as usize) * 2) * 4 + $off as usize]
                 } else {
-                    *a.add((1 + ($i as usize) * 2) * 4 + $off as usize)
+                    a[(1 + ($i as usize) * 2) * 4 + $off as usize]
                 }
             };
         }
@@ -2286,7 +2286,7 @@ pub fn opj_dwt_decode_partial_tile(
                     win_lh_y1,
                 );
                 opj_dwt_decode_partial_1_parallel(
-                    v.mem,
+                    &mut v.mem_storage,
                     nb_cols,
                     v.dn,
                     v.sn,
