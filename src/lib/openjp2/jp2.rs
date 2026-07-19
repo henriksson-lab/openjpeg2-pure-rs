@@ -249,7 +249,7 @@ pub struct opj_jp2_header_handler {
     /// C type: `u32`
     pub id: u32,
     /// C type: `OPJ_BOOL(*)(...)`
-    pub handler: unsafe fn(&mut opj_jp2, &mut [u8], &mut dyn event::EventReporter) -> bool,
+    pub handler: fn(&mut opj_jp2, &mut [u8], &mut dyn event::EventReporter) -> bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1679,135 +1679,132 @@ pub fn opj_jp2_default_validation(
 }
 
 /// Original C function: `opj_jp2_read_header_procedure` (openjpeg/src/lib/openjp2/jp2.c:2262).
-pub unsafe fn opj_jp2_read_header_procedure(
+pub fn opj_jp2_read_header_procedure(
     jp2: &mut opj_jp2,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let jp2 = jp2 as *mut opj_jp2;
-        let mut l_last_data_size = 8u32;
-        let mut l_current_data = vec![0u8; l_last_data_size as usize];
+    let mut l_last_data_size = 8u32;
+    let mut l_current_data = vec![0u8; l_last_data_size as usize];
 
-        while let Some(box_header) = opj_jp2_read_boxhdr(stream, p_manager) {
-            let box_ = box_header.box_;
-            let header_bytes_read = box_header.bytes_read;
-            if box_.type_ == JP2_JP2C {
-                if ((*jp2).jp2_state & JP2_STATE_HEADER) != 0 {
-                    (*jp2).jp2_state |= JP2_STATE_CODESTREAM;
-                    return true;
-                }
-                p_manager.emit(event::EventKind::Error, c"bad placed jpeg codestream\n");
-                return false;
-            } else if box_.length == 0 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Cannot handle box of undefined sizes\n",
-                );
-                return false;
-            } else if box_.length < header_bytes_read {
-                p_manager.emit(event::EventKind::Error, c"invalid box size\n");
-                return false;
+    while let Some(box_header) = opj_jp2_read_boxhdr(stream, p_manager) {
+        let box_ = box_header.box_;
+        let header_bytes_read = box_header.bytes_read;
+        if box_.type_ == JP2_JP2C {
+            if (jp2.jp2_state & JP2_STATE_HEADER) != 0 {
+                jp2.jp2_state |= JP2_STATE_CODESTREAM;
+                return true;
             }
-
-            let l_current_data_size = box_.length - header_bytes_read;
-            let l_current_handler = opj_jp2_find_handler(box_.type_);
-            let l_current_handler_misplaced = opj_jp2_img_find_handler(box_.type_);
-            let mut handler = l_current_handler;
-
-            if l_current_handler.is_some() || l_current_handler_misplaced.is_some() {
-                if handler.is_none() {
-                    p_manager.emit(
-                        event::EventKind::Warning,
-                        c"Found a misplaced JP2 box outside jp2h box\n",
-                    );
-                    if ((*jp2).jp2_state & JP2_STATE_HEADER) != 0 {
-                        handler = l_current_handler_misplaced;
-                    } else {
-                        (*jp2).jp2_state |= JP2_STATE_UNKNOWN;
-                        if !matches!(
-                            stream.skip(l_current_data_size as i64, &mut *p_manager),
-                            Ok(skip) if skip.bytes == l_current_data_size as i64
-                        ) {
-                            p_manager.emit(
-                                event::EventKind::Error,
-                                c"Problem with skipping JPEG2000 box, stream error\n",
-                            );
-                            return false;
-                        }
-                        continue;
-                    }
-                }
-                if l_current_data_size as i64 > stream.remaining() {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Invalid box size for remaining stream data\n",
-                    );
-                    return false;
-                }
-                if l_current_data_size > l_last_data_size {
-                    l_current_data.resize(l_current_data_size as usize, 0);
-                    l_last_data_size = l_current_data_size;
-                }
-                let l_nb_bytes_read = stream
-                    .read(
-                        &mut l_current_data[..l_current_data_size as usize],
-                        &mut *p_manager,
-                    )
-                    .unwrap_or(usize::MAX) as u32;
-                if l_nb_bytes_read != l_current_data_size {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Problem with reading JPEG2000 box, stream error\n",
-                    );
-                    return false;
-                }
-                let handler = handler.unwrap();
-                if !(handler.handler)(
-                    &mut *jp2,
-                    &mut l_current_data[..l_current_data_size as usize],
-                    &mut *p_manager,
-                ) {
-                    return false;
-                }
-            } else {
-                if ((*jp2).jp2_state & JP2_STATE_SIGNATURE) == 0 {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Malformed JP2 file format: first box must be signature box\n",
-                    );
-                    return false;
-                }
-                if ((*jp2).jp2_state & JP2_STATE_FILE_TYPE) == 0 {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Malformed JP2 file format: second box must be file type box\n",
-                    );
-                    return false;
-                }
-                (*jp2).jp2_state |= JP2_STATE_UNKNOWN;
-                if !matches!(
-                    stream.skip(l_current_data_size as i64, &mut *p_manager),
-                    Ok(skip) if skip.bytes == l_current_data_size as i64
-                ) {
-                    if ((*jp2).jp2_state & JP2_STATE_CODESTREAM) != 0 {
-                        p_manager.emit(
-                            event::EventKind::Warning,
-                            c"Problem with skipping JPEG2000 box, stream error\n",
-                        );
-                        return true;
-                    }
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Problem with skipping JPEG2000 box, stream error\n",
-                    );
-                    return false;
-                }
-            }
+            p_manager.emit(event::EventKind::Error, c"bad placed jpeg codestream\n");
+            return false;
+        } else if box_.length == 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Cannot handle box of undefined sizes\n",
+            );
+            return false;
+        } else if box_.length < header_bytes_read {
+            p_manager.emit(event::EventKind::Error, c"invalid box size\n");
+            return false;
         }
 
-        true
+        let l_current_data_size = box_.length - header_bytes_read;
+        let l_current_handler = opj_jp2_find_handler(box_.type_);
+        let l_current_handler_misplaced = opj_jp2_img_find_handler(box_.type_);
+        let mut handler = l_current_handler;
+
+        if l_current_handler.is_some() || l_current_handler_misplaced.is_some() {
+            if handler.is_none() {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"Found a misplaced JP2 box outside jp2h box\n",
+                );
+                if (jp2.jp2_state & JP2_STATE_HEADER) != 0 {
+                    handler = l_current_handler_misplaced;
+                } else {
+                    jp2.jp2_state |= JP2_STATE_UNKNOWN;
+                    if !matches!(
+                        stream.skip(l_current_data_size as i64, &mut *p_manager),
+                        Ok(skip) if skip.bytes == l_current_data_size as i64
+                    ) {
+                        p_manager.emit(
+                            event::EventKind::Error,
+                            c"Problem with skipping JPEG2000 box, stream error\n",
+                        );
+                        return false;
+                    }
+                    continue;
+                }
+            }
+            if l_current_data_size as i64 > stream.remaining() {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Invalid box size for remaining stream data\n",
+                );
+                return false;
+            }
+            if l_current_data_size > l_last_data_size {
+                l_current_data.resize(l_current_data_size as usize, 0);
+                l_last_data_size = l_current_data_size;
+            }
+            let l_nb_bytes_read = stream
+                .read(
+                    &mut l_current_data[..l_current_data_size as usize],
+                    &mut *p_manager,
+                )
+                .unwrap_or(usize::MAX) as u32;
+            if l_nb_bytes_read != l_current_data_size {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Problem with reading JPEG2000 box, stream error\n",
+                );
+                return false;
+            }
+            let handler = handler.unwrap();
+            if !(handler.handler)(
+                jp2,
+                &mut l_current_data[..l_current_data_size as usize],
+                &mut *p_manager,
+            ) {
+                return false;
+            }
+        } else {
+            if (jp2.jp2_state & JP2_STATE_SIGNATURE) == 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Malformed JP2 file format: first box must be signature box\n",
+                );
+                return false;
+            }
+            if (jp2.jp2_state & JP2_STATE_FILE_TYPE) == 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Malformed JP2 file format: second box must be file type box\n",
+                );
+                return false;
+            }
+            jp2.jp2_state |= JP2_STATE_UNKNOWN;
+            if !matches!(
+                stream.skip(l_current_data_size as i64, &mut *p_manager),
+                Ok(skip) if skip.bytes == l_current_data_size as i64
+            ) {
+                if (jp2.jp2_state & JP2_STATE_CODESTREAM) != 0 {
+                    p_manager.emit(
+                        event::EventKind::Warning,
+                        c"Problem with skipping JPEG2000 box, stream error\n",
+                    );
+                    return true;
+                }
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Problem with skipping JPEG2000 box, stream error\n",
+                );
+                return false;
+            }
+        }
     }
+
+    true
 }
 
 /// Original C function: `opj_jp2_exec` (openjpeg/src/lib/openjp2/jp2.c:2427).
@@ -2025,74 +2022,72 @@ pub fn opj_jpip_skip_iptr(
 }
 
 /// Original C function: `opj_jp2_read_jp2h` (openjpeg/src/lib/openjp2/jp2.c:2691).
-pub unsafe fn opj_jp2_read_jp2h(
+pub fn opj_jp2_read_jp2h(
     jp2: &mut opj_jp2,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let mut l_has_ihdr = false;
-        let p_header_size = p_header_data.len() as u32;
+    let mut l_has_ihdr = false;
+    let p_header_size = p_header_data.len() as u32;
 
-        if (jp2.jp2_state & JP2_STATE_FILE_TYPE) != JP2_STATE_FILE_TYPE {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"The JP2 Header box must be after the file type box.\n",
-            );
-            return false;
-        }
-
-        jp2.jp2_img_state = JP2_IMG_STATE_NONE;
-        let mut offset = 0usize;
-        while offset < p_header_size as usize {
-            let remaining_size = (p_header_size as usize - offset) as u32;
-            let Some(box_header) =
-                opj_jp2_read_boxhdr_char(&p_header_data[offset..], remaining_size, p_manager)
-            else {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Stream error while reading JP2 Header box\n",
-                );
-                return false;
-            };
-            let box_ = box_header.box_;
-            let l_box_size = box_header.bytes_read;
-            if box_.length > remaining_size {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Stream error while reading JP2 Header box: box length is inconsistent.\n",
-                );
-                return false;
-            }
-
-            let l_current_handler = opj_jp2_img_find_handler(box_.type_);
-            let l_current_data_size = box_.length - l_box_size;
-            let data_offset = offset + l_box_size as usize;
-            if let Some(handler) = l_current_handler {
-                let data_end = data_offset + l_current_data_size as usize;
-                if !(handler.handler)(jp2, &mut p_header_data[data_offset..data_end], p_manager) {
-                    return false;
-                }
-            } else {
-                jp2.jp2_img_state |= JP2_IMG_STATE_UNKNOWN;
-            }
-            if box_.type_ == JP2_IHDR {
-                l_has_ihdr = true;
-            }
-            offset += box_.length as usize;
-        }
-
-        if !l_has_ihdr {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Stream error while reading JP2 Header box: no 'ihdr' box.\n",
-            );
-            return false;
-        }
-        jp2.jp2_state |= JP2_STATE_HEADER;
-        jp2.has_jp2h = 1;
-        true
+    if (jp2.jp2_state & JP2_STATE_FILE_TYPE) != JP2_STATE_FILE_TYPE {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"The JP2 Header box must be after the file type box.\n",
+        );
+        return false;
     }
+
+    jp2.jp2_img_state = JP2_IMG_STATE_NONE;
+    let mut offset = 0usize;
+    while offset < p_header_size as usize {
+        let remaining_size = (p_header_size as usize - offset) as u32;
+        let Some(box_header) =
+            opj_jp2_read_boxhdr_char(&p_header_data[offset..], remaining_size, p_manager)
+        else {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Stream error while reading JP2 Header box\n",
+            );
+            return false;
+        };
+        let box_ = box_header.box_;
+        let l_box_size = box_header.bytes_read;
+        if box_.length > remaining_size {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Stream error while reading JP2 Header box: box length is inconsistent.\n",
+            );
+            return false;
+        }
+
+        let l_current_handler = opj_jp2_img_find_handler(box_.type_);
+        let l_current_data_size = box_.length - l_box_size;
+        let data_offset = offset + l_box_size as usize;
+        if let Some(handler) = l_current_handler {
+            let data_end = data_offset + l_current_data_size as usize;
+            if !(handler.handler)(jp2, &mut p_header_data[data_offset..data_end], p_manager) {
+                return false;
+            }
+        } else {
+            jp2.jp2_img_state |= JP2_IMG_STATE_UNKNOWN;
+        }
+        if box_.type_ == JP2_IHDR {
+            l_has_ihdr = true;
+        }
+        offset += box_.length as usize;
+    }
+
+    if !l_has_ihdr {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Stream error while reading JP2 Header box: no 'ihdr' box.\n",
+        );
+        return false;
+    }
+    jp2.jp2_state |= JP2_STATE_HEADER;
+    jp2.has_jp2h = 1;
+    true
 }
 
 /// Original C function: `opj_jp2_read_boxhdr_char` (openjpeg/src/lib/openjp2/jp2.c:2765).
