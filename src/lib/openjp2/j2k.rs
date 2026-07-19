@@ -1085,7 +1085,7 @@ impl function_list::Procedure<opj_j2k> for J2kGetEndHeader {
         stream: &mut dyn cio::CodecStream,
         _events: &mut dyn event::EventReporter,
     ) -> Result<(), function_list::ProcedureError> {
-        if unsafe { opj_j2k_get_end_header(codec, stream) } {
+        if opj_j2k_get_end_header(codec, stream) {
             Ok(())
         } else {
             Err(function_list::ProcedureError)
@@ -3976,17 +3976,11 @@ pub fn opj_j2k_read_eoc(
 }
 
 /// Original C function: `opj_j2k_get_end_header` (openjpeg/src/lib/openjp2/j2k.c:5549).
-pub unsafe fn opj_j2k_get_end_header(
-    p_j2k: &mut opj_j2k,
-    p_stream: &mut dyn cio::CodecStream,
-) -> bool {
-    unsafe {
-        let l_cstr_index = p_j2k.cstr_index;
-        if !l_cstr_index.is_null() {
-            (*l_cstr_index).main_head_end = p_stream.tell();
-        }
-        true
+pub fn opj_j2k_get_end_header(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStream) -> bool {
+    if let Some(idx) = p_j2k.cstr_index_storage.as_mut() {
+        idx.main_head_end = p_stream.tell();
     }
+    true
 }
 
 /// Original C function: `opj_j2k_write_mct_data_group` (openjpeg/src/lib/openjp2/j2k.c:5565).
@@ -4060,24 +4054,24 @@ pub fn opj_j2k_write_all_qcc(
 }
 
 /// Original C function: `opj_j2k_write_regions` (openjpeg/src/lib/openjp2/j2k.c:5660).
-pub unsafe fn opj_j2k_write_regions(
+pub fn opj_j2k_write_regions(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-        let mut l_tccp = (*p_j2k.m_cp.tcps).tccps;
-        for compno in 0..l_numcomps {
-            if (*l_tccp).roishift != 0
-                && !opj_j2k_write_rgn(p_j2k, 0, compno, l_numcomps, p_stream, p_manager)
-            {
+    let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+    for compno in 0..l_numcomps {
+        let roishift = p_j2k.m_cp.tcps_storage[0].tccps_storage[compno as usize].roishift;
+        if roishift != 0 {
+            // Safety: opj_j2k_write_rgn is still an unsafe function.
+            let ok =
+                unsafe { opj_j2k_write_rgn(p_j2k, 0, compno, l_numcomps, p_stream, p_manager) };
+            if !ok {
                 return false;
             }
-            l_tccp = l_tccp.add(1);
         }
-        true
     }
+    true
 }
 
 /// Original C function: `opj_j2k_write_epc` (openjpeg/src/lib/openjp2/j2k.c:5689).
