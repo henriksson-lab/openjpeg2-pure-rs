@@ -2053,17 +2053,12 @@ pub unsafe fn opj_j2k_write_coc(
 }
 
 /// Original C function: `opj_j2k_compare_coc` (openjpeg/src/lib/openjp2/j2k.c:2843).
-pub unsafe fn opj_j2k_compare_coc(
-    p_j2k: &opj_j2k,
-    p_first_comp_no: u32,
-    p_second_comp_no: u32,
-) -> bool {
+pub fn opj_j2k_compare_coc(p_j2k: &opj_j2k, p_first_comp_no: u32, p_second_comp_no: u32) -> bool {
     let l_cp = &p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    let l_tccps = (*l_tcp).tccps;
+    let l_tcp = &l_cp.tcps_storage[p_j2k.m_current_tile_number as usize];
 
-    if (*l_tccps.add(p_first_comp_no as usize)).csty
-        != (*l_tccps.add(p_second_comp_no as usize)).csty
+    if l_tcp.tccps_storage[p_first_comp_no as usize].csty
+        != l_tcp.tccps_storage[p_second_comp_no as usize].csty
     {
         return false;
     }
@@ -8393,15 +8388,14 @@ pub fn opj_j2k_get_sp_cod_sp_coc_size(p_j2k: &opj_j2k, p_tile_no: u32, p_comp_no
 }
 
 /// Original C function: `opj_j2k_compare_SPCod_SPCoc` (openjpeg/src/lib/openjp2/j2k.c:10817).
-pub unsafe fn opj_j2k_compare_sp_cod_sp_coc(
+pub fn opj_j2k_compare_sp_cod_sp_coc(
     p_j2k: &opj_j2k,
     p_tile_no: u32,
     p_first_comp_no: u32,
     p_second_comp_no: u32,
 ) -> bool {
     let l_cp = &p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_tile_no as usize);
-    let l_tcp = &*l_tcp;
+    let l_tcp = &l_cp.tcps_storage[p_tile_no as usize];
     let l_tccp0 = &l_tcp.tccps_storage[p_first_comp_no as usize];
     let l_tccp1 = &l_tcp.tccps_storage[p_second_comp_no as usize];
 
