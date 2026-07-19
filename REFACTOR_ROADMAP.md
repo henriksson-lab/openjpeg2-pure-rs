@@ -110,7 +110,10 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     (17 open-coded `unsafe { m.as_ref() }.lock()` sites → 1 audited place).
   - [x] `opj_t1_ht_decode_cblk` takes `p_manager: &mut dyn EventReporter` (was
     `NonNull`); 11 `manager.as_mut().emit()` derefs are now safe `emit()` calls.
-  - [ ] apply the same `&mut dyn` / `Result` treatment across j2k/jp2/tcd.
+  - [x] several j2k marker writers/readers now return `Result<_, J2kMarkerWriteError>`
+    / `TcdError` (e.g. `write_coc/qcc_in_memory`, tcd tile ops) rather than bare bool.
+  - [ ] apply the same `&mut dyn` / `Result` treatment comprehensively across
+    j2k/jp2/tcd (bulk still uses bool/Option + the EventReporter mutex plumbing).
 - [ ] **P4 — Replace C-isms.** Procedure/validation function-pointer lists → direct
   typed calls; `CodecStream` → `std::io::{Read,Seek}`-based; drop defensive checks
   that only existed to mirror C control flow.
@@ -124,9 +127,21 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
   - [x] module-level `//!` docs on all 22 core modules.
   - [x] machine-applicable clippy idiom pass (is_multiple_of, RangeInclusive::contains,
     int_plus_one, …) across j2k/pi/dwt/t1/bin, gate-verified.
-  - [ ] `#![deny(unsafe_op_in_unsafe_fn)]` (large: wrap every unsafe op in remaining
-    `unsafe fn`s in explicit blocks); full clippy-pedantic pass; per-fn doc coverage;
-    README.
+  - [x] `#![deny(unsafe_op_in_unsafe_fn)]` enforced crate-wide (applied mechanically
+    via `cargo fix`; every unsafe op now sits in an explicit `unsafe {}` block).
+    Compile-time-only, verified byte-exact (parity 13/13, round-trip 9/9).
+  - [x] `cargo fmt` applied crate-wide (the c2rust output was never rustfmt-clean).
+  - [x] expanded `README.md` (status, build/test, the two gates, CLI, architecture).
+  - [x] fixed the two **deny-by-default clippy errors** (real issues, not style):
+    `panicking_overflow_checks` in `t2::skip_packet_data` (`a+b < a` C overflow test
+    panics in Rust debug → `checked_add`); `self_assignment` no-op in the cstr_info
+    packet-index path. Zero deny-level clippy errors remain.
+  - [ ] remaining P6 (lower value): ~75 cosmetic default-clippy style warnings
+    (`needless_range_loop`, `collapsible_if`, `uninlined_format_args`, …) — several
+    resist `cargo fix` because the loop index feeds the `dd__off` bit-buffer macro
+    (auto-fix produced non-compiling code, reverted); full clippy-pedantic is
+    dominated by 364 `cast_possible_truncation` (inherent c2rust C-truncation casts,
+    should be `#![allow]`'d, not rewritten); per-fn doc coverage.
 
 ## Working rules
 
