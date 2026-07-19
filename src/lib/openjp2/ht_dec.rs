@@ -1440,8 +1440,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                         assert!(*dp.offset(0) != 0);
                                         let sym: u32 = cwd & 1;
                                         let fresh16 = &mut *dp.offset(0);
-                                        *fresh16 = *fresh16
-                                            ^ ((1u32).wrapping_sub(sym) << p.wrapping_sub(1));
+                                        *fresh16 ^= (1u32).wrapping_sub(sym) << p.wrapping_sub(1);
                                         let fresh17 = &mut *dp.offset(0);
                                         *fresh17 |= half;
                                         cwd >>= 1;
@@ -1451,8 +1450,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                         assert!(*dp.offset(stride as isize) != 0);
                                         let sym_0: u32 = cwd & 1;
                                         let fresh18 = &mut *dp.offset(stride as isize);
-                                        *fresh18 = *fresh18
-                                            ^ ((1u32).wrapping_sub(sym_0) << p.wrapping_sub(1));
+                                        *fresh18 ^= (1u32).wrapping_sub(sym_0) << p.wrapping_sub(1);
                                         let fresh19 = &mut *dp.offset(stride as isize);
                                         *fresh19 |= half;
                                         cwd >>= 1;
@@ -1462,8 +1460,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                         assert!(*dp.offset((2 * stride) as isize) != 0);
                                         let sym_1: u32 = cwd & 1;
                                         let fresh20 = &mut *dp.offset((2 * stride) as isize);
-                                        *fresh20 = *fresh20
-                                            ^ ((1u32).wrapping_sub(sym_1) << p.wrapping_sub(1));
+                                        *fresh20 ^= (1u32).wrapping_sub(sym_1) << p.wrapping_sub(1);
                                         let fresh21 = &mut *dp.offset((2 * stride) as isize);
                                         *fresh21 |= half;
                                         cwd >>= 1;
@@ -1473,8 +1470,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                         assert!(*dp.offset((3 * stride) as isize) != 0);
                                         let sym_2: u32 = cwd & 1;
                                         let fresh22 = &mut *dp.offset((3 * stride) as isize);
-                                        *fresh22 = *fresh22
-                                            ^ ((1u32).wrapping_sub(sym_2) << p.wrapping_sub(1));
+                                        *fresh22 ^= (1u32).wrapping_sub(sym_2) << p.wrapping_sub(1);
                                         let fresh23 = &mut *dp.offset((3 * stride) as isize);
                                         *fresh23 |= half;
                                         cwd >>= 1;
@@ -1627,7 +1623,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                             if new_sig & sample_mask_1 != 0 {
                                                 assert!(*dp_1.offset(0) == 0);
                                                 let fresh30 = &mut *dp_1.offset(0);
-                                                *fresh30 = *fresh30 | ((cwd_0 & 1) << 31 | val_15);
+                                                *fresh30 |= (cwd_0 & 1) << 31 | val_15;
                                                 cwd_0 >>= 1;
                                                 cnt = cnt.wrapping_add(1);
                                             }
@@ -1636,7 +1632,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                             if new_sig & sample_mask_1 != 0 {
                                                 assert!(*dp_1.offset(stride as isize) == 0);
                                                 let fresh31 = &mut *dp_1.offset(stride as isize);
-                                                *fresh31 = *fresh31 | ((cwd_0 & 1) << 31 | val_15);
+                                                *fresh31 |= (cwd_0 & 1) << 31 | val_15;
                                                 cwd_0 >>= 1;
                                                 cnt = cnt.wrapping_add(1);
                                             }
@@ -1646,7 +1642,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                                 assert!(*dp_1.offset((2 * stride) as isize) == 0);
                                                 let fresh32 =
                                                     &mut *dp_1.offset((2 * stride) as isize);
-                                                *fresh32 = *fresh32 | ((cwd_0 & 1) << 31 | val_15);
+                                                *fresh32 |= (cwd_0 & 1) << 31 | val_15;
                                                 cwd_0 >>= 1;
                                                 cnt = cnt.wrapping_add(1);
                                             }
@@ -1656,7 +1652,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                                 assert!(*dp_1.offset((3 * stride) as isize) == 0);
                                                 let fresh33 =
                                                     &mut *dp_1.offset((3 * stride) as isize);
-                                                *fresh33 = *fresh33 | ((cwd_0 & 1) << 31 | val_15);
+                                                *fresh33 |= (cwd_0 & 1) << 31 | val_15;
                                                 cwd_0 >>= 1;
                                                 cnt = cnt.wrapping_add(1);
                                             }
@@ -1724,8 +1720,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                     assert!(*dp_2.offset(0) != 0);
                                     let sym_3: u32 = cwd_1 & 1;
                                     let fresh39 = &mut *dp_2.offset(0);
-                                    *fresh39 = *fresh39
-                                        ^ ((1u32).wrapping_sub(sym_3) << p.wrapping_sub(1));
+                                    *fresh39 ^= (1u32).wrapping_sub(sym_3) << p.wrapping_sub(1);
                                     let fresh40 = &mut *dp_2.offset(0);
                                     *fresh40 |= half_0;
                                     cwd_1 >>= 1;
@@ -1735,8 +1730,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                     assert!(*dp_2.offset(stride as isize) != 0);
                                     let sym_4: u32 = cwd_1 & 1;
                                     let fresh41 = &mut *dp_2.offset(stride as isize);
-                                    *fresh41 = *fresh41
-                                        ^ ((1u32).wrapping_sub(sym_4) << p.wrapping_sub(1));
+                                    *fresh41 ^= (1u32).wrapping_sub(sym_4) << p.wrapping_sub(1);
                                     let fresh42 = &mut *dp_2.offset(stride as isize);
                                     *fresh42 |= half_0;
                                     cwd_1 >>= 1;
@@ -1746,8 +1740,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                     assert!(*dp_2.offset((2 * stride) as isize) != 0);
                                     let sym_5: u32 = cwd_1 & 1;
                                     let fresh43 = &mut *dp_2.offset((2 * stride) as isize);
-                                    *fresh43 = *fresh43
-                                        ^ ((1u32).wrapping_sub(sym_5) << p.wrapping_sub(1));
+                                    *fresh43 ^= (1u32).wrapping_sub(sym_5) << p.wrapping_sub(1);
                                     let fresh44 = &mut *dp_2.offset((2 * stride) as isize);
                                     *fresh44 |= half_0;
                                     cwd_1 >>= 1;
@@ -1757,8 +1750,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                     assert!(*dp_2.offset((3 * stride) as isize) != 0);
                                     let sym_6: u32 = cwd_1 & 1;
                                     let fresh45 = &mut *dp_2.offset((3 * stride) as isize);
-                                    *fresh45 = *fresh45
-                                        ^ ((1u32).wrapping_sub(sym_6) << p.wrapping_sub(1));
+                                    *fresh45 ^= (1u32).wrapping_sub(sym_6) << p.wrapping_sub(1);
                                     let fresh46 = &mut *dp_2.offset((3 * stride) as isize);
                                     *fresh46 |= half_0;
                                     cwd_1 >>= 1;
@@ -1927,7 +1919,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                         if new_sig_0 & sample_mask_4 != 0 {
                                             assert!(*dp_4.offset(0) == 0);
                                             let fresh53 = &mut *dp_4.offset(0);
-                                            *fresh53 = *fresh53 | ((cwd_2 & 1) << 31 | val_16);
+                                            *fresh53 |= (cwd_2 & 1) << 31 | val_16;
                                             cwd_2 >>= 1;
                                             cnt_0 = cnt_0.wrapping_add(1);
                                         }
@@ -1935,7 +1927,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                         if new_sig_0 & sample_mask_4 != 0 {
                                             assert!(*dp_4.offset(stride as isize) == 0);
                                             let fresh54 = &mut *dp_4.offset(stride as isize);
-                                            *fresh54 = *fresh54 | ((cwd_2 & 1) << 31 | val_16);
+                                            *fresh54 |= (cwd_2 & 1) << 31 | val_16;
                                             cwd_2 >>= 1;
                                             cnt_0 = cnt_0.wrapping_add(1);
                                         }
@@ -1943,7 +1935,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                         if new_sig_0 & sample_mask_4 != 0 {
                                             assert!(*dp_4.offset((2 * stride) as isize) == 0);
                                             let fresh55 = &mut *dp_4.offset((2 * stride) as isize);
-                                            *fresh55 = *fresh55 | ((cwd_2 & 1) << 31 | val_16);
+                                            *fresh55 |= (cwd_2 & 1) << 31 | val_16;
                                             cwd_2 >>= 1;
                                             cnt_0 = cnt_0.wrapping_add(1);
                                         }
@@ -1951,7 +1943,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
                                         if new_sig_0 & sample_mask_4 != 0 {
                                             assert!(*dp_4.offset((3 * stride) as isize) == 0);
                                             let fresh56 = &mut *dp_4.offset((3 * stride) as isize);
-                                            *fresh56 = *fresh56 | ((cwd_2 & 1) << 31 | val_16);
+                                            *fresh56 |= (cwd_2 & 1) << 31 | val_16;
                                             cwd_2 >>= 1;
                                             cnt_0 = cnt_0.wrapping_add(1);
                                         }
