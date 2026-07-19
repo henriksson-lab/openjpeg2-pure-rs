@@ -3965,62 +3965,57 @@ pub fn opj_j2k_write_epc(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStrea
 }
 
 /// Original C function: `opj_j2k_read_unk` (openjpeg/src/lib/openjp2/j2k.c:5729).
-unsafe fn opj_j2k_read_unk(
+fn opj_j2k_read_unk(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, ()> {
-    unsafe {
-        let mut l_size_unk = 2u32;
+    let mut l_size_unk = 2u32;
 
-        p_manager.emit(event::EventKind::Warning, c"Unknown marker\n");
+    p_manager.emit(event::EventKind::Warning, c"Unknown marker\n");
 
-        let mut l_marker_handler: &MarkerHandler;
-        loop {
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-                p_manager,
-            ) != Ok(2)
-            {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-                return Err(());
-            }
-
-            let l_unknown_marker = cio::opj_read_bytes_be_buf(
-                core::slice::from_raw_parts(
-                    p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
-                    2,
-                ),
-                2,
-            );
-
-            if l_unknown_marker >= 0xff00 {
-                l_marker_handler = opj_j2k_get_marker_handler(l_unknown_marker);
-
-                if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Marker is not compliant with its position\n",
-                    );
-                    return Err(());
-                } else if l_marker_handler.id != J2K_MS_UNK {
-                    if l_marker_handler.id != J2K_MS_SOT {
-                        opj_j2k_add_mhmarker(
-                            p_j2k.cstr_index_storage.as_mut().unwrap(),
-                            J2K_MS_UNK,
-                            (p_stream.tell() as u32).wrapping_sub(l_size_unk) as i64,
-                            l_size_unk,
-                        );
-                    }
-                    break;
-                } else {
-                    l_size_unk = l_size_unk.wrapping_add(2);
-                }
-            }
+    let mut l_marker_handler: &MarkerHandler;
+    loop {
+        if p_stream.read(
+            &mut p_j2k.m_specific_param.m_decoder.m_header_data_storage[..2],
+            p_manager,
+        ) != Ok(2)
+        {
+            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+            return Err(());
         }
 
-        Ok(l_marker_handler.id)
+        let l_unknown_marker = cio::opj_read_bytes_be_buf(
+            &p_j2k.m_specific_param.m_decoder.m_header_data_storage[..2],
+            2,
+        );
+
+        if l_unknown_marker >= 0xff00 {
+            l_marker_handler = opj_j2k_get_marker_handler(l_unknown_marker);
+
+            if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Marker is not compliant with its position\n",
+                );
+                return Err(());
+            } else if l_marker_handler.id != J2K_MS_UNK {
+                if l_marker_handler.id != J2K_MS_SOT {
+                    opj_j2k_add_mhmarker(
+                        p_j2k.cstr_index_storage.as_mut().unwrap(),
+                        J2K_MS_UNK,
+                        (p_stream.tell() as u32).wrapping_sub(l_size_unk) as i64,
+                        l_size_unk,
+                    );
+                }
+                break;
+            } else {
+                l_size_unk = l_size_unk.wrapping_add(2);
+            }
+        }
     }
+
+    Ok(l_marker_handler.id)
 }
 
 /// Original C function: `opj_j2k_write_mct_record` (openjpeg/src/lib/openjp2/j2k.c:5792).
