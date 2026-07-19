@@ -2052,196 +2052,146 @@ pub unsafe fn opj_tcd_dwt_decode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
 }
 
 /// Original C function: `opj_tcd_mct_decode` (openjpeg/src/lib/openjp2/tcd.c:2114).
-pub unsafe fn opj_tcd_mct_decode(
-    p_tcd: &mut opj_tcd,
-    p_manager: &mut dyn event::EventReporter,
-) -> bool {
-    unsafe {
-        let l_tile = (*p_tcd.tcd_image).tiles;
-        let l_tcp = p_tcd.tcp;
-        let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
+/// Reinterpret an i32 sample buffer as `&mut [f32]` for the 9/7 (irreversible)
+/// MCT path, which stores f32 bit-patterns in the i32 tile buffer (the C code
+/// type-puns via `*(float*)`). Sound: i32 and f32 share size (4) and alignment,
+/// every 32-bit pattern is a valid f32, and the exclusive borrow is preserved.
+fn samples_as_f32_mut(data: &mut [i32]) -> &mut [f32] {
+    let len = data.len();
+    unsafe { core::slice::from_raw_parts_mut(data.as_mut_ptr().cast::<f32>(), len) }
+}
 
-        if (*l_tcp).mct == 0 || !p_tcd.used_component.is_empty() {
-            return true;
-        }
+pub fn opj_tcd_mct_decode(p_tcd: &mut opj_tcd, p_manager: &mut dyn event::EventReporter) -> bool {
+    let image_ptr = p_tcd.image;
+    let tcp_ptr = p_tcd.tcp;
+    let whole = p_tcd.whole_tile_decoding;
+    // Safety: p_tcd.tcp / p_tcd.image are borrowed views into the live cp / caller
+    // image; read the tcp scalars we need up front.
+    let (mct, matrix_ptr, qmfbid) = unsafe {
+        let tcp = &*tcp_ptr;
+        (tcp.mct, tcp.m_mct_decoding_matrix, tcp.tccps_storage[0].qmfbid)
+    };
+    let image = unsafe { &*image_ptr };
+    let resno = |c: usize| image.comps_storage[c].resno_decoded;
 
-        let l_samples = if p_tcd.whole_tile_decoding {
-            let res_comp0 = (*(*l_tile).comps.as_mut_ptr())
-                .resolutions
-                .add((*l_tile_comp).minimum_num_resolutions as usize - 1);
-            let samples = ((*res_comp0).x1 - (*res_comp0).x0) as usize
-                * ((*res_comp0).y1 - (*res_comp0).y0) as usize;
-            if (*l_tile).numcomps >= 3 {
-                if (*l_tile_comp).minimum_num_resolutions
-                    != (*(*l_tile).comps.as_mut_ptr().add(1)).minimum_num_resolutions
-                    || (*l_tile_comp).minimum_num_resolutions
-                        != (*(*l_tile).comps.as_mut_ptr().add(2)).minimum_num_resolutions
-                {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Tiles don't all have the same dimension. Skip the MCT step.\n",
-                    );
-                    return false;
-                }
-                let res_comp1 = (*(*l_tile).comps.as_mut_ptr().add(1))
-                    .resolutions
-                    .add((*l_tile_comp).minimum_num_resolutions as usize - 1);
-                let res_comp2 = (*(*l_tile).comps.as_mut_ptr().add(2))
-                    .resolutions
-                    .add((*l_tile_comp).minimum_num_resolutions as usize - 1);
-                let img_comp = (*p_tcd.image).comps;
-                if (*img_comp).resno_decoded != (*img_comp.add(1)).resno_decoded
-                    || (*img_comp).resno_decoded != (*img_comp.add(2)).resno_decoded
-                    || ((*res_comp1).x1 - (*res_comp1).x0) as usize
-                        * ((*res_comp1).y1 - (*res_comp1).y0) as usize
-                        != samples
-                    || ((*res_comp2).x1 - (*res_comp2).x0) as usize
-                        * ((*res_comp2).y1 - (*res_comp2).y0) as usize
-                        != samples
-                {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Tiles don't all have the same dimension. Skip the MCT step.\n",
-                    );
-                    return false;
-                }
-            }
-            samples
-        } else {
-            let img_comp = (*p_tcd.image).comps;
-            let res_comp0 = (*(*l_tile).comps.as_mut_ptr())
-                .resolutions
-                .add((*img_comp).resno_decoded as usize);
-            let samples = ((*res_comp0).win_x1 - (*res_comp0).win_x0) as usize
-                * ((*res_comp0).win_y1 - (*res_comp0).win_y0) as usize;
-            if (*l_tile).numcomps >= 3 {
-                let res_comp1 = (*(*l_tile).comps.as_mut_ptr().add(1))
-                    .resolutions
-                    .add((*img_comp.add(1)).resno_decoded as usize);
-                let res_comp2 = (*(*l_tile).comps.as_mut_ptr().add(2))
-                    .resolutions
-                    .add((*img_comp.add(2)).resno_decoded as usize);
-                if (*img_comp).resno_decoded != (*img_comp.add(1)).resno_decoded
-                    || (*img_comp).resno_decoded != (*img_comp.add(2)).resno_decoded
-                    || ((*res_comp1).win_x1 - (*res_comp1).win_x0) as usize
-                        * ((*res_comp1).win_y1 - (*res_comp1).win_y0) as usize
-                        != samples
-                    || ((*res_comp2).win_x1 - (*res_comp2).win_x0) as usize
-                        * ((*res_comp2).win_y1 - (*res_comp2).win_y0) as usize
-                        != samples
-                {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Tiles don't all have the same dimension. Skip the MCT step.\n",
-                    );
-                    return false;
-                }
-            }
-            samples
-        };
-
-        if (*l_tile).numcomps >= 3 {
-            if (*l_tcp).mct == 2 {
-                if (*l_tcp).m_mct_decoding_matrix.is_null() {
-                    return true;
-                }
-                let l_decoding_matrix = core::slice::from_raw_parts(
-                    (*l_tcp).m_mct_decoding_matrix as *const f32,
-                    ((*l_tile).numcomps as usize) * ((*l_tile).numcomps as usize),
-                );
-                let mut l_data = Vec::<&mut [f32]>::with_capacity((*l_tile).numcomps as usize);
-                let mut i = 0;
-                while i < (*l_tile).numcomps {
-                    let component_data = if p_tcd.whole_tile_decoding {
-                        core::slice::from_raw_parts_mut((*l_tile_comp).data as *mut f32, l_samples)
-                    } else {
-                        core::slice::from_raw_parts_mut(
-                            (*l_tile_comp).data_win as *mut f32,
-                            l_samples,
-                        )
-                    };
-                    l_data.push(component_data);
-                    l_tile_comp = l_tile_comp.add(1);
-                    i += 1;
-                }
-                if mct::opj_mct_decode_custom(l_decoding_matrix, &mut l_data, l_samples).is_err() {
-                    return false;
-                }
-            } else {
-                let tccps = (*l_tcp).tccps;
-                if (*tccps).qmfbid == 1 {
-                    if p_tcd.whole_tile_decoding {
-                        mct::opj_mct_decode(
-                            core::slice::from_raw_parts_mut(
-                                (*(*l_tile).comps.as_mut_ptr().add(0)).data,
-                                l_samples,
-                            ),
-                            core::slice::from_raw_parts_mut(
-                                (*(*l_tile).comps.as_mut_ptr().add(1)).data,
-                                l_samples,
-                            ),
-                            core::slice::from_raw_parts_mut(
-                                (*(*l_tile).comps.as_mut_ptr().add(2)).data,
-                                l_samples,
-                            ),
-                        );
-                    } else {
-                        mct::opj_mct_decode(
-                            core::slice::from_raw_parts_mut(
-                                (*(*l_tile).comps.as_mut_ptr().add(0)).data_win,
-                                l_samples,
-                            ),
-                            core::slice::from_raw_parts_mut(
-                                (*(*l_tile).comps.as_mut_ptr().add(1)).data_win,
-                                l_samples,
-                            ),
-                            core::slice::from_raw_parts_mut(
-                                (*(*l_tile).comps.as_mut_ptr().add(2)).data_win,
-                                l_samples,
-                            ),
-                        );
-                    }
-                } else if p_tcd.whole_tile_decoding {
-                    mct::opj_mct_decode_real(
-                        core::slice::from_raw_parts_mut(
-                            (*(*l_tile).comps.as_mut_ptr().add(0)).data as *mut f32,
-                            l_samples,
-                        ),
-                        core::slice::from_raw_parts_mut(
-                            (*(*l_tile).comps.as_mut_ptr().add(1)).data as *mut f32,
-                            l_samples,
-                        ),
-                        core::slice::from_raw_parts_mut(
-                            (*(*l_tile).comps.as_mut_ptr().add(2)).data as *mut f32,
-                            l_samples,
-                        ),
-                    );
-                } else {
-                    mct::opj_mct_decode_real(
-                        core::slice::from_raw_parts_mut(
-                            (*(*l_tile).comps.as_mut_ptr().add(0)).data_win as *mut f32,
-                            l_samples,
-                        ),
-                        core::slice::from_raw_parts_mut(
-                            (*(*l_tile).comps.as_mut_ptr().add(1)).data_win as *mut f32,
-                            l_samples,
-                        ),
-                        core::slice::from_raw_parts_mut(
-                            (*(*l_tile).comps.as_mut_ptr().add(2)).data_win as *mut f32,
-                            l_samples,
-                        ),
-                    );
-                }
-            }
-        } else {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Number of components is inconsistent with a MCT. Skip the MCT step.\n",
-            );
-        }
-
-        true
+    if mct == 0 || !p_tcd.used_component.is_empty() {
+        return true;
     }
+
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_mut()
+        .unwrap()
+        .tile_storage
+        .as_mut()
+        .unwrap();
+    let numcomps = tile.numcomps as usize;
+
+    // Sample count + cross-component dimension validation (all reads).
+    let l_samples = if whole {
+        let m0 = tile.comps[0].minimum_num_resolutions;
+        let r0 = &tile.comps[0].resolutions_storage[(m0 - 1) as usize];
+        let samples = (r0.x1 - r0.x0) as usize * (r0.y1 - r0.y0) as usize;
+        if numcomps >= 3 {
+            if m0 != tile.comps[1].minimum_num_resolutions
+                || m0 != tile.comps[2].minimum_num_resolutions
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Tiles don't all have the same dimension. Skip the MCT step.\n",
+                );
+                return false;
+            }
+            let r1 = &tile.comps[1].resolutions_storage[(m0 - 1) as usize];
+            let r2 = &tile.comps[2].resolutions_storage[(m0 - 1) as usize];
+            if resno(0) != resno(1)
+                || resno(0) != resno(2)
+                || (r1.x1 - r1.x0) as usize * (r1.y1 - r1.y0) as usize != samples
+                || (r2.x1 - r2.x0) as usize * (r2.y1 - r2.y0) as usize != samples
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Tiles don't all have the same dimension. Skip the MCT step.\n",
+                );
+                return false;
+            }
+        }
+        samples
+    } else {
+        let r0 = &tile.comps[0].resolutions_storage[resno(0) as usize];
+        let samples = (r0.win_x1 - r0.win_x0) as usize * (r0.win_y1 - r0.win_y0) as usize;
+        if numcomps >= 3 {
+            let r1 = &tile.comps[1].resolutions_storage[resno(1) as usize];
+            let r2 = &tile.comps[2].resolutions_storage[resno(2) as usize];
+            if resno(0) != resno(1)
+                || resno(0) != resno(2)
+                || (r1.win_x1 - r1.win_x0) as usize * (r1.win_y1 - r1.win_y0) as usize != samples
+                || (r2.win_x1 - r2.win_x0) as usize * (r2.win_y1 - r2.win_y0) as usize != samples
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Tiles don't all have the same dimension. Skip the MCT step.\n",
+                );
+                return false;
+            }
+        }
+        samples
+    };
+
+    // Select a tile component's live sample buffer (decode: data / data_win are the
+    // cached as_mut_ptr()s of the *_storage siblings).
+    fn sel(c: &mut opj_tcd_tilecomp, whole: bool, n: usize) -> &mut [i32] {
+        if whole {
+            &mut c.data_storage[..n]
+        } else {
+            &mut c.data_win_storage[..n]
+        }
+    }
+
+    if numcomps >= 3 {
+        if mct == 2 {
+            if matrix_ptr.is_null() {
+                return true;
+            }
+            // Safety: m_mct_decoding_matrix is a borrowed numcomps*numcomps f32 matrix.
+            let l_decoding_matrix =
+                unsafe { core::slice::from_raw_parts(matrix_ptr as *const f32, numcomps * numcomps) };
+            let mut l_data: Vec<&mut [f32]> = tile
+                .comps
+                .iter_mut()
+                .take(numcomps)
+                .map(|c| samples_as_f32_mut(sel(c, whole, l_samples)))
+                .collect();
+            if mct::opj_mct_decode_custom(l_decoding_matrix, &mut l_data, l_samples).is_err() {
+                return false;
+            }
+        } else {
+            let mut it = tile.comps.iter_mut();
+            let c0 = it.next().unwrap();
+            let c1 = it.next().unwrap();
+            let c2 = it.next().unwrap();
+            if qmfbid == 1 {
+                mct::opj_mct_decode(
+                    sel(c0, whole, l_samples),
+                    sel(c1, whole, l_samples),
+                    sel(c2, whole, l_samples),
+                );
+            } else {
+                mct::opj_mct_decode_real(
+                    samples_as_f32_mut(sel(c0, whole, l_samples)),
+                    samples_as_f32_mut(sel(c1, whole, l_samples)),
+                    samples_as_f32_mut(sel(c2, whole, l_samples)),
+                );
+            }
+        }
+    } else {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Number of components is inconsistent with a MCT. Skip the MCT step.\n",
+        );
+    }
+
+    true
 }
 
 /// Original C function: `opj_tcd_dc_level_shift_decode` (openjpeg/src/lib/openjp2/tcd.c:2265).
