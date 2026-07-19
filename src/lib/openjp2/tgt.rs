@@ -1,3 +1,7 @@
+//! Tag-tree coder used in packet headers for inclusion and zero-bitplane info.
+//!
+//! Translated from the OpenJPEG core module `tgt`.
+
 use super::bio;
 // Translation scaffold for OpenJPEG core module `tgt`.
 

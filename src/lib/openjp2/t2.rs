@@ -1,3 +1,7 @@
+//! Tier-2 coding: packet header/body encode and decode.
+//!
+//! Translated from the OpenJPEG core module `t2`.
+
 use super::{bio, event, j2k, openjpeg, pi, tcd, tgt};
 use core::{mem::size_of, ptr};
 use openjpeg::opj_prog_order::Unknown;

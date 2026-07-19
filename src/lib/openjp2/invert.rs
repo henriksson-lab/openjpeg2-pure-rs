@@ -1,3 +1,7 @@
+//! Small-matrix LU inversion used by the custom multi-component transform.
+//!
+//! Translated from the OpenJPEG core module `invert`.
+
 // Translation scaffold for OpenJPEG core module `invert`.
 
 /// Errors returned by matrix inversion.

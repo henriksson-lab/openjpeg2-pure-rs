@@ -1,3 +1,7 @@
+//! Discrete wavelet transform: reversible 5/3 and irreversible 9/7, forward and inverse.
+//!
+//! Translated from the OpenJPEG core module `dwt`.
+
 use super::{j2k, sparse_array, tcd, thread};
 use core::mem::size_of;
 use std::ptr::NonNull;

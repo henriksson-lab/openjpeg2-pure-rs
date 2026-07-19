@@ -1,3 +1,7 @@
+//! Tier-1 coding: per-code-block entropy encode/decode (classic and HT).
+//!
+//! Translated from the OpenJPEG core module `t1`.
+
 use super::{dwt, event, ht_dec, j2k, mqc, opj_includes, tcd, thread};
 use core::mem::size_of;
 use core::ptr;

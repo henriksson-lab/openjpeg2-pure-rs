@@ -1,3 +1,7 @@
+//! Codec byte streams (`CodecStream`) over memory and files.
+//!
+//! Translated from the OpenJPEG core module `cio`.
+
 use super::event;
 use core::mem::size_of;
 use std::fs::File;

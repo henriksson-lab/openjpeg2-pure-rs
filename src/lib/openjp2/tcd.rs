@@ -1,3 +1,7 @@
+//! Tile coder/decoder: drives DWT, quantization, and tier-1/tier-2 per tile.
+//!
+//! Translated from the OpenJPEG core module `tcd`.
+
 use super::{dwt, event, j2k, mct, openjpeg, opj_includes, t1, t2, tgt, thread};
 use core::mem::size_of;
 use core::ptr;

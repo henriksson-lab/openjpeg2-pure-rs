@@ -1,3 +1,7 @@
+//! Sparse block coefficient storage used by partial (windowed) decoding.
+//!
+//! Translated from the OpenJPEG core module `sparse_array`.
+
 // Translation scaffold for OpenJPEG core module `sparse_array`.
 
 /// Sparse two-dimensional i32 tile buffer split into lazily allocated blocks.

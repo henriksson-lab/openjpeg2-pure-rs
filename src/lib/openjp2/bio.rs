@@ -1,3 +1,7 @@
+//! Bit input/output stream used by tier-2 packet-header coding.
+//!
+//! Translated from the OpenJPEG core module `bio`.
+
 // Translation scaffold for OpenJPEG core module `bio`.
 
 /// Borrowed packet-header bitstream buffer used by the JPEG 2000 BIO coder.

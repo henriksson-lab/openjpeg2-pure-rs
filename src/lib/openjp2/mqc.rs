@@ -1,3 +1,7 @@
+//! MQ arithmetic coder/decoder for tier-1 entropy coding.
+//!
+//! Translated from the OpenJPEG core module `mqc`.
+
 // Translation scaffold for OpenJPEG core module `mqc`.
 
 const MQC_NUMCTXS: usize = 19;

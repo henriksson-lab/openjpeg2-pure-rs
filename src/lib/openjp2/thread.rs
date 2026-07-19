@@ -1,3 +1,7 @@
+//! Thread pool and thread-local workspace for parallel tile/block processing.
+//!
+//! Translated from the OpenJPEG core module `thread`.
+
 use super::{dwt, t1};
 use std::collections::VecDeque;
 use std::ptr::NonNull;

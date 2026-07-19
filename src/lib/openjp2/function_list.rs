@@ -1,3 +1,7 @@
+//! Ordered lists of validation/procedure callbacks run during encode/decode setup.
+//!
+//! Translated from the OpenJPEG core module `function_list`.
+
 use super::{cio, event};
 
 // Translation scaffold for OpenJPEG core module `function_list`.

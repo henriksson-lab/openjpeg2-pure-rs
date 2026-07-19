@@ -1,3 +1,7 @@
+//! JP2 file-format container (boxes) wrapping a J2K codestream.
+//!
+//! Translated from the OpenJPEG core module `jp2`.
+
 use super::{cio, event, function_list, j2k, openjpeg};
 use core::ptr;
 use std::ffi::CStr;

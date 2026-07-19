@@ -1,3 +1,7 @@
+//! Public OpenJPEG-style API surface (codec handles, parameters, encode/decode entry points).
+//!
+//! Translated from the OpenJPEG core module `openjpeg`.
+
 use super::{cio, event, j2k, jp2};
 use core::mem::size_of;
 use core::ptr::{self, NonNull};

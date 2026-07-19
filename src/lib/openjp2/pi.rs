@@ -1,3 +1,7 @@
+//! Packet iterator: walks packets in the configured progression order.
+//!
+//! Translated from the OpenJPEG core module `pi`.
+
 use super::{event, j2k, openjpeg, t2};
 use core::mem::size_of;
 use core::ptr;

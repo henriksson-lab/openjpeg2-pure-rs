@@ -1,3 +1,7 @@
+//! Event/message reporting (`EventReporter`) for errors, warnings, and info.
+//!
+//! Translated from the OpenJPEG core module `event`.
+
 use core::ffi::CStr;
 
 // Translation scaffold for OpenJPEG core module `event`.

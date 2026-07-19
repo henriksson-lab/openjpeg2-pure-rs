@@ -1,3 +1,7 @@
+//! High-throughput (HTJ2K, JPEG 2000 Part 15) cleanup-pass block decoder.
+//!
+//! Translated from the OpenJPEG core module `ht_dec`.
+
 use super::{event, t1, tcd, thread};
 use core::mem::size_of;
 use core::ptr;

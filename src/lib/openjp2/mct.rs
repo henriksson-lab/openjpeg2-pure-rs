@@ -1,3 +1,7 @@
+//! Multi-component (colour) transforms: reversible RCT and irreversible ICT.
+//!
+//! Translated from the OpenJPEG core module `mct`.
+
 // Translation scaffold for OpenJPEG core module `mct`.
 
 pub static OPJ_MCT_NORMS: [f64; 3] = [1.732, 0.8292, 0.8292];

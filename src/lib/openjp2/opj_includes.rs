@@ -1,3 +1,7 @@
+//! Shared helpers and constants ported from the OpenJPEG headers.
+//!
+//! Translated from the OpenJPEG core module `opj_includes`.
+
 // Translation scaffold for OpenJPEG core module `opj_includes`.
 
 /// Original C function: `opj_lrintf` (openjpeg/src/lib/openjp2/opj_includes.h:176).

@@ -1,3 +1,7 @@
+//! `opj_image` and per-component buffer creation and management.
+//!
+//! Translated from the OpenJPEG core module `image`.
+
 use super::{j2k, openjpeg};
 use core::ptr;
 

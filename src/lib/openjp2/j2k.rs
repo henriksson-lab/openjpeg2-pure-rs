@@ -1,3 +1,7 @@
+//! JPEG 2000 codestream (`.j2k`) marker reader/writer and decode/encode orchestration.
+//!
+//! Translated from the OpenJPEG core module `j2k`.
+
 use super::{cio, dwt, event, function_list, image, invert, mct, openjpeg, pi, tcd, thread};
 use openjpeg::opj_prog_order::{Cprl, Lrcp, Pcrl, Rlcp, Rpcl, Unknown};
 use std::ffi::CStr;
