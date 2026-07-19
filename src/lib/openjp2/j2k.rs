@@ -1283,8 +1283,8 @@ pub fn opj_j2k_convert_progression_order(prg_order: openjpeg::opj_prog_order) ->
 }
 
 /// Original C function: `opj_j2k_check_poc_val` (openjpeg/src/lib/openjp2/j2k.c:1662).
-pub unsafe fn opj_j2k_check_poc_val(
-    p_pocs: *const openjpeg::opj_poc,
+pub fn opj_j2k_check_poc_val(
+    p_pocs: &[openjpeg::opj_poc],
     tileno: u32,
     p_nb_pocs: u32,
     p_nb_resolutions: u32,
@@ -1292,60 +1292,57 @@ pub unsafe fn opj_j2k_check_poc_val(
     p_num_layers: u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        debug_assert!(p_nb_pocs > 0);
+    debug_assert!(p_nb_pocs > 0);
 
-        let step_c = 1u32;
-        let step_r = p_num_comps * step_c;
-        let step_l = p_nb_resolutions * step_r;
-        let packet_array_size = (step_l as usize).saturating_mul(p_num_layers as usize);
-        let mut packet_array_storage = vec![0u32; packet_array_size];
-        let packet_array = packet_array_storage.as_mut_ptr();
+    let step_c = 1u32;
+    let step_r = p_num_comps * step_c;
+    let step_l = p_nb_resolutions * step_r;
+    let packet_array_size = (step_l as usize).saturating_mul(p_num_layers as usize);
+    let mut packet_array_storage = vec![0u32; packet_array_size];
 
-        for i in 0..p_nb_pocs {
-            let poc = p_pocs.add(i as usize);
-            if tileno + 1 == (*poc).tile {
-                let mut index = step_r * (*poc).resno0;
-                let res_end = (*poc).resno1.min(p_nb_resolutions);
-                let comp_end = (*poc).compno1.min(p_num_comps);
-                let lay_end = (*poc).layno1.min(p_num_layers);
+    for i in 0..p_nb_pocs {
+        let poc = &p_pocs[i as usize];
+        if tileno + 1 == poc.tile {
+            let mut index = step_r * poc.resno0;
+            let res_end = poc.resno1.min(p_nb_resolutions);
+            let comp_end = poc.compno1.min(p_num_comps);
+            let lay_end = poc.layno1.min(p_num_layers);
 
-                for _resno in (*poc).resno0..res_end {
-                    let mut res_index = index + (*poc).compno0 * step_c;
-                    for _compno in (*poc).compno0..comp_end {
-                        let layno0 = 0u32;
-                        let mut comp_index = res_index + layno0 * step_l;
-                        for _layno in layno0..lay_end {
-                            *packet_array.add(comp_index as usize) = 1;
-                            comp_index += step_l;
-                        }
-                        res_index += step_c;
+            for _resno in poc.resno0..res_end {
+                let mut res_index = index + poc.compno0 * step_c;
+                for _compno in poc.compno0..comp_end {
+                    let layno0 = 0u32;
+                    let mut comp_index = res_index + layno0 * step_l;
+                    for _layno in layno0..lay_end {
+                        packet_array_storage[comp_index as usize] = 1;
+                        comp_index += step_l;
                     }
-                    index += step_r;
+                    res_index += step_c;
                 }
+                index += step_r;
             }
         }
-
-        let mut index = 0u32;
-        let mut loss = false;
-        for _layno in 0..p_num_layers {
-            for _resno in 0..p_nb_resolutions {
-                for _compno in 0..p_num_comps {
-                    loss |= *packet_array.add(index as usize) != 1;
-                    index += step_c;
-                }
-            }
-        }
-
-        if loss {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Missing packets possible loss of data\n",
-            );
-        }
-
-        !loss
     }
+
+    let mut index = 0u32;
+    let mut loss = false;
+    for _layno in 0..p_num_layers {
+        for _resno in 0..p_nb_resolutions {
+            for _compno in 0..p_num_comps {
+                loss |= packet_array_storage[index as usize] != 1;
+                index += step_c;
+            }
+        }
+    }
+
+    if loss {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Missing packets possible loss of data\n",
+        );
+    }
+
+    !loss
 }
 
 /// Original C function: `opj_j2k_get_num_tp` (openjpeg/src/lib/openjp2/j2k.c:1749).
@@ -6197,7 +6194,7 @@ pub unsafe fn opj_j2k_setup_encoder(
                 }
                 if numpocs_tile != 0 {
                     opj_j2k_check_poc_val(
-                        parameters.poc.as_ptr(),
+                        &parameters.poc,
                         tileno,
                         parameters.numpocs,
                         parameters.numresolution as u32,
