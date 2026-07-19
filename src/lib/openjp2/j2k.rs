@@ -2010,7 +2010,7 @@ pub unsafe fn opj_j2k_read_cod(
 }
 
 /// Original C function: `opj_j2k_write_coc` (openjpeg/src/lib/openjp2/j2k.c:2792).
-pub unsafe fn opj_j2k_write_coc(
+pub fn opj_j2k_write_coc(
     p_j2k: &mut opj_j2k,
     p_comp_no: u32,
     p_stream: &mut dyn cio::CodecStream,
@@ -2035,31 +2035,25 @@ pub unsafe fn opj_j2k_write_coc(
         p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_coc_size;
     }
 
-    let l_written_size = match opj_j2k_write_coc_in_memory(
+    // Move the header scratch out so write_coc_in_memory can take &mut p_j2k
+    // without aliasing it; restored after streaming (heap buffer preserved).
+    let mut buf = core::mem::take(&mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage);
+    let result = opj_j2k_write_coc_in_memory(
         p_j2k,
         p_comp_no,
-        core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_coc_size as usize,
-        ),
+        &mut buf[..l_coc_size as usize],
         p_manager,
-    ) {
-        Ok(bytes_written) => bytes_written,
-        Err(_) => return false,
+    );
+    let ok = match result {
+        Ok(l_written_size) => {
+            p_stream.write(&buf[..l_written_size as usize], p_manager)
+                == Ok(l_written_size as usize)
+        }
+        Err(_) => false,
     };
+    p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage = buf;
 
-    if p_stream.write(
-        core::slice::from_raw_parts(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_written_size as usize,
-        ),
-        p_manager,
-    ) != Ok(l_written_size as usize)
-    {
-        return false;
-    }
-
-    true
+    ok
 }
 
 /// Original C function: `opj_j2k_compare_coc` (openjpeg/src/lib/openjp2/j2k.c:2843).
@@ -2268,7 +2262,7 @@ pub unsafe fn opj_j2k_read_qcd(
 }
 
 /// Original C function: `opj_j2k_write_qcc` (openjpeg/src/lib/openjp2/j2k.c:3097).
-pub unsafe fn opj_j2k_write_qcc(
+pub fn opj_j2k_write_qcc(
     p_j2k: &mut opj_j2k,
     p_comp_no: u32,
     p_stream: &mut dyn cio::CodecStream,
@@ -2292,31 +2286,25 @@ pub unsafe fn opj_j2k_write_qcc(
         p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_qcc_size;
     }
 
-    let l_written_size = match opj_j2k_write_qcc_in_memory(
+    // Move the header scratch out so write_qcc_in_memory can take &mut p_j2k
+    // without aliasing it; restored after streaming (heap buffer preserved).
+    let mut buf = core::mem::take(&mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage);
+    let result = opj_j2k_write_qcc_in_memory(
         p_j2k,
         p_comp_no,
-        core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_qcc_size as usize,
-        ),
+        &mut buf[..l_qcc_size as usize],
         p_manager,
-    ) {
-        Ok(bytes_written) => bytes_written,
-        Err(_) => return false,
+    );
+    let ok = match result {
+        Ok(l_written_size) => {
+            p_stream.write(&buf[..l_written_size as usize], p_manager)
+                == Ok(l_written_size as usize)
+        }
+        Err(_) => false,
     };
+    p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage = buf;
 
-    if p_stream.write(
-        core::slice::from_raw_parts(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_written_size as usize,
-        ),
-        p_manager,
-    ) != Ok(l_written_size as usize)
-    {
-        return false;
-    }
-
-    true
+    ok
 }
 
 /// Original C function: `opj_j2k_compare_qcc` (openjpeg/src/lib/openjp2/j2k.c:3142).
