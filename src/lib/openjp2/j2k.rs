@@ -1067,7 +1067,7 @@ impl function_list::Procedure<opj_j2k> for J2kMctValidation {
         _stream: &mut dyn cio::CodecStream,
         _events: &mut dyn event::EventReporter,
     ) -> Result<(), function_list::ProcedureError> {
-        if unsafe { opj_j2k_mct_validation(codec) } {
+        if opj_j2k_mct_validation(codec) {
             Ok(())
         } else {
             Err(function_list::ProcedureError)
@@ -6617,30 +6617,25 @@ pub fn opj_j2k_setup_decoding_validation(p_j2k: &mut opj_j2k) {
 }
 
 /// Original C function: `opj_j2k_mct_validation` (openjpeg/src/lib/openjp2/j2k.c:8586).
-pub unsafe fn opj_j2k_mct_validation(p_j2k: &mut opj_j2k) -> bool {
-    unsafe {
-        let mut l_is_valid = 1;
+pub fn opj_j2k_mct_validation(p_j2k: &mut opj_j2k) -> bool {
+    let mut l_is_valid = 1;
 
-        if (p_j2k.m_cp.rsiz & 0x8200) == 0x8200 {
-            let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
-            let mut l_tcp = p_j2k.m_cp.tcps;
+    if (p_j2k.m_cp.rsiz & 0x8200) == 0x8200 {
+        let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
+        let numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
 
-            for _ in 0..l_nb_tiles {
-                if (*l_tcp).mct == 2 {
-                    let mut l_tccp = (*l_tcp).tccps;
-                    l_is_valid &= (!(*l_tcp).m_mct_coding_matrix.is_null()) as i32;
-
-                    for _ in 0..p_j2k.m_private_image_storage.as_deref().unwrap().numcomps {
-                        l_is_valid &= (((*l_tccp).qmfbid & 1) == 0) as i32;
-                        l_tccp = l_tccp.add(1);
-                    }
+        for tileno in 0..l_nb_tiles as usize {
+            let l_tcp = &p_j2k.m_cp.tcps_storage[tileno];
+            if l_tcp.mct == 2 {
+                l_is_valid &= (!l_tcp.m_mct_coding_matrix.is_null()) as i32;
+                for compno in 0..numcomps as usize {
+                    l_is_valid &= ((l_tcp.tccps_storage[compno].qmfbid & 1) == 0) as i32;
                 }
-                l_tcp = l_tcp.add(1);
             }
         }
-
-        l_is_valid != 0
     }
+
+    l_is_valid != 0
 }
 
 /// Original C function: `opj_j2k_setup_mct_encoding` (openjpeg/src/lib/openjp2/j2k.c:8622).
@@ -6771,47 +6766,45 @@ pub unsafe fn opj_j2k_setup_mct_encoding(
 }
 
 /// Original C function: `opj_j2k_encoding_validation` (openjpeg/src/lib/openjp2/j2k.c:8809).
-pub unsafe fn opj_j2k_encoding_validation(
+pub fn opj_j2k_encoding_validation(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let _ = p_stream;
+    let _ = p_stream;
 
-        let mut l_is_valid = 1;
+    let mut l_is_valid = 1;
 
-        l_is_valid &= (p_j2k.m_specific_param.m_decoder.m_state == 0) as i32;
-        l_is_valid &= (p_j2k.m_procedure_list.is_some()) as i32;
-        l_is_valid &= (p_j2k.m_validation_list.is_some()) as i32;
+    l_is_valid &= (p_j2k.m_specific_param.m_decoder.m_state == 0) as i32;
+    l_is_valid &= (p_j2k.m_procedure_list.is_some()) as i32;
+    l_is_valid &= (p_j2k.m_validation_list.is_some()) as i32;
 
-        let l_tccp = (*p_j2k.m_cp.tcps).tccps;
-        if (*l_tccp).numresolutions == 0 || (*l_tccp).numresolutions > 32 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Number of resolutions is too high in comparison to the size of tiles\n",
-            );
-            return false;
-        }
-
-        if p_j2k.m_cp.tdx < (1u32 << ((*l_tccp).numresolutions - 1)) {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Number of resolutions is too high in comparison to the size of tiles\n",
-            );
-            return false;
-        }
-
-        if p_j2k.m_cp.tdy < (1u32 << ((*l_tccp).numresolutions - 1)) {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Number of resolutions is too high in comparison to the size of tiles\n",
-            );
-            return false;
-        }
-
-        l_is_valid != 0
+    let numresolutions = p_j2k.m_cp.tcps_storage[0].tccps_storage[0].numresolutions;
+    if numresolutions == 0 || numresolutions > 32 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Number of resolutions is too high in comparison to the size of tiles\n",
+        );
+        return false;
     }
+
+    if p_j2k.m_cp.tdx < (1u32 << (numresolutions - 1)) {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Number of resolutions is too high in comparison to the size of tiles\n",
+        );
+        return false;
+    }
+
+    if p_j2k.m_cp.tdy < (1u32 << (numresolutions - 1)) {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Number of resolutions is too high in comparison to the size of tiles\n",
+        );
+        return false;
+    }
+
+    l_is_valid != 0
 }
 
 /// Original C function: `opj_j2k_decoding_validation` (openjpeg/src/lib/openjp2/j2k.c:8860).
