@@ -100,7 +100,7 @@ pub struct V8 {
 pub type opj_encode_and_deinterleave_v_fnptr_type =
     fn(&mut [i32], &mut [i32], u32, bool, u32, u32);
 pub type opj_encode_and_deinterleave_h_one_row_fnptr_type =
-    unsafe fn(*mut i32, *mut i32, u32, bool);
+    fn(&mut [i32], &mut [i32], u32, bool);
 
 /// Horizontal 5-3 DWT encode job executed by the thread pool.
 #[derive(Debug)]
@@ -590,108 +590,99 @@ pub fn opj_dwt_encode_stepsize(
 }
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_h_one_row` (openjpeg/src/lib/openjp2/dwt.c:1332).
-pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row(
-    row: *mut i32,
-    tmp: *mut i32,
+pub fn opj_dwt_encode_and_deinterleave_h_one_row(
+    row: &mut [i32],
+    tmp: &mut [i32],
     width: u32,
     even: bool,
 ) {
-    unsafe {
-        let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
-        let dn = (width - sn as u32) as i32;
+    let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
+    let dn = (width - sn as u32) as i32;
 
-        if even {
-            if width > 1 {
-                let mut i = 0;
-                while i < sn - 1 {
-                    *tmp.add((sn + i) as usize) = *row.add((2 * i + 1) as usize)
-                        - ((*row.add((2 * i) as usize) + *row.add((2 * (i + 1)) as usize)) >> 1);
-                    i += 1;
-                }
-                if width.is_multiple_of(2) {
-                    *tmp.add((sn + i) as usize) =
-                        *row.add((2 * i + 1) as usize) - *row.add((2 * i) as usize);
-                }
-                *row.add(0) += (*tmp.add(sn as usize) + *tmp.add(sn as usize) + 2) >> 2;
-                i = 1;
-                while i < dn {
-                    *row.add(i as usize) = *row.add((2 * i) as usize)
-                        + ((*tmp.add((sn + i - 1) as usize) + *tmp.add((sn + i) as usize) + 2)
-                            >> 2);
-                    i += 1;
-                }
-                if (width % 2) == 1 {
-                    *row.add(i as usize) = *row.add((2 * i) as usize)
-                        + ((*tmp.add((sn + i - 1) as usize) + *tmp.add((sn + i - 1) as usize) + 2)
-                            >> 2);
-                }
-                core::ptr::copy_nonoverlapping(
-                    tmp.add(sn as usize),
-                    row.add(sn as usize),
-                    dn as usize,
-                );
-            }
-        } else if width == 1 {
-            *row *= 2;
-        } else {
-            let mut i = 1;
-            *tmp.add(sn as usize) = *row - *row.add(1);
-            while i < sn {
-                *tmp.add((sn + i) as usize) = *row.add((2 * i) as usize)
-                    - ((*row.add((2 * i + 1) as usize) + *row.add((2 * (i - 1) + 1) as usize))
-                        >> 1);
-                i += 1;
-            }
-            if (width % 2) == 1 {
-                *tmp.add((sn + i) as usize) =
-                    *row.add((2 * i) as usize) - *row.add((2 * (i - 1) + 1) as usize);
-            }
-
-            i = 0;
-            while i < dn - 1 {
-                *row.add(i as usize) = *row.add((2 * i + 1) as usize)
-                    + ((*tmp.add((sn + i) as usize) + *tmp.add((sn + i + 1) as usize) + 2) >> 2);
+    if even {
+        if width > 1 {
+            let mut i = 0;
+            while i < sn - 1 {
+                tmp[(sn + i) as usize] = row[(2 * i + 1) as usize]
+                    - ((row[(2 * i) as usize] + row[(2 * (i + 1)) as usize]) >> 1);
                 i += 1;
             }
             if width.is_multiple_of(2) {
-                *row.add(i as usize) = *row.add((2 * i + 1) as usize)
-                    + ((*tmp.add((sn + i) as usize) + *tmp.add((sn + i) as usize) + 2) >> 2);
+                tmp[(sn + i) as usize] = row[(2 * i + 1) as usize] - row[(2 * i) as usize];
             }
-            core::ptr::copy_nonoverlapping(tmp.add(sn as usize), row.add(sn as usize), dn as usize);
+            row[0] += (tmp[sn as usize] + tmp[sn as usize] + 2) >> 2;
+            i = 1;
+            while i < dn {
+                row[i as usize] = row[(2 * i) as usize]
+                    + ((tmp[(sn + i - 1) as usize] + tmp[(sn + i) as usize] + 2) >> 2);
+                i += 1;
+            }
+            if (width % 2) == 1 {
+                row[i as usize] = row[(2 * i) as usize]
+                    + ((tmp[(sn + i - 1) as usize] + tmp[(sn + i - 1) as usize] + 2) >> 2);
+            }
+            let s = sn as usize;
+            row[s..s + dn as usize].copy_from_slice(&tmp[s..s + dn as usize]);
         }
+    } else if width == 1 {
+        row[0] *= 2;
+    } else {
+        let mut i = 1;
+        tmp[sn as usize] = row[0] - row[1];
+        while i < sn {
+            tmp[(sn + i) as usize] = row[(2 * i) as usize]
+                - ((row[(2 * i + 1) as usize] + row[(2 * (i - 1) + 1) as usize]) >> 1);
+            i += 1;
+        }
+        if (width % 2) == 1 {
+            tmp[(sn + i) as usize] =
+                row[(2 * i) as usize] - row[(2 * (i - 1) + 1) as usize];
+        }
+
+        i = 0;
+        while i < dn - 1 {
+            row[i as usize] = row[(2 * i + 1) as usize]
+                + ((tmp[(sn + i) as usize] + tmp[(sn + i + 1) as usize] + 2) >> 2);
+            i += 1;
+        }
+        if width.is_multiple_of(2) {
+            row[i as usize] = row[(2 * i + 1) as usize]
+                + ((tmp[(sn + i) as usize] + tmp[(sn + i) as usize] + 2) >> 2);
+        }
+        let s = sn as usize;
+        row[s..s + dn as usize].copy_from_slice(&tmp[s..s + dn as usize]);
     }
 }
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_h_one_row_real` (openjpeg/src/lib/openjp2/dwt.c:1386).
-pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
-    row_in: *mut i32,
-    tmp_in: *mut i32,
+pub fn opj_dwt_encode_and_deinterleave_h_one_row_real(
+    row_in: &mut [i32],
+    tmp_in: &mut [i32],
     width: u32,
     even: bool,
 ) {
-    unsafe {
-        let row = row_in as *mut f32;
-        let tmp = tmp_in as *mut f32;
-        let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
-        let dn = (width - sn as u32) as i32;
-        if width == 1 {
-            return;
-        }
-        core::ptr::copy_nonoverlapping(row, tmp, width as usize);
-        opj_dwt_encode_1_real(
-            core::slice::from_raw_parts_mut(tmp, width as usize),
-            dn,
-            sn,
-            if even { 0 } else { 1 },
-        );
-        opj_dwt_deinterleave_h(
-            core::slice::from_raw_parts(tmp_in, width as usize),
-            core::slice::from_raw_parts_mut(row_in, width as usize),
-            dn,
-            sn,
-            if even { 0 } else { 1 },
-        );
+    let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
+    let dn = (width - sn as u32) as i32;
+    if width == 1 {
+        return;
     }
+    let w = width as usize;
+    // Bit-copy row -> tmp (f32 copy == i32 copy of the same bits).
+    tmp_in[..w].copy_from_slice(&row_in[..w]);
+    {
+        // Reinterpret the i32 scratch as f32 for the lifting (same size/align);
+        // deinterleave below reads it back through the i32 view.
+        let tmpf =
+            unsafe { core::slice::from_raw_parts_mut(tmp_in.as_mut_ptr().cast::<f32>(), w) };
+        opj_dwt_encode_1_real(tmpf, dn, sn, if even { 0 } else { 1 });
+    }
+    opj_dwt_deinterleave_h(
+        &tmp_in[..w],
+        &mut row_in[..w],
+        dn,
+        sn,
+        if even { 0 } else { 1 },
+    );
 }
 
 /// Original C function: `opj_dwt_encode_h_func` (openjpeg/src/lib/openjp2/dwt.c:1416).
@@ -702,10 +693,14 @@ pub fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread
             panic!("unexpected thread job payload for opj_dwt_encode_h_func");
         };
         job.h.mem = job.h.mem_storage.as_mut_ptr();
+        let (rw, w) = (job.rw, job.w);
+        let cas0 = job.h.cas == 0;
+        let f = job.p_function;
         let mut j = job.min_j;
         while j < job.max_j {
-            let aj = job.tiledp.add(j as usize * job.w as usize);
-            (job.p_function)(aj, job.h.mem, job.rw, job.h.cas == 0);
+            let aj =
+                core::slice::from_raw_parts_mut(job.tiledp.add(j as usize * w as usize), rw as usize);
+            f(aj, &mut job.h.mem_storage, rw, cas0);
             j += 1;
         }
     }
@@ -1077,7 +1072,6 @@ pub fn opj_dwt_encode_procedure(
             .checked_mul(NB_ELTS_V8)
             .ok_or(DwtError::BufferSizeOverflow)?;
         let mut bj_storage = vec![0; l_data_size];
-        let bj = bj_storage.as_mut_ptr();
 
         while {
             let old = l;
@@ -1163,8 +1157,11 @@ pub fn opj_dwt_encode_procedure(
             if num_threads <= 1 || rh <= 1 {
                 let mut j = 0;
                 while j < rh {
-                    let aj = tiledp.add(j as usize * w as usize);
-                    p_encode_and_deinterleave_h_one_row(aj, bj, rw, cas_row == 0);
+                    let aj = core::slice::from_raw_parts_mut(
+                        tiledp.add(j as usize * w as usize),
+                        rw as usize,
+                    );
+                    p_encode_and_deinterleave_h_one_row(aj, &mut bj_storage, rw, cas_row == 0);
                     j += 1;
                 }
             } else {
