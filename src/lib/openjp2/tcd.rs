@@ -420,7 +420,7 @@ pub fn opj_tcd_create(p_is_decoder: bool) -> Box<opj_tcd> {
 }
 
 /// Original C function: `opj_tcd_rateallocate_fixed` (openjpeg/src/lib/openjp2/tcd.c:232).
-pub unsafe fn opj_tcd_rateallocate_fixed(tcd: &mut opj_tcd) {
+pub fn opj_tcd_rateallocate_fixed(tcd: &mut opj_tcd) {
     unsafe {
         let mut layno = 0;
         while layno < (*tcd.tcp).numlayers {
@@ -565,7 +565,7 @@ pub fn opj_tcd_makelayer(tcd: &mut opj_tcd, layno: u32, thresh: f64, final_: boo
 }
 
 /// Original C function: `opj_tcd_makelayer_fixed` (openjpeg/src/lib/openjp2/tcd.c:355).
-pub unsafe fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: bool) {
+pub fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: bool) {
     unsafe {
         let tcd_tile = (*tcd.tcd_image).tiles;
         let tcd_tcp = tcd.tcp;
@@ -1028,7 +1028,7 @@ pub fn opj_alloc_tile_component_data(l_tilec: &mut opj_tcd_tilecomp) {
 }
 
 /// Original C function: `opj_tcd_init_tile` (openjpeg/src/lib/openjp2/tcd.c:791).
-pub unsafe fn opj_tcd_init_tile(
+pub fn opj_tcd_init_tile(
     p_tcd: &mut opj_tcd,
     p_tile_no: u32,
     is_encoder: bool,
@@ -1481,15 +1481,13 @@ pub fn opj_tcd_init_encode_tile(
     p_tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        opj_tcd_init_tile(
-            p_tcd,
-            p_tile_no,
-            true,
-            size_of::<opj_tcd_cblk_enc>(),
-            p_manager,
-        )
-    }
+    opj_tcd_init_tile(
+        p_tcd,
+        p_tile_no,
+        true,
+        size_of::<opj_tcd_cblk_enc>(),
+        p_manager,
+    )
 }
 
 /// Original C function: `opj_tcd_init_decode_tile` (openjpeg/src/lib/openjp2/tcd.c:1273).
@@ -1498,15 +1496,13 @@ pub fn opj_tcd_init_decode_tile(
     p_tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        opj_tcd_init_tile(
-            p_tcd,
-            p_tile_no,
-            false,
-            size_of::<opj_tcd_cblk_dec>(),
-            p_manager,
-        )
-    }
+    opj_tcd_init_tile(
+        p_tcd,
+        p_tile_no,
+        false,
+        size_of::<opj_tcd_cblk_dec>(),
+        p_manager,
+    )
 }
 
 /// Original C function: `opj_tcd_code_block_enc_allocate` (openjpeg/src/lib/openjp2/tcd.c:1283).
@@ -2651,8 +2647,7 @@ pub fn opj_tcd_rate_allocate_encode(
     {
         opj_tcd_rateallocate(p_tcd, p_dest_data, p_cstr_info, p_manager);
     } else {
-        // Safety: opj_tcd_rateallocate_fixed is still an unsafe function.
-        unsafe { opj_tcd_rateallocate_fixed(p_tcd) };
+        opj_tcd_rateallocate_fixed(p_tcd);
     }
 }
 
