@@ -58,7 +58,14 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
   - [ ] `dwt` remaining: the v8 **interleave** functions have uncertain input-buffer
     lengths (unsafe to slice with a guessed length) and the dispatchers take
     `DwtLocal`/tile structs — the harder structural tier.
-  - [ ] modules `mqc` (decode path), `t1`, `tcd`, `pi`, `t2`.
+  - [~] module `pi` swept: unsafe fns **19 → 4** — all packet-iterator next()
+    dispatchers, the decode/encode POC update pairs, and the encoding-parameter
+    calculators (`get_all_encoding_parameters` + precinct `prcw/prch_storage`).
+    Remaining 4 are the array-building constructors (`pi_create`, `create_decode`,
+    `initialise_encode`, `create_encode`) — structural (raw-pointer scaffolding).
+  - [ ] modules `mqc` (decode path — `bp`/`start` are raw cursors over *borrowed*
+    code-block buffers; needs threaded slices/offsets, P4-adjacent), `t1`, `tcd`
+    (borrowed `image`/`tcp`/`tcd_image`), `t2`.
     **Refined understanding of the c2rust `*mut T` + `Vec` storage pattern:**
     - When the raw `field` is just a cached `field_storage.as_mut_ptr()`, code that
       does `(*field.add(i)).x` can be rewritten as `field_storage[i].x` — **safe,
@@ -77,9 +84,9 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       fill+stream `buf`, then restore `…scratch_storage = buf`. The heap allocation
       (and the cached raw ptr) survive the move, so it stays bit-exact. Applied to
       `write_poc/coc/qcc/eoc` and their `*_in_memory` helpers.
-    - **j2k progress:** unsafe fns 134 → 117 via the two patterns above (all size/
-      compare helpers, `get_num_tp`, and the poc/coc/qcc/eoc writer pairs). Crate-wide
-      `unsafe fn` count 435 → ~301 (~31%). Remaining j2k unsafe is now the harder tier:
+    - **j2k progress:** unsafe fns 134 → 116 via the two patterns above (all size/
+      compare helpers, `get_num_tp`, the poc/coc/qcc/eoc writer pairs, and `read_coc`).
+      Crate-wide `unsafe fn` count 435 → ~291 (~33%). Remaining j2k unsafe is the harder tier:
       raw C-string fields (`m_cp.comment` in `write_com`), thinly gate-covered marker
       writers (tlm/rgn/mct-mcc-mco/cbd records), the `read_*` markers that alias
       `default_tcp`, and the structural lifetime cases (borrowed `image`/stream).
