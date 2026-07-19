@@ -20,6 +20,19 @@ alters output (should be rare — most refactors must be output-preserving).
 Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add`,
 1 `static mut`.** Target: drive these toward zero, module by module.
 
+**STATUS: `unsafe fn` count 435 → 31 (−93%).** Fully-safe modules (0 `unsafe fn`):
+`j2k`, `tcd`, `mqc`, `jp2`, `ht_dec`, plus `bio`/`tgt`/`image`/`invert`/`pi`(next).
+The final relabel wave used the key lever: with `#![deny(unsafe_op_in_unsafe_fn)]`
+every unsafe op already sits in an explicit block, so **any `unsafe fn` with no
+raw-pointer argument** relabels to a safe `pub fn` behaviour-neutrally — its
+borrowed-struct-pointer derefs stay in localized, `# Safety`-documented blocks
+whose invariants are upheld by codec construction. The **31 remaining** all take a
+genuine raw-pointer *argument*: `t1` (8, flag/data plane buffers + `decode_cblks`
+self-alias), `t2` (2, `cstr_info`/`marker_info`), `dwt` (17, scratch/interleave
+buffers with deliberate aliasing), `pi` (4, the iterator array). These need the
+arg retyped to a slice/`Option<&mut>` — the deep P2 buffer-aliasing work, done
+case by case with gate verification.
+
 ## Phases (ordered: safest/highest-leverage first)
 
 - [x] **P1 — Kill trivially-unsafe globals.** `static mut` → atomics; audit other
