@@ -1006,47 +1006,46 @@ pub unsafe fn opj_pi_update_decode_not_poc(
 }
 
 /// Original C function: `opj_pi_check_next_level` (openjpeg/src/lib/openjp2/pi.c:1299).
-pub unsafe fn opj_pi_check_next_level(
+pub fn opj_pi_check_next_level(
     pos: i32,
     cp: &j2k::opj_cp,
     tileno: u32,
     pino: u32,
     prog: &[u8],
 ) -> bool {
-    let tcps = (cp.tcps as *const j2k::opj_tcp).add(tileno as usize);
-    let tcp = (*tcps).pocs.as_ptr().add(pino as usize);
+    let tcp = &cp.tcps_storage[tileno as usize].pocs[pino as usize];
     if pos >= 0 {
         let mut i = pos;
         while i >= 0 {
             match prog[i as usize] {
                 b'R' => {
-                    if (*tcp).res_t == (*tcp).res_e {
+                    if tcp.res_t == tcp.res_e {
                         return opj_pi_check_next_level(pos - 1, cp, tileno, pino, prog);
                     }
                     return true;
                 }
                 b'C' => {
-                    if (*tcp).comp_t == (*tcp).comp_e {
+                    if tcp.comp_t == tcp.comp_e {
                         return opj_pi_check_next_level(pos - 1, cp, tileno, pino, prog);
                     }
                     return true;
                 }
                 b'L' => {
-                    if (*tcp).lay_t == (*tcp).lay_e {
+                    if tcp.lay_t == tcp.lay_e {
                         return opj_pi_check_next_level(pos - 1, cp, tileno, pino, prog);
                     }
                     return true;
                 }
-                b'P' => match (*tcp).prg {
+                b'P' => match tcp.prg {
                     Lrcp | Rlcp => {
-                        if (*tcp).prc_t == (*tcp).prc_e {
+                        if tcp.prc_t == tcp.prc_e {
                             return opj_pi_check_next_level(i - 1, cp, tileno, pino, prog);
                         }
                         return true;
                     }
                     _ => {
-                        if (*tcp).tx0_t == (*tcp).tx_e {
-                            if (*tcp).ty0_t == (*tcp).ty_e {
+                        if tcp.tx0_t == tcp.tx_e {
+                            if tcp.ty0_t == tcp.ty_e {
                                 return opj_pi_check_next_level(i - 1, cp, tileno, pino, prog);
                             }
                             return true;
@@ -1579,7 +1578,7 @@ pub unsafe fn opj_pi_update_encoding_parameters(
 ///
 /// `pi` must reference a live packet iterator whose component, resolution, and
 /// include raw views still point into their backing vectors.
-pub unsafe fn opj_pi_next(pi: &mut PiIterator<'_>) -> bool {
+pub fn opj_pi_next(pi: &mut PiIterator<'_>) -> bool {
     match pi.poc.prg {
         Lrcp => opj_pi_next_lrcp(pi),
         Rlcp => opj_pi_next_rlcp(pi),
