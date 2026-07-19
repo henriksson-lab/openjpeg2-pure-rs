@@ -1474,7 +1474,7 @@ pub unsafe fn opj_tcd_init_tile(
 }
 
 /// Original C function: `opj_tcd_init_encode_tile` (openjpeg/src/lib/openjp2/tcd.c:1266).
-pub unsafe fn opj_tcd_init_encode_tile(
+pub fn opj_tcd_init_encode_tile(
     p_tcd: &mut opj_tcd,
     p_tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
@@ -1491,7 +1491,7 @@ pub unsafe fn opj_tcd_init_encode_tile(
 }
 
 /// Original C function: `opj_tcd_init_decode_tile` (openjpeg/src/lib/openjp2/tcd.c:1273).
-pub unsafe fn opj_tcd_init_decode_tile(
+pub fn opj_tcd_init_decode_tile(
     p_tcd: &mut opj_tcd,
     p_tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
