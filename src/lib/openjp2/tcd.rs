@@ -1997,10 +1997,12 @@ pub fn opj_tcd_t2_decode(
 }
 
 /// Original C function: `opj_tcd_t1_decode` (openjpeg/src/lib/openjp2/tcd.c:2044).
-pub unsafe fn opj_tcd_t1_decode(
+pub fn opj_tcd_t1_decode(
     p_tcd: &mut opj_tcd,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<(), TcdError> {
+    // Borrowed p_tcd.tcd_image/tcp derefs + the still-unsafe self-aliasing
+    // opj_t1_decode_cblks call (raw tilec pointing into p_tcd) stay here.
     unsafe {
         let l_tile = (*p_tcd.tcd_image).tiles;
         let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
