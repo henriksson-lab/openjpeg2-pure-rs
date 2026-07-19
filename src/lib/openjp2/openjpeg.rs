@@ -1326,7 +1326,7 @@ pub fn opj_setup_encoder(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private` until destruction.
             jp2::opj_jp2_setup_encoder(

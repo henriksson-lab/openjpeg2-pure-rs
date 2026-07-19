@@ -675,7 +675,7 @@ pub fn opj_jp2_check_color(
 }
 
 /// Original C function: `opj_jp2_apply_pclr` (openjpeg/src/lib/openjp2/jp2.c:1036).
-pub unsafe fn opj_jp2_apply_pclr(
+pub fn opj_jp2_apply_pclr(
     image: &mut openjpeg::opj_image,
     color: &mut opj_jp2_color,
     p_manager: &mut dyn event::EventReporter,
@@ -1158,7 +1158,7 @@ pub fn opj_jp2_apply_color_postprocessing(
                 jp2.color.jp2_pclr.take();
             } else {
                 // Safety: opj_jp2_apply_pclr is still an unsafe function.
-                let ok = unsafe { opj_jp2_apply_pclr(p_image, &mut jp2.color, p_manager) };
+                let ok = { opj_jp2_apply_pclr(p_image, &mut jp2.color, p_manager) };
                 if !ok {
                     return false;
                 }
@@ -1384,7 +1384,7 @@ pub fn opj_jp2_set_threads(jp2: &mut opj_jp2, num_threads: u32) -> Result<(), j2
 }
 
 /// Original C function: `opj_jp2_setup_encoder` (openjpeg/src/lib/openjp2/jp2.c:1904).
-pub unsafe fn opj_jp2_setup_encoder(
+pub fn opj_jp2_setup_encoder(
     jp2: &mut opj_jp2,
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
