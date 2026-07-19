@@ -961,12 +961,9 @@ pub fn opj_read_header(
     }
 
     let image = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; stream
-            // are converted only for the remaining translated J2K boundary.
+        CodecPayload::J2k(j2k) => {
             j2k::opj_j2k_read_header(p_stream, j2k.as_mut(), &mut *l_codec.m_event_reporter)
-        },
+        }
         CodecPayload::Jp2(jp2) => unsafe {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; stream
@@ -1009,15 +1006,11 @@ pub fn opj_set_decoded_components(
             comps_indices,
             &mut *l_codec.m_event_reporter,
         ),
-        CodecPayload::Jp2(jp2) => unsafe {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`.
-            jp2::opj_jp2_set_decoded_components(
-                jp2.as_mut(),
-                comps_indices,
-                &mut *l_codec.m_event_reporter,
-            )
-        },
+        CodecPayload::Jp2(jp2) => jp2::opj_jp2_set_decoded_components(
+            jp2.as_mut(),
+            comps_indices,
+            &mut *l_codec.m_event_reporter,
+        ),
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1481,12 +1474,9 @@ pub fn opj_end_compress(
     }
 
     let ended = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; the stream reference is converted
-            // only for the remaining translated J2K boundary.
+        CodecPayload::J2k(j2k) => {
             j2k::opj_j2k_end_compress(j2k.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
-        },
+        }
         CodecPayload::Jp2(jp2) => unsafe {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; the stream reference is converted

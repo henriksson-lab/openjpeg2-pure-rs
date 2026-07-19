@@ -5403,74 +5403,71 @@ pub fn opj_j2k_get_imf_max_nl(
 }
 
 /// Original C function: `opj_j2k_set_imf_parameters` (openjpeg/src/lib/openjp2/j2k.c:7151).
-#[allow(unused_unsafe)]
-pub unsafe fn opj_j2k_set_imf_parameters(
+pub fn opj_j2k_set_imf_parameters(
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
 ) {
-    unsafe {
-        let rsiz = parameters.rsiz;
-        let profile = rsiz & 0xff00;
+    let rsiz = parameters.rsiz;
+    let profile = rsiz & 0xff00;
 
-        if parameters.cblockw_init == OPJ_COMP_PARAM_DEFAULT_CBLOCKW
-            && parameters.cblockh_init == OPJ_COMP_PARAM_DEFAULT_CBLOCKH
-        {
-            parameters.cblockw_init = 32;
-            parameters.cblockh_init = 32;
+    if parameters.cblockw_init == OPJ_COMP_PARAM_DEFAULT_CBLOCKW
+        && parameters.cblockh_init == OPJ_COMP_PARAM_DEFAULT_CBLOCKH
+    {
+        parameters.cblockw_init = 32;
+        parameters.cblockh_init = 32;
+    }
+
+    parameters.tp_flag = b'C' as i8;
+    parameters.tp_on = 1;
+
+    if parameters.prog_order == Lrcp {
+        parameters.prog_order = Cprl;
+    }
+
+    if profile == OPJ_PROFILE_IMF_2K
+        || profile == OPJ_PROFILE_IMF_4K
+        || profile == OPJ_PROFILE_IMF_8K
+    {
+        parameters.irreversible = true;
+    }
+
+    if parameters.numresolution == OPJ_COMP_PARAM_DEFAULT_NUMRESOLUTION
+        && image.x0 == 0
+        && image.y0 == 0
+    {
+        let max_nl = opj_j2k_get_imf_max_nl(parameters, image);
+        if max_nl >= 0 && parameters.numresolution > max_nl {
+            parameters.numresolution = max_nl + 1;
         }
 
-        parameters.tp_flag = b'C' as i8;
-        parameters.tp_on = 1;
-
-        if parameters.prog_order == Lrcp {
-            parameters.prog_order = Cprl;
-        }
-
-        if profile == OPJ_PROFILE_IMF_2K
-            || profile == OPJ_PROFILE_IMF_4K
-            || profile == OPJ_PROFILE_IMF_8K
-        {
-            parameters.irreversible = true;
-        }
-
-        if parameters.numresolution == OPJ_COMP_PARAM_DEFAULT_NUMRESOLUTION
-            && image.x0 == 0
-            && image.y0 == 0
-        {
-            let max_nl = opj_j2k_get_imf_max_nl(parameters, image);
-            if max_nl >= 0 && parameters.numresolution > max_nl {
-                parameters.numresolution = max_nl + 1;
-            }
-
-            if !parameters.tile_size_on {
-                while parameters.numresolution > 0 {
-                    if image.x1 < (1_u32 << (parameters.numresolution as u32 - 1)) {
-                        parameters.numresolution -= 1;
-                        continue;
-                    }
-                    if image.y1 < (1_u32 << (parameters.numresolution as u32 - 1)) {
-                        parameters.numresolution -= 1;
-                        continue;
-                    }
-                    break;
+        if !parameters.tile_size_on {
+            while parameters.numresolution > 0 {
+                if image.x1 < (1_u32 << (parameters.numresolution as u32 - 1)) {
+                    parameters.numresolution -= 1;
+                    continue;
                 }
+                if image.y1 < (1_u32 << (parameters.numresolution as u32 - 1)) {
+                    parameters.numresolution -= 1;
+                    continue;
+                }
+                break;
             }
         }
+    }
 
-        if parameters.csty == 0 {
-            parameters.csty |= J2K_CP_CSTY_PRT as i32;
-            if parameters.numresolution == 1 {
-                parameters.res_spec = 1;
-                parameters.prcw_init[0] = 128;
-                parameters.prch_init[0] = 128;
-            } else {
-                let mut i = 0;
-                parameters.res_spec = parameters.numresolution - 1;
-                while i < parameters.res_spec {
-                    parameters.prcw_init[i as usize] = 256;
-                    parameters.prch_init[i as usize] = 256;
-                    i += 1;
-                }
+    if parameters.csty == 0 {
+        parameters.csty |= J2K_CP_CSTY_PRT as i32;
+        if parameters.numresolution == 1 {
+            parameters.res_spec = 1;
+            parameters.prcw_init[0] = 128;
+            parameters.prch_init[0] = 128;
+        } else {
+            let mut i = 0;
+            parameters.res_spec = parameters.numresolution - 1;
+            while i < parameters.res_spec {
+                parameters.prcw_init[i as usize] = 256;
+                parameters.prch_init[i as usize] = 256;
+                i += 1;
             }
         }
     }
@@ -6550,51 +6547,48 @@ pub fn opj_j2k_end_decompress() -> bool {
 }
 
 /// Original C function: `opj_j2k_read_header` (openjpeg/src/lib/openjp2/j2k.c:8490).
-#[allow(unused_unsafe)]
-pub unsafe fn opj_j2k_read_header(
+pub fn opj_j2k_read_header(
     p_stream: &mut dyn cio::CodecStream,
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
 ) -> Option<Box<openjpeg::opj_image>> {
-    unsafe {
-        p_j2k.m_private_image_storage = Some(image::opj_image_create0());
+    p_j2k.m_private_image_storage = Some(image::opj_image_create0());
 
-        opj_j2k_setup_decoding_validation(p_j2k);
+    opj_j2k_setup_decoding_validation(p_j2k);
 
-        // Leave an empty placeholder (not None) so validators that inspect
-        // `m_validation_list`/`m_procedure_list` during execution still see `Some`,
-        // matching the C where the list stays attached to the struct while running.
-        let mut validation_list = core::mem::replace(
-            &mut p_j2k.m_validation_list,
-            Some(function_list::ProcedureList::default()),
-        )
-        .unwrap();
-        let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
-        p_j2k.m_validation_list = Some(validation_list);
-        if validation_result.is_err() {
-            return None;
-        }
-
-        opj_j2k_setup_header_reading(p_j2k);
-
-        let mut procedure_list = core::mem::replace(
-            &mut p_j2k.m_procedure_list,
-            Some(function_list::ProcedureList::default()),
-        )
-        .unwrap();
-        let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
-        p_j2k.m_procedure_list = Some(procedure_list);
-        if procedure_result.is_err() {
-            return None;
-        }
-
-        let mut image = image::opj_image_create0();
-        image::opj_copy_image_header(
-            p_j2k.m_private_image_storage.as_deref().unwrap(),
-            &mut image,
-        );
-        Some(image)
+    // Leave an empty placeholder (not None) so validators that inspect
+    // `m_validation_list`/`m_procedure_list` during execution still see `Some`,
+    // matching the C where the list stays attached to the struct while running.
+    let mut validation_list = core::mem::replace(
+        &mut p_j2k.m_validation_list,
+        Some(function_list::ProcedureList::default()),
+    )
+    .unwrap();
+    let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
+    p_j2k.m_validation_list = Some(validation_list);
+    if validation_result.is_err() {
+        return None;
     }
+
+    opj_j2k_setup_header_reading(p_j2k);
+
+    let mut procedure_list = core::mem::replace(
+        &mut p_j2k.m_procedure_list,
+        Some(function_list::ProcedureList::default()),
+    )
+    .unwrap();
+    let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
+    p_j2k.m_procedure_list = Some(procedure_list);
+    if procedure_result.is_err() {
+        return None;
+    }
+
+    let mut image = image::opj_image_create0();
+    image::opj_copy_image_header(
+        p_j2k.m_private_image_storage.as_deref().unwrap(),
+        &mut image,
+    );
+    Some(image)
 }
 
 /// Original C function: `opj_j2k_setup_header_reading` (openjpeg/src/lib/openjp2/j2k.c:8545).
@@ -7169,7 +7163,6 @@ pub fn opj_j2k_exec(
 }
 
 /// Original C function: `opj_j2k_copy_default_tcp_and_create_tcd` (openjpeg/src/lib/openjp2/j2k.c:9193).
-#[allow(unused_unsafe)]
 pub unsafe fn opj_j2k_copy_default_tcp_and_create_tcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
@@ -7320,100 +7313,97 @@ fn opj_j2k_get_marker_handler(p_id: u32) -> &'static MarkerHandler {
 }
 
 /// Original C function: `opj_j2k_need_nb_tile_parts_correction` (openjpeg/src/lib/openjp2/j2k.c:9593).
-#[allow(unused_unsafe)]
-unsafe fn opj_j2k_need_nb_tile_parts_correction(
+fn opj_j2k_need_nb_tile_parts_correction(
     p_stream: &mut dyn cio::CodecStream,
     tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<bool, ()> {
-    unsafe {
-        let mut l_header_data = [0u8; 10];
-        let final_current_part;
-        let final_num_parts;
+    let mut l_header_data = [0u8; 10];
+    let final_current_part;
+    let final_num_parts;
 
-        if !p_stream.has_seek() {
+    if !p_stream.has_seek() {
+        return Ok(false);
+    }
+
+    let l_stream_pos_backup = p_stream.tell();
+    if l_stream_pos_backup == -1 {
+        return Ok(false);
+    }
+
+    loop {
+        if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
+            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+                return Err(());
+            }
             return Ok(false);
         }
 
-        let l_stream_pos_backup = p_stream.tell();
-        if l_stream_pos_backup == -1 {
+        let l_current_marker = cio::opj_read_bytes_be_buf(&l_header_data, 2);
+
+        if l_current_marker != J2K_MS_SOT {
+            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+                return Err(());
+            }
             return Ok(false);
         }
 
-        loop {
-            if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
-                if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
-                    return Err(());
-                }
-                return Ok(false);
-            }
-
-            let l_current_marker = cio::opj_read_bytes_be_buf(&l_header_data, 2);
-
-            if l_current_marker != J2K_MS_SOT {
-                if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
-                    return Err(());
-                }
-                return Ok(false);
-            }
-
-            if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-                return Err(());
-            }
-
-            let mut l_marker_size = cio::opj_read_bytes_be_buf(&l_header_data, 2);
-
-            if l_marker_size != 10 {
-                p_manager.emit(event::EventKind::Error, c"Inconsistent marker size\n");
-                return Err(());
-            }
-            l_marker_size = l_marker_size.wrapping_sub(2);
-
-            if p_stream.read(&mut l_header_data[..l_marker_size as usize], p_manager)
-                != Ok(l_marker_size as usize)
-            {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-                return Err(());
-            }
-
-            let Some((tile_no_value, tot_len, current_part, num_parts)) =
-                opj_j2k_get_sot_values(&l_header_data[..l_marker_size as usize], p_manager)
-            else {
-                return Err(());
-            };
-            if tile_no_value == tile_no {
-                final_current_part = current_part;
-                final_num_parts = num_parts;
-                break;
-            }
-
-            if tot_len < 14 {
-                if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
-                    return Err(());
-                }
-                return Ok(false);
-            }
-            let skip_len = tot_len.wrapping_sub(12);
-            if !matches!(
-                p_stream.skip(skip_len as i64, p_manager),
-                Ok(skip) if skip.bytes == skip_len as i64
-            ) {
-                if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
-                    return Err(());
-                }
-                return Ok(false);
-            }
-        }
-
-        let correction_needed = final_current_part == final_num_parts;
-
-        if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+        if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
+            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
             return Err(());
         }
 
-        Ok(correction_needed)
+        let mut l_marker_size = cio::opj_read_bytes_be_buf(&l_header_data, 2);
+
+        if l_marker_size != 10 {
+            p_manager.emit(event::EventKind::Error, c"Inconsistent marker size\n");
+            return Err(());
+        }
+        l_marker_size = l_marker_size.wrapping_sub(2);
+
+        if p_stream.read(&mut l_header_data[..l_marker_size as usize], p_manager)
+            != Ok(l_marker_size as usize)
+        {
+            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+            return Err(());
+        }
+
+        let Some((tile_no_value, tot_len, current_part, num_parts)) =
+            opj_j2k_get_sot_values(&l_header_data[..l_marker_size as usize], p_manager)
+        else {
+            return Err(());
+        };
+        if tile_no_value == tile_no {
+            final_current_part = current_part;
+            final_num_parts = num_parts;
+            break;
+        }
+
+        if tot_len < 14 {
+            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+                return Err(());
+            }
+            return Ok(false);
+        }
+        let skip_len = tot_len.wrapping_sub(12);
+        if !matches!(
+            p_stream.skip(skip_len as i64, p_manager),
+            Ok(skip) if skip.bytes == skip_len as i64
+        ) {
+            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+                return Err(());
+            }
+            return Ok(false);
+        }
     }
+
+    let correction_needed = final_current_part == final_num_parts;
+
+    if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+        return Err(());
+    }
+
+    Ok(correction_needed)
 }
 
 /// Original C function: `opj_j2k_read_tile_header` (openjpeg/src/lib/openjp2/j2k.c:9701).
@@ -10533,24 +10523,21 @@ pub unsafe fn opj_j2k_encode(
 }
 
 /// Original C function: `opj_j2k_end_compress` (openjpeg/src/lib/openjp2/j2k.c:12761).
-#[allow(unused_unsafe)]
-pub unsafe fn opj_j2k_end_compress(
+pub fn opj_j2k_end_compress(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        opj_j2k_setup_end_compress(p_j2k);
+    opj_j2k_setup_end_compress(p_j2k);
 
-        let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
-        let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
-        p_j2k.m_procedure_list = Some(procedure_list);
-        if procedure_result.is_err() {
-            return false;
-        }
-
-        true
+    let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
+    let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
+    p_j2k.m_procedure_list = Some(procedure_list);
+    if procedure_result.is_err() {
+        return false;
     }
+
+    true
 }
 
 /// Original C function: `opj_j2k_start_compress` (openjpeg/src/lib/openjp2/j2k.c:12777).

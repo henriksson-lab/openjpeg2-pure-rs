@@ -1455,10 +1455,7 @@ pub fn opj_jp2_decoder_set_strict_mode(jp2: &mut opj_jp2, strict: bool) {
 /// # Safety
 ///
 /// `jp2.j2k` must point to the live J2K payload owned by this JP2 codec.
-pub fn opj_jp2_set_threads(
-    jp2: &mut opj_jp2,
-    num_threads: u32,
-) -> Result<(), j2k::J2kThreadError> {
+pub fn opj_jp2_set_threads(jp2: &mut opj_jp2, num_threads: u32) -> Result<(), j2k::J2kThreadError> {
     j2k::opj_j2k_set_threads(jp2.j2k.as_mut().unwrap().as_mut(), num_threads)
 }
 
@@ -2405,16 +2402,13 @@ pub unsafe fn opj_jp2_decode_tile(
 }
 
 /// Original C function: `opj_jp2_set_decoded_components` (openjpeg/src/lib/openjp2/jp2.c:3107).
-#[allow(unused_unsafe)]
-pub unsafe fn opj_jp2_set_decoded_components(
+pub fn opj_jp2_set_decoded_components(
     p_jp2: &mut opj_jp2,
     comps_indices: &[u32],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        j2k::opj_j2k_set_decoded_components(j2k, comps_indices, p_manager)
-    }
+    let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+    j2k::opj_j2k_set_decoded_components(j2k, comps_indices, p_manager)
 }
 
 /// Original C function: `opj_jp2_set_decode_area` (openjpeg/src/lib/openjp2/jp2.c:3117).
@@ -2647,8 +2641,7 @@ pub fn write_prxy(
 }
 
 /// Original C function: `write_fidx` (openjpeg/src/lib/openjp2/jp2.c:3401).
-#[allow(unused_unsafe)]
-pub unsafe fn write_fidx(
+pub fn write_fidx(
     offset_jp2c: i32,
     length_jp2c: i32,
     offset_idx: i32,
@@ -2656,25 +2649,23 @@ pub unsafe fn write_fidx(
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let mut l_data_header = [0u8; 4];
-        let lenp = cio.tell();
-        let _ = cio.skip(4, p_manager);
-        cio::opj_write_bytes_be_buf(&mut l_data_header[..], JPIP_FIDX, 4);
-        let _ = cio.write(&l_data_header[..4], p_manager);
-        write_prxy(
-            offset_jp2c,
-            length_jp2c,
-            offset_idx,
-            length_idx,
-            cio,
-            p_manager,
-        );
-        let len = cio.tell() - lenp;
-        let _ = cio.seek(lenp, p_manager);
-        cio::opj_write_bytes_be_buf(&mut l_data_header[..], len as u32, 4);
-        let _ = cio.write(&l_data_header[..4], p_manager);
-        let _ = cio.seek(lenp + len, p_manager);
-        len as i32
-    }
+    let mut l_data_header = [0u8; 4];
+    let lenp = cio.tell();
+    let _ = cio.skip(4, p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], JPIP_FIDX, 4);
+    let _ = cio.write(&l_data_header[..4], p_manager);
+    write_prxy(
+        offset_jp2c,
+        length_jp2c,
+        offset_idx,
+        length_idx,
+        cio,
+        p_manager,
+    );
+    let len = cio.tell() - lenp;
+    let _ = cio.seek(lenp, p_manager);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], len as u32, 4);
+    let _ = cio.write(&l_data_header[..4], p_manager);
+    let _ = cio.seek(lenp + len, p_manager);
+    len as i32
 }
