@@ -1,0 +1,6007 @@
+# Explicit CCC mapping for the OpenJPEG libopenjp2 core translation scaffold.
+# `other` paths are the original C files; `rust` paths mirror merged .c/.h Rust modules.
+
+# CCC's C parser does not currently surface these real `image.c` API functions,
+# but they are part of the core translation scope.
+ignore_rust = [
+    "default",
+    "opj_image_create",
+    "opj_image_tile_create",
+    "opj_get_cstr_info",
+    "opj_get_cstr_index",
+    "opj_mqc_decode",
+    "fprintf",
+    "getenv",
+]
+
+[[entries]]
+rust = "opj_bio"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio"
+other_path = "openjpeg/src/lib/openjp2/bio.h"
+other_line = 56
+# kind = "struct"
+
+[[entries]]
+rust = "opj_bio_byteout"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_byteout"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 75
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_bytein"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_bytein"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 86
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_getbit"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_getbit"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 97
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_create"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_create"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 113
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_destroy"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_destroy"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 119
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_numbytes"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_numbytes"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 126
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_init_enc"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_init_enc"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 131
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_init_dec"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_init_dec"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 140
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_putbit"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_putbit"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 149
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_write"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_write"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 159
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_read"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_read"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 169
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_flush"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_flush"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 189
+# kind = "function"
+
+[[entries]]
+rust = "opj_bio_inalign"
+rust_path = "src/lib/openjp2/bio.rs"
+other = "opj_bio_inalign"
+other_path = "openjpeg/src/lib/openjp2/bio.c"
+other_line = 202
+# kind = "function"
+
+[[entries]]
+rust = "opj_write_bytes_be_buf"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_write_bytes_BE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 47
+# kind = "function"
+
+[[entries]]
+rust = "opj_write_bytes_le_buf"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_write_bytes_LE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 58
+# kind = "function"
+
+[[entries]]
+rust = "opj_read_bytes_be_buf"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_read_bytes_BE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 71
+# kind = "function"
+
+[[entries]]
+rust = "opj_read_bytes_le_buf"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_read_bytes_LE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 82
+# kind = "function"
+
+[[entries]]
+rust = "opj_write_double_be"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_write_double_BE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 96
+# kind = "function"
+
+[[entries]]
+rust = "opj_write_double_le"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_write_double_LE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 102
+# kind = "function"
+
+[[entries]]
+rust = "opj_read_double_be"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_read_double_BE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 112
+# kind = "function"
+
+[[entries]]
+rust = "opj_read_double_le"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_read_double_LE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 118
+# kind = "function"
+
+[[entries]]
+rust = "opj_write_float_be"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_write_float_BE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 127
+# kind = "function"
+
+[[entries]]
+rust = "opj_write_float_le"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_write_float_LE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 133
+# kind = "function"
+
+[[entries]]
+rust = "opj_read_float_be"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_read_float_BE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 143
+# kind = "function"
+
+[[entries]]
+rust = "opj_read_float_le"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_read_float_LE"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 149
+# kind = "function"
+
+[[entries]]
+rust = "opj_stream_tell"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_stream_tell"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 579
+# kind = "function"
+
+[[entries]]
+rust = "opj_stream_get_number_byte_left"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_stream_get_number_byte_left"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 584
+# kind = "function"
+
+[[entries]]
+rust = "opj_stream_has_seek"
+rust_path = "src/lib/openjp2/cio.rs"
+other = "opj_stream_has_seek"
+other_path = "openjpeg/src/lib/openjp2/cio.c"
+other_line = 648
+# kind = "function"
+
+[[entries]]
+rust = "dwt_local"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "dwt_local"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 89
+# kind = "struct"
+
+[[entries]]
+rust = "v8dwt_local"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "v8dwt_local"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 102
+# kind = "struct"
+
+[[entries]]
+rust = "opj_dwt_deinterleave_h"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_deinterleave_h"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 231
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_interleave_h"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_interleave_h"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 258
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_interleave_v"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_interleave_v"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 279
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_1"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_1_"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 305
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_1_line_333"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_1"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 333
+# kind = "function"
+
+[[entries]]
+rust = "loop_short_sse"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "loop_short_sse"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 341
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt53_h_cas0"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt53_h_cas0"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 386
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt53_h_cas1"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt53_h_cas1"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 595
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt53_h"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt53_h"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 671
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt53_v_final_memcpy"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt53_v_final_memcpy"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 751
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt53_v_cas0_mcols_simd"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt53_v_cas0_mcols_SIMD"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 773
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt53_v_cas1_mcols_simd"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt53_v_cas1_mcols_SIMD"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 880
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt3_v_cas0"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt3_v_cas0"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 998
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt3_v_cas1"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt3_v_cas1"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1050
+# kind = "function"
+
+[[entries]]
+rust = "opj_idwt53_v"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_idwt53_v"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1099
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_step1"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_step1"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1183
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_step1_combined"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_step1_combined"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1194
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_step2"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_step2"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1235
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_1_real"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_1_real"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1264
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_stepsize"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_stepsize"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1315
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_and_deinterleave_h_one_row"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_and_deinterleave_h_one_row"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1332
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_and_deinterleave_h_one_row_real"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_and_deinterleave_h_one_row_real"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1386
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_h_func"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_h_func"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1416
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_v_func"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_v_func"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1443
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_fetch_cols_vertical_pass"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_fetch_cols_vertical_pass"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1473
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_deinterleave_v_cols"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_deinterleave_v_cols"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1505
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_and_deinterleave_v"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_and_deinterleave_v"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1563
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_encode_step1"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_encode_step1"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1793
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_encode_step2"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_encode_step2"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1816
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_and_deinterleave_v_real"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_and_deinterleave_v_real"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1873
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_procedure"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_procedure"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 1943
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2125
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2136
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_getnorm"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_getnorm"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2149
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_encode_real"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_encode_real"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2165
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_getnorm_real"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_getnorm_real"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2176
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_calc_explicit_stepsizes"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_calc_explicit_stepsizes"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2189
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_max_resolution"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_max_resolution"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2216
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_h_func"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_h_func"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2242
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_v_func"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_v_func"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2266
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_tile"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_tile"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2290
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_interleave_partial_h"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_interleave_partial_h"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2454
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_interleave_partial_v"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_interleave_partial_v"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2481
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_partial_1"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_partial_1"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2508
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_partial_1_parallel"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_partial_1_parallel"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2593
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_get_band_coordinates"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_get_band_coordinates"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2735
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_segment_grow"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_segment_grow"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2777
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_init_sparse_array"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_init_sparse_array"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2788
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_partial_tile"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_partial_tile"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 2844
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_interleave_h"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_interleave_h"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3090
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_interleave_partial_h"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_interleave_partial_h"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3174
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_interleave_v"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_interleave_v"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3200
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_interleave_partial_v"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_interleave_partial_v"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3222
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_decode_step1_sse"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_decode_step1_sse"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3245
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_decode_step2_sse"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_decode_step2_sse"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3261
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_decode_step1_neon"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_decode_step1_neon"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3300
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_decode_step2_neon"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_decode_step2_neon"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3318
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_decode_step1"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_decode_step1"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3366
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_decode_step2"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_decode_step2"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3386
+# kind = "function"
+
+[[entries]]
+rust = "opj_v8dwt_decode"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_v8dwt_decode"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3432
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt97_decode_h_func"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt97_decode_h_func"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3530
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt97_decode_v_func"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt97_decode_v_func"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3579
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_tile_97"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_tile_97"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3612
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_partial_97"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_partial_97"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 3835
+# kind = "function"
+
+[[entries]]
+rust = "opj_dwt_decode_real"
+rust_path = "src/lib/openjp2/dwt.rs"
+other = "opj_dwt_decode_real"
+other_path = "openjpeg/src/lib/openjp2/dwt.c"
+other_line = 4070
+# kind = "function"
+
+[[entries]]
+rust = "opj_event_mgr"
+rust_path = "src/lib/openjp2/event.rs"
+other = "opj_event_mgr"
+other_path = "openjpeg/src/lib/openjp2/event.h"
+other_line = 50
+# kind = "struct"
+
+[[entries]]
+rust = "i2a"
+rust_path = "src/lib/openjp2/event.rs"
+other = "i2a"
+other_path = "openjpeg/src/lib/openjp2/event.c"
+other_line = 42
+# kind = "function"
+
+[[entries]]
+rust = "itoa"
+rust_path = "src/lib/openjp2/event.rs"
+other = "_itoa"
+other_path = "openjpeg/src/lib/openjp2/event.c"
+other_line = 60
+# kind = "function"
+
+[[entries]]
+rust = "opj_default_callback"
+rust_path = "src/lib/openjp2/event.rs"
+other = "opj_default_callback"
+other_path = "openjpeg/src/lib/openjp2/event.c"
+other_line = 81
+# kind = "function"
+
+[[entries]]
+rust = "opj_event_msg"
+rust_path = "src/lib/openjp2/event.rs"
+other = "opj_event_msg"
+other_path = "openjpeg/src/lib/openjp2/event.c"
+other_line = 91
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_default_event_handler"
+rust_path = "src/lib/openjp2/event.rs"
+other = "opj_set_default_event_handler"
+other_path = "openjpeg/src/lib/openjp2/event.c"
+other_line = 142
+# kind = "function"
+
+[[entries]]
+rust = "opj_procedure_list"
+rust_path = "src/lib/openjp2/function_list.rs"
+other = "opj_procedure_list"
+other_path = "openjpeg/src/lib/openjp2/function_list.h"
+other_line = 57
+# kind = "struct"
+
+[[entries]]
+rust = "opj_procedure_list_create"
+rust_path = "src/lib/openjp2/function_list.rs"
+other = "opj_procedure_list_create"
+other_path = "openjpeg/src/lib/openjp2/function_list.c"
+other_line = 39
+# kind = "function"
+
+[[entries]]
+rust = "opj_procedure_list_destroy"
+rust_path = "src/lib/openjp2/function_list.rs"
+other = "opj_procedure_list_destroy"
+other_path = "openjpeg/src/lib/openjp2/function_list.c"
+other_line = 58
+# kind = "function"
+
+[[entries]]
+rust = "opj_procedure_list_add_procedure"
+rust_path = "src/lib/openjp2/function_list.rs"
+other = "opj_procedure_list_add_procedure"
+other_path = "openjpeg/src/lib/openjp2/function_list.c"
+other_line = 70
+# kind = "function"
+
+[[entries]]
+rust = "opj_procedure_list_get_nb_procedures"
+rust_path = "src/lib/openjp2/function_list.rs"
+other = "opj_procedure_list_get_nb_procedures"
+other_path = "openjpeg/src/lib/openjp2/function_list.c"
+other_line = 102
+# kind = "function"
+
+[[entries]]
+rust = "opj_procedure_list_get_first_procedure"
+rust_path = "src/lib/openjp2/function_list.rs"
+other = "opj_procedure_list_get_first_procedure"
+other_path = "openjpeg/src/lib/openjp2/function_list.c"
+other_line = 108
+# kind = "function"
+
+[[entries]]
+rust = "opj_procedure_list_clear"
+rust_path = "src/lib/openjp2/function_list.rs"
+other = "opj_procedure_list_clear"
+other_path = "openjpeg/src/lib/openjp2/function_list.c"
+other_line = 114
+# kind = "function"
+
+[[entries]]
+rust = "dec_mel"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "dec_mel"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 151
+# kind = "struct"
+
+[[entries]]
+rust = "rev_struct"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_struct"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 377
+# kind = "struct"
+
+[[entries]]
+rust = "frwd_struct"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "frwd_struct"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 886
+# kind = "struct"
+
+[[entries]]
+rust = "population_count"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "population_count"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 79
+# kind = "function"
+
+[[entries]]
+rust = "count_leading_zeros"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "count_leading_zeros"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 107
+# kind = "function"
+
+[[entries]]
+rust = "read_le_uint32"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "read_le_uint32"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 131
+# kind = "function"
+
+[[entries]]
+rust = "mel_read"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "mel_read"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 177
+# kind = "function"
+
+[[entries]]
+rust = "mel_decode"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "mel_decode"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 259
+# kind = "function"
+
+[[entries]]
+rust = "mel_init"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "mel_init"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 309
+# kind = "function"
+
+[[entries]]
+rust = "mel_get_run"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "mel_get_run"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 359
+# kind = "function"
+
+[[entries]]
+rust = "rev_read"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_read"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 407
+# kind = "function"
+
+[[entries]]
+rust = "rev_init"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_init"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 475
+# kind = "function"
+
+[[entries]]
+rust = "rev_fetch"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_fetch"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 520
+# kind = "function"
+
+[[entries]]
+rust = "rev_advance"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_advance"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 538
+# kind = "function"
+
+[[entries]]
+rust = "rev_read_mrp"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_read_mrp"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 558
+# kind = "function"
+
+[[entries]]
+rust = "rev_init_mrp"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_init_mrp"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 627
+# kind = "function"
+
+[[entries]]
+rust = "rev_fetch_mrp"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_fetch_mrp"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 665
+# kind = "function"
+
+[[entries]]
+rust = "rev_advance_mrp"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "rev_advance_mrp"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 683
+# kind = "function"
+
+[[entries]]
+rust = "decode_init_uvlc"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "decode_init_uvlc"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 703
+# kind = "function"
+
+[[entries]]
+rust = "decode_noninit_uvlc"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "decode_noninit_uvlc"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 816
+# kind = "function"
+
+[[entries]]
+rust = "frwd_read"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "frwd_read"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 912
+# kind = "function"
+
+[[entries]]
+rust = "frwd_init"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "frwd_init"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 971
+# kind = "function"
+
+[[entries]]
+rust = "frwd_advance"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "frwd_advance"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 1007
+# kind = "function"
+
+[[entries]]
+rust = "frwd_fetch"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "frwd_fetch"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 1020
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_allocate_buffers"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "opj_t1_allocate_buffers"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 1039
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_ht_decode_cblk"
+rust_path = "src/lib/openjp2/ht_dec.rs"
+other = "opj_t1_ht_decode_cblk"
+other_path = "openjpeg/src/lib/openjp2/ht_dec.c"
+other_line = 1132
+# kind = "function"
+
+[[entries]]
+rust = "opj_image_create0"
+rust_path = "src/lib/openjp2/image.rs"
+other = "opj_image_create0"
+other_path = "openjpeg/src/lib/openjp2/image.c"
+other_line = 34
+# kind = "function"
+
+[[entries]]
+rust = "opj_image_destroy"
+rust_path = "src/lib/openjp2/image.rs"
+other = "opj_image_destroy"
+other_path = "openjpeg/src/lib/openjp2/image.c"
+other_line = 91
+# kind = "function"
+
+[[entries]]
+rust = "opj_image_comp_header_update"
+rust_path = "src/lib/openjp2/image.rs"
+other = "opj_image_comp_header_update"
+other_path = "openjpeg/src/lib/openjp2/image.c"
+other_line = 121
+# kind = "function"
+
+[[entries]]
+rust = "opj_copy_image_header"
+rust_path = "src/lib/openjp2/image.rs"
+other = "opj_copy_image_header"
+other_path = "openjpeg/src/lib/openjp2/image.c"
+other_line = 164
+# kind = "function"
+
+[[entries]]
+rust = "opj_matrix_inversion_f"
+rust_path = "src/lib/openjp2/invert.rs"
+other = "opj_matrix_inversion_f"
+other_path = "openjpeg/src/lib/openjp2/invert.c"
+other_line = 70
+# kind = "function"
+
+[[entries]]
+rust = "opj_lup_decompose"
+rust_path = "src/lib/openjp2/invert.rs"
+other = "opj_lupDecompose"
+other_path = "openjpeg/src/lib/openjp2/invert.c"
+other_line = 107
+# kind = "function"
+
+[[entries]]
+rust = "opj_lup_solve"
+rust_path = "src/lib/openjp2/invert.rs"
+other = "opj_lupSolve"
+other_path = "openjpeg/src/lib/openjp2/invert.c"
+other_line = 208
+# kind = "function"
+
+[[entries]]
+rust = "opj_lup_invert"
+rust_path = "src/lib/openjp2/invert.rs"
+other = "opj_lupInvert"
+other_path = "openjpeg/src/lib/openjp2/invert.c"
+other_line = 269
+# kind = "function"
+
+[[entries]]
+rust = "j2k_prog_order"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "j2k_prog_order"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1347
+# kind = "struct"
+
+[[entries]]
+rust = "opj_dec_memory_marker_handler"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_dec_memory_marker_handler"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1395
+# kind = "struct"
+
+[[entries]]
+rust = "opj_stepsize"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_stepsize"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 172
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tccp"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_tccp"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 182
+# kind = "struct"
+
+[[entries]]
+rust = "opj_mct_data"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_mct_data"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 217
+# kind = "struct"
+
+[[entries]]
+rust = "opj_simple_mcc_decorrelation_data"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_simple_mcc_decorrelation_data"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 229
+# kind = "struct"
+
+[[entries]]
+rust = "opj_ppx_struct"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_ppx_struct"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 238
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcp"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_tcp"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 248
+# kind = "struct"
+
+[[entries]]
+rust = "opj_encoding_param"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_encoding_param"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 330
+# kind = "struct"
+
+[[entries]]
+rust = "opj_decoding_param"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_decoding_param"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 346
+# kind = "struct"
+
+[[entries]]
+rust = "opj_cp"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_cp"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 358
+# kind = "struct"
+
+[[entries]]
+rust = "opj_j2k_tlm_tile_part_info"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_tlm_tile_part_info"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 470
+# kind = "struct"
+
+[[entries]]
+rust = "opj_j2k_tlm_info"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_tlm_info"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 479
+# kind = "struct"
+
+[[entries]]
+rust = "opj_j2k_dec"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_dec"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 488
+# kind = "struct"
+
+[[entries]]
+rust = "opj_j2k_enc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_enc"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 542
+# kind = "struct"
+
+[[entries]]
+rust = "opj_j2k"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k"
+other_path = "openjpeg/src/lib/openjp2/j2k.h"
+other_line = 603
+# kind = "struct"
+
+[[entries]]
+rust = "opj_j2k_update_tlm"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_update_tlm"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 911
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_int16_to_float"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_int16_to_float"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1447
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_int32_to_float"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_int32_to_float"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1464
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_float32_to_float"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_float32_to_float"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1481
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_float64_to_float"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_float64_to_float"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1498
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_int16_to_int32"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_int16_to_int32"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1515
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_int32_to_int32"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_int32_to_int32"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1532
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_float32_to_int32"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_float32_to_int32"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1549
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_float64_to_int32"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_float64_to_int32"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1566
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_float_to_int16"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_float_to_int16"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1583
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_float_to_int32"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_float_to_int32"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1600
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_float_to_float"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_float_to_float"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1617
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_float_to_float64"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_float_to_float64"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1634
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_convert_progression_order"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_convert_progression_order"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1651
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_check_poc_val"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_check_poc_val"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1662
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_num_tp"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_num_tp"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1749
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_calculate_tp"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_calculate_tp"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1806
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_soc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_soc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1887
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_soc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_soc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1927
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_siz"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_siz"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 1968
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_siz"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_siz"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2074
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_com"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_com"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2498
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_com"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_com"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2563
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_cod"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_cod"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2582
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_cod"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_cod"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2665
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_coc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_coc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2792
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_compare_coc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_compare_coc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2843
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_coc_in_memory"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_coc_in_memory"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2864
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_max_coc_size"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_max_coc_size"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2914
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_coc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_coc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 2942
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_qcd"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_qcd"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3001
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_qcd"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_qcd"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3069
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_qcc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_qcc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3097
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_compare_qcc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_compare_qcc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3142
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_qcc_in_memory"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_qcc_in_memory"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3149
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_max_qcc_size"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_max_qcc_size"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3199
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_qcc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_qcc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3211
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_poc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_poc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3291
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_poc_in_memory"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_poc_in_memory"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3346
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_max_poc_size"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_max_poc_size"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3433
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_max_toc_size"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_max_toc_size"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3453
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_specific_header_sizes"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_specific_header_sizes"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3472
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_poc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_poc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3526
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_crg"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_crg"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3617
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_tlm"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_tlm"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3659
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_plm"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_plm"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3784
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_plt"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_plt"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3857
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_ppm"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_ppm"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3911
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_merge_ppm"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_merge_ppm"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 3989
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_ppt"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_ppt"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4132
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_merge_ppt"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_merge_ppt"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4217
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_tlm"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_tlm"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4270
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_sot"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_sot"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4355
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_sot_values"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_sot_values"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4415
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_sot"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_sot"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4444
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_plt_in_memory"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_plt_in_memory"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4751
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_sod"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_sod"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4835
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_sod"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_sod"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 4978
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_rgn"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_rgn"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5133
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_eoc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_eoc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5196
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_rgn"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_rgn"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5237
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_tp_stride"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_tp_stride"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5311
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_default_stride"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_default_stride"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5316
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_update_rates"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_update_rates"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5322
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_eoc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_eoc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5498
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_end_header"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_end_header"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5549
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_mct_data_group"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_mct_data_group"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5565
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_all_coc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_all_coc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5613
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_all_qcc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_all_qcc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5637
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_regions"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_regions"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5660
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_epc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_epc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5689
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_unk"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_unk"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5729
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_mct_record"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_mct_record"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5792
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_mct"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_mct"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5866
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_mcc_record"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_mcc_record"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 5999
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_mcc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_mcc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6114
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_mco"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_mco"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6347
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_mco"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_mco"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6418
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_add_mct"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_add_mct"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6484
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_cbd"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_cbd"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6571
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_cbd"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_cbd"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6640
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_cap"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_cap"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6701
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_cpf"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_cpf"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6727
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_decoder"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_decoder"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6750
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_decoder_set_strict_mode"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_decoder_set_strict_mode"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6765
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_set_threads"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_set_threads"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6775
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_default_thread_count"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_default_thread_count"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6794
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_create_compress"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_create_compress"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6823
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_initialise_4_k_poc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_initialise_4K_poc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6870
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_set_cinema_parameters"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_set_cinema_parameters"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 6889
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_is_cinema_compliant"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_is_cinema_compliant"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 7037
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_imf_max_nl"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_imf_max_NL"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 7100
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_set_imf_parameters"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_set_imf_parameters"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 7151
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_is_imf_compliant"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_is_imf_compliant"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 7240
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_encoder"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_encoder"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 7681
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_add_mhmarker"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_add_mhmarker"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8394
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_add_tlmarker"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_add_tlmarker"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8425
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_end_decompress"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_end_decompress"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8479
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_header"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_header"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8490
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_header_reading"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_header_reading"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8545
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_decoding_validation"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_decoding_validation"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8566
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_mct_validation"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_mct_validation"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8586
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_mct_encoding"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_mct_encoding"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8622
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_build_decoder"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_build_decoder"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8785
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_build_encoder"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_build_encoder"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8797
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_encoding_validation"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_encoding_validation"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8809
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_decoding_validation"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_decoding_validation"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8860
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_build_tp_index_from_tlm"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_build_tp_index_from_tlm"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8894
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_header_procedure"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_header_procedure"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 8974
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_exec"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_exec"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9162
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_copy_default_tcp_and_create_tcd"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_copy_default_tcp_and_create_tcd"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9193
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_marker_handler"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_marker_handler"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9343
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_destroy"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_destroy"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9355
+# kind = "function"
+
+[[entries]]
+rust = "j2k_destroy_cstr_index"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "j2k_destroy_cstr_index"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9431
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_tcp_destroy"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_tcp_destroy"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9470
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_tcp_data_destroy"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_tcp_data_destroy"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9541
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_cp_destroy"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_cp_destroy"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9550
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_need_nb_tile_parts_correction"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_need_nb_tile_parts_correction"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9593
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_tile_header"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_tile_header"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 9701
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_decode_tile"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_decode_tile"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10113
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_update_image_data"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_update_image_data"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10213
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_update_image_dimensions"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_update_image_dimensions"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10430
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_set_decoded_components"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_set_decoded_components"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10480
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_set_decode_area"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_set_decode_area"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10540
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_create_decompress"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_create_decompress"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10695
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_create_cstr_index"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_create_cstr_index"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10769
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_sp_cod_sp_coc_size"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_SPCod_SPCoc_size"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10791
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_compare_sp_cod_sp_coc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_compare_SPCod_SPCoc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10817
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_sp_cod_sp_coc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_SPCod_SPCoc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10864
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_sp_cod_sp_coc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_SPCod_SPCoc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 10933
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_copy_tile_component_parameters"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_copy_tile_component_parameters"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11085
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_s_qcd_s_qcc_size"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_SQcd_SQcc_size"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11119
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_compare_s_qcd_s_qcc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_compare_SQcd_SQcc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11150
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_s_qcd_s_qcc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_SQcd_SQcc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11198
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_read_s_qcd_s_qcc"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_read_SQcd_SQcc"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11273
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_copy_tile_quantization_parameters"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_copy_tile_quantization_parameters"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11400
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_dump_tile_info"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_dump_tile_info"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11429
+# kind = "function"
+
+[[entries]]
+rust = "j2k_dump"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "j2k_dump"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11482
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_dump_mh_index"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_dump_MH_index"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11534
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_dump_mh_info"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_dump_MH_info"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11616
+# kind = "function"
+
+[[entries]]
+rust = "j2k_dump_image_header"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "j2k_dump_image_header"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11632
+# kind = "function"
+
+[[entries]]
+rust = "j2k_dump_image_comp_header"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "j2k_dump_image_comp_header"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11664
+# kind = "function"
+
+[[entries]]
+rust = "j2k_get_cstr_info"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "j2k_get_cstr_info"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11687
+# kind = "function"
+
+[[entries]]
+rust = "j2k_get_cstr_index"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "j2k_get_cstr_index"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11763
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_allocate_tile_element_cstr_index"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_allocate_tile_element_cstr_index"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11878
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_are_all_used_components_decoded"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_are_all_used_components_decoded"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11903
+# kind = "function"
+
+[[entries]]
+rust = "compare_off_t"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "CompareOffT"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11938
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_decode_tiles"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_decode_tiles"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 11951
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_decoding"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_decoding"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12151
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_decode_one_tile"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_decode_one_tile"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12170
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_decoding_tile"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_decoding_tile"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12310
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_move_data_from_codec_to_output_image"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_move_data_from_codec_to_output_image"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12326
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_decode"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_decode"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12386
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_tile"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_tile"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12444
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_set_decoded_resolution_factor"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_set_decoded_resolution_factor"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12557
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_encoder_set_extra_options"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_encoder_set_extra_options"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12590
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_encode"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_encode"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12653
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_end_compress"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_end_compress"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12761
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_start_compress"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_start_compress"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12777
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_pre_write_tile"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_pre_write_tile"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12829
+# kind = "function"
+
+[[entries]]
+rust = "opj_get_tile_dimensions"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_get_tile_dimensions"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12856
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_get_tile_data"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_get_tile_data"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12889
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_post_write_tile"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_post_write_tile"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 12978
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_end_compress"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_end_compress"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13022
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_encoding_validation"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_encoding_validation"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13057
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_setup_header_writing"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_setup_header_writing"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13082
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_first_tile_part"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_first_tile_part"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13173
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_all_tile_parts"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_all_tile_parts"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13258
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_updated_tlm"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_updated_tlm"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13380
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_end_encoding"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_end_encoding"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13416
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_destroy_header_memory"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_destroy_header_memory"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13450
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_init_info"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_init_info"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13473
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_create_tcd"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_create_tcd"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13538
+# kind = "function"
+
+[[entries]]
+rust = "opj_j2k_write_tile"
+rust_path = "src/lib/openjp2/j2k.rs"
+other = "opj_j2k_write_tile"
+other_path = "openjpeg/src/lib/openjp2/j2k.c"
+other_line = 13567
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_cdef_info"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_cdef_info"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 93
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_cdef"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_cdef"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 100
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_cmap_comp"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_cmap_comp"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 108
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_pclr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_pclr"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 116
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_color"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_color"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 128
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_comps"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_comps"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 140
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 149
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_box"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_box"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 198
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_header_handler"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_header_handler"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 204
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_img_header_writer_handler"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_img_header_writer_handler"
+other_path = "openjpeg/src/lib/openjp2/jp2.h"
+other_line = 216
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_read_boxhdr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_boxhdr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 473
+# kind = "function"
+
+[[entries]]
+rust = "jp2_write_url"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "jp2_write_url"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 537
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_ihdr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_ihdr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 561
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_ihdr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_ihdr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 636
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_bpcc"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_bpcc"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 688
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_bpcc"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_bpcc"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 727
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_cdef"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_cdef"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 762
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_colr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_colr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 813
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_free_pclr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_free_pclr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 880
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_check_color"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_check_color"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 894
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_apply_pclr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_apply_pclr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1036
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_pclr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_pclr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1152
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_cmap"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_cmap"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1266
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_apply_cdef"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_apply_cdef"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1329
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_cdef"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_cdef"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1392
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_colr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_colr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1464
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_apply_color_postprocessing"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_apply_color_postprocessing"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1597
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_decode"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_decode"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1631
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_jp2h"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_jp2h"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1650
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_ftyp"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_ftyp"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1757
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_jp2c"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_jp2c"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1809
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_jp"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_jp"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1847
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_setup_decoder"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_setup_decoder"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1879
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_decoder_set_strict_mode"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_decoder_set_strict_mode"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1890
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_set_threads"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_set_threads"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1895
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_setup_encoder"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_setup_encoder"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 1904
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_encode"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_encode"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2101
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_end_decompress"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_end_decompress"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2108
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_end_compress"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_end_compress"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2131
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_setup_end_header_writing"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_setup_end_header_writing"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2154
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_setup_end_header_reading"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_setup_end_header_reading"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2189
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_default_validation"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_default_validation"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2205
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_header_procedure"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_header_procedure"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2262
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_exec"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_exec"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2427
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_start_compress"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_start_compress"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2459
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_find_handler"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_find_handler"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2493
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_img_find_handler"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_img_find_handler"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2513
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_jp"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_jp"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2537
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_ftyp"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_ftyp"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2586
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_skip_jp2c"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_skip_jp2c"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2645
+# kind = "function"
+
+[[entries]]
+rust = "opj_jpip_skip_iptr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jpip_skip_iptr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2663
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_jp2h"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_jp2h"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2691
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_boxhdr_char"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_boxhdr_char"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2765
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_header"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_header"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2836
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_setup_encoding_validation"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_setup_encoding_validation"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2907
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_setup_decoding_validation"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_setup_decoding_validation"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2923
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_setup_header_writing"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_setup_header_writing"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2938
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_setup_header_reading"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_setup_header_reading"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2973
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_read_tile_header"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_read_tile_header"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 2990
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_write_tile"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_write_tile"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3014
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_decode_tile"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_decode_tile"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3027
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_destroy"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_destroy"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3039
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_set_decoded_components"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_set_decoded_components"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3107
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_set_decode_area"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_set_decode_area"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3117
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_get_tile"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_get_tile"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3128
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_create"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_create"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3155
+# kind = "function"
+
+[[entries]]
+rust = "jp2_dump"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "jp2_dump"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3197
+# kind = "function"
+
+[[entries]]
+rust = "jp2_get_cstr_index"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "jp2_get_cstr_index"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3207
+# kind = "function"
+
+[[entries]]
+rust = "jp2_get_cstr_info"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "jp2_get_cstr_info"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3212
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_set_decoded_resolution_factor"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_set_decoded_resolution_factor"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3217
+# kind = "function"
+
+[[entries]]
+rust = "opj_jp2_encoder_set_extra_options"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jp2_encoder_set_extra_options"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3226
+# kind = "function"
+
+[[entries]]
+rust = "opj_jpip_write_iptr"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jpip_write_iptr"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3239
+# kind = "function"
+
+[[entries]]
+rust = "opj_jpip_write_fidx"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jpip_write_fidx"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3282
+# kind = "function"
+
+[[entries]]
+rust = "opj_jpip_write_cidx"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "opj_jpip_write_cidx"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3317
+# kind = "function"
+
+[[entries]]
+rust = "write_prxy"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "write_prxy"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3364
+# kind = "function"
+
+[[entries]]
+rust = "write_fidx"
+rust_path = "src/lib/openjp2/jp2.rs"
+other = "write_fidx"
+other_path = "openjpeg/src/lib/openjp2/jp2.c"
+other_line = 3401
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_get_mct_norms"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_get_mct_norms"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 62
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_get_mct_norms_real"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_get_mct_norms_real"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 67
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_encode"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_encode"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 76
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_encode_line_118"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_encode"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 118
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_decode"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_decode"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 145
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_decode_line_180"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_decode"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 180
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_getnorm"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_getnorm"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 204
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_encode_real"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_encode_real"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 212
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_decode_real"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_decode_real"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 282
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_getnorm_real"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_getnorm_real"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 343
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_encode_custom"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_encode_custom"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 349
+# kind = "function"
+
+[[entries]]
+rust = "opj_mct_decode_custom"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_mct_decode_custom"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 403
+# kind = "function"
+
+[[entries]]
+rust = "opj_calculate_norms"
+rust_path = "src/lib/openjp2/mct.rs"
+other = "opj_calculate_norms"
+other_path = "openjpeg/src/lib/openjp2/mct.c"
+other_line = 444
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_state"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_state"
+other_path = "openjpeg/src/lib/openjp2/mqc.h"
+other_line = 58
+# kind = "struct"
+
+[[entries]]
+rust = "opj_mqc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc"
+other_path = "openjpeg/src/lib/openjp2/mqc.h"
+other_line = 74
+# kind = "struct"
+
+[[entries]]
+rust = "opj_mqc_setbits"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_setbits"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 164
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_numbytes"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_numbytes"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 179
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_init_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_init_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 188
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_flush"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_flush"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 212
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_bypass_init_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_bypass_init_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 229
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_bypass_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_bypass_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 247
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_bypass_get_extra_bytes"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_bypass_get_extra_bytes"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 266
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_bypass_flush_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_bypass_flush_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 272
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_reset_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_reset_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 310
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_restart_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_restart_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 319
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_restart_init_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_restart_init_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 337
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_erterm_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_erterm_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 357
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_codemps"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_codemps"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 377
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_codelps"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_codelps"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 386
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_encode"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_encode"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 396
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_segmark_enc"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_segmark_enc"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 405
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_init_dec_common"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_init_dec_common"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 415
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_init_dec"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_init_dec"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 434
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_raw_init_dec"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_raw_init_dec"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 458
+# kind = "function"
+
+[[entries]]
+rust = "opq_mqc_finish_dec"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opq_mqc_finish_dec"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 467
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_resetstates"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_resetstates"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 473
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_setstate"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_setstate"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 481
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_byteout"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_byteout"
+other_path = "openjpeg/src/lib/openjp2/mqc.c"
+other_line = 487
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_raw_decode"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_raw_decode"
+other_path = "openjpeg/src/lib/openjp2/mqc_inl.h"
+other_line = 74
+# kind = "function"
+
+[[entries]]
+rust = "opj_mqc_bytein"
+rust_path = "src/lib/openjp2/mqc.rs"
+other = "opj_mqc_bytein"
+other_path = "openjpeg/src/lib/openjp2/mqc_inl.h"
+other_line = 175
+# kind = "function"
+
+[[entries]]
+rust = "opj_poc"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_poc"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 367
+# kind = "struct"
+
+[[entries]]
+rust = "opj_cparameters"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_cparameters"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 395
+# kind = "struct"
+
+[[entries]]
+rust = "opj_dparameters"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_dparameters"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 554
+# kind = "struct"
+
+[[entries]]
+rust = "opj_image_comp"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_image_comp"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 681
+# kind = "struct"
+
+[[entries]]
+rust = "opj_image"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_image"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 713
+# kind = "struct"
+
+[[entries]]
+rust = "opj_image_comptparm"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_image_comptparm"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 738
+# kind = "struct"
+
+[[entries]]
+rust = "opj_packet_info"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_packet_info"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 770
+# kind = "struct"
+
+[[entries]]
+rust = "opj_marker_info"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_marker_info"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 786
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tp_info"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_tp_info"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 799
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tile_info"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_tile_info"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 815
+# kind = "struct"
+
+[[entries]]
+rust = "opj_codestream_info"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_codestream_info"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 855
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tccp_info"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_tccp_info"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 910
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tile_v2_info"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_tile_v2_info"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 945
+# kind = "struct"
+
+[[entries]]
+rust = "opj_codestream_info_v2"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_codestream_info_v2"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 966
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tp_index"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_tp_index"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 996
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tile_index"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_tile_index"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 1009
+# kind = "struct"
+
+[[entries]]
+rust = "opj_codestream_index"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_codestream_index"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 1041
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_metadata"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_jp2_metadata"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 1077
+# kind = "struct"
+
+[[entries]]
+rust = "opj_jp2_index"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_jp2_index"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.h"
+other_line = 1087
+# kind = "struct"
+
+[[entries]]
+rust = "opj_set_info_handler"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_info_handler"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 44
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_warning_handler"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_warning_handler"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 59
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_error_handler"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_error_handler"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 74
+# kind = "function"
+
+[[entries]]
+rust = "dll_main"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "DllMain"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 152
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_default_decoder_parameters"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_default_decoder_parameters"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 387
+# kind = "function"
+
+[[entries]]
+rust = "opj_codec_set_threads"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_codec_set_threads"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 410
+# kind = "function"
+
+[[entries]]
+rust = "opj_setup_decoder"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_setup_decoder"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 421
+# kind = "function"
+
+[[entries]]
+rust = "opj_decoder_set_strict_mode"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_decoder_set_strict_mode"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 441
+# kind = "function"
+
+[[entries]]
+rust = "opj_read_header"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_read_header"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 461
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_decoded_components"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_decoded_components"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 485
+# kind = "function"
+
+[[entries]]
+rust = "opj_decode"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_decode"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 514
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_decode_area"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_decode_area"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 535
+# kind = "function"
+
+[[entries]]
+rust = "opj_read_tile_header"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_read_tile_header"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 558
+# kind = "function"
+
+[[entries]]
+rust = "opj_decode_tile_data"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_decode_tile_data"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 589
+# kind = "function"
+
+[[entries]]
+rust = "opj_get_decoded_tile"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_get_decoded_tile"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 615
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_decoded_resolution_factor"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_decoded_resolution_factor"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 639
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_default_encoder_parameters"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_default_encoder_parameters"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 771
+# kind = "function"
+
+[[entries]]
+rust = "opj_setup_encoder"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_setup_encoder"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 832
+# kind = "function"
+
+[[entries]]
+rust = "opj_encoder_set_extra_options"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_encoder_set_extra_options"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 852
+# kind = "function"
+
+[[entries]]
+rust = "opj_start_compress"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_start_compress"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 871
+# kind = "function"
+
+[[entries]]
+rust = "opj_encode"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_encode"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 890
+# kind = "function"
+
+[[entries]]
+rust = "opj_end_compress"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_end_compress"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 907
+# kind = "function"
+
+[[entries]]
+rust = "opj_end_decompress"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_end_decompress"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 924
+# kind = "function"
+
+[[entries]]
+rust = "opj_set_mct"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_set_MCT"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 944
+# kind = "function"
+
+[[entries]]
+rust = "opj_write_tile"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_write_tile"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 974
+# kind = "function"
+
+[[entries]]
+rust = "opj_destroy_codec"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_destroy_codec"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 1001
+# kind = "function"
+
+[[entries]]
+rust = "opj_dump_codec"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_dump_codec"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 1019
+# kind = "function"
+
+[[entries]]
+rust = "opj_destroy_cstr_info"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_destroy_cstr_info"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 1046
+# kind = "function"
+
+[[entries]]
+rust = "opj_destroy_cstr_index"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_destroy_cstr_index"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 1074
+# kind = "function"
+
+[[entries]]
+rust = "opj_image_data_alloc"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_image_data_alloc"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 1133
+# kind = "function"
+
+[[entries]]
+rust = "opj_image_data_free"
+rust_path = "src/lib/openjp2/openjpeg.rs"
+other = "opj_image_data_free"
+other_path = "openjpeg/src/lib/openjp2/openjpeg.c"
+other_line = 1140
+# kind = "function"
+
+[[entries]]
+rust = "opj_clock"
+rust_path = "src/lib/openjp2/opj_clock.rs"
+other = "opj_clock"
+other_path = "openjpeg/src/lib/openjp2/opj_clock.c"
+other_line = 42
+# kind = "function"
+
+[[entries]]
+rust = "opj_codec_private"
+rust_path = "src/lib/openjp2/opj_codec.rs"
+other = "opj_codec_private"
+other_path = "openjpeg/src/lib/openjp2/opj_codec.h"
+other_line = 42
+# kind = "struct"
+
+[[entries]]
+rust = "opj_decompression"
+rust_path = "src/lib/openjp2/opj_codec.rs"
+other = "opj_decompression"
+other_path = "openjpeg/src/lib/openjp2/opj_codec.h"
+other_line = 48
+# kind = "struct"
+
+[[entries]]
+rust = "opj_compression"
+rust_path = "src/lib/openjp2/opj_codec.rs"
+other = "opj_compression"
+other_path = "openjpeg/src/lib/openjp2/opj_codec.h"
+other_line = 127
+# kind = "struct"
+
+[[entries]]
+rust = "opj_lrintf"
+rust_path = "src/lib/openjp2/opj_includes.rs"
+other = "opj_lrintf"
+other_path = "openjpeg/src/lib/openjp2/opj_includes.h"
+other_line = 176
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_min"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_min"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 56
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint_min"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint_min"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 65
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_max"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_max"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 74
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint_max"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint_max"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 83
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint_adds"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint_adds"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 92
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint_subs"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint_subs"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 102
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_clamp"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_clamp"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 116
+# kind = "function"
+
+[[entries]]
+rust = "opj_int64_clamp"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int64_clamp"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 137
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_abs"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_abs"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 152
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_ceildiv"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_ceildiv"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 160
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint_ceildiv"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint_ceildiv"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 170
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint64_ceildiv_res_uint32"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint64_ceildiv_res_uint32"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 180
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_ceildivpow2"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_ceildivpow2"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 191
+# kind = "function"
+
+[[entries]]
+rust = "opj_int64_ceildivpow2"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int64_ceildivpow2"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 200
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint_ceildivpow2"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint_ceildivpow2"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 209
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_floordivpow2"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_floordivpow2"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 218
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint_floordivpow2"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint_floordivpow2"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 227
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_floorlog2"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_floorlog2"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 236
+# kind = "function"
+
+[[entries]]
+rust = "opj_uint_floorlog2"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_uint_floorlog2"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 248
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_fix_mul"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_fix_mul"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 263
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_fix_mul_t1"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_fix_mul_t1"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 276
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_add_no_overflow"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_add_no_overflow"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 297
+# kind = "function"
+
+[[entries]]
+rust = "opj_int_sub_no_overflow"
+rust_path = "src/lib/openjp2/opj_intmath.rs"
+other = "opj_int_sub_no_overflow"
+other_path = "openjpeg/src/lib/openjp2/opj_intmath.h"
+other_line = 316
+# kind = "function"
+
+[[entries]]
+rust = "opj_aligned_alloc_n"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_aligned_alloc_n"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 43
+# kind = "function"
+
+[[entries]]
+rust = "opj_aligned_realloc_n"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_aligned_realloc_n"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 107
+# kind = "function"
+
+[[entries]]
+rust = "opj_malloc"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_malloc"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 191
+# kind = "function"
+
+[[entries]]
+rust = "opj_calloc"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_calloc"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 198
+# kind = "function"
+
+[[entries]]
+rust = "opj_aligned_malloc"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_aligned_malloc"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 207
+# kind = "function"
+
+[[entries]]
+rust = "opj_aligned_realloc"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_aligned_realloc"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 211
+# kind = "function"
+
+[[entries]]
+rust = "opj_aligned_32_malloc"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_aligned_32_malloc"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 216
+# kind = "function"
+
+[[entries]]
+rust = "opj_aligned_32_realloc"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_aligned_32_realloc"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 220
+# kind = "function"
+
+[[entries]]
+rust = "opj_aligned_free"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_aligned_free"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 225
+# kind = "function"
+
+[[entries]]
+rust = "opj_realloc"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_realloc"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 239
+# kind = "function"
+
+[[entries]]
+rust = "opj_free"
+rust_path = "src/lib/openjp2/opj_malloc.rs"
+other = "opj_free"
+other_path = "openjpeg/src/lib/openjp2/opj_malloc.c"
+other_line = 246
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_resolution"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_resolution"
+other_path = "openjpeg/src/lib/openjp2/pi.h"
+other_line = 55
+# kind = "struct"
+
+[[entries]]
+rust = "opj_pi_comp"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_comp"
+other_path = "openjpeg/src/lib/openjp2/pi.h"
+other_line = 63
+# kind = "struct"
+
+[[entries]]
+rust = "opj_pi_iterator"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_iterator"
+other_path = "openjpeg/src/lib/openjp2/pi.h"
+other_line = 73
+# kind = "struct"
+
+[[entries]]
+rust = "opj_pi_next_lrcp"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_next_lrcp"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 237
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_next_rlcp"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_next_rlcp"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 297
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_next_rpcl"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_next_rpcl"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 350
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_next_pcrl"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_next_pcrl"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 485
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_next_cprl"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_next_cprl"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 619
+# kind = "function"
+
+[[entries]]
+rust = "opj_get_encoding_parameters"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_get_encoding_parameters"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 751
+# kind = "function"
+
+[[entries]]
+rust = "opj_get_all_encoding_parameters"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_get_all_encoding_parameters"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 878
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_create"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_create"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1014
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_update_encode_poc_and_final"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_update_encode_poc_and_final"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1081
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_update_encode_not_poc"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_update_encode_not_poc"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1160
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_update_decode_poc"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_update_decode_poc"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1215
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_update_decode_not_poc"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_update_decode_not_poc"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1262
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_check_next_level"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_check_next_level"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1299
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_create_decode"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_create_decode"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1388
+# kind = "function"
+
+[[entries]]
+rust = "opj_get_encoding_packet_count"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_get_encoding_packet_count"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1582
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_initialise_encode"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_initialise_encode"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1605
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_create_encode"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_create_encode"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 1796
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_destroy"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_destroy"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 2059
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_update_encoding_parameters"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_update_encoding_parameters"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 2091
+# kind = "function"
+
+[[entries]]
+rust = "opj_pi_next"
+rust_path = "src/lib/openjp2/pi.rs"
+other = "opj_pi_next"
+other_path = "openjpeg/src/lib/openjp2/pi.c"
+other_line = 2124
+# kind = "function"
+
+[[entries]]
+rust = "opj_sparse_array_int32"
+rust_path = "src/lib/openjp2/sparse_array.rs"
+other = "opj_sparse_array_int32"
+other_path = "openjpeg/src/lib/openjp2/sparse_array.c"
+other_line = 35
+# kind = "struct"
+
+[[entries]]
+rust = "opj_sparse_array_int32_create"
+rust_path = "src/lib/openjp2/sparse_array.rs"
+other = "opj_sparse_array_int32_create"
+other_path = "openjpeg/src/lib/openjp2/sparse_array.c"
+other_line = 45
+# kind = "function"
+
+[[entries]]
+rust = "opj_sparse_array_int32_free"
+rust_path = "src/lib/openjp2/sparse_array.rs"
+other = "opj_sparse_array_int32_free"
+other_path = "openjpeg/src/lib/openjp2/sparse_array.c"
+other_line = 81
+# kind = "function"
+
+[[entries]]
+rust = "opj_sparse_array_is_region_valid"
+rust_path = "src/lib/openjp2/sparse_array.rs"
+other = "opj_sparse_array_is_region_valid"
+other_path = "openjpeg/src/lib/openjp2/sparse_array.c"
+other_line = 95
+# kind = "function"
+
+[[entries]]
+rust = "opj_sparse_array_int32_read_or_write"
+rust_path = "src/lib/openjp2/sparse_array.rs"
+other = "opj_sparse_array_int32_read_or_write"
+other_path = "openjpeg/src/lib/openjp2/sparse_array.c"
+other_line = 105
+# kind = "function"
+
+[[entries]]
+rust = "opj_sparse_array_int32_read"
+rust_path = "src/lib/openjp2/sparse_array.rs"
+other = "opj_sparse_array_int32_read"
+other_path = "openjpeg/src/lib/openjp2/sparse_array.c"
+other_line = 311
+# kind = "function"
+
+[[entries]]
+rust = "opj_sparse_array_int32_write"
+rust_path = "src/lib/openjp2/sparse_array.rs"
+other = "opj_sparse_array_int32_write"
+other_path = "openjpeg/src/lib/openjp2/sparse_array.c"
+other_line = 330
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1"
+other_path = "openjpeg/src/lib/openjp2/t1.h"
+other_line = 184
+# kind = "struct"
+
+[[entries]]
+rust = "opj_t1_getctxno_zc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_getctxno_zc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 254
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_getctxtno_sc_or_spb_index"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_getctxtno_sc_or_spb_index"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 259
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_getctxno_sc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_getctxno_sc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 289
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_getctxno_mag"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_getctxno_mag"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 294
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_getspb"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_getspb"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 301
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_getnmsedec_sig"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_getnmsedec_sig"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 306
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_getnmsedec_ref"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_getnmsedec_ref"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 315
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_update_flags"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_update_flags"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 353
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_sigpass_step_raw"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_sigpass_step_raw"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 412
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_sigpass_step_mqc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_sigpass_step_mqc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 462
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_enc_sigpass"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_enc_sigpass"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 479
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_sigpass_raw"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_sigpass_raw"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 582
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_sigpass_mqc_64x64_novsc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_sigpass_mqc_64x64_novsc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 690
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_sigpass_mqc_64x64_vsc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_sigpass_mqc_64x64_vsc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 697
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_sigpass_mqc_generic_novsc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_sigpass_mqc_generic_novsc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 704
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_sigpass_mqc_generic_vsc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_sigpass_mqc_generic_vsc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 712
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_sigpass_mqc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_sigpass_mqc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 720
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_refpass_step_raw"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_refpass_step_raw"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 767
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_refpass_step_mqc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_refpass_step_mqc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 799
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_enc_refpass"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_enc_refpass"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 814
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_refpass_raw"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_refpass_raw"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 925
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_refpass_mqc_64x64"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_refpass_mqc_64x64"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1023
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_refpass_mqc_generic"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_refpass_mqc_generic"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1030
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_refpass_mqc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_refpass_mqc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1037
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_clnpass_step"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_clnpass_step"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1146
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_enc_clnpass"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_enc_clnpass"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1163
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_clnpass_check_segsym"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_clnpass_check_segsym"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1343
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_clnpass_64x64_novsc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_clnpass_64x64_novsc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1364
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_clnpass_64x64_vsc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_clnpass_64x64_vsc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1371
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_clnpass_generic_novsc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_clnpass_generic_novsc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1378
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_clnpass_generic_vsc"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_clnpass_generic_vsc"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1386
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_dec_clnpass"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_dec_clnpass"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1394
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_getwmsedec"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_getwmsedec"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1416
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_allocate_buffers_line_1451"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_allocate_buffers"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1451
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_create"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_create"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1550
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_destroy"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_destroy"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1570
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_destroy_wrapper"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_destroy_wrapper"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1605
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_clbl_decode_processor"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_clbl_decode_processor"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1610
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_decode_cblks"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_decode_cblks"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1872
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_decode_cblk"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_decode_cblk"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 1998
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_cblk_encode_processor"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_cblk_encode_processor"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 2206
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_encode_cblks"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_encode_cblks"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 2452
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_enc_is_term_pass"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_enc_is_term_pass"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 2522
+# kind = "function"
+
+[[entries]]
+rust = "opj_t1_encode_cblk"
+rust_path = "src/lib/openjp2/t1.rs"
+other = "opj_t1_encode_cblk"
+other_path = "openjpeg/src/lib/openjp2/t1.c"
+other_line = 2552
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2"
+other_path = "openjpeg/src/lib/openjp2/t2.h"
+other_line = 54
+# kind = "struct"
+
+[[entries]]
+rust = "opj_t2_putcommacode"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_putcommacode"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 167
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_getcommacode"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_getcommacode"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 175
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_putnumpasses"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_putnumpasses"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 184
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_getnumpasses"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_getnumpasses"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 199
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_encode_packets"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_encode_packets"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 219
+# kind = "function"
+
+[[entries]]
+rust = "opj_null_jas_fprintf"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_null_jas_fprintf"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 385
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_decode_packets"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_decode_packets"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 393
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_create"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_create"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 599
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_destroy"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_destroy"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 613
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_decode_packet"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_decode_packet"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 620
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_encode_packet"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_encode_packet"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 662
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_skip_packet"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_skip_packet"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 1008
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_read_packet_header"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_read_packet_header"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 1050
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_read_packet_data"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_read_packet_data"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 1384
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_skip_packet_data"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_skip_packet_data"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 1543
+# kind = "function"
+
+[[entries]]
+rust = "opj_t2_init_seg"
+rust_path = "src/lib/openjp2/t2.rs"
+other = "opj_t2_init_seg"
+other_path = "openjpeg/src/lib/openjp2/t2.c"
+other_line = 1659
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_pass"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_pass"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 57
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_layer"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_layer"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 67
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_cblk_enc"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_cblk_enc"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 77
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_seg_data_chunk"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_seg_data_chunk"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 94
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_seg"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_seg"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 105
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_cblk_dec"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_cblk_dec"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 120
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_precinct"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_precinct"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 148
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_band"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_band"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 163
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_resolution"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_resolution"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 177
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_tilecomp"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_tilecomp"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 195
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_tile"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_tile"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 234
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_image"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_image"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 248
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 257
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tcd_marker_info"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_marker_info"
+other_path = "openjpeg/src/lib/openjp2/tcd.h"
+other_line = 297
+# kind = "struct"
+
+[[entries]]
+rust = "tcd_dump"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "tcd_dump"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 51
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_create"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_create"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 208
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_rateallocate_fixed"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_rateallocate_fixed"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 232
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_makelayer"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_makelayer"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 247
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_makelayer_fixed"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_makelayer_fixed"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 355
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_rateallocate"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_rateallocate"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 465
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_init"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_init"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 714
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_destroy"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_destroy"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 744
+# kind = "function"
+
+[[entries]]
+rust = "opj_alloc_tile_component_data"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_alloc_tile_component_data"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 760
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_init_tile"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_init_tile"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 791
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_init_encode_tile"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_init_encode_tile"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1266
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_init_decode_tile"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_init_decode_tile"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1273
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_code_block_enc_allocate"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_code_block_enc_allocate"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1283
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_code_block_enc_allocate_data"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_code_block_enc_allocate_data"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1307
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_reinit_segment"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_reinit_segment"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1348
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_code_block_dec_allocate"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_code_block_dec_allocate"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1356
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_get_decoded_tile_size"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_get_decoded_tile_size"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1394
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_encode_tile"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_encode_tile"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1449
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_decode_tile"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_decode_tile"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1545
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_update_tile_data"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_update_tile_data"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1799
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_free_tile"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_free_tile"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 1922
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_t2_decode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_t2_decode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2009
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_t1_decode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_t1_decode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2044
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_dwt_decode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_dwt_decode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2083
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_mct_decode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_mct_decode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2114
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_dc_level_shift_decode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_dc_level_shift_decode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2265
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_code_block_dec_deallocate"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_code_block_dec_deallocate"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2361
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_code_block_enc_deallocate"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_code_block_enc_deallocate"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2403
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_get_encoder_input_buffer_size"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_get_encoder_input_buffer_size"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2438
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_dc_level_shift_encode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_dc_level_shift_encode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2469
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_mct_encode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_mct_encode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2507
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_dwt_encode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_dwt_encode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2565
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_t1_encode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_t1_encode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2590
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_t2_encode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_t2_encode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2616
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_rate_allocate_encode"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_rate_allocate_encode"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2657
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_copy_tile_data"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_copy_tile_data"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2687
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_is_band_empty"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_is_band_empty"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2775
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_is_subband_area_of_interest"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_is_subband_area_of_interest"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2780
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_is_whole_tilecomp_decoding"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_is_whole_tilecomp_decoding"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2868
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_marker_info_create"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_marker_info_create"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2904
+# kind = "function"
+
+[[entries]]
+rust = "opj_tcd_marker_info_destroy"
+rust_path = "src/lib/openjp2/tcd.rs"
+other = "opj_tcd_marker_info_destroy"
+other_path = "openjpeg/src/lib/openjp2/tcd.c"
+other_line = 2919
+# kind = "function"
+
+[[entries]]
+rust = "opj_tgt_node"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_node"
+other_path = "openjpeg/src/lib/openjp2/tgt.h"
+other_line = 57
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tgt_tree"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_tree"
+other_path = "openjpeg/src/lib/openjp2/tgt.h"
+other_line = 67
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tgt_create"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_create"
+other_path = "openjpeg/src/lib/openjp2/tgt.c"
+other_line = 48
+# kind = "function"
+
+[[entries]]
+rust = "opj_tgt_init"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_init"
+other_path = "openjpeg/src/lib/openjp2/tgt.c"
+other_line = 136
+# kind = "function"
+
+[[entries]]
+rust = "opj_tgt_destroy"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_destroy"
+other_path = "openjpeg/src/lib/openjp2/tgt.c"
+other_line = 223
+# kind = "function"
+
+[[entries]]
+rust = "opj_tgt_reset"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_reset"
+other_path = "openjpeg/src/lib/openjp2/tgt.c"
+other_line = 236
+# kind = "function"
+
+[[entries]]
+rust = "opj_tgt_setvalue"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_setvalue"
+other_path = "openjpeg/src/lib/openjp2/tgt.c"
+other_line = 254
+# kind = "function"
+
+[[entries]]
+rust = "opj_tgt_encode"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_encode"
+other_path = "openjpeg/src/lib/openjp2/tgt.c"
+other_line = 264
+# kind = "function"
+
+[[entries]]
+rust = "opj_tgt_decode"
+rust_path = "src/lib/openjp2/tgt.rs"
+other = "opj_tgt_decode"
+other_path = "openjpeg/src/lib/openjp2/tgt.c"
+other_line = 307
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_t"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 65
+# kind = "struct"
+
+[[entries]]
+rust = "opj_cond_waiter_list_t"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_waiter_list_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 98
+# kind = "struct"
+
+[[entries]]
+rust = "opj_cond_t"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 104
+# kind = "struct"
+
+[[entries]]
+rust = "opj_thread_t"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 218
+# kind = "struct"
+
+[[entries]]
+rust = "opj_mutex_t_line_309"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 309
+# kind = "struct"
+
+[[entries]]
+rust = "opj_cond_t_line_344"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 344
+# kind = "struct"
+
+[[entries]]
+rust = "opj_thread_t_line_383"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 383
+# kind = "struct"
+
+[[entries]]
+rust = "opj_tls_t"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_tls_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 504
+# kind = "struct"
+
+[[entries]]
+rust = "opj_job_list_t"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_job_list_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 593
+# kind = "struct"
+
+[[entries]]
+rust = "opj_worker_thread_list_t"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_worker_thread_list_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 599
+# kind = "struct"
+
+[[entries]]
+rust = "opj_thread_pool_t"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_pool_t"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 605
+# kind = "struct"
+
+[[entries]]
+rust = "opj_mutex_create"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 69
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_lock"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_lock"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 79
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_unlock"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_unlock"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 84
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_destroy"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_destroy"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 89
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_create"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 113
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_wait"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_wait"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 153
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_signal"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_signal"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 191
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_destroy"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_destroy"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 208
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_callback_adapter"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_callback_adapter"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 224
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_create"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 254
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_join"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_join"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 277
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_create_line_313"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 313
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_lock_line_325"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_lock"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 325
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_unlock_line_330"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_unlock"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 330
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_destroy_line_335"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_destroy"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 335
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_create_line_348"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 348
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_wait_line_361"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_wait"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 361
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_signal_line_366"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_signal"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 366
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_destroy_line_373"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_destroy"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 373
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_callback_adapter_line_389"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_callback_adapter"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 389
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_create_line_396"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 396
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_join_line_420"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_join"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 420
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_create_line_443"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 443
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_lock_line_448"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_lock"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 448
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_unlock_line_453"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_unlock"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 453
+# kind = "function"
+
+[[entries]]
+rust = "opj_mutex_destroy_line_458"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_mutex_destroy"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 458
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_create_line_463"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 463
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_wait_line_468"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_wait"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 468
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_signal_line_474"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_signal"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 474
+# kind = "function"
+
+[[entries]]
+rust = "opj_cond_destroy_line_479"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_cond_destroy"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 479
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_create_line_484"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 484
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_join_line_491"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_join"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 491
+# kind = "function"
+
+[[entries]]
+rust = "opj_tls_new"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_tls_new"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 509
+# kind = "function"
+
+[[entries]]
+rust = "opj_tls_destroy"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_tls_destroy"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 514
+# kind = "function"
+
+[[entries]]
+rust = "opj_tls_get"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_tls_get"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 529
+# kind = "function"
+
+[[entries]]
+rust = "opj_tls_set"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_tls_set"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 540
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_pool_create"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_pool_create"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 625
+# kind = "function"
+
+[[entries]]
+rust = "opj_worker_thread_function"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_worker_thread_function"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 656
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_pool_setup"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_pool_setup"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 684
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_pool_get_next_job"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_pool_get_next_job"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 757
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_pool_submit_job"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_pool_submit_job"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 827
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_pool_wait_completion"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_pool_wait_completion"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 894
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_pool_get_thread_count"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_pool_get_thread_count"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 914
+# kind = "function"
+
+[[entries]]
+rust = "opj_thread_pool_destroy"
+rust_path = "src/lib/openjp2/thread.rs"
+other = "opj_thread_pool_destroy"
+other_path = "openjpeg/src/lib/openjp2/thread.c"
+other_line = 919
+# kind = "function"

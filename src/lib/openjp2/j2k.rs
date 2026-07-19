@@ -2250,17 +2250,14 @@ pub fn opj_j2k_write_qcd(
     offset += 2;
     l_remaining_size -= 4;
 
-    // Safety: opj_j2k_write_s_qcd_s_qcc is still an unsafe function.
-    let ok = unsafe {
-        opj_j2k_write_s_qcd_s_qcc(
-            p_j2k,
-            p_j2k.m_current_tile_number,
-            0,
-            &mut l_header_data[offset..],
-            &mut l_remaining_size,
-            p_manager,
-        )
-    };
+    let ok = opj_j2k_write_s_qcd_s_qcc(
+        p_j2k,
+        p_j2k.m_current_tile_number,
+        0,
+        &mut l_header_data[offset..],
+        &mut l_remaining_size,
+        p_manager,
+    );
     if !ok {
         p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
         return false;
@@ -2388,18 +2385,14 @@ pub fn opj_j2k_write_qcc_in_memory(
         l_remaining_size -= 6;
     }
 
-    // Safety: forwards p_j2k to the still-unsafe body writer; this wrapper only
-    // reads p_j2k scalars (all copied into locals) before the call.
-    let ok = unsafe {
-        opj_j2k_write_s_qcd_s_qcc(
-            p_j2k,
-            p_j2k.m_current_tile_number,
-            p_comp_no,
-            &mut p_data[offset..],
-            &mut l_remaining_size,
-            p_manager,
-        )
-    };
+    let ok = opj_j2k_write_s_qcd_s_qcc(
+        p_j2k,
+        p_j2k.m_current_tile_number,
+        p_comp_no,
+        &mut p_data[offset..],
+        &mut l_remaining_size,
+        p_manager,
+    );
     if !ok {
         return Err(J2kMarkerWriteError::QccBodyWriteFailed);
     }
@@ -8808,7 +8801,7 @@ pub fn opj_j2k_compare_s_qcd_s_qcc(
 }
 
 /// Original C function: `opj_j2k_write_SQcd_SQcc` (openjpeg/src/lib/openjp2/j2k.c:11198).
-pub unsafe fn opj_j2k_write_s_qcd_s_qcc(
+pub fn opj_j2k_write_s_qcd_s_qcc(
     p_j2k: &mut opj_j2k,
     p_tile_no: u32,
     p_comp_no: u32,
@@ -8816,12 +8809,9 @@ pub unsafe fn opj_j2k_write_s_qcd_s_qcc(
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_cp = &mut p_j2k.m_cp;
-        let l_tcp = l_cp.tcps.add(p_tile_no as usize);
-        let l_tcp = &*l_tcp;
-        let l_tccp = &l_tcp.tccps_storage[p_comp_no as usize];
-        let mut offset = 0usize;
+    let l_tccp =
+        &p_j2k.m_cp.tcps_storage[p_tile_no as usize].tccps_storage[p_comp_no as usize];
+    let mut offset = 0usize;
         let l_num_bands = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
             1
         } else {
@@ -8879,8 +8869,7 @@ pub unsafe fn opj_j2k_write_s_qcd_s_qcc(
             *p_header_size -= l_header_size;
         }
 
-        true
-    }
+    true
 }
 
 /// Original C function: `opj_j2k_read_SQcd_SQcc` (openjpeg/src/lib/openjp2/j2k.c:11273).
