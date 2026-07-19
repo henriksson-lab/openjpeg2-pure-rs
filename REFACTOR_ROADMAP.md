@@ -88,16 +88,25 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       must branch on `owns_data`: encode walks `image_comp.data_storage`, decode walks
       `tilec.data_storage`. That is the concrete, verified fix path — a real refactor
       of the buffer ownership, not a mechanical index swap.
-    - [~] **First data-walk crossed (decode side):** `opj_tcd_dc_level_shift_decode`
-      is now `pub fn`. On decode both `data == data_storage.as_mut_ptr()` (instrumented)
-      and `data_win` is only ever null or `data_win_storage.as_mut_ptr()` (tcd.rs:1793,
-      structural), so the strided walk indexes those storages directly; only the two
-      borrowed `p_tcd.tcp`/`p_tcd.image` derefs stay in localized `unsafe` blocks
-      (25 → 22 overall). The i32-slot f32 type-pun became `f32::from_bits`. Parity
-      byte-exact. Remaining tcd data-walks: `mct_decode` (needs 3-way disjoint
-      component borrows via `split_at_mut`), and the `dwt_decode`/`t1_decode`
-      dispatchers (need the dwt/t1 callee signatures converted first); `*_encode`
-      walks still blocked on the image-alias (see above).
+    - [~] **Both decode-side data-walks crossed:** `opj_tcd_dc_level_shift_decode`
+      and `opj_tcd_mct_decode` are now `pub fn` (25 → 21). On decode `data ==
+      data_storage.as_mut_ptr()` (instrumented) and `data_win` is only ever null or
+      `data_win_storage.as_mut_ptr()` (tcd.rs:1793, structural), so the strided /
+      multi-component walks index those storages directly; only the borrowed
+      `p_tcd.tcp`/`p_tcd.image` derefs stay in localized `unsafe`. The i32-slot f32
+      type-pun became `f32::from_bits` (scalar) / a documented `samples_as_f32_mut`
+      slice helper (mct); the mct callees were already safe, and the 3/N disjoint
+      component buffers come from `iter_mut()`. Covered byte-exact by parity (dc-shift,
+      RCT) and the round-trip RGB±MCT configs (RCT i32 + ICT f32).
+    - **Encode-side data-walks stay blocked (confirmed, not assumed):** on encode
+      `tilec.data` aliases `image_comp.data` (`== image_comp.data_storage.as_mut_ptr()`,
+      image.rs:51), but that is the buffer for the *whole image component* while the
+      tile operates on a *sub-region* — so indexing `image_comp.data_storage` would only
+      be correct for the single-tile case the gates happen to exercise (a multi-tile
+      hazard the gate can't catch). They need the real owned-buffer model, not an index
+      swap. Remaining decode `dwt_decode`/`t1_decode` are thread-pool dispatchers that
+      hand raw `tilecomp` pointers to parallel dwt/t1 jobs — need the callee signatures
+      converted first.
     **Refined understanding of the c2rust `*mut T` + `Vec` storage pattern:**
     - When the raw `field` is just a cached `field_storage.as_mut_ptr()`, code that
       does `(*field.add(i)).x` can be rewritten as `field_storage[i].x` — **safe,
