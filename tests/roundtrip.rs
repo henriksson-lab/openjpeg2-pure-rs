@@ -165,3 +165,37 @@ fn lossless_wide_and_tall() {
 fn lossless_rgb_16bit() {
     roundtrip_lossless(48, 48, 3, 16, false);
 }
+
+/// Irreversible (9/7) encode → decode. Not bit-exact, but at a lossless-rate
+/// allocation the error is tiny; this exercises `opj_dwt_encode_1_real`.
+fn roundtrip_irreversible(w: u32, h: u32, ncomp: u32, prec: u32, max_abs_err: i32) {
+    let mut image = make_image(w, h, ncomp, prec);
+    let orig = originals(&image);
+    let bytes = encode(&mut image, true, ncomp >= 3);
+    assert!(!bytes.is_empty());
+    let decoded = decode(bytes);
+    assert_eq!(decoded.numcomps, ncomp);
+    for c in 0..ncomp as usize {
+        let got = &decoded.comps_storage[c].data_storage;
+        let worst = orig[c]
+            .iter()
+            .zip(got)
+            .map(|(a, b)| (a - b).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            worst <= max_abs_err,
+            "comp {c}: max abs error {worst} > {max_abs_err} ({w}x{h} prec={prec})"
+        );
+    }
+}
+
+#[test]
+fn irreversible_gray_8bit() {
+    roundtrip_irreversible(64, 64, 1, 8, 4);
+}
+
+#[test]
+fn irreversible_rgb_8bit() {
+    roundtrip_irreversible(48, 48, 3, 8, 6);
+}

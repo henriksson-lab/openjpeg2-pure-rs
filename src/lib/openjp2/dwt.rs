@@ -610,16 +610,17 @@ pub unsafe fn opj_idwt53_v(
 }
 
 /// Original C function: `opj_dwt_encode_step1` (openjpeg/src/lib/openjp2/dwt.c:1183).
-pub unsafe fn opj_dwt_encode_step1(mut fw: *mut f32, end: u32, c: f32) {
+pub fn opj_dwt_encode_step1(w: &mut [f32], mut fw: usize, end: u32, c: f32) {
     for _ in 0..end {
-        *fw *= c;
-        fw = fw.add(2);
+        w[fw] *= c;
+        fw += 2;
     }
 }
 
 /// Original C function: `opj_dwt_encode_step1_combined` (openjpeg/src/lib/openjp2/dwt.c:1194).
-pub unsafe fn opj_dwt_encode_step1_combined(
-    mut fw: *mut f32,
+pub fn opj_dwt_encode_step1_combined(
+    w: &mut [f32],
+    mut fw: usize,
     iters_c1: u32,
     iters_c2: u32,
     c1: f32,
@@ -629,59 +630,59 @@ pub unsafe fn opj_dwt_encode_step1_combined(
     let iters_common = iters_c1.min(iters_c2);
     assert!((iters_c1 as i32 - iters_c2 as i32).abs() <= 1);
     while i + 3 < iters_common {
-        *fw.add(0) *= c1;
-        *fw.add(1) *= c2;
-        *fw.add(2) *= c1;
-        *fw.add(3) *= c2;
-        *fw.add(4) *= c1;
-        *fw.add(5) *= c2;
-        *fw.add(6) *= c1;
-        *fw.add(7) *= c2;
-        fw = fw.add(8);
+        w[fw] *= c1;
+        w[fw + 1] *= c2;
+        w[fw + 2] *= c1;
+        w[fw + 3] *= c2;
+        w[fw + 4] *= c1;
+        w[fw + 5] *= c2;
+        w[fw + 6] *= c1;
+        w[fw + 7] *= c2;
+        fw += 8;
         i += 4;
     }
     while i < iters_common {
-        *fw.add(0) *= c1;
-        *fw.add(1) *= c2;
-        fw = fw.add(2);
+        w[fw] *= c1;
+        w[fw + 1] *= c2;
+        fw += 2;
         i += 1;
     }
     if i < iters_c1 {
-        *fw *= c1;
+        w[fw] *= c1;
     } else if i < iters_c2 {
-        *fw.add(1) *= c2;
+        w[fw + 1] *= c2;
     }
 }
 
 /// Original C function: `opj_dwt_encode_step2` (openjpeg/src/lib/openjp2/dwt.c:1235).
-pub unsafe fn opj_dwt_encode_step2(fl: *mut f32, mut fw: *mut f32, end: u32, m: u32, c: f32) {
+pub fn opj_dwt_encode_step2(w: &mut [f32], fl: usize, mut fw: usize, end: u32, m: u32, c: f32) {
     let imax = end.min(m);
     if imax > 0 {
-        *fw.offset(-1) += (*fl + *fw) * c;
-        fw = fw.add(2);
+        w[fw - 1] += (w[fl] + w[fw]) * c;
+        fw += 2;
         let mut i = 1;
         while i + 3 < imax {
-            *fw.offset(-1) += (*fw.offset(-2) + *fw.add(0)) * c;
-            *fw.add(1) += (*fw.add(0) + *fw.add(2)) * c;
-            *fw.add(3) += (*fw.add(2) + *fw.add(4)) * c;
-            *fw.add(5) += (*fw.add(4) + *fw.add(6)) * c;
-            fw = fw.add(8);
+            w[fw - 1] += (w[fw - 2] + w[fw]) * c;
+            w[fw + 1] += (w[fw] + w[fw + 2]) * c;
+            w[fw + 3] += (w[fw + 2] + w[fw + 4]) * c;
+            w[fw + 5] += (w[fw + 4] + w[fw + 6]) * c;
+            fw += 8;
             i += 4;
         }
         while i < imax {
-            *fw.offset(-1) += (*fw.offset(-2) + *fw.add(0)) * c;
-            fw = fw.add(2);
+            w[fw - 1] += (w[fw - 2] + w[fw]) * c;
+            fw += 2;
             i += 1;
         }
     }
     if m < end {
         assert!(m + 1 == end);
-        *fw.offset(-1) += (2.0 * *fw.offset(-2)) * c;
+        w[fw - 1] += (2.0 * w[fw - 2]) * c;
     }
 }
 
 /// Original C function: `opj_dwt_encode_1_real` (openjpeg/src/lib/openjp2/dwt.c:1264).
-pub unsafe fn opj_dwt_encode_1_real(w: *mut f32, dn: i32, sn: i32, cas: i32) {
+pub fn opj_dwt_encode_1_real(w: &mut [f32], dn: i32, sn: i32, cas: i32) {
     assert!(dn + sn > 1);
     let (a, b) = if cas == 0 {
         (0usize, 1usize)
@@ -689,37 +690,41 @@ pub unsafe fn opj_dwt_encode_1_real(w: *mut f32, dn: i32, sn: i32, cas: i32) {
         (1usize, 0usize)
     };
     opj_dwt_encode_step2(
-        w.add(a),
-        w.add(b + 1),
+        w,
+        a,
+        b + 1,
         dn as u32,
         dn.min(sn - b as i32) as u32,
         OPJ_DWT_ALPHA,
     );
     opj_dwt_encode_step2(
-        w.add(b),
-        w.add(a + 1),
+        w,
+        b,
+        a + 1,
         sn as u32,
         sn.min(dn - a as i32) as u32,
         OPJ_DWT_BETA,
     );
     opj_dwt_encode_step2(
-        w.add(a),
-        w.add(b + 1),
+        w,
+        a,
+        b + 1,
         dn as u32,
         dn.min(sn - b as i32) as u32,
         OPJ_DWT_GAMMA,
     );
     opj_dwt_encode_step2(
-        w.add(b),
-        w.add(a + 1),
+        w,
+        b,
+        a + 1,
         sn as u32,
         sn.min(dn - a as i32) as u32,
         OPJ_DWT_DELTA,
     );
     if a == 0 {
-        opj_dwt_encode_step1_combined(w, sn as u32, dn as u32, OPJ_INVK, OPJ_K);
+        opj_dwt_encode_step1_combined(w, 0, sn as u32, dn as u32, OPJ_INVK, OPJ_K);
     } else {
-        opj_dwt_encode_step1_combined(w, dn as u32, sn as u32, OPJ_K, OPJ_INVK);
+        opj_dwt_encode_step1_combined(w, 0, dn as u32, sn as u32, OPJ_K, OPJ_INVK);
     }
 }
 
@@ -816,7 +821,12 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
         return;
     }
     core::ptr::copy_nonoverlapping(row, tmp, width as usize);
-    opj_dwt_encode_1_real(tmp, dn, sn, if even { 0 } else { 1 });
+    opj_dwt_encode_1_real(
+        core::slice::from_raw_parts_mut(tmp, width as usize),
+        dn,
+        sn,
+        if even { 0 } else { 1 },
+    );
     opj_dwt_deinterleave_h(
         tmp_in as *const i32,
         row_in,
