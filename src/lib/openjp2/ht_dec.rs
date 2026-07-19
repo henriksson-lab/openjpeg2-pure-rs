@@ -230,20 +230,18 @@ pub struct rev_struct<'a> {
 }
 
 /// Forward bit-reader state used by HT cleanup pass decoding.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct frwd_struct {
-    /// C type: `u8 *`
-    pub data: *mut u8,
-    /// C type: `u64`
-    pub tmp: u64,
-    /// C type: `u32`
-    pub bits: u32,
-    /// C type: `OPJ_BOOL`
-    pub unstuff: i32,
-    /// C type: `int`
-    pub size: i32,
-    /// C type: `u32`
-    pub x: u32,
+///
+/// Reads forward through a borrowed buffer; `pos` is the index of the next byte.
+/// Once `size` is exhausted, reads synthesize the `x` padding byte (0x00 or 0xFF).
+#[derive(Clone, Copy, Debug)]
+pub struct frwd_struct<'a> {
+    data: &'a [u8],
+    pos: usize,
+    tmp: u64,
+    bits: u32,
+    unstuff: i32,
+    size: i32,
+    x: u32,
 }
 
 /// Original C function: `read_le_uint32` (openjpeg/src/lib/openjp2/ht_dec.c:131).
@@ -737,25 +735,22 @@ pub fn decode_noninit_uvlc(mut vlc: u32, mode: u32) -> (u32, [u32; 2]) {
     (consumed_bits, u)
 }
 
-impl frwd_struct {
+impl<'a> frwd_struct<'a> {
     /// Original C function: `frwd_read` (openjpeg/src/lib/openjp2/ht_dec.c:912).
-    ///
-    /// # Safety
-    /// `self.data` must point inside the forward-readable byte buffer described by `self.size`.
-    pub unsafe fn read(&mut self) {
+    pub fn read(&mut self) {
         assert!(self.bits <= 32);
 
         let mut val;
         if self.size > 3 {
-            val = read_le_uint32(core::slice::from_raw_parts(self.data, 4));
-            self.data = self.data.add(4);
+            val = read_le_uint32(&self.data[self.pos..self.pos + 4]);
+            self.pos += 4;
             self.size -= 4;
         } else if self.size > 0 {
             let mut i = 0;
             val = if self.x != 0 { 0xFFFF_FFFF } else { 0 };
             while self.size > 0 {
-                let v = *self.data as u32;
-                self.data = self.data.add(1);
+                let v = self.data[self.pos] as u32;
+                self.pos += 1;
                 let m = !(0xFFu32 << i);
                 val = (val & m) | (v << i);
                 self.size -= 1;
@@ -786,9 +781,9 @@ impl frwd_struct {
     }
 
     /// Original C function: `frwd_init` (openjpeg/src/lib/openjp2/ht_dec.c:971).
-    ///
-    unsafe fn init(&mut self, data: &[u8], x: u32) {
-        self.data = data.as_ptr() as *mut u8;
+    fn init(&mut self, data: &'a [u8], x: u32) {
+        self.data = data;
+        self.pos = 0;
         self.tmp = 0;
         self.bits = 0;
         self.unstuff = 0;
@@ -796,11 +791,11 @@ impl frwd_struct {
         self.x = x;
         assert!(self.x == 0 || self.x == 0xFF);
 
-        let num = 4 - ((self.data as isize) & 0x3) as i32;
+        let num = 4 - ((self.data.as_ptr() as usize + self.pos) & 0x3) as i32;
         for _ in 0..num {
             let d = if self.size > 0 {
-                let d = *self.data as u64;
-                self.data = self.data.add(1);
+                let d = self.data[self.pos] as u64;
+                self.pos += 1;
                 d
             } else {
                 self.x as u64
@@ -821,10 +816,7 @@ impl frwd_struct {
     }
 
     /// Original C function: `frwd_fetch` (openjpeg/src/lib/openjp2/ht_dec.c:1020).
-    ///
-    /// # Safety
-    /// The cursor must satisfy the same byte-buffer validity requirements as `frwd_read`.
-    pub unsafe fn fetch(&mut self) -> u32 {
+    pub fn fetch(&mut self) -> u32 {
         if self.bits < 32 {
             self.read();
             if self.bits < 32 {
@@ -845,7 +837,7 @@ impl frwd_struct {
     ///
     /// # Safety
     /// Same byte-buffer validity requirements as [`frwd_struct::fetch`].
-    pub unsafe fn decode_mag_sample(&mut self, u_q: u32, qinf: u32, k: u32, p: u32) -> (u32, u32) {
+    pub fn decode_mag_sample(&mut self, u_q: u32, qinf: u32, k: u32, p: u32) -> (u32, u32) {
         let ms_val = self.fetch();
         let m_n = u_q.wrapping_sub((qinf >> (12 + k)) & 1);
         self.advance(m_n);
@@ -907,7 +899,8 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         unstuff: 0,
     };
     let mut magsgn: frwd_struct = frwd_struct {
-        data: ::core::ptr::null_mut::<u8>(),
+        data: &[],
+        pos: 0,
         tmp: 0,
         bits: 0,
         unstuff: 0,
@@ -915,7 +908,8 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         x: 0,
     };
     let mut sigprop: frwd_struct = frwd_struct {
-        data: ::core::ptr::null_mut::<u8>(),
+        data: &[],
+        pos: 0,
         tmp: 0,
         bits: 0,
         unstuff: 0,
@@ -2084,7 +2078,7 @@ mod tests {
                     ] {
                         for &p in &[1u32, 8, 16, 30] {
                             // Learn ms_val via an independent fetch on a fresh cursor.
-                            let mut probe = frwd_struct::default();
+                            let mut probe = frwd_struct { data: &[], pos: 0, tmp: 0, bits: 0, unstuff: 0, size: 0, x: 0 };
                             let mut b1 = buf.to_vec();
                             let ms_val = unsafe {
                                 probe.init(&b1, 0);
@@ -2092,7 +2086,7 @@ mod tests {
                             };
                             let expected = ref_mag(ms_val, u_q, qinf, k, p);
 
-                            let mut msp = frwd_struct::default();
+                            let mut msp = frwd_struct { data: &[], pos: 0, tmp: 0, bits: 0, unstuff: 0, size: 0, x: 0 };
                             let mut b2 = buf.to_vec();
                             let got = unsafe {
                                 msp.init(&b2, 0);
