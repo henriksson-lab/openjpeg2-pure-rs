@@ -2349,7 +2349,7 @@ pub fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
     jp2.j2k = if p_is_decoder {
         unsafe { j2k::opj_j2k_create_decompress() }
     } else {
-        Some(unsafe { j2k::opj_j2k_create_compress() })
+        Some(j2k::opj_j2k_create_compress())
     };
 
     jp2.j2k.as_ref()?;

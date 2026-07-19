@@ -70,7 +70,7 @@ fn encode(image: &mut opj_image, irreversible: bool, use_mct: bool) -> Vec<u8> {
     params.numresolution = (min_dim.ilog2() as i32 + 1).clamp(1, 6);
 
     let mut codec = opj_codec_private {
-        codec: CodecPayload::J2k(unsafe { j2k::opj_j2k_create_compress() }),
+        codec: CodecPayload::J2k(j2k::opj_j2k_create_compress()),
         m_event_reporter: Box::new(event::CallbackEventReporter {
             callback: |kind, message| {
                 if matches!(kind, event::EventKind::Error) {
