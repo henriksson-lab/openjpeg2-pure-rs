@@ -9200,12 +9200,12 @@ pub fn opj_j2k_dump_mh_info(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
 }
 
 /// Original C function: `j2k_dump_image_header` (openjpeg/src/lib/openjp2/j2k.c:11632).
-pub unsafe fn j2k_dump_image_header(
+pub fn j2k_dump_image_header(
     img_header: &openjpeg::opj_image,
     dev_dump_flag: i32,
     out_stream: &mut dyn Write,
 ) {
-    unsafe {
+    {
         let tab = if dev_dump_flag != 0 {
             let _ = writeln!(std::io::stdout(), "[DEV] Dump an image_header struct {{");
             ""
@@ -9243,7 +9243,7 @@ pub unsafe fn j2k_dump_image_header(
 }
 
 /// Original C function: `j2k_dump_image_comp_header` (openjpeg/src/lib/openjp2/j2k.c:11664).
-pub unsafe fn j2k_dump_image_comp_header(
+pub fn j2k_dump_image_comp_header(
     comp_header: &openjpeg::opj_image_comp,
     dev_dump_flag: i32,
     out_stream: &mut dyn Write,
@@ -10514,7 +10514,7 @@ pub unsafe fn opj_j2k_pre_write_tile(
 }
 
 /// Original C function: `opj_get_tile_dimensions` (openjpeg/src/lib/openjp2/j2k.c:12856).
-pub unsafe fn opj_get_tile_dimensions(
+pub fn opj_get_tile_dimensions(
     l_image: &openjpeg::opj_image,
     l_tilec: &tcd::opj_tcd_tilecomp,
     l_img_comp: &openjpeg::opj_image_comp,
