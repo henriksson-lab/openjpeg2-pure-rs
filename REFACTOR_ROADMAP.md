@@ -46,14 +46,19 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       (disjoint reborrows are allowed). Replace every `p.offset(k)` walk with an index
       `+ k` and `*p`/`p = p.offset(1)` with `slice[idx]`/`idx += 1`.
     - Verify after: `cargo test` (parity gate covers this path fully) before commit.
-  - [~] `dwt`: 9/7 lifting steps converted to `&mut [f32]`/`&mut [V8]` + offsets
-    (encode 1D + v8, decode v8; 10 unsafe fns removed, dead SIMD stubs dropped).
-    Reusable pattern: "two offset pointers into one array" → "one slice + usize
-    offsets", index arithmetic preserves in-place bit-exact semantics. Also made
-    `segment_grow`/`get_band_coordinates`/`deinterleave_h` safe and deleted the
-    dead scalar `DwtLocal` path (`interleave_h/_v`, `decode_1/_1_`), which removed
-    the risky reversible-5/3 lifting with its edge-case out-of-bounds reads.
-  - [ ] modules `dwt` (remaining: row/tmp 2-D passes), `mqc` (decode path), `t1`,
+  - [~] `dwt` lifting layer converted (`dwt` unsafe fns 62 → 35). Reusable pattern:
+    "offset pointers into one array" → "one slice + `usize` offsets"; index arithmetic
+    preserves in-place bit-exact semantics. Covered **9/7 and 5/3, encode and decode**:
+    `encode_step1/step1_combined/step2/encode_1_real`, `v8dwt_encode_step1/step2`,
+    `v8dwt_decode_step1/step2`, `idwt53_h_cas0/cas1`, `idwt3_v_cas0/cas1`, and the
+    copy helpers `deinterleave_h`, `deinterleave_v_cols`, `fetch_cols_vertical_pass`,
+    `segment_grow`, `get_band_coordinates` (→ `Option<&mut>`). Deleted dead code: the
+    scalar `DwtLocal` path (with the risky OOB `decode_1_`), SSE/NEON stubs,
+    `loop_short_sse`, `final_memcpy`.
+  - [ ] `dwt` remaining: the v8 **interleave** functions have uncertain input-buffer
+    lengths (unsafe to slice with a guessed length) and the dispatchers take
+    `DwtLocal`/tile structs — the harder structural tier.
+  - [ ] modules `mqc` (decode path), `t1`,
     `tcd`, `pi`, `t2`. Recurring blocker:
     c2rust `#[derive(Copy)]` structs hold `*mut T` + a `Vec` storage sibling; making a
     field a real reference/slice breaks `Copy` and threads a lifetime through every
@@ -72,9 +77,16 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
 - [ ] **P5 — Types & public API.** Rename `opj_*`/snake_case-C structs to Rust
   conventions; encapsulate fields; expose a small safe API (`Decoder`, `Image`,
   `Codec`); make the CLI a thin client of it.
-- [ ] **P6 — Tests, docs, lints.** Promote `parity_check.sh` fixtures to a
-  `tests/` integration harness driving the public API; unit tests per module;
-  doc comments; `#![deny(unsafe_op_in_unsafe_fn)]`, clippy pedantic pass; README.
+- [~] **P6 — Tests, docs, lints.**
+  - [x] parity gate promoted to a `tests/parity.rs` integration test; encode
+    round-trip harness (`tests/roundtrip.rs`, 9 configs); MCT/uvlc/`read_le_uint32`
+    unit tests. All run under `cargo test`.
+  - [x] module-level `//!` docs on all 22 core modules.
+  - [x] machine-applicable clippy idiom pass (is_multiple_of, RangeInclusive::contains,
+    int_plus_one, …) across j2k/pi/dwt/t1/bin, gate-verified.
+  - [ ] `#![deny(unsafe_op_in_unsafe_fn)]` (large: wrap every unsafe op in remaining
+    `unsafe fn`s in explicit blocks); full clippy-pedantic pass; per-fn doc coverage;
+    README.
 
 ## Working rules
 
