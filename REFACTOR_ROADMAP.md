@@ -20,13 +20,15 @@ alters output (should be rare — most refactors must be output-preserving).
 Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add`,
 1 `static mut`.** Target: drive these toward zero, module by module.
 
-**STATUS: `unsafe fn` count 435 → 16 (−96%).** Fully-safe modules (0 `unsafe fn`):
+**STATUS: `unsafe fn` count 435 → 13 (−97%).** Fully-safe modules (0 `unsafe fn`):
 `j2k`, `tcd`, `mqc`, `jp2`, `t2`, `pi`, `ht_dec`, `bio`, `tgt`, `image`, `invert`,
-`cio`, `mct`, `sparse_array`, `thread`. The **16 remaining** are `t1` (7) + `dwt`
-(9) — the innermost DWT-lifting and tier-1 flag-plane hot loops:
-- `dwt` (9): `idwt53_v` (+ SIMD `_mcols_simd`), the four
-  `encode_and_deinterleave_*` (fn-pointer-typed callbacks), `v8dwt_interleave_h/v`.
-  Each walks the **tile-sample buffer** (`tiledp`/`array`/`row`) and DWT scratch
+`cio`, `mct`, `sparse_array`, `thread`. The **13 remaining** are `t1` (7) + `dwt`
+(6) — the innermost DWT-lifting and tier-1 flag-plane hot loops:
+- `dwt` (6): the four
+  `encode_and_deinterleave_*` (fn-pointer-typed callbacks) + `v8dwt_interleave_h/v`.
+  (`idwt53_h`/`idwt53_v` and both `_mcols_simd` leaves are now DONE — slice/
+  strided-index conversions, parity byte-exact.) Each remaining walks the
+  **tile-sample buffer** (`array`/`a`) and DWT scratch
   (`tmp`) with strided pointer arithmetic; retyping needs the tile-data slice with
   its full length reconstructed at the caller (the job handler) and, for the
   encode callbacks, the shared `opj_encode_and_deinterleave_*_fnptr_type` alias
