@@ -24,10 +24,15 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
 
 - [x] **P1 — Kill trivially-unsafe globals.** `static mut` → atomics; audit other
   process-global state. Small, mechanical, removes real UB risk.
-- [ ] **P2 — Slice-ify buffers, module by module.** Replace `*mut u8/u32` + `.offset`
+- [~] **P2 — Slice-ify buffers, module by module.** Replace `*mut u8/u32` + `.offset`
   with slices + indexing, starting with self-contained hot modules
   (`ht_dec`, `dwt`, `mqc`, `t1`, `tgt`), then the wiring (`tcd`, `pi`, `t2`).
   This is the bulk of the unsafe reduction. Verify parity after each module.
+  - [x] `ht_dec` bit-readers `dec_mel` / `rev_struct` / `frwd_struct` → `&[u8]` + cursor
+    (all reader methods now safe; ht_dec unsafe 30 → 14).
+  - [ ] `ht_dec::opj_t1_ht_decode_cblk` flag/sample `*mut u32` buffers (`sip`/`sp`/`lsp`
+    /`sigma`/`mbr`) → indexed slices into `t1.data`/`t1.flags`.
+  - [ ] modules `dwt`, `mqc` (decode path), `t1`, `tcd`, `pi`, `t2`.
 - [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
   and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
   and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
