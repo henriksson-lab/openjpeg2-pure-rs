@@ -106,12 +106,22 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       fill+stream `buf`, then restore `…scratch_storage = buf`. The heap allocation
       (and the cached raw ptr) survive the move, so it stays bit-exact. Applied to
       `write_poc/coc/qcc/eoc` and their `*_in_memory` helpers.
-    - **j2k progress:** unsafe fns 134 → 116 via the two patterns above (all size/
-      compare helpers, `get_num_tp`, the poc/coc/qcc/eoc writer pairs, and `read_coc`).
-      Crate-wide `unsafe fn` count 435 → ~291 (~33%). Remaining j2k unsafe is the harder tier:
-      raw C-string fields (`m_cp.comment` in `write_com`), thinly gate-covered marker
-      writers (tlm/rgn/mct-mcc-mco/cbd records), the `read_*` markers that alias
-      `default_tcp`, and the structural lifetime cases (borrowed `image`/stream).
+    - **Spurious-`unsafe fn` sweep (enabled by the P6 deny-lint):** once
+      `#![deny(unsafe_op_in_unsafe_fn)]` is on and every real unsafe op is inside an
+      explicit block, any `unsafe fn` whose **body contains no `unsafe {` block at
+      all** provably has **zero unsafe ops** — its `unsafe` marker is spurious and can
+      be dropped, with the compiler as backstop (a real op would fail to build). A
+      scripted scan found **36** such fns crate-wide (j2k box readers, cinema/imf
+      helpers, `exec`, `thread_pool_setup`, jp2 box readers/writers, …); dropping their
+      `unsafe` cascaded a few callers' body-wrappers to redundant (removed two openjpeg
+      dispatch arms, `#[allow(unused_unsafe)]` on the rest pending a brace-safe cleanup).
+    - **j2k progress:** unsafe fns 134 → ~110 via the patterns above (size/compare
+      helpers, `get_num_tp`, poc/coc/qcc/eoc writer pairs, `read_coc`, and the spurious
+      sweep). **Crate-wide `unsafe fn` count 435 → 251 (~42%).** Remaining j2k unsafe is
+      the harder tier: raw C-string fields (`m_cp.comment` in `write_com`), thinly
+      gate-covered marker writers (tlm/rgn/mct-mcc-mco/cbd records), the `read_*`
+      markers that alias `default_tcp`, and the structural lifetime cases (borrowed
+      `image`/stream). jp2 unsafe fns also reduced (find_handler pair + box readers).
 - [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
   and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
   and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
