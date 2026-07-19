@@ -2107,7 +2107,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
         } else {
             opj_t1_decode_cblk(
                 t1,
-                cblk,
+                &mut *cblk,
                 (*band).bandno,
                 job.roishift as u32,
                 job.cblksty,
@@ -2383,9 +2383,9 @@ pub unsafe fn opj_t1_decode_cblks(
 }
 
 /// Original C function: `opj_t1_decode_cblk` (openjpeg/src/lib/openjp2/t1.c:1998).
-pub unsafe fn opj_t1_decode_cblk(
+pub fn opj_t1_decode_cblk(
     t1: &mut T1,
-    cblk: *mut tcd::opj_tcd_cblk_dec,
+    cblk: &mut tcd::opj_tcd_cblk_dec,
     orient: u32,
     roishift: u32,
     cblksty: u32,
@@ -2393,6 +2393,7 @@ pub unsafe fn opj_t1_decode_cblk(
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
 ) -> Result<(), T1DecodeError> {
+    let cblk: *mut tcd::opj_tcd_cblk_dec = cblk;
     unsafe {
         let mut bpno_plus_one: i32;
         let mut passtype: u32;
