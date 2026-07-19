@@ -49,10 +49,10 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
   - [~] `dwt`: 9/7 lifting steps converted to `&mut [f32]`/`&mut [V8]` + offsets
     (encode 1D + v8, decode v8; 10 unsafe fns removed, dead SIMD stubs dropped).
     Reusable pattern: "two offset pointers into one array" → "one slice + usize
-    offsets", index arithmetic preserves in-place bit-exact semantics. NOTE the
-    reversible 5/3 `opj_dwt_decode_1_` has genuine out-of-bounds reads (`a[-1]`,
-    `a[-2]`, `a[len]`) for edge dims (sn=1,dn=0) that C tolerates but slices panic
-    on — needs an explicit edge guard, not a mechanical conversion.
+    offsets", index arithmetic preserves in-place bit-exact semantics. Also made
+    `segment_grow`/`get_band_coordinates`/`deinterleave_h` safe and deleted the
+    dead scalar `DwtLocal` path (`interleave_h/_v`, `decode_1/_1_`), which removed
+    the risky reversible-5/3 lifting with its edge-case out-of-bounds reads.
   - [ ] modules `dwt` (remaining: row/tmp 2-D passes), `mqc` (decode path), `t1`,
     `tcd`, `pi`, `t2`. Recurring blocker:
     c2rust `#[derive(Copy)]` structs hold `*mut T` + a `Vec` storage sibling; making a
