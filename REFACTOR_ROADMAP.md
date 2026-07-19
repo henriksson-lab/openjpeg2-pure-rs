@@ -98,6 +98,11 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       slice helper (mct); the mct callees were already safe, and the 3/N disjoint
       component buffers come from `iter_mut()`. Covered byte-exact by parity (dc-shift,
       RCT) and the round-trip RGB±MCT configs (RCT i32 + ICT f32).
+    - [~] **tcd decode functions converted (25 → 19):** `get_decoded_tile_size`,
+      `get_encoder_input_buffer_size`, `dc_level_shift_decode`, `mct_decode`,
+      `update_tile_data` (final output pack), and `t2_decode` (tier-2 dispatcher —
+      `opj_t2_create` is safe, only the borrowed image/cp derefs + still-unsafe
+      `t2_decode_packets` call stay localized). All parity/round-trip byte-exact.
     - **Encode-side data-walks stay blocked (confirmed, not assumed):** on encode
       `tilec.data` aliases `image_comp.data` (`== image_comp.data_storage.as_mut_ptr()`,
       image.rs:51), but that is the buffer for the *whole image component* while the
