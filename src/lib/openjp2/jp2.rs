@@ -555,152 +555,117 @@ pub fn opj_jp2_write_colr(jp2: &opj_jp2) -> Vec<u8> {
 }
 
 /// Original C function: `opj_jp2_check_color` (openjpeg/src/lib/openjp2/jp2.c:894).
-pub unsafe fn opj_jp2_check_color(
+pub fn opj_jp2_check_color(
     image: &mut openjpeg::opj_image,
     color: &mut opj_jp2_color,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let image = image as *mut openjpeg::opj_image;
-        if let Some(cdef) = color.jp2_cdef.as_ref() {
-            let info = cdef.info;
-            let n = cdef.n;
-            let mut nr_channels = (*image).numcomps;
+    if let Some(cdef) = color.jp2_cdef.as_ref() {
+        let n = cdef.n;
+        let mut nr_channels = image.numcomps;
 
-            if let Some(pclr) = color.jp2_pclr.as_ref() {
-                if !pclr.cmap.is_null() {
-                    nr_channels = pclr.nr_channels as u32;
-                }
-            }
-
-            let mut i = 0u16;
-            while i < n {
-                if (*info.add(i as usize)).cn as u32 >= nr_channels {
-                    p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
-                    return false;
-                }
-                if (*info.add(i as usize)).asoc != 65535
-                    && (*info.add(i as usize)).asoc > 0
-                    && ((*info.add(i as usize)).asoc - 1) as u32 >= nr_channels
-                {
-                    p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
-                    return false;
-                }
-                i += 1;
-            }
-
-            while nr_channels > 0 {
-                i = 0;
-                while i < n {
-                    if (*info.add(i as usize)).cn as u32 == nr_channels - 1 {
-                        break;
-                    }
-                    i += 1;
-                }
-                if i == n {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Incomplete channel definitions.\n",
-                    );
-                    return false;
-                }
-                nr_channels -= 1;
+        if let Some(pclr) = color.jp2_pclr.as_ref() {
+            if !pclr.cmap.is_null() {
+                nr_channels = pclr.nr_channels as u32;
             }
         }
 
-        if let Some(pclr) = color.jp2_pclr.as_mut() {
-            if pclr.cmap.is_null() {
-                return true;
+        for i in 0..n as usize {
+            if cdef.info_storage[i].cn as u32 >= nr_channels {
+                p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
+                return false;
             }
-            let nr_channels = pclr.nr_channels as u16;
-            let cmap = pclr.cmap;
-            let mut is_sane = 1;
-            let mut i = 0u16;
-
-            while i < nr_channels {
-                if (*cmap.add(i as usize)).cmp as u32 >= (*image).numcomps {
-                    p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
-                    is_sane = 0;
-                }
-                i += 1;
-            }
-
-            let mut pcol_usage = vec![false; nr_channels as usize];
-
-            i = 0;
-            while i < nr_channels {
-                let mtyp = (*cmap.add(i as usize)).mtyp;
-                let pcol = (*cmap.add(i as usize)).pcol;
-                if mtyp != 0 && mtyp != 1 {
-                    p_manager.emit(event::EventKind::Error, c"Invalid cmap mtyp.\n");
-                    is_sane = 0;
-                } else if pcol as u16 >= nr_channels {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Invalid component/palette index for direct mapping.\n",
-                    );
-                    is_sane = 0;
-                } else if pcol_usage[pcol as usize] && mtyp == 1 {
-                    p_manager.emit(event::EventKind::Error, c"Component is mapped twice.\n");
-                    is_sane = 0;
-                } else if mtyp == 0 && pcol != 0 {
-                    p_manager.emit(event::EventKind::Error, c"Direct use has non-zero pcol.\n");
-                    is_sane = 0;
-                } else if mtyp == 1 && pcol as u16 != i {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Implementation limitation: palette pcol should equal channel index.\n",
-                    );
-                    is_sane = 0;
-                } else {
-                    pcol_usage[pcol as usize] = true;
-                }
-                i += 1;
-            }
-
-            i = 0;
-            while i < nr_channels {
-                if !pcol_usage[i as usize] && (*cmap.add(i as usize)).mtyp != 0 {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Component doesn't have a mapping.\n",
-                    );
-                    is_sane = 0;
-                }
-                i += 1;
-            }
-
-            if is_sane != 0 && (*image).numcomps == 1 {
-                i = 0;
-                while i < nr_channels {
-                    if !pcol_usage[i as usize] {
-                        is_sane = 0;
-                        p_manager.emit(
-                            event::EventKind::Warning,
-                            c"Component mapping seems wrong. Trying to correct.\n",
-                        );
-                        break;
-                    }
-                    i += 1;
-                }
-                if is_sane == 0 {
-                    is_sane = 1;
-                    i = 0;
-                    while i < nr_channels {
-                        (*cmap.add(i as usize)).mtyp = 1;
-                        (*cmap.add(i as usize)).pcol = i as u8;
-                        i += 1;
-                    }
-                }
-            }
-
-            if is_sane == 0 {
+            if cdef.info_storage[i].asoc != 65535
+                && cdef.info_storage[i].asoc > 0
+                && (cdef.info_storage[i].asoc - 1) as u32 >= nr_channels
+            {
+                p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
                 return false;
             }
         }
 
-        true
+        while nr_channels > 0 {
+            let found = (0..n as usize).any(|i| cdef.info_storage[i].cn as u32 == nr_channels - 1);
+            if !found {
+                p_manager.emit(event::EventKind::Error, c"Incomplete channel definitions.\n");
+                return false;
+            }
+            nr_channels -= 1;
+        }
     }
+
+    if let Some(pclr) = color.jp2_pclr.as_mut() {
+        if pclr.cmap.is_null() {
+            return true;
+        }
+        let nr_channels = pclr.nr_channels as usize;
+        let mut is_sane = true;
+
+        for i in 0..nr_channels {
+            if pclr.cmap_storage[i].cmp as u32 >= image.numcomps {
+                p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
+                is_sane = false;
+            }
+        }
+
+        let mut pcol_usage = vec![false; nr_channels];
+
+        for i in 0..nr_channels {
+            let mtyp = pclr.cmap_storage[i].mtyp;
+            let pcol = pclr.cmap_storage[i].pcol;
+            if mtyp != 0 && mtyp != 1 {
+                p_manager.emit(event::EventKind::Error, c"Invalid cmap mtyp.\n");
+                is_sane = false;
+            } else if pcol as usize >= nr_channels {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Invalid component/palette index for direct mapping.\n",
+                );
+                is_sane = false;
+            } else if pcol_usage[pcol as usize] && mtyp == 1 {
+                p_manager.emit(event::EventKind::Error, c"Component is mapped twice.\n");
+                is_sane = false;
+            } else if mtyp == 0 && pcol != 0 {
+                p_manager.emit(event::EventKind::Error, c"Direct use has non-zero pcol.\n");
+                is_sane = false;
+            } else if mtyp == 1 && pcol as usize != i {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Implementation limitation: palette pcol should equal channel index.\n",
+                );
+                is_sane = false;
+            } else {
+                pcol_usage[pcol as usize] = true;
+            }
+        }
+
+        for i in 0..nr_channels {
+            if !pcol_usage[i] && pclr.cmap_storage[i].mtyp != 0 {
+                p_manager.emit(event::EventKind::Error, c"Component doesn't have a mapping.\n");
+                is_sane = false;
+            }
+        }
+
+        if is_sane && image.numcomps == 1 {
+            let all_used = pcol_usage.iter().all(|&used| used);
+            if !all_used {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"Component mapping seems wrong. Trying to correct.\n",
+                );
+                for i in 0..nr_channels {
+                    pclr.cmap_storage[i].mtyp = 1;
+                    pclr.cmap_storage[i].pcol = i as u8;
+                }
+            }
+        }
+
+        if !is_sane {
+            return false;
+        }
+    }
+
+    true
 }
 
 /// Original C function: `opj_jp2_apply_pclr` (openjpeg/src/lib/openjp2/jp2.c:1036).
