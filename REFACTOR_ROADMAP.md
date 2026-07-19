@@ -202,7 +202,7 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       exercise the jp2 boxes). Remaining 3: `apply_pclr` + `setup_encoder` (JP2
       palette/encode — NOT in the fixture set, so unverifiable without new fixtures)
       and `jpip_write_iptr` (raw-pointer *argument* → correctly stays `unsafe fn`).
-- [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
+- [~] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
   and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
   and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
   - [x] `thread::lock_manager` safe helper encapsulates the mutex-handle deref
@@ -211,8 +211,16 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     `NonNull`); 11 `manager.as_mut().emit()` derefs are now safe `emit()` calls.
   - [x] several j2k marker writers/readers now return `Result<_, J2kMarkerWriteError>`
     / `TcdError` (e.g. `write_coc/qcc_in_memory`, tcd tile ops) rather than bare bool.
-  - [ ] apply the same `&mut dyn` / `Result` treatment comprehensively across
-    j2k/jp2/tcd (bulk still uses bool/Option + the EventReporter mutex plumbing).
+  - [x] the new safe facade (`api.rs`, see P5) exposes a fully `Result`-based
+    error surface (`api::Error`, `From<OpenJpegError>`) at the public boundary —
+    the idiomatic-error goal realized where external callers actually touch it.
+  - [ ] apply the same `&mut dyn` / `Result` treatment comprehensively across the
+    *internal* j2k/jp2/tcd surface. Remaining bulk is structural: the worker-job
+    `EventReporter` **mutex-handle** plumbing (`t1`/`ht_dec`/`tcd` pass a
+    `NonNull<dyn EventReporter>` + `MutexHandle` into thread-pool jobs) and the
+    procedure-list `bool` contracts (validation/exec fn-pointer lists are typed
+    `fn(...) -> bool`, so converting them means changing the list dispatch too) —
+    each needs its own pass, like the P4 unwind.
 - [~] **P4 — Replace C-isms.** Procedure/validation function-pointer lists → direct
   typed calls; `CodecStream` → `std::io::{Read,Seek}`-based; drop defensive checks
   that only existed to mirror C control flow.
@@ -246,9 +254,22 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     refactor that needs its own session + full re-verification (the deep walks are
     only *thinly* covered — decode by parity, encode rate-alloc only by the lossy
     round-trip within tolerance), so it must not be rushed against the safety net.
-- [ ] **P5 — Types & public API.** Rename `opj_*`/snake_case-C structs to Rust
+- [~] **P5 — Types & public API.** Rename `opj_*`/snake_case-C structs to Rust
   conventions; encapsulate fields; expose a small safe API (`Decoder`, `Image`,
   `Codec`); make the CLI a thin client of it.
+  - [x] **safe facade STARTED** — `src/lib/openjp2/api.rs` exposes
+    `Format::{J2k,Jp2}` (+ `detect()`), `Decoder` (`new`/`with_threads`/`decode`)
+    and `Encoder` (`new_j2k`/`encode`), hiding the `opj_codec_private` +
+    `CodecStream` + `EventReporter` plumbing behind a `Result`-returning surface.
+    It is a thin additive layer over the already-safe `opj_*` entry points
+    (no codec-behaviour change). `tests/api.rs` round-trips gray + RGB through it;
+    `src/bin/openjp2.rs decode()` is now a thin client of the facade (its
+    hand-rolled `create_decoder`/`create_input_stream` helpers deleted) — parity
+    stays byte-exact through the facade-driven CLI.
+  - [ ] remaining P5: rename the `opj_*` snake_case-C structs/fields to Rust
+    conventions and encapsulate fields (currently `pub` for the translation);
+    extend the facade to cover tiled/streamed decode and the JP2 encode path.
+    This is a large surface-rename pass, deferred (it churns every module).
 - [~] **P6 — Tests, docs, lints.**
   - [x] parity gate promoted to a `tests/parity.rs` integration test; encode
     round-trip harness (`tests/roundtrip.rs`, 9 configs); MCT/uvlc/`read_le_uint32`
