@@ -822,95 +822,78 @@ pub unsafe fn opj_jp2_apply_pclr(
 }
 
 /// Original C function: `opj_jp2_read_pclr` (openjpeg/src/lib/openjp2/jp2.c:1152).
-pub unsafe fn opj_jp2_read_pclr(
+pub fn opj_jp2_read_pclr(
     jp2: &mut opj_jp2,
     p_pclr_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let jp2 = jp2 as *mut opj_jp2;
-        let p_pclr_header_size = p_pclr_header_data.len() as u32;
+    let p_pclr_header_size = p_pclr_header_data.len() as u32;
 
-        if (*jp2).color.jp2_pclr.is_some() || p_pclr_header_size < 3 {
-            return false;
-        }
+    if jp2.color.jp2_pclr.is_some() || p_pclr_header_size < 3 {
+        return false;
+    }
 
-        let mut offset = 0usize;
+    let mut offset = 0usize;
 
-        let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 2);
-        offset += 2;
-        let nr_entries = l_value as u16;
-        if nr_entries == 0 || nr_entries > 1024 {
-            p_manager.emit(event::EventKind::Error, c"Invalid PCLR box entries\n");
-            return false;
-        }
+    let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 2);
+    offset += 2;
+    let nr_entries = l_value as u16;
+    if nr_entries == 0 || nr_entries > 1024 {
+        p_manager.emit(event::EventKind::Error, c"Invalid PCLR box entries\n");
+        return false;
+    }
 
+    let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 1);
+    offset += 1;
+    let nr_channels = l_value as u16;
+    if nr_channels == 0 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Invalid PCLR box. Reports 0 palette columns\n",
+        );
+        return false;
+    }
+
+    if p_pclr_header_size < 3 + nr_channels as u32 {
+        return false;
+    }
+
+    let mut jp2_pclr = Box::new(opj_jp2_pclr::default());
+    jp2_pclr
+        .entries_storage
+        .resize(nr_channels as usize * nr_entries as usize, 0);
+    jp2_pclr.channel_size_storage.resize(nr_channels as usize, 0);
+    jp2_pclr.channel_sign_storage.resize(nr_channels as usize, 0);
+    jp2_pclr.entries = jp2_pclr.entries_storage.as_mut_ptr();
+    jp2_pclr.channel_size = jp2_pclr.channel_size_storage.as_mut_ptr();
+    jp2_pclr.channel_sign = jp2_pclr.channel_sign_storage.as_mut_ptr();
+    jp2_pclr.nr_entries = nr_entries;
+    jp2_pclr.nr_channels = nr_channels as u8;
+    jp2_pclr.cmap = ptr::null_mut();
+
+    for i in 0..nr_channels as usize {
         let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 1);
         offset += 1;
-        let nr_channels = l_value as u16;
-        if nr_channels == 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid PCLR box. Reports 0 palette columns\n",
-            );
-            return false;
-        }
-
-        if p_pclr_header_size < 3 + nr_channels as u32 {
-            return false;
-        }
-
-        let mut jp2_pclr = Box::new(opj_jp2_pclr::default());
-        jp2_pclr
-            .entries_storage
-            .resize(nr_channels as usize * nr_entries as usize, 0);
-        jp2_pclr
-            .channel_size_storage
-            .resize(nr_channels as usize, 0);
-        jp2_pclr
-            .channel_sign_storage
-            .resize(nr_channels as usize, 0);
-        jp2_pclr.entries = jp2_pclr.entries_storage.as_mut_ptr();
-        jp2_pclr.channel_size = jp2_pclr.channel_size_storage.as_mut_ptr();
-        jp2_pclr.channel_sign = jp2_pclr.channel_sign_storage.as_mut_ptr();
-        jp2_pclr.nr_entries = nr_entries;
-        jp2_pclr.nr_channels = nr_channels as u8;
-        jp2_pclr.cmap = ptr::null_mut();
-        let entries = jp2_pclr.entries;
-        let channel_size = jp2_pclr.channel_size;
-        let channel_sign = jp2_pclr.channel_sign;
-
-        let mut i = 0u16;
-        while i < nr_channels {
-            let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 1);
-            offset += 1;
-            *channel_size.add(i as usize) = ((l_value & 0x7f) + 1) as u8;
-            *channel_sign.add(i as usize) = if (l_value & 0x80) != 0 { 1 } else { 0 };
-            i += 1;
-        }
-
-        let mut entry_ptr = entries;
-        let mut j = 0u16;
-        while j < nr_entries {
-            i = 0;
-            while i < nr_channels {
-                let bytes_to_read = ((*channel_size.add(i as usize) as u32 + 7) >> 3).min(4);
-                if offset as u32 + bytes_to_read > p_pclr_header_size {
-                    return false;
-                }
-                let l_value =
-                    cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], bytes_to_read);
-                offset += bytes_to_read as usize;
-                *entry_ptr = l_value;
-                entry_ptr = entry_ptr.add(1);
-                i += 1;
-            }
-            j += 1;
-        }
-
-        (*jp2).color.jp2_pclr = Some(jp2_pclr);
-        true
+        jp2_pclr.channel_size_storage[i] = ((l_value & 0x7f) + 1) as u8;
+        jp2_pclr.channel_sign_storage[i] = if (l_value & 0x80) != 0 { 1 } else { 0 };
     }
+
+    let mut idx = 0usize;
+    for _ in 0..nr_entries {
+        for i in 0..nr_channels as usize {
+            let bytes_to_read = ((jp2_pclr.channel_size_storage[i] as u32 + 7) >> 3).min(4);
+            if offset as u32 + bytes_to_read > p_pclr_header_size {
+                return false;
+            }
+            let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], bytes_to_read);
+            offset += bytes_to_read as usize;
+            jp2_pclr.entries_storage[idx] = l_value;
+            idx += 1;
+        }
+    }
+
+    jp2.color.jp2_pclr = Some(jp2_pclr);
+    true
 }
 
 /// Original C function: `opj_jp2_read_cmap` (openjpeg/src/lib/openjp2/jp2.c:1266).
