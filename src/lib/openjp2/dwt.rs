@@ -299,10 +299,10 @@ pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
 ) {
     for c in 0..PARALLEL_COLS_53 {
         opj_idwt3_v_cas0(
-            tmp.add(c * len as usize),
+            core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
             sn,
             len,
-            tiledp_col.add(c),
+            core::slice::from_raw_parts_mut(tiledp_col.add(c), (len as usize - 1) * stride + 1),
             stride,
         );
     }
@@ -318,26 +318,21 @@ pub unsafe fn opj_idwt53_v_cas1_mcols_simd(
 ) {
     for c in 0..PARALLEL_COLS_53 {
         opj_idwt3_v_cas1(
-            tmp.add(c * len as usize),
+            core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
             sn,
             len,
-            tiledp_col.add(c),
+            core::slice::from_raw_parts_mut(tiledp_col.add(c), (len as usize - 1) * stride + 1),
             stride,
         );
     }
 }
 
 /// Original C function: `opj_idwt3_v_cas0` (openjpeg/src/lib/openjp2/dwt.c:998).
-pub unsafe fn opj_idwt3_v_cas0(
-    tmp: *mut i32,
-    sn: i32,
-    len: i32,
-    tiledp_col: *mut i32,
-    stride: usize,
-) {
+pub fn opj_idwt3_v_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i32], stride: usize) {
     assert!(len > 1);
-    let mut s1n = *tiledp_col;
-    let mut d1n = *tiledp_col.add(sn as usize * stride);
+    let sn = sn as usize;
+    let mut s1n = tiledp_col[0];
+    let mut d1n = tiledp_col[sn * stride];
     let mut s0n = s1n - ((d1n + 1) >> 1);
 
     let mut i = 0;
@@ -345,68 +340,61 @@ pub unsafe fn opj_idwt3_v_cas0(
     while i < len - 3 {
         let d1c = d1n;
         let s0c = s0n;
-        s1n = *tiledp_col.add((j + 1) as usize * stride);
-        d1n = *tiledp_col.add((sn + j + 1) as usize * stride);
+        s1n = tiledp_col[(j + 1) as usize * stride];
+        d1n = tiledp_col[(sn + (j + 1) as usize) * stride];
         s0n = s1n.wrapping_sub(d1c.wrapping_add(d1n).wrapping_add(2) >> 2);
-        *tmp.add(i as usize) = s0c;
-        *tmp.add((i + 1) as usize) = d1c.wrapping_add(s0c.wrapping_add(s0n) >> 1);
+        tmp[i as usize] = s0c;
+        tmp[(i + 1) as usize] = d1c.wrapping_add(s0c.wrapping_add(s0n) >> 1);
         i += 2;
         j += 1;
     }
 
-    *tmp.add(i as usize) = s0n;
+    tmp[i as usize] = s0n;
     if (len & 1) != 0 {
-        *tmp.add((len - 1) as usize) =
-            *tiledp_col.add(((len - 1) / 2) as usize * stride) - ((d1n + 1) >> 1);
-        *tmp.add((len - 2) as usize) = d1n + ((s0n + *tmp.add((len - 1) as usize)) >> 1);
+        tmp[(len - 1) as usize] = tiledp_col[((len - 1) / 2) as usize * stride] - ((d1n + 1) >> 1);
+        tmp[(len - 2) as usize] = d1n + ((s0n + tmp[(len - 1) as usize]) >> 1);
     } else {
-        *tmp.add((len - 1) as usize) = d1n + s0n;
+        tmp[(len - 1) as usize] = d1n + s0n;
     }
 
-    for i in 0..len {
-        *tiledp_col.add(i as usize * stride) = *tmp.add(i as usize);
+    for i in 0..len as usize {
+        tiledp_col[i * stride] = tmp[i];
     }
 }
 
 /// Original C function: `opj_idwt3_v_cas1` (openjpeg/src/lib/openjp2/dwt.c:1050).
-pub unsafe fn opj_idwt3_v_cas1(
-    tmp: *mut i32,
-    sn: i32,
-    len: i32,
-    tiledp_col: *mut i32,
-    stride: usize,
-) {
-    let in_even = tiledp_col.add(sn as usize * stride);
-    let in_odd = tiledp_col;
+pub fn opj_idwt3_v_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i32], stride: usize) {
+    // in_even = tiledp_col[(sn + k) * stride]; in_odd = tiledp_col[k * stride]
+    let sn = sn as usize;
     assert!(len > 2);
 
-    let mut s1 = *in_even.add(stride);
-    let mut dc = *in_odd - ((*in_even + s1 + 2) >> 2);
-    *tmp = *in_even + dc;
+    let mut s1 = tiledp_col[(sn + 1) * stride];
+    let mut dc = tiledp_col[0] - ((tiledp_col[sn * stride] + s1 + 2) >> 2);
+    tmp[0] = tiledp_col[sn * stride] + dc;
 
     let mut i = 1;
     let mut j = 1;
     while i < len - 2 - if (len & 1) == 0 { 1 } else { 0 } {
-        let s2 = *in_even.add((j + 1) as usize * stride);
-        let dn = *in_odd.add(j as usize * stride) - ((s1 + s2 + 2) >> 2);
-        *tmp.add(i as usize) = dc;
-        *tmp.add((i + 1) as usize) = s1 + ((dn + dc) >> 1);
+        let s2 = tiledp_col[(sn + (j + 1) as usize) * stride];
+        let dn = tiledp_col[j as usize * stride] - ((s1 + s2 + 2) >> 2);
+        tmp[i as usize] = dc;
+        tmp[(i + 1) as usize] = s1 + ((dn + dc) >> 1);
         dc = dn;
         s1 = s2;
         i += 2;
         j += 1;
     }
-    *tmp.add(i as usize) = dc;
+    tmp[i as usize] = dc;
     if (len & 1) == 0 {
-        let dn = *in_odd.add((len / 2 - 1) as usize * stride) - ((s1 + 1) >> 1);
-        *tmp.add((len - 2) as usize) = s1 + ((dn + dc) >> 1);
-        *tmp.add((len - 1) as usize) = dn;
+        let dn = tiledp_col[(len / 2 - 1) as usize * stride] - ((s1 + 1) >> 1);
+        tmp[(len - 2) as usize] = s1 + ((dn + dc) >> 1);
+        tmp[(len - 1) as usize] = dn;
     } else {
-        *tmp.add((len - 1) as usize) = s1 + dc;
+        tmp[(len - 1) as usize] = s1 + dc;
     }
 
-    for i in 0..len {
-        *tiledp_col.add(i as usize * stride) = *tmp.add(i as usize);
+    for i in 0..len as usize {
+        tiledp_col[i * stride] = tmp[i];
     }
 }
 
@@ -427,7 +415,13 @@ pub unsafe fn opj_idwt53_v(
         }
         if len > 1 {
             for _ in 0..nb_cols {
-                opj_idwt3_v_cas0(dwt.mem, sn, len, tiledp_col, stride);
+                opj_idwt3_v_cas0(
+                    core::slice::from_raw_parts_mut(dwt.mem, len as usize),
+                    sn,
+                    len,
+                    core::slice::from_raw_parts_mut(tiledp_col, (len as usize - 1) * stride + 1),
+                    stride,
+                );
                 tiledp_col = tiledp_col.add(1);
             }
         }
@@ -459,7 +453,13 @@ pub unsafe fn opj_idwt53_v(
         }
         if len > 2 {
             for _ in 0..nb_cols {
-                opj_idwt3_v_cas1(dwt.mem, sn, len, tiledp_col, stride);
+                opj_idwt3_v_cas1(
+                    core::slice::from_raw_parts_mut(dwt.mem, len as usize),
+                    sn,
+                    len,
+                    core::slice::from_raw_parts_mut(tiledp_col, (len as usize - 1) * stride + 1),
+                    stride,
+                );
                 tiledp_col = tiledp_col.add(1);
             }
         }
