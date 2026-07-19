@@ -890,7 +890,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     p_manager: &mut dyn event::EventReporter,
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
-) -> bool {
+) -> bool { unsafe {
     let _ = orient;
     let _ = check_pterm;
 
@@ -2026,7 +2026,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         y_1 += 1;
     }
     true
-}
+}}
 
 #[cfg(test)]
 mod tests {

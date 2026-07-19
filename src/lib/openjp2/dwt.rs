@@ -259,7 +259,7 @@ pub fn opj_idwt53_h_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32])
 }
 
 /// Original C function: `opj_idwt53_h` (openjpeg/src/lib/openjp2/dwt.c:671).
-pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
+pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) { unsafe {
     let dwt = &*dwt;
     let sn = dwt.sn;
     let len = sn + dwt.dn;
@@ -289,7 +289,7 @@ pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
             core::slice::from_raw_parts_mut(tiledp, len as usize),
         );
     }
-}
+}}
 
 /// Original C function: `opj_idwt53_v_cas0_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:773).
 pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
@@ -298,7 +298,7 @@ pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
     len: i32,
     tiledp_col: *mut i32,
     stride: usize,
-) {
+) { unsafe {
     for c in 0..PARALLEL_COLS_53 {
         opj_idwt3_v_cas0(
             core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
@@ -308,7 +308,7 @@ pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
             stride,
         );
     }
-}
+}}
 
 /// Original C function: `opj_idwt53_v_cas1_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:880).
 pub unsafe fn opj_idwt53_v_cas1_mcols_simd(
@@ -317,7 +317,7 @@ pub unsafe fn opj_idwt53_v_cas1_mcols_simd(
     len: i32,
     tiledp_col: *mut i32,
     stride: usize,
-) {
+) { unsafe {
     for c in 0..PARALLEL_COLS_53 {
         opj_idwt3_v_cas1(
             core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
@@ -327,7 +327,7 @@ pub unsafe fn opj_idwt53_v_cas1_mcols_simd(
             stride,
         );
     }
-}
+}}
 
 /// Original C function: `opj_idwt3_v_cas0` (openjpeg/src/lib/openjp2/dwt.c:998).
 pub fn opj_idwt3_v_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i32], stride: usize) {
@@ -406,7 +406,7 @@ pub unsafe fn opj_idwt53_v(
     mut tiledp_col: *mut i32,
     stride: usize,
     nb_cols: i32,
-) {
+) { unsafe {
     let dwt = &*dwt;
     let sn = dwt.sn;
     let len = sn + dwt.dn;
@@ -466,7 +466,7 @@ pub unsafe fn opj_idwt53_v(
             }
         }
     }
-}
+}}
 
 /// Original C function: `opj_dwt_encode_step1` (openjpeg/src/lib/openjp2/dwt.c:1183).
 pub fn opj_dwt_encode_step1(w: &mut [f32], mut fw: usize, end: u32, c: f32) {
@@ -606,7 +606,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row(
     tmp: *mut i32,
     width: u32,
     even: bool,
-) {
+) { unsafe {
     let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
     let dn = (width - sn as u32) as i32;
 
@@ -663,7 +663,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row(
         }
         core::ptr::copy_nonoverlapping(tmp.add(sn as usize), row.add(sn as usize), dn as usize);
     }
-}
+}}
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_h_one_row_real` (openjpeg/src/lib/openjp2/dwt.c:1386).
 pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
@@ -671,7 +671,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
     tmp_in: *mut i32,
     width: u32,
     even: bool,
-) {
+) { unsafe {
     let row = row_in as *mut f32;
     let tmp = tmp_in as *mut f32;
     let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
@@ -693,10 +693,10 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
         sn,
         if even { 0 } else { 1 },
     );
-}
+}}
 
 /// Original C function: `opj_dwt_encode_h_func` (openjpeg/src/lib/openjp2/dwt.c:1416).
-pub unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+pub unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) { unsafe {
     let _ = tls;
     let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_encode_h_func");
@@ -708,10 +708,10 @@ pub unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut
         (job.p_function)(aj, job.h.mem, job.rw, job.h.cas == 0);
         j += 1;
     }
-}
+}}
 
 /// Original C function: `opj_dwt_encode_v_func` (openjpeg/src/lib/openjp2/dwt.c:1443).
-pub unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+pub unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) { unsafe {
     let _ = tls;
     let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_encode_v_func");
@@ -739,7 +739,7 @@ pub unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut
             job.max_j - j,
         );
     }
-}
+}}
 
 /// Original C function: `opj_dwt_fetch_cols_vertical_pass` (openjpeg/src/lib/openjp2/dwt.c:1473).
 pub fn opj_dwt_fetch_cols_vertical_pass(
@@ -808,7 +808,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v(
     even: bool,
     stride_width: u32,
     cols: u32,
-) {
+) { unsafe {
     let sn = (height + if even { 1 } else { 0 }) >> 1;
     let dn = height - sn;
 
@@ -924,7 +924,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v(
         if even { 0 } else { 1 },
         cols,
     );
-}
+}}
 
 /// Original C function: `opj_v8dwt_encode_step1` (openjpeg/src/lib/openjp2/dwt.c:1793).
 pub fn opj_v8dwt_encode_step1(w: &mut [f32], fw: usize, end: u32, cst: f32) {
@@ -969,7 +969,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
     even: bool,
     stride_width: u32,
     cols: u32,
-) {
+) { unsafe {
     let array = array_in as *mut f32;
     let tmp = tmp_in as *mut f32;
     let sn = ((height + if even { 1 } else { 0 }) >> 1) as i32;
@@ -1042,7 +1042,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
         if even { 0 } else { 1 },
         cols,
     );
-}
+}}
 
 /// Original C function: `opj_dwt_encode_procedure` (openjpeg/src/lib/openjp2/dwt.c:1943).
 pub unsafe fn opj_dwt_encode_procedure(
@@ -1050,7 +1050,7 @@ pub unsafe fn opj_dwt_encode_procedure(
     tilec: *mut tcd::opj_tcd_tilecomp,
     p_encode_and_deinterleave_v: opj_encode_and_deinterleave_v_fnptr_type,
     p_encode_and_deinterleave_h_one_row: opj_encode_and_deinterleave_h_one_row_fnptr_type,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     let w = ((*tilec).x1 - (*tilec).x0) as u32;
     let mut l = (*tilec).numresolutions as i32 - 1;
     let mut l_cur_res = (*tilec).resolutions.add(l as usize);
@@ -1194,33 +1194,33 @@ pub unsafe fn opj_dwt_encode_procedure(
     }
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_dwt_encode` (openjpeg/src/lib/openjp2/dwt.c:2125).
 pub unsafe fn opj_dwt_encode(
     p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     opj_dwt_encode_procedure(
         p_tcd.thread_pool,
         tilec,
         opj_dwt_encode_and_deinterleave_v,
         opj_dwt_encode_and_deinterleave_h_one_row,
     )
-}
+}}
 
 /// Original C function: `opj_dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:2136).
 pub unsafe fn opj_dwt_decode(
     p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     if p_tcd.whole_tile_decoding {
         opj_dwt_decode_tile(p_tcd.thread_pool, tilec, numres)
     } else {
         opj_dwt_decode_partial_tile(tilec, numres)
     }
-}
+}}
 
 /// Original C function: `opj_dwt_getnorm` (openjpeg/src/lib/openjp2/dwt.c:2149).
 pub fn opj_dwt_getnorm(mut level: u32, orient: u32) -> f64 {
@@ -1237,14 +1237,14 @@ pub fn opj_dwt_getnorm(mut level: u32, orient: u32) -> f64 {
 pub unsafe fn opj_dwt_encode_real(
     p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     opj_dwt_encode_procedure(
         p_tcd.thread_pool,
         tilec,
         opj_dwt_encode_and_deinterleave_v_real,
         opj_dwt_encode_and_deinterleave_h_one_row_real,
     )
-}
+}}
 
 /// Original C function: `opj_dwt_getnorm_real` (openjpeg/src/lib/openjp2/dwt.c:2176).
 pub fn opj_dwt_getnorm_real(mut level: u32, orient: u32) -> f64 {
@@ -1315,7 +1315,7 @@ pub fn opj_dwt_max_resolution(resolutions: &[tcd::opj_tcd_resolution]) -> u32 {
 }
 
 /// Original C function: `opj_dwt_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:2242).
-pub unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+pub unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) { unsafe {
     let _ = tls;
     let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_decode_h_func");
@@ -1326,10 +1326,10 @@ pub unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut
         opj_idwt53_h(&job.h, job.tiledp.add(j as usize * job.w as usize));
         j += 1;
     }
-}
+}}
 
 /// Original C function: `opj_dwt_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:2266).
-pub unsafe fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+pub unsafe fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) { unsafe {
     let _ = tls;
     let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_decode_v_func");
@@ -1353,14 +1353,14 @@ pub unsafe fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, tls: &mut
             (job.max_j - j) as i32,
         );
     }
-}
+}}
 
 /// Original C function: `opj_dwt_decode_tile` (openjpeg/src/lib/openjp2/dwt.c:2290).
 pub unsafe fn opj_dwt_decode_tile(
     tp: Option<NonNull<thread::RustThreadPool>>,
     tilec: *mut tcd::opj_tcd_tilecomp,
     mut numres: u32,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     let mut h = DwtLocal::default();
     let mut v = DwtLocal::default();
     let mut tr = (*tilec).resolutions;
@@ -1496,7 +1496,7 @@ pub unsafe fn opj_dwt_decode_tile(
         }
     }
     Ok(())
-}
+}}
 
 /// Original C function: `opj_dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:2454).
 pub unsafe fn opj_dwt_interleave_partial_h(
@@ -1509,7 +1509,7 @@ pub unsafe fn opj_dwt_interleave_partial_h(
     win_l_x1: u32,
     win_h_x0: u32,
     win_h_x1: u32,
-) {
+) { unsafe {
     let win_l_width = win_l_x1 - win_l_x0;
     let win_h_width = win_h_x1 - win_h_x0;
     let win_l_len = if win_l_width == 0 {
@@ -1552,7 +1552,7 @@ pub unsafe fn opj_dwt_interleave_partial_h(
         true,
     );
     assert!(ret.is_ok());
-}
+}}
 
 /// Original C function: `opj_dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:2481).
 pub unsafe fn opj_dwt_interleave_partial_v(
@@ -1566,7 +1566,7 @@ pub unsafe fn opj_dwt_interleave_partial_v(
     win_l_y1: u32,
     win_h_y0: u32,
     win_h_y1: u32,
-) {
+) { unsafe {
     let win_l_height = win_l_y1 - win_l_y0;
     let win_h_height = win_h_y1 - win_h_y0;
     let win_l_len = if win_l_height == 0 || nb_cols == 0 {
@@ -1611,7 +1611,7 @@ pub unsafe fn opj_dwt_interleave_partial_v(
         true,
     );
     assert!(ret.is_ok());
-}
+}}
 
 /// Original C function: `opj_dwt_decode_partial_1` (openjpeg/src/lib/openjp2/dwt.c:2508).
 pub unsafe fn opj_dwt_decode_partial_1(
@@ -1623,7 +1623,7 @@ pub unsafe fn opj_dwt_decode_partial_1(
     win_l_x1: i32,
     win_h_x0: i32,
     win_h_x1: i32,
-) {
+) { unsafe {
     macro_rules! s {
         ($i:expr) => {
             *a.add(($i as usize) * 2)
@@ -1729,7 +1729,7 @@ pub unsafe fn opj_dwt_decode_partial_1(
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_dwt_decode_partial_1_parallel` (openjpeg/src/lib/openjp2/dwt.c:2593).
 pub unsafe fn opj_dwt_decode_partial_1_parallel(
@@ -1742,7 +1742,7 @@ pub unsafe fn opj_dwt_decode_partial_1_parallel(
     win_l_x1: i32,
     win_h_x0: i32,
     win_h_x1: i32,
-) {
+) { unsafe {
     let _ = nb_cols;
     macro_rules! s_off {
         ($i:expr, $off:expr) => {
@@ -1871,7 +1871,7 @@ pub unsafe fn opj_dwt_decode_partial_1_parallel(
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_dwt_get_band_coordinates` (openjpeg/src/lib/openjp2/dwt.c:2735).
 pub fn opj_dwt_get_band_coordinates(
@@ -1928,7 +1928,7 @@ pub fn opj_dwt_segment_grow(filter_width: u32, max_size: u32, start: &mut u32, e
 pub unsafe fn opj_dwt_init_sparse_array(
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Option<Box<sparse_array::SparseArrayInt32>> {
+) -> Option<Box<sparse_array::SparseArrayInt32>> { unsafe {
     let tr_max = (*tilec).resolutions.add(numres as usize - 1);
     let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
     let h = ((*tr_max).y1 - (*tr_max).y0) as u32;
@@ -1995,13 +1995,13 @@ pub unsafe fn opj_dwt_init_sparse_array(
     }
 
     Some(sa)
-}
+}}
 
 /// Original C function: `opj_dwt_decode_partial_tile` (openjpeg/src/lib/openjp2/dwt.c:2844).
 pub unsafe fn opj_dwt_decode_partial_tile(
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     let mut h = DwtLocal::default();
     let mut v = DwtLocal::default();
     let filter_width = 2u32;
@@ -2277,7 +2277,7 @@ pub unsafe fn opj_dwt_decode_partial_tile(
     )
     .map_err(|_| DwtError::SparseArray)?;
     Ok(())
-}
+}}
 
 /// Original C function: `opj_v8dwt_interleave_h` (openjpeg/src/lib/openjp2/dwt.c:3090).
 pub unsafe fn opj_v8dwt_interleave_h(
@@ -2285,7 +2285,7 @@ pub unsafe fn opj_v8dwt_interleave_h(
     mut a: *mut f32,
     width: u32,
     remaining_height: u32,
-) {
+) { unsafe {
     let mut bi = (*dwt).wavelet.add((*dwt).cas as usize) as *mut f32;
     let mut x0 = (*dwt).win_l_x0;
     let mut x1 = (*dwt).win_l_x1;
@@ -2308,7 +2308,7 @@ pub unsafe fn opj_v8dwt_interleave_h(
         x0 = (*dwt).win_h_x0;
         x1 = (*dwt).win_h_x1;
     }
-}
+}}
 
 /// Original C function: `opj_v8dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:3174).
 pub unsafe fn opj_v8dwt_interleave_partial_h(
@@ -2316,7 +2316,7 @@ pub unsafe fn opj_v8dwt_interleave_partial_h(
     sa: &mut sparse_array::SparseArrayInt32,
     sa_line: u32,
     remaining_height: u32,
-) {
+) { unsafe {
     let mut i = 0;
     while i < remaining_height {
         let win_l_width = (*dwt).win_l_x1 - (*dwt).win_l_x0;
@@ -2372,7 +2372,7 @@ pub unsafe fn opj_v8dwt_interleave_partial_h(
         assert!(ret.is_ok());
         i += 1;
     }
-}
+}}
 
 /// Original C function: `opj_v8dwt_interleave_v` (openjpeg/src/lib/openjp2/dwt.c:3200).
 pub unsafe fn opj_v8dwt_interleave_v(
@@ -2380,7 +2380,7 @@ pub unsafe fn opj_v8dwt_interleave_v(
     mut a: *mut f32,
     width: u32,
     nb_elts_read: u32,
-) {
+) { unsafe {
     let mut bi = (*dwt).wavelet.add((*dwt).cas as usize);
     let mut i = (*dwt).win_l_x0;
     while i < (*dwt).win_l_x1 {
@@ -2402,7 +2402,7 @@ pub unsafe fn opj_v8dwt_interleave_v(
         );
         i += 1;
     }
-}
+}}
 
 /// Original C function: `opj_v8dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:3222).
 pub unsafe fn opj_v8dwt_interleave_partial_v(
@@ -2410,7 +2410,7 @@ pub unsafe fn opj_v8dwt_interleave_partial_v(
     sa: &mut sparse_array::SparseArrayInt32,
     sa_col: u32,
     nb_elts_read: u32,
-) {
+) { unsafe {
     let win_l_height = (*dwt).win_l_x1 - (*dwt).win_l_x0;
     let win_h_height = (*dwt).win_h_x1 - (*dwt).win_h_x0;
     let dest_l_len = if win_l_height == 0 || nb_elts_read == 0 {
@@ -2459,7 +2459,7 @@ pub unsafe fn opj_v8dwt_interleave_partial_v(
         true,
     );
     assert!(ret.is_ok());
-}
+}}
 
 // The C SSE/NEON `opj_v8dwt_decode_step{1,2}_{sse,neon}` variants were unused
 // scalar-delegating stubs in this translation and have been removed.
@@ -2514,7 +2514,7 @@ pub fn opj_v8dwt_decode_step2(
 }
 
 /// Original C function: `opj_v8dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:3432).
-pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
+pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) { unsafe {
     let two_inv_k = 1.625_732_4_f32;
     let (dn, sn, cas) = ((*dwt).dn, (*dwt).sn, (*dwt).cas);
     let (win_l_x0, win_l_x1) = ((*dwt).win_l_x0, (*dwt).win_l_x1);
@@ -2573,13 +2573,13 @@ pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
         dn.min(sn - b as i32) as u32,
         -OPJ_DWT_ALPHA,
     );
-}
+}}
 
 /// Original C function: `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:3530).
 pub unsafe fn opj_dwt97_decode_h_func(
     payload: thread::ThreadJobPayload,
     tls: &mut thread::RustTls,
-) {
+) { unsafe {
     let _ = tls;
     let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt97_decode_h_func");
@@ -2614,13 +2614,13 @@ pub unsafe fn opj_dwt97_decode_h_func(
         aj = aj.add(w as usize * NB_ELTS_V8);
         j += NB_ELTS_V8 as u32;
     }
-}
+}}
 
 /// Original C function: `opj_dwt97_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:3579).
 pub unsafe fn opj_dwt97_decode_v_func(
     payload: thread::ThreadJobPayload,
     tls: &mut thread::RustTls,
-) {
+) { unsafe {
     let _ = tls;
     let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt97_decode_v_func");
@@ -2646,14 +2646,14 @@ pub unsafe fn opj_dwt97_decode_v_func(
         aj = aj.add(NB_ELTS_V8);
         j += NB_ELTS_V8 as u32;
     }
-}
+}}
 
 /// Original C function: `opj_dwt_decode_tile_97` (openjpeg/src/lib/openjp2/dwt.c:3612).
 pub unsafe fn opj_dwt_decode_tile_97(
     tp: Option<NonNull<thread::RustThreadPool>>,
     tilec: *mut tcd::opj_tcd_tilecomp,
     mut numres: u32,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     let mut h = V8DwtLocal::default();
     let mut v = V8DwtLocal::default();
     let mut res = (*tilec).resolutions;
@@ -2872,13 +2872,13 @@ pub unsafe fn opj_dwt_decode_tile_97(
     }
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_dwt_decode_partial_97` (openjpeg/src/lib/openjp2/dwt.c:3835).
 pub unsafe fn opj_dwt_decode_partial_97(
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     let mut h = V8DwtLocal::default();
     let mut v = V8DwtLocal::default();
     let filter_width = 4u32;
@@ -3164,17 +3164,17 @@ pub unsafe fn opj_dwt_decode_partial_97(
     )
     .map_err(|_| DwtError::SparseArray)?;
     Ok(())
-}
+}}
 
 /// Original C function: `opj_dwt_decode_real` (openjpeg/src/lib/openjp2/dwt.c:4070).
 pub unsafe fn opj_dwt_decode_real(
     p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Result<(), DwtError> {
+) -> Result<(), DwtError> { unsafe {
     if p_tcd.whole_tile_decoding {
         opj_dwt_decode_tile_97(p_tcd.thread_pool, tilec, numres)
     } else {
         opj_dwt_decode_partial_97(tilec, numres)
     }
-}
+}}

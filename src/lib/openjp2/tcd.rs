@@ -420,13 +420,13 @@ pub fn opj_tcd_create(p_is_decoder: bool) -> Box<opj_tcd> {
 }
 
 /// Original C function: `opj_tcd_rateallocate_fixed` (openjpeg/src/lib/openjp2/tcd.c:232).
-pub unsafe fn opj_tcd_rateallocate_fixed(tcd: &mut opj_tcd) {
+pub unsafe fn opj_tcd_rateallocate_fixed(tcd: &mut opj_tcd) { unsafe {
     let mut layno = 0;
     while layno < (*tcd.tcp).numlayers {
         opj_tcd_makelayer_fixed(tcd, layno, true);
         layno += 1;
     }
-}
+}}
 
 /// Original C function: `opj_tcd_makelayer` (openjpeg/src/lib/openjp2/tcd.c:247).
 ///
@@ -437,7 +437,7 @@ pub unsafe fn opj_tcd_rateallocate_fixed(tcd: &mut opj_tcd) {
 ///
 /// `tcd` must contain a valid encoded tile hierarchy with code-block layer/pass
 /// storage initialized for `layno`.
-pub unsafe fn opj_tcd_makelayer(tcd: &mut opj_tcd, layno: u32, thresh: f64, final_: bool) -> bool {
+pub unsafe fn opj_tcd_makelayer(tcd: &mut opj_tcd, layno: u32, thresh: f64, final_: bool) -> bool { unsafe {
     let tcd_tile = (*tcd.tcd_image).tiles;
     let mut layer_allocation_is_same = true;
 
@@ -545,10 +545,10 @@ pub unsafe fn opj_tcd_makelayer(tcd: &mut opj_tcd, layno: u32, thresh: f64, fina
         compno += 1;
     }
     layer_allocation_is_same
-}
+}}
 
 /// Original C function: `opj_tcd_makelayer_fixed` (openjpeg/src/lib/openjp2/tcd.c:355).
-pub unsafe fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: bool) {
+pub unsafe fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: bool) { unsafe {
     let tcd_tile = (*tcd.tcd_image).tiles;
     let tcd_tcp = tcd.tcp;
     let cp = tcd.cp;
@@ -664,7 +664,7 @@ pub unsafe fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: boo
         }
         compno += 1;
     }
-}
+}}
 
 /// Original C function: `opj_tcd_rateallocate` (openjpeg/src/lib/openjp2/tcd.c:465).
 pub unsafe fn opj_tcd_rateallocate(
@@ -672,7 +672,7 @@ pub unsafe fn opj_tcd_rateallocate(
     dest: &mut [u8],
     mut cstr_info: Option<&mut openjpeg::opj_codestream_info>,
     p_manager: &mut dyn event::EventReporter,
-) {
+) { unsafe {
     let cp = tcd.cp;
     let tcd_tile = (*tcd.tcd_image).tiles;
     let tcd_tcp = tcd.tcp;
@@ -917,7 +917,7 @@ pub unsafe fn opj_tcd_rateallocate(
         };
         layno += 1;
     }
-}
+}}
 
 /// Original C function: `opj_tcd_init` (openjpeg/src/lib/openjp2/tcd.c:714).
 pub unsafe fn opj_tcd_init(
@@ -925,7 +925,7 @@ pub unsafe fn opj_tcd_init(
     p_image: &mut openjpeg::opj_image,
     p_cp: &mut j2k::opj_cp,
     p_tp: Option<&mut thread::RustThreadPool>,
-) {
+) { unsafe {
     p_tcd.image = p_image as *mut openjpeg::opj_image;
     p_tcd.cp = p_cp as *mut j2k::opj_cp;
 
@@ -940,7 +940,7 @@ pub unsafe fn opj_tcd_init(
     (*(*p_tcd.tcd_image).tiles).numcomps = p_image.numcomps;
     p_tcd.tp_pos = 0;
     p_tcd.thread_pool = p_tp.map(NonNull::from);
-}
+}}
 
 /// Original C function: `opj_alloc_tile_component_data` (openjpeg/src/lib/openjp2/tcd.c:760).
 pub fn opj_alloc_tile_component_data(l_tilec: &mut opj_tcd_tilecomp) {
@@ -964,7 +964,7 @@ pub unsafe fn opj_tcd_init_tile(
     is_encoder: bool,
     sizeof_block: usize,
     manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_cp = p_tcd.cp;
     let l_tcp = (*l_cp).tcps.add(p_tile_no as usize);
     let l_tile = (*p_tcd.tcd_image).tiles;
@@ -1384,14 +1384,14 @@ pub unsafe fn opj_tcd_init_tile(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_tcd_init_encode_tile` (openjpeg/src/lib/openjp2/tcd.c:1266).
 pub unsafe fn opj_tcd_init_encode_tile(
     p_tcd: &mut opj_tcd,
     p_tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     opj_tcd_init_tile(
         p_tcd,
         p_tile_no,
@@ -1399,14 +1399,14 @@ pub unsafe fn opj_tcd_init_encode_tile(
         size_of::<opj_tcd_cblk_enc>(),
         p_manager,
     )
-}
+}}
 
 /// Original C function: `opj_tcd_init_decode_tile` (openjpeg/src/lib/openjp2/tcd.c:1273).
 pub unsafe fn opj_tcd_init_decode_tile(
     p_tcd: &mut opj_tcd,
     p_tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     opj_tcd_init_tile(
         p_tcd,
         p_tile_no,
@@ -1414,7 +1414,7 @@ pub unsafe fn opj_tcd_init_decode_tile(
         size_of::<opj_tcd_cblk_dec>(),
         p_manager,
     )
-}
+}}
 
 /// Original C function: `opj_tcd_code_block_enc_allocate` (openjpeg/src/lib/openjp2/tcd.c:1283).
 pub fn opj_tcd_code_block_enc_allocate(p_code_block: &mut opj_tcd_cblk_enc) {
@@ -1548,7 +1548,7 @@ pub unsafe fn opj_tcd_encode_tile(
     p_cstr_info: *mut openjpeg::opj_codestream_info,
     p_marker_info: *mut opj_tcd_marker_info,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, TcdError> {
+) -> Result<u32, TcdError> { unsafe {
     if p_tcd.cur_tp_num == 0 {
         p_tcd.tcd_tileno = p_tile_no;
         p_tcd.tcp = (*p_tcd.cp).tcps.add(p_tile_no as usize);
@@ -1571,7 +1571,7 @@ pub unsafe fn opj_tcd_encode_tile(
     }
 
     opj_tcd_t2_encode(p_tcd, p_dest, p_cstr_info, p_marker_info, p_manager)
-}
+}}
 
 /// Original C function: `opj_tcd_decode_tile` (openjpeg/src/lib/openjp2/tcd.c:1545).
 pub unsafe fn opj_tcd_decode_tile(
@@ -1586,7 +1586,7 @@ pub unsafe fn opj_tcd_decode_tile(
     p_tile_no: u32,
     p_cstr_index: *mut openjpeg::opj_codestream_info_v2,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<(), TcdError> {
+) -> Result<(), TcdError> { unsafe {
     p_tcd.tcd_tileno = p_tile_no;
     p_tcd.tcp = (*p_tcd.cp).tcps.add(p_tile_no as usize);
     p_tcd.win_x0 = win_x0;
@@ -1766,7 +1766,7 @@ pub unsafe fn opj_tcd_decode_tile(
     opj_tcd_dc_level_shift_decode(p_tcd);
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_tcd_update_tile_data` (openjpeg/src/lib/openjp2/tcd.c:1799).
 ///
@@ -1775,7 +1775,7 @@ pub unsafe fn opj_tcd_decode_tile(
 /// `p_tcd` must contain valid image/TCD tile pointers, valid image component
 /// storage, and each referenced tile-component data/data-window buffer must be
 /// readable for the decoded tile geometry.
-pub unsafe fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Result<(), TcdError> {
+pub unsafe fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Result<(), TcdError> { unsafe {
     let l_data_size = opj_tcd_get_decoded_tile_size(p_tcd, true)?;
     if l_data_size as usize > p_dest.len() {
         return Err(TcdError::DecodedTileDataTooSmall {
@@ -1878,7 +1878,7 @@ pub unsafe fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Re
     }
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_tcd_t2_decode` (openjpeg/src/lib/openjp2/tcd.c:2009).
 pub unsafe fn opj_tcd_t2_decode(
@@ -1886,7 +1886,7 @@ pub unsafe fn opj_tcd_t2_decode(
     p_src_data: &[u8],
     p_cstr_index: *mut openjpeg::opj_codestream_info_v2,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, TcdError> {
+) -> Result<u32, TcdError> { unsafe {
     let mut l_t2 = t2::opj_t2_create(&mut *p_tcd.image, &mut *p_tcd.cp);
 
     t2::opj_t2_decode_packets(
@@ -1902,13 +1902,13 @@ pub unsafe fn opj_tcd_t2_decode(
         p_manager,
     )
     .map_err(|_| TcdError::T2DecodeFailed)
-}
+}}
 
 /// Original C function: `opj_tcd_t1_decode` (openjpeg/src/lib/openjp2/tcd.c:2044).
 pub unsafe fn opj_tcd_t1_decode(
     p_tcd: &mut opj_tcd,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<(), TcdError> {
+) -> Result<(), TcdError> { unsafe {
     let l_tile = (*p_tcd.tcd_image).tiles;
     let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
     let mut l_tccp = (*p_tcd.tcp).tccps;
@@ -1958,7 +1958,7 @@ pub unsafe fn opj_tcd_t1_decode(
     } else {
         Err(TcdError::T1DecodeFailed)
     }
-}
+}}
 
 /// Original C function: `opj_tcd_dwt_decode` (openjpeg/src/lib/openjp2/tcd.c:2083).
 ///
@@ -1967,7 +1967,7 @@ pub unsafe fn opj_tcd_t1_decode(
 /// `p_tcd` must contain valid TCP/TCD/image pointers, and each selected tile
 /// component must satisfy the raw-buffer invariants required by the lower DWT
 /// decode routines.
-pub unsafe fn opj_tcd_dwt_decode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
+pub unsafe fn opj_tcd_dwt_decode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> { unsafe {
     let l_tile = (*p_tcd.tcd_image).tiles;
     let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
     let mut l_tccp = (*p_tcd.tcp).tccps;
@@ -2000,13 +2000,13 @@ pub unsafe fn opj_tcd_dwt_decode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
     }
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_tcd_mct_decode` (openjpeg/src/lib/openjp2/tcd.c:2114).
 pub unsafe fn opj_tcd_mct_decode(
     p_tcd: &mut opj_tcd,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_tile = (*p_tcd.tcd_image).tiles;
     let l_tcp = p_tcd.tcp;
     let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
@@ -2188,7 +2188,7 @@ pub unsafe fn opj_tcd_mct_decode(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_tcd_dc_level_shift_decode` (openjpeg/src/lib/openjp2/tcd.c:2265).
 ///
@@ -2197,7 +2197,7 @@ pub unsafe fn opj_tcd_mct_decode(
 /// `p_tcd` must contain valid TCP/TCD/image pointers, and each decoded tile
 /// component data/data-window buffer must be writable for the selected decode
 /// geometry.
-pub unsafe fn opj_tcd_dc_level_shift_decode(p_tcd: &mut opj_tcd) {
+pub unsafe fn opj_tcd_dc_level_shift_decode(p_tcd: &mut opj_tcd) { unsafe {
     let l_tile = (*p_tcd.tcd_image).tiles;
     let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
     let mut l_tccp = (*p_tcd.tcp).tccps;
@@ -2280,7 +2280,7 @@ pub unsafe fn opj_tcd_dc_level_shift_decode(p_tcd: &mut opj_tcd) {
         l_tile_comp = l_tile_comp.add(1);
         compno += 1;
     }
-}
+}}
 
 /// Original C function: `opj_tcd_get_encoder_input_buffer_size` (openjpeg/src/lib/openjp2/tcd.c:2438).
 ///
@@ -2329,7 +2329,7 @@ pub fn opj_tcd_get_encoder_input_buffer_size(p_tcd: &opj_tcd) -> usize {
 ///
 /// `p_tcd` must contain valid TCP/TCD tile pointers, and each tile component's
 /// data buffer must be writable for its full tile sample count.
-pub unsafe fn opj_tcd_dc_level_shift_encode(p_tcd: &mut opj_tcd) {
+pub unsafe fn opj_tcd_dc_level_shift_encode(p_tcd: &mut opj_tcd) { unsafe {
     let l_tile = (*p_tcd.tcd_image).tiles;
     let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
     let mut l_tccp = (*p_tcd.tcp).tccps;
@@ -2356,7 +2356,7 @@ pub unsafe fn opj_tcd_dc_level_shift_encode(p_tcd: &mut opj_tcd) {
         l_tile_comp = l_tile_comp.add(1);
         compno += 1;
     }
-}
+}}
 
 /// Original C function: `opj_tcd_mct_encode` (openjpeg/src/lib/openjp2/tcd.c:2507).
 ///
@@ -2364,7 +2364,7 @@ pub unsafe fn opj_tcd_dc_level_shift_encode(p_tcd: &mut opj_tcd) {
 ///
 /// `p_tcd` must contain valid TCP/TCD tile pointers, and tile-component sample
 /// buffers must be valid for the tile geometry used to build MCT input slices.
-pub unsafe fn opj_tcd_mct_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
+pub unsafe fn opj_tcd_mct_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> { unsafe {
     let l_tile = (*p_tcd.tcd_image).tiles;
     let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
     let samples = ((*l_tile_comp).x1 - (*l_tile_comp).x0) as usize
@@ -2422,7 +2422,7 @@ pub unsafe fn opj_tcd_mct_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
     }
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_tcd_dwt_encode` (openjpeg/src/lib/openjp2/tcd.c:2565).
 ///
@@ -2430,7 +2430,7 @@ pub unsafe fn opj_tcd_mct_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
 ///
 /// `p_tcd` must contain valid TCP/TCD tile pointers, and each tile component
 /// must satisfy the raw-buffer invariants required by the lower DWT routines.
-pub unsafe fn opj_tcd_dwt_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
+pub unsafe fn opj_tcd_dwt_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> { unsafe {
     let l_tile = (*p_tcd.tcd_image).tiles;
     let mut l_tile_comp = (*(*p_tcd.tcd_image).tiles).comps.as_mut_ptr();
     let mut l_tccp = (*p_tcd.tcp).tccps;
@@ -2451,7 +2451,7 @@ pub unsafe fn opj_tcd_dwt_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
     }
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_tcd_t1_encode` (openjpeg/src/lib/openjp2/tcd.c:2590).
 ///
@@ -2459,7 +2459,7 @@ pub unsafe fn opj_tcd_dwt_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
 ///
 /// `p_tcd` must contain valid TCP/TCD/image pointers and tile code-block state
 /// accepted by the lower T1 encoder.
-pub unsafe fn opj_tcd_t1_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
+pub unsafe fn opj_tcd_t1_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> { unsafe {
     let l_tcp = p_tcd.tcp;
     let (l_mct_norms, l_mct_numcomps) = if (*l_tcp).mct == 1 {
         let tccps = (*l_tcp).tccps;
@@ -2483,7 +2483,7 @@ pub unsafe fn opj_tcd_t1_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
     } else {
         Err(TcdError::T1EncodeFailed)
     }
-}
+}}
 
 /// Original C function: `opj_tcd_t2_encode` (openjpeg/src/lib/openjp2/tcd.c:2616).
 pub unsafe fn opj_tcd_t2_encode(
@@ -2492,7 +2492,7 @@ pub unsafe fn opj_tcd_t2_encode(
     p_cstr_info: *mut openjpeg::opj_codestream_info,
     p_marker_info: *mut opj_tcd_marker_info,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, TcdError> {
+) -> Result<u32, TcdError> { unsafe {
     let mut l_t2 = t2::opj_t2_create(&mut *p_tcd.image, &mut *p_tcd.cp);
 
     t2::opj_t2_encode_packets(
@@ -2510,7 +2510,7 @@ pub unsafe fn opj_tcd_t2_encode(
         p_manager,
     )
     .map_err(|_| TcdError::T2EncodeFailed)
-}
+}}
 
 /// Original C function: `opj_tcd_rate_allocate_encode` (openjpeg/src/lib/openjp2/tcd.c:2657).
 pub unsafe fn opj_tcd_rate_allocate_encode(
@@ -2518,7 +2518,7 @@ pub unsafe fn opj_tcd_rate_allocate_encode(
     p_dest_data: &mut [u8],
     p_cstr_info: Option<&mut openjpeg::opj_codestream_info>,
     p_manager: &mut dyn event::EventReporter,
-) {
+) { unsafe {
     let l_cp = p_tcd.cp;
 
     let mut p_cstr_info = p_cstr_info;
@@ -2536,7 +2536,7 @@ pub unsafe fn opj_tcd_rate_allocate_encode(
     } else {
         opj_tcd_rateallocate_fixed(p_tcd);
     }
-}
+}}
 
 /// Original C function: `opj_tcd_copy_tile_data` (openjpeg/src/lib/openjp2/tcd.c:2687).
 ///
@@ -2545,7 +2545,7 @@ pub unsafe fn opj_tcd_rate_allocate_encode(
 /// `p_tcd` must contain valid image/TCD tile pointers, each tile component
 /// destination buffer must be valid for its component sample count, and `p_src`
 /// must contain the complete packed tile payload for those components.
-pub unsafe fn opj_tcd_copy_tile_data(p_tcd: &mut opj_tcd, p_src: &[u8]) -> Result<(), TcdError> {
+pub unsafe fn opj_tcd_copy_tile_data(p_tcd: &mut opj_tcd, p_src: &[u8]) -> Result<(), TcdError> { unsafe {
     let l_data_size = opj_tcd_get_encoder_input_buffer_size(p_tcd);
     if l_data_size != p_src.len() {
         return Err(TcdError::TileDataSizeMismatch {
@@ -2612,7 +2612,7 @@ pub unsafe fn opj_tcd_copy_tile_data(p_tcd: &mut opj_tcd, p_src: &[u8]) -> Resul
     }
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_tcd_is_band_empty` (openjpeg/src/lib/openjp2/tcd.c:2775).
 pub fn opj_tcd_is_band_empty(band: &opj_tcd_band) -> bool {

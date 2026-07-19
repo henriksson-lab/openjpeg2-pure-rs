@@ -1112,7 +1112,7 @@ impl function_list::Procedure<opj_j2k> for J2kUpdateRates {
 }
 
 /// Original C function: `opj_j2k_update_tlm` (openjpeg/src/lib/openjp2/j2k.c:911).
-pub unsafe fn opj_j2k_update_tlm(p_j2k: &mut opj_j2k, p_tile_part_size: u32) {
+pub unsafe fn opj_j2k_update_tlm(p_j2k: &mut opj_j2k, p_tile_part_size: u32) { unsafe {
     let encoder = &mut p_j2k.m_specific_param.m_encoder;
     let tile_index_bytes = if encoder.m_ttlmi_is_byte { 1 } else { 2 };
     let mut offset = encoder
@@ -1134,7 +1134,7 @@ pub unsafe fn opj_j2k_update_tlm(p_j2k: &mut opj_j2k, p_tile_part_size: u32) {
     offset += 4;
 
     encoder.m_tlm_sot_offsets_current = encoder.m_tlm_sot_offsets_buffer.add(offset);
-}
+}}
 
 /// Original C function: `opj_j2k_read_int16_to_float` (openjpeg/src/lib/openjp2/j2k.c:1447).
 pub fn opj_j2k_read_int16_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
@@ -1289,7 +1289,7 @@ pub unsafe fn opj_j2k_check_poc_val(
     p_num_comps: u32,
     p_num_layers: u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     debug_assert!(p_nb_pocs > 0);
 
     let step_c = 1u32;
@@ -1342,7 +1342,7 @@ pub unsafe fn opj_j2k_check_poc_val(
     }
 
     !loss
-}
+}}
 
 /// Original C function: `opj_j2k_get_num_tp` (openjpeg/src/lib/openjp2/j2k.c:1749).
 pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
@@ -1387,7 +1387,7 @@ pub unsafe fn opj_j2k_calculate_tp(
     cp: &mut opj_cp,
     p_nb_tiles: &mut u32,
     image: &openjpeg::opj_image,
-) -> bool {
+) -> bool { unsafe {
     let l_nb_tiles = cp.tw * cp.th;
     let mut tcp = cp.tcps;
 
@@ -1413,14 +1413,14 @@ pub unsafe fn opj_j2k_calculate_tp(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_soc` (openjpeg/src/lib/openjp2/j2k.c:1887).
 pub unsafe fn opj_j2k_write_soc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_start_stream = p_j2k.m_specific_param.m_encoder.m_header_tile_data;
 
     cio::opj_write_bytes_be_buf(
@@ -1434,14 +1434,14 @@ pub unsafe fn opj_j2k_write_soc(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_soc` (openjpeg/src/lib/openjp2/j2k.c:1927).
 pub unsafe fn opj_j2k_read_soc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let mut l_data = [0u8; 2];
     let cstr_index = p_j2k.cstr_index;
 
@@ -1462,14 +1462,14 @@ pub unsafe fn opj_j2k_read_soc(
     opj_j2k_add_mhmarker(cstr_index, J2K_MS_SOC, (*cstr_index).main_head_start, 2);
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_siz` (openjpeg/src/lib/openjp2/j2k.c:1968).
 pub unsafe fn opj_j2k_write_siz(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
     let cp = &mut p_j2k.m_cp as *mut opj_cp;
     let l_size_len = 40u32 + 3u32.wrapping_mul((*l_image).numcomps);
@@ -1524,14 +1524,14 @@ pub unsafe fn opj_j2k_write_siz(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_siz` (openjpeg/src/lib/openjp2/j2k.c:2074).
 pub unsafe fn opj_j2k_read_siz(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
     let l_cp = &mut p_j2k.m_cp;
@@ -1795,14 +1795,14 @@ pub unsafe fn opj_j2k_read_siz(
     p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MH;
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_write_com` (openjpeg/src/lib/openjp2/j2k.c:2498).
 pub unsafe fn opj_j2k_write_com(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_comment = p_j2k.m_cp.comment as *const i8;
     let l_comment_size = std::ffi::CStr::from_ptr(l_comment).to_bytes().len() as u32;
     let l_total_com_size = l_comment_size + 6;
@@ -1836,7 +1836,7 @@ pub unsafe fn opj_j2k_write_com(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_com` (openjpeg/src/lib/openjp2/j2k.c:2563).
 pub unsafe fn opj_j2k_read_com(
@@ -1852,7 +1852,7 @@ pub unsafe fn opj_j2k_write_cod(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_cp = &mut p_j2k.m_cp;
     let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
     let l_code_size = 9 + opj_j2k_get_sp_cod_sp_coc_size(p_j2k, p_j2k.m_current_tile_number, 0);
@@ -1897,14 +1897,14 @@ pub unsafe fn opj_j2k_write_cod(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_cod` (openjpeg/src/lib/openjp2/j2k.c:2665).
 pub unsafe fn opj_j2k_read_cod(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let l_cp = &mut p_j2k.m_cp;
@@ -2007,7 +2007,7 @@ pub unsafe fn opj_j2k_read_cod(
 
     opj_j2k_copy_tile_component_parameters(&mut *p_j2k);
     1
-}
+}}
 
 /// Original C function: `opj_j2k_write_coc` (openjpeg/src/lib/openjp2/j2k.c:2792).
 pub fn opj_j2k_write_coc(
@@ -2214,7 +2214,7 @@ pub unsafe fn opj_j2k_write_qcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_qcd_size = 4 + opj_j2k_get_s_qcd_s_qcc_size(p_j2k, p_j2k.m_current_tile_number, 0);
     let mut l_remaining_size = l_qcd_size;
 
@@ -2248,14 +2248,14 @@ pub unsafe fn opj_j2k_write_qcd(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_qcd` (openjpeg/src/lib/openjp2/j2k.c:3069).
 pub unsafe fn opj_j2k_read_qcd(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let mut p_header_size = p_header_data.len() as u32;
     if opj_j2k_read_s_qcd_s_qcc(p_j2k, 0, p_header_data, &mut p_header_size, p_manager) == 0 {
         p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
@@ -2269,7 +2269,7 @@ pub unsafe fn opj_j2k_read_qcd(
 
     opj_j2k_copy_tile_quantization_parameters(p_j2k);
     1
-}
+}}
 
 /// Original C function: `opj_j2k_write_qcc` (openjpeg/src/lib/openjp2/j2k.c:3097).
 pub fn opj_j2k_write_qcc(
@@ -2394,7 +2394,7 @@ pub unsafe fn opj_j2k_read_qcc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
     let l_num_comp = l_image.numcomps;
     let mut p_header_size = p_header_data.len() as u32;
@@ -2434,7 +2434,7 @@ pub unsafe fn opj_j2k_read_qcc(
     }
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_write_poc` (openjpeg/src/lib/openjp2/j2k.c:3291).
 pub fn opj_j2k_write_poc(
@@ -2605,7 +2605,7 @@ pub unsafe fn opj_j2k_read_poc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
@@ -2674,7 +2674,7 @@ pub unsafe fn opj_j2k_read_poc(
 
     (*l_tcp).numpocs = l_current_poc_nb.wrapping_sub(1);
     1
-}
+}}
 
 /// Original C function: `opj_j2k_read_crg` (openjpeg/src/lib/openjp2/j2k.c:3617).
 pub unsafe fn opj_j2k_read_crg(
@@ -2852,7 +2852,7 @@ pub unsafe fn opj_j2k_read_ppm(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     if p_header_size < 2 {
         p_manager.emit(event::EventKind::Error, c"Error reading PPM marker\n");
@@ -2897,7 +2897,7 @@ pub unsafe fn opj_j2k_read_ppm(
     (*l_current_ppm_marker).m_data_size = marker_payload_size;
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_merge_ppm` (openjpeg/src/lib/openjp2/j2k.c:3989).
 pub fn opj_j2k_merge_ppm(cp: &mut opj_cp, p_manager: &mut dyn event::EventReporter) -> bool {
@@ -2974,7 +2974,7 @@ pub unsafe fn opj_j2k_read_ppt(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     if p_header_size < 2 {
         p_manager.emit(event::EventKind::Error, c"Error reading PPT marker\n");
@@ -3030,7 +3030,7 @@ pub unsafe fn opj_j2k_read_ppt(
     (*l_current_ppt_marker).m_data_size = marker_payload_size;
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_merge_ppt` (openjpeg/src/lib/openjp2/j2k.c:4217).
 pub fn opj_j2k_merge_ppt(tcp: &mut opj_tcp, p_manager: &mut dyn event::EventReporter) -> bool {
@@ -3074,7 +3074,7 @@ pub unsafe fn opj_j2k_write_tlm(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let size_per_tile_part;
     let encoder = &mut p_j2k.m_specific_param.m_encoder;
 
@@ -3129,7 +3129,7 @@ pub unsafe fn opj_j2k_write_tlm(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_sot` (openjpeg/src/lib/openjp2/j2k.c:4355).
 pub unsafe fn opj_j2k_write_sot(
@@ -3138,7 +3138,7 @@ pub unsafe fn opj_j2k_write_sot(
     p_data_written: &mut u32,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let _ = p_stream;
 
     if p_data.len() < 12 {
@@ -3169,7 +3169,7 @@ pub unsafe fn opj_j2k_write_sot(
 
     *p_data_written = 12;
     true
-}
+}}
 
 /// Original C function: `opj_j2k_get_sot_values` (openjpeg/src/lib/openjp2/j2k.c:4415).
 pub unsafe fn opj_j2k_get_sot_values(
@@ -3197,7 +3197,7 @@ pub unsafe fn opj_j2k_read_sot(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let Some((current_tile_number, l_tot_len, l_current_part, mut l_num_parts)) =
         opj_j2k_get_sot_values(p_header_data, &mut *p_manager)
     else {
@@ -3342,7 +3342,7 @@ pub unsafe fn opj_j2k_read_sot(
     }
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_write_plt_in_memory` (openjpeg/src/lib/openjp2/j2k.c:4751).
 ///
@@ -3427,7 +3427,7 @@ pub unsafe fn opj_j2k_write_sod(
     p_data: &mut [u8],
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, J2kSodError> {
+) -> Result<u32, J2kSodError> { unsafe {
     let _ = p_stream;
     let l_cstr_info: *mut openjpeg::opj_codestream_info = core::ptr::null_mut();
     let mut marker_info: Option<Box<tcd::opj_tcd_marker_info>> = None;
@@ -3509,14 +3509,14 @@ pub unsafe fn opj_j2k_write_sod(
     }
 
     Ok(data_written)
-}
+}}
 
 /// Original C function: `opj_j2k_read_sod` (openjpeg/src/lib/openjp2/j2k.c:4978).
 pub unsafe fn opj_j2k_read_sod(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let mut l_sot_length_pb_detected = 0;
     let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
 
@@ -3633,7 +3633,7 @@ pub unsafe fn opj_j2k_read_sod(
 
     *l_tile_len = (*l_tile_len).wrapping_add(l_current_read_size as u32);
     1
-}
+}}
 
 /// Original C function: `opj_j2k_write_rgn` (openjpeg/src/lib/openjp2/j2k.c:5133).
 pub unsafe fn opj_j2k_write_rgn(
@@ -3643,7 +3643,7 @@ pub unsafe fn opj_j2k_write_rgn(
     nb_comps: u32,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
     let l_tcp = (*l_cp).tcps.add(p_tile_no as usize);
     let l_tccp = (*l_tcp).tccps.add(p_comp_no as usize);
@@ -3671,7 +3671,7 @@ pub unsafe fn opj_j2k_write_rgn(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_eoc` (openjpeg/src/lib/openjp2/j2k.c:5196).
 pub fn opj_j2k_write_eoc(
@@ -3699,7 +3699,7 @@ pub unsafe fn opj_j2k_read_rgn(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
@@ -3736,7 +3736,7 @@ pub unsafe fn opj_j2k_read_rgn(
     (*l_tccp).roishift = l_roishift as i32;
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_get_tp_stride` (openjpeg/src/lib/openjp2/j2k.c:5311).
 pub fn opj_j2k_get_tp_stride(p_tcp: &opj_tcp) -> f32 {
@@ -3753,7 +3753,7 @@ pub fn opj_j2k_get_default_stride(p_tcp: &opj_tcp) -> f32 {
 pub unsafe fn opj_j2k_update_rates(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
-) -> bool {
+) -> bool { unsafe {
     let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
     let l_image = p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
     let mut l_tcp = (*l_cp).tcps;
@@ -3906,7 +3906,7 @@ pub unsafe fn opj_j2k_update_rates(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_eoc` (openjpeg/src/lib/openjp2/j2k.c:5498).
 pub unsafe fn opj_j2k_read_eoc(
@@ -3921,20 +3921,20 @@ pub unsafe fn opj_j2k_read_eoc(
 pub unsafe fn opj_j2k_get_end_header(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
-) -> bool {
+) -> bool { unsafe {
     let l_cstr_index = p_j2k.cstr_index;
     if !l_cstr_index.is_null() {
         (*l_cstr_index).main_head_end = p_stream.tell();
     }
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_mct_data_group` (openjpeg/src/lib/openjp2/j2k.c:5565).
 pub unsafe fn opj_j2k_write_mct_data_group(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     if !opj_j2k_write_cbd(p_j2k, p_stream, p_manager) {
         return false;
     }
@@ -3961,7 +3961,7 @@ pub unsafe fn opj_j2k_write_mct_data_group(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_all_coc` (openjpeg/src/lib/openjp2/j2k.c:5613).
 pub unsafe fn opj_j2k_write_all_coc(
@@ -4002,7 +4002,7 @@ pub unsafe fn opj_j2k_write_regions(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let mut l_tccp = (*p_j2k.m_cp.tcps).tccps;
     for compno in 0..l_numcomps {
@@ -4014,10 +4014,10 @@ pub unsafe fn opj_j2k_write_regions(
         l_tccp = l_tccp.add(1);
     }
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_epc` (openjpeg/src/lib/openjp2/j2k.c:5689).
-pub unsafe fn opj_j2k_write_epc(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStream) -> bool {
+pub unsafe fn opj_j2k_write_epc(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStream) -> bool { unsafe {
     let l_cstr_index = p_j2k.cstr_index;
     if !l_cstr_index.is_null() {
         (*l_cstr_index).codestream_size = p_stream.tell() as u64;
@@ -4026,14 +4026,14 @@ pub unsafe fn opj_j2k_write_epc(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::Cod
             .wrapping_sub((*l_cstr_index).main_head_start as u64);
     }
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_unk` (openjpeg/src/lib/openjp2/j2k.c:5729).
 unsafe fn opj_j2k_read_unk(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, ()> {
+) -> Result<u32, ()> { unsafe {
     let mut l_size_unk = 2u32;
 
     p_manager.emit(event::EventKind::Warning, c"Unknown marker\n");
@@ -4083,7 +4083,7 @@ unsafe fn opj_j2k_read_unk(
     }
 
     Ok(l_marker_handler.id)
-}
+}}
 
 /// Original C function: `opj_j2k_write_mct_record` (openjpeg/src/lib/openjp2/j2k.c:5792).
 pub unsafe fn opj_j2k_write_mct_record(
@@ -4091,7 +4091,7 @@ pub unsafe fn opj_j2k_write_mct_record(
     p_mct_record: &opj_mct_data,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_mct_size = 10u32.wrapping_add(p_mct_record.m_data_size);
 
     if l_mct_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
@@ -4141,14 +4141,14 @@ pub unsafe fn opj_j2k_write_mct_record(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_mct` (openjpeg/src/lib/openjp2/j2k.c:5866).
 pub unsafe fn opj_j2k_read_mct(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
         p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
@@ -4257,7 +4257,7 @@ pub unsafe fn opj_j2k_read_mct(
     (*l_mct_data).m_data_size = (*l_mct_data).m_data_storage.len() as u32;
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_write_mcc_record` (openjpeg/src/lib/openjp2/j2k.c:5999).
 pub unsafe fn opj_j2k_write_mcc_record(
@@ -4265,7 +4265,7 @@ pub unsafe fn opj_j2k_write_mcc_record(
     p_mcc_record: &opj_simple_mcc_decorrelation_data,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let (l_nb_bytes_for_comp, l_mask) = if p_mcc_record.m_nb_comps > 255 {
         (2u32, 0x8000u32)
     } else {
@@ -4350,14 +4350,14 @@ pub unsafe fn opj_j2k_write_mcc_record(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_mcc` (openjpeg/src/lib/openjp2/j2k.c:6114).
 pub unsafe fn opj_j2k_read_mcc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let mut p_header_size = p_header_data.len() as u32;
     let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
         p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
@@ -4600,14 +4600,14 @@ pub unsafe fn opj_j2k_read_mcc(
     }
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_write_mco` (openjpeg/src/lib/openjp2/j2k.c:6347).
 pub unsafe fn opj_j2k_write_mco(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
     let l_mco_size = 5u32.wrapping_add((*l_tcp).m_nb_mcc_records);
 
@@ -4650,14 +4650,14 @@ pub unsafe fn opj_j2k_write_mco(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_mco` (openjpeg/src/lib/openjp2/j2k.c:6418).
 pub unsafe fn opj_j2k_read_mco(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
     let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
@@ -4712,14 +4712,14 @@ pub unsafe fn opj_j2k_read_mco(
     }
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_add_mct` (openjpeg/src/lib/openjp2/j2k.c:6484).
 pub unsafe fn opj_j2k_add_mct(
     p_tcp: &mut opj_tcp,
     p_image: &openjpeg::opj_image,
     p_index: u32,
-) -> bool {
+) -> bool { unsafe {
     let mut i = 0u32;
     let l_mcc_record = p_tcp.m_mcc_records;
 
@@ -4819,14 +4819,14 @@ pub unsafe fn opj_j2k_add_mct(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_cbd` (openjpeg/src/lib/openjp2/j2k.c:6571).
 pub unsafe fn opj_j2k_write_cbd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
     let l_cbd_size = 6u32.wrapping_add(l_image.numcomps);
 
@@ -4873,14 +4873,14 @@ pub unsafe fn opj_j2k_write_cbd(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_cbd` (openjpeg/src/lib/openjp2/j2k.c:6640).
 pub unsafe fn opj_j2k_read_cbd(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let p_header_size = p_header_data.len() as u32;
     let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
     let l_num_comp = l_image.numcomps;
@@ -4919,7 +4919,7 @@ pub unsafe fn opj_j2k_read_cbd(
     }
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_read_cap` (openjpeg/src/lib/openjp2/j2k.c:6701).
 pub unsafe fn opj_j2k_read_cap(
@@ -5001,7 +5001,7 @@ pub unsafe fn opj_j2k_get_default_thread_count() -> usize {
 }
 
 /// Original C function: `opj_j2k_create_compress` (openjpeg/src/lib/openjp2/j2k.c:6823).
-pub unsafe fn opj_j2k_create_compress() -> Box<opj_j2k> {
+pub unsafe fn opj_j2k_create_compress() -> Box<opj_j2k> { unsafe {
     let mut j2k = Box::new(opj_j2k::default());
     let l_j2k = j2k.as_mut() as *mut opj_j2k;
 
@@ -5033,7 +5033,7 @@ pub unsafe fn opj_j2k_create_compress() -> Box<opj_j2k> {
     );
 
     j2k
-}
+}}
 
 /// Original C function: `opj_j2k_initialise_4K_poc` (openjpeg/src/lib/openjp2/j2k.c:6870).
 pub fn opj_j2k_initialise_4_k_poc(poc: &mut [openjpeg::opj_poc], numres: i32) -> u32 {
@@ -5299,7 +5299,7 @@ pub unsafe fn opj_j2k_get_imf_max_nl(
 pub unsafe fn opj_j2k_set_imf_parameters(
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
-) {
+) { unsafe {
     let rsiz = parameters.rsiz;
     let profile = rsiz & 0xff00;
 
@@ -5364,7 +5364,7 @@ pub unsafe fn opj_j2k_set_imf_parameters(
             }
         }
     }
-}
+}}
 
 /// Original C function: `opj_j2k_is_imf_compliant` (openjpeg/src/lib/openjp2/j2k.c:7240).
 pub unsafe fn opj_j2k_is_imf_compliant(
@@ -5747,7 +5747,7 @@ pub unsafe fn opj_j2k_setup_encoder(
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     if parameters.numresolution <= 0 || parameters.numresolution > OPJ_J2K_MAXRLVLS as i32 {
         p_manager.emit(event::EventKind::Error, c"Invalid number of resolutions\n");
         return false;
@@ -6368,7 +6368,7 @@ pub unsafe fn opj_j2k_setup_encoder(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_add_mhmarker` (openjpeg/src/lib/openjp2/j2k.c:8394).
 pub unsafe fn opj_j2k_add_mhmarker(
@@ -6376,7 +6376,7 @@ pub unsafe fn opj_j2k_add_mhmarker(
     type_: u32,
     pos: i64,
     len: u32,
-) {
+) { unsafe {
     debug_assert!(!cstr_index.is_null());
 
     if ((*cstr_index).marknum + 1) > (*cstr_index).maxmarknum {
@@ -6393,7 +6393,7 @@ pub unsafe fn opj_j2k_add_mhmarker(
     (*marker).pos = pos;
     (*marker).len = len as i32;
     (*cstr_index).marknum += 1;
-}
+}}
 
 /// Original C function: `opj_j2k_add_tlmarker` (openjpeg/src/lib/openjp2/j2k.c:8425).
 pub unsafe fn opj_j2k_add_tlmarker(
@@ -6402,7 +6402,7 @@ pub unsafe fn opj_j2k_add_tlmarker(
     type_: u32,
     pos: i64,
     len: u32,
-) {
+) { unsafe {
     debug_assert!(!cstr_index.is_null());
     debug_assert!(!(*cstr_index).tile_index.is_null());
 
@@ -6421,7 +6421,7 @@ pub unsafe fn opj_j2k_add_tlmarker(
     (*marker).pos = pos;
     (*marker).len = len as i32;
     (*tile_index).marknum += 1;
-}
+}}
 
 /// Original C function: `opj_j2k_end_decompress` (openjpeg/src/lib/openjp2/j2k.c:8479).
 pub fn opj_j2k_end_decompress() -> bool {
@@ -6433,7 +6433,7 @@ pub unsafe fn opj_j2k_read_header(
     p_stream: &mut dyn cio::CodecStream,
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
-) -> Option<Box<openjpeg::opj_image>> {
+) -> Option<Box<openjpeg::opj_image>> { unsafe {
     p_j2k.m_private_image_storage = Some(image::opj_image_create0());
 
     opj_j2k_setup_decoding_validation(p_j2k);
@@ -6471,7 +6471,7 @@ pub unsafe fn opj_j2k_read_header(
         &mut image,
     );
     Some(image)
-}
+}}
 
 /// Original C function: `opj_j2k_setup_header_reading` (openjpeg/src/lib/openjp2/j2k.c:8545).
 pub fn opj_j2k_setup_header_reading(p_j2k: &mut opj_j2k) {
@@ -6503,7 +6503,7 @@ pub fn opj_j2k_setup_decoding_validation(p_j2k: &mut opj_j2k) {
 }
 
 /// Original C function: `opj_j2k_mct_validation` (openjpeg/src/lib/openjp2/j2k.c:8586).
-pub unsafe fn opj_j2k_mct_validation(p_j2k: &mut opj_j2k) -> bool {
+pub unsafe fn opj_j2k_mct_validation(p_j2k: &mut opj_j2k) -> bool { unsafe {
     let mut l_is_valid = 1;
 
     if (p_j2k.m_cp.rsiz & 0x8200) == 0x8200 {
@@ -6525,13 +6525,13 @@ pub unsafe fn opj_j2k_mct_validation(p_j2k: &mut opj_j2k) -> bool {
     }
 
     l_is_valid != 0
-}
+}}
 
 /// Original C function: `opj_j2k_setup_mct_encoding` (openjpeg/src/lib/openjp2/j2k.c:8622).
 pub unsafe fn opj_j2k_setup_mct_encoding(
     p_tcp: &mut opj_tcp,
     p_image: &openjpeg::opj_image,
-) -> bool {
+) -> bool { unsafe {
     let mut l_indix = 1u32;
     let mut l_mct_deco_data: *mut opj_mct_data = core::ptr::null_mut();
     let mut l_mct_offset_data: *mut opj_mct_data;
@@ -6650,14 +6650,14 @@ pub unsafe fn opj_j2k_setup_mct_encoding(
     p_tcp.m_nb_mcc_records = p_tcp.m_nb_mcc_records.wrapping_add(1);
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_encoding_validation` (openjpeg/src/lib/openjp2/j2k.c:8809).
 pub unsafe fn opj_j2k_encoding_validation(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let _ = p_stream;
 
     let mut l_is_valid = 1;
@@ -6692,7 +6692,7 @@ pub unsafe fn opj_j2k_encoding_validation(
     }
 
     l_is_valid != 0
-}
+}}
 
 /// Original C function: `opj_j2k_decoding_validation` (openjpeg/src/lib/openjp2/j2k.c:8860).
 pub unsafe fn opj_j2k_decoding_validation(
@@ -6725,7 +6725,7 @@ pub unsafe fn opj_j2k_decoding_validation(
 pub unsafe fn opj_j2k_build_tp_index_from_tlm(
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
-) {
+) { unsafe {
     let cstr_index = p_j2k.cstr_index;
     debug_assert!((*cstr_index).main_head_end > 0);
     debug_assert!((*cstr_index).nb_of_tiles > 0);
@@ -6796,14 +6796,14 @@ pub unsafe fn opj_j2k_build_tp_index_from_tlm(
         l_cur_offset += (*l_tile_part_infos.add(i as usize)).m_length as i64;
         i += 1;
     }
-}
+}}
 
 /// Original C function: `opj_j2k_read_header_procedure` (openjpeg/src/lib/openjp2/j2k.c:8974).
 pub unsafe fn opj_j2k_read_header_procedure(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let mut l_current_marker;
     let mut l_marker_size;
     let mut l_has_siz = 0;
@@ -7013,7 +7013,7 @@ pub unsafe fn opj_j2k_read_header_procedure(
     p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_exec` (openjpeg/src/lib/openjp2/j2k.c:9162).
 pub unsafe fn opj_j2k_exec(
@@ -7038,7 +7038,7 @@ pub unsafe fn opj_j2k_copy_default_tcp_and_create_tcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let _ = p_stream;
 
     let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
@@ -7169,7 +7169,7 @@ pub unsafe fn opj_j2k_copy_default_tcp_and_create_tcd(
     );
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_get_marker_handler` (openjpeg/src/lib/openjp2/j2k.c:9343).
 fn opj_j2k_get_marker_handler(p_id: u32) -> &'static MarkerHandler {
@@ -7184,7 +7184,7 @@ unsafe fn opj_j2k_need_nb_tile_parts_correction(
     p_stream: &mut dyn cio::CodecStream,
     tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<bool, ()> {
+) -> Result<bool, ()> { unsafe {
     let mut l_header_data = [0u8; 10];
     let final_current_part;
     let final_num_parts;
@@ -7271,7 +7271,7 @@ unsafe fn opj_j2k_need_nb_tile_parts_correction(
     }
 
     Ok(correction_needed)
-}
+}}
 
 /// Original C function: `opj_j2k_read_tile_header` (openjpeg/src/lib/openjp2/j2k.c:9701).
 pub unsafe fn opj_j2k_read_tile_header(
@@ -7279,7 +7279,7 @@ pub unsafe fn opj_j2k_read_tile_header(
     read_data_size: bool,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<openjpeg::TileHeader, ()> {
+) -> Result<openjpeg::TileHeader, ()> { unsafe {
     let mut l_current_marker = J2K_MS_SOT;
     let mut l_marker_size;
     let l_nb_tiles = p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th);
@@ -7719,7 +7719,7 @@ pub unsafe fn opj_j2k_read_tile_header(
         nb_comps: Some((*l_tile).numcomps),
         should_go_on: true,
     })
-}
+}}
 
 /// Original C function: `opj_j2k_decode_tile` (openjpeg/src/lib/openjp2/j2k.c:10113).
 pub unsafe fn opj_j2k_decode_tile(
@@ -7728,7 +7728,7 @@ pub unsafe fn opj_j2k_decode_tile(
     p_data: Option<&mut [u8]>,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_current_marker;
     let mut l_data = [0u8; 2];
 
@@ -7822,13 +7822,13 @@ pub unsafe fn opj_j2k_decode_tile(
         }
     }
     true
-}
+}}
 
 /// Original C function: `opj_j2k_update_image_data` (openjpeg/src/lib/openjp2/j2k.c:10213).
 pub unsafe fn opj_j2k_update_image_data(
     p_tcd: &tcd::opj_tcd,
     p_output_image: &mut openjpeg::opj_image,
-) -> bool {
+) -> bool { unsafe {
     let p_output_image = p_output_image as *mut openjpeg::opj_image;
     let mut l_tilec = (*(*p_tcd.tcd_image).tiles).comps.as_mut_ptr();
     let l_image_src = p_tcd.image;
@@ -8038,13 +8038,13 @@ pub unsafe fn opj_j2k_update_image_data(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_update_image_dimensions` (openjpeg/src/lib/openjp2/j2k.c:10430).
 pub unsafe fn opj_j2k_update_image_dimensions(
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let p_image = p_image as *mut openjpeg::opj_image;
     let mut l_img_comp = (*p_image).comps;
 
@@ -8095,7 +8095,7 @@ pub unsafe fn opj_j2k_update_image_dimensions(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_set_decoded_components` (openjpeg/src/lib/openjp2/j2k.c:10480).
 pub unsafe fn opj_j2k_set_decoded_components(
@@ -8153,7 +8153,7 @@ pub unsafe fn opj_j2k_set_decode_area(
     p_end_x: i32,
     p_end_y: i32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
     let l_image = p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
     let p_image = p_image as *mut openjpeg::opj_image;
@@ -8308,10 +8308,10 @@ pub unsafe fn opj_j2k_set_decode_area(
     }
 
     ret
-}
+}}
 
 /// Original C function: `opj_j2k_create_decompress` (openjpeg/src/lib/openjp2/j2k.c:10695).
-pub unsafe fn opj_j2k_create_decompress() -> Option<Box<opj_j2k>> {
+pub unsafe fn opj_j2k_create_decompress() -> Option<Box<opj_j2k>> { unsafe {
     let mut j2k = Box::new(opj_j2k::default());
     let l_j2k = j2k.as_mut() as *mut opj_j2k;
 
@@ -8356,7 +8356,7 @@ pub unsafe fn opj_j2k_create_decompress() -> Option<Box<opj_j2k>> {
     );
 
     Some(j2k)
-}
+}}
 
 /// Original C function: `opj_j2k_create_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:10769).
 pub fn opj_j2k_create_cstr_index() -> Box<openjpeg::opj_codestream_index> {
@@ -8437,7 +8437,7 @@ pub unsafe fn opj_j2k_write_sp_cod_sp_coc(
     p_data: &mut [u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_cp = &mut p_j2k.m_cp;
     let l_tcp = l_cp.tcps.add(p_tile_no as usize);
     let l_tcp = &*l_tcp;
@@ -8489,7 +8489,7 @@ pub unsafe fn opj_j2k_write_sp_cod_sp_coc(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_SPCod_SPCoc` (openjpeg/src/lib/openjp2/j2k.c:10933).
 pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
@@ -8498,7 +8498,7 @@ pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
     p_header_data: &[u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let reduce = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
     let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
         p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
@@ -8609,10 +8609,10 @@ pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
     }
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_copy_tile_component_parameters` (openjpeg/src/lib/openjp2/j2k.c:11085).
-pub unsafe fn opj_j2k_copy_tile_component_parameters(p_j2k: &mut opj_j2k) {
+pub unsafe fn opj_j2k_copy_tile_component_parameters(p_j2k: &mut opj_j2k) { unsafe {
     let l_cp = &mut p_j2k.m_cp;
     let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
         l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
@@ -8641,7 +8641,7 @@ pub unsafe fn opj_j2k_copy_tile_component_parameters(p_j2k: &mut opj_j2k) {
         l_copied_tccp.prch_storage[..numresolutions]
             .copy_from_slice(&l_ref_tccp.prch_storage[..numresolutions]);
     }
-}
+}}
 
 /// Original C function: `opj_j2k_get_SQcd_SQcc_size` (openjpeg/src/lib/openjp2/j2k.c:11119).
 pub fn opj_j2k_get_s_qcd_s_qcc_size(p_j2k: &opj_j2k, p_tile_no: u32, p_comp_no: u32) -> u32 {
@@ -8715,7 +8715,7 @@ pub unsafe fn opj_j2k_write_s_qcd_s_qcc(
     p_data: &mut [u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_cp = &mut p_j2k.m_cp;
     let l_tcp = l_cp.tcps.add(p_tile_no as usize);
     let l_tcp = &*l_tcp;
@@ -8779,7 +8779,7 @@ pub unsafe fn opj_j2k_write_s_qcd_s_qcc(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_read_SQcd_SQcc` (openjpeg/src/lib/openjp2/j2k.c:11273).
 pub unsafe fn opj_j2k_read_s_qcd_s_qcc(
@@ -8788,7 +8788,7 @@ pub unsafe fn opj_j2k_read_s_qcd_s_qcc(
     p_header_data: &[u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
-) -> i32 {
+) -> i32 { unsafe {
     let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
         p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
     } else {
@@ -8870,10 +8870,10 @@ pub unsafe fn opj_j2k_read_s_qcd_s_qcc(
     }
 
     1
-}
+}}
 
 /// Original C function: `opj_j2k_copy_tile_quantization_parameters` (openjpeg/src/lib/openjp2/j2k.c:11400).
-pub unsafe fn opj_j2k_copy_tile_quantization_parameters(p_j2k: &mut opj_j2k) {
+pub unsafe fn opj_j2k_copy_tile_quantization_parameters(p_j2k: &mut opj_j2k) { unsafe {
     let l_cp = &mut p_j2k.m_cp;
     let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
         l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
@@ -8896,14 +8896,14 @@ pub unsafe fn opj_j2k_copy_tile_quantization_parameters(p_j2k: &mut opj_j2k) {
         l_copied_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]
             .copy_from_slice(&l_ref_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]);
     }
-}
+}}
 
 /// Original C function: `opj_j2k_dump_tile_info` (openjpeg/src/lib/openjp2/j2k.c:11429).
 pub unsafe fn opj_j2k_dump_tile_info(
     l_default_tile: *mut opj_tcp,
     numcomps: i32,
     out_stream: &mut dyn Write,
-) {
+) { unsafe {
     if !l_default_tile.is_null() {
         let _ = writeln!(out_stream, "\t default tile {{");
         let _ = writeln!(out_stream, "\t\t csty={:#x}", (*l_default_tile).csty);
@@ -8966,10 +8966,10 @@ pub unsafe fn opj_j2k_dump_tile_info(
         }
         let _ = writeln!(out_stream, "\t }}");
     }
-}
+}}
 
 /// Original C function: `j2k_dump` (openjpeg/src/lib/openjp2/j2k.c:11482).
-pub unsafe fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Write) {
+pub unsafe fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Write) { unsafe {
     if (flag & OPJ_JP2_INFO) != 0 || (flag & OPJ_JP2_IND) != 0 {
         let _ = writeln!(out_stream, "Wrong flag");
         return;
@@ -9003,10 +9003,10 @@ pub unsafe fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Writ
     }
 
     if (flag & OPJ_J2K_TH_IND) != 0 {}
-}
+}}
 
 /// Original C function: `opj_j2k_dump_MH_index` (openjpeg/src/lib/openjp2/j2k.c:11534).
-pub unsafe fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
+pub unsafe fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) { unsafe {
     let cstr_index = p_j2k.cstr_index;
 
     let _ = writeln!(out_stream, "Codestream index from main header: {{");
@@ -9096,10 +9096,10 @@ pub unsafe fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write)
     }
 
     let _ = writeln!(out_stream, "}}");
-}
+}}
 
 /// Original C function: `opj_j2k_dump_MH_info` (openjpeg/src/lib/openjp2/j2k.c:11616).
-pub unsafe fn opj_j2k_dump_mh_info(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
+pub unsafe fn opj_j2k_dump_mh_info(p_j2k: &opj_j2k, out_stream: &mut dyn Write) { unsafe {
     let _ = writeln!(out_stream, "Codestream info from main header: {{");
 
     let _ = writeln!(
@@ -9124,14 +9124,14 @@ pub unsafe fn opj_j2k_dump_mh_info(p_j2k: &opj_j2k, out_stream: &mut dyn Write) 
         out_stream,
     );
     let _ = writeln!(out_stream, "}}");
-}
+}}
 
 /// Original C function: `j2k_dump_image_header` (openjpeg/src/lib/openjp2/j2k.c:11632).
 pub unsafe fn j2k_dump_image_header(
     img_header: &openjpeg::opj_image,
     dev_dump_flag: i32,
     out_stream: &mut dyn Write,
-) {
+) { unsafe {
     let tab = if dev_dump_flag != 0 {
         let _ = writeln!(std::io::stdout(), "[DEV] Dump an image_header struct {{");
         ""
@@ -9165,7 +9165,7 @@ pub unsafe fn j2k_dump_image_header(
     }
 
     let _ = writeln!(out_stream, "}}");
-}
+}}
 
 /// Original C function: `j2k_dump_image_comp_header` (openjpeg/src/lib/openjp2/j2k.c:11664).
 pub unsafe fn j2k_dump_image_comp_header(
@@ -9197,7 +9197,7 @@ pub unsafe fn j2k_dump_image_comp_header(
 }
 
 /// Original C function: `j2k_get_cstr_info` (openjpeg/src/lib/openjp2/j2k.c:11687).
-pub unsafe fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_info_v2> {
+pub unsafe fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_info_v2> { unsafe {
     let numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let mut cstr_info = Box::new(openjpeg::opj_codestream_info_v2::default());
     let cstr_info_ptr = &mut *cstr_info as *mut openjpeg::opj_codestream_info_v2;
@@ -9280,10 +9280,10 @@ pub unsafe fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codest
     }
 
     cstr_info
-}
+}}
 
 /// Original C function: `j2k_get_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11763).
-pub unsafe fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_index> {
+pub unsafe fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_index> { unsafe {
     let src_cstr_index = p_j2k.cstr_index;
     let mut l_cstr_index = Box::new(openjpeg::opj_codestream_index::default());
     let l_cstr_index_ptr = &mut *l_cstr_index as *mut openjpeg::opj_codestream_index;
@@ -9362,10 +9362,10 @@ pub unsafe fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codes
     }
 
     l_cstr_index
-}
+}}
 
 /// Original C function: `opj_j2k_allocate_tile_element_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11878).
-pub unsafe fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
+pub unsafe fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) { unsafe {
     let cstr_index = p_j2k.cstr_index;
     let mut it_tile = 0;
 
@@ -9387,13 +9387,13 @@ pub unsafe fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
         (*tile_index).marker = (*tile_index).marker_storage.as_mut_ptr();
         it_tile += 1;
     }
-}
+}}
 
 /// Original C function: `opj_j2k_are_all_used_components_decoded` (openjpeg/src/lib/openjp2/j2k.c:11903).
 pub unsafe fn opj_j2k_are_all_used_components_decoded(
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let mut decoded_all_used_components = true;
 
     let output_image =
@@ -9427,7 +9427,7 @@ pub unsafe fn opj_j2k_are_all_used_components_decoded(
     }
 
     true
-}
+}}
 
 /// Original C function: `CompareOffT` (openjpeg/src/lib/openjp2/j2k.c:11938).
 pub fn compare_off_t(a: &i64, b: &i64) -> i32 {
@@ -9445,7 +9445,7 @@ pub unsafe fn opj_j2k_decode_tiles(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let mut nr_tiles = 0u32;
     let mut end_pos = 0i64;
 
@@ -9706,7 +9706,7 @@ pub unsafe fn opj_j2k_decode_tiles(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_setup_decoding` (openjpeg/src/lib/openjp2/j2k.c:12151).
 pub fn opj_j2k_setup_decoding(p_j2k: &mut opj_j2k) {
@@ -9718,7 +9718,7 @@ pub unsafe fn opj_j2k_decode_one_tile(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let l_tile_no_to_dec = p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32;
 
     let cstr_index = p_j2k.cstr_index;
@@ -9829,7 +9829,7 @@ pub unsafe fn opj_j2k_decode_one_tile(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_setup_decoding_tile` (openjpeg/src/lib/openjp2/j2k.c:12310).
 pub fn opj_j2k_setup_decoding_tile(p_j2k: &mut opj_j2k) {
@@ -9844,7 +9844,7 @@ pub fn opj_j2k_setup_decoding_tile(p_j2k: &mut opj_j2k) {
 pub unsafe fn opj_j2k_move_data_from_codec_to_output_image(
     p_j2k: &mut opj_j2k,
     p_image: &mut openjpeg::opj_image,
-) -> bool {
+) -> bool { unsafe {
     let p_output_image =
         p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
     let p_image = p_image as *mut openjpeg::opj_image;
@@ -9914,7 +9914,7 @@ pub unsafe fn opj_j2k_move_data_from_codec_to_output_image(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_decode` (openjpeg/src/lib/openjp2/j2k.c:12386).
 pub unsafe fn opj_j2k_decode(
@@ -9922,7 +9922,7 @@ pub unsafe fn opj_j2k_decode(
     p_stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let p_image = p_image as *mut openjpeg::opj_image;
 
     if p_j2k.m_cp.m_specific_param.m_dec.m_reduce > 0
@@ -9970,7 +9970,7 @@ pub unsafe fn opj_j2k_decode(
     }
 
     opj_j2k_move_data_from_codec_to_output_image(p_j2k, &mut *p_image)
-}
+}}
 
 /// Original C function: `opj_j2k_get_tile` (openjpeg/src/lib/openjp2/j2k.c:12444).
 pub unsafe fn opj_j2k_get_tile(
@@ -9979,7 +9979,7 @@ pub unsafe fn opj_j2k_get_tile(
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
     tile_index: u32,
-) -> bool {
+) -> bool { unsafe {
     let private_image =
         p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
     let p_image = p_image as *mut openjpeg::opj_image;
@@ -10085,14 +10085,14 @@ pub unsafe fn opj_j2k_get_tile(
     }
 
     opj_j2k_move_data_from_codec_to_output_image(p_j2k, &mut *p_image)
-}
+}}
 
 /// Original C function: `opj_j2k_set_decoded_resolution_factor` (openjpeg/src/lib/openjp2/j2k.c:12557).
 pub unsafe fn opj_j2k_set_decoded_resolution_factor(
     p_j2k: &mut opj_j2k,
     res_factor: u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     p_j2k.m_cp.m_specific_param.m_dec.m_reduce = res_factor;
 
     if p_j2k.m_private_image_storage.is_some()
@@ -10135,14 +10135,14 @@ pub unsafe fn opj_j2k_set_decoded_resolution_factor(
     }
 
     false
-}
+}}
 
 /// Original C function: `opj_j2k_encoder_set_extra_options` (openjpeg/src/lib/openjp2/j2k.c:12590).
 pub unsafe fn opj_j2k_encoder_set_extra_options(
     p_j2k: &mut opj_j2k,
     p_options: &[&CStr],
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     if p_options.is_empty() {
         return true;
     }
@@ -10213,14 +10213,14 @@ pub unsafe fn opj_j2k_encoder_set_extra_options(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_encode` (openjpeg/src/lib/openjp2/j2k.c:12653).
 pub unsafe fn opj_j2k_encode(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let mut l_max_tile_size = 0usize;
     let mut l_current_data_storage = Vec::<u8>::new();
     let mut l_reuse_data = 0;
@@ -10289,14 +10289,14 @@ pub unsafe fn opj_j2k_encode(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_end_compress` (openjpeg/src/lib/openjp2/j2k.c:12761).
 pub unsafe fn opj_j2k_end_compress(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     opj_j2k_setup_end_compress(p_j2k);
 
     let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
@@ -10307,7 +10307,7 @@ pub unsafe fn opj_j2k_end_compress(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_start_compress` (openjpeg/src/lib/openjp2/j2k.c:12777).
 pub unsafe fn opj_j2k_start_compress(
@@ -10315,7 +10315,7 @@ pub unsafe fn opj_j2k_start_compress(
     p_stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let p_image = p_image as *mut openjpeg::opj_image;
 
     p_j2k.m_private_image_storage = Some(image::opj_image_create0());
@@ -10365,7 +10365,7 @@ pub unsafe fn opj_j2k_start_compress(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_pre_write_tile` (openjpeg/src/lib/openjp2/j2k.c:12829).
 pub unsafe fn opj_j2k_pre_write_tile(
@@ -10373,7 +10373,7 @@ pub unsafe fn opj_j2k_pre_write_tile(
     p_tile_index: u32,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let _ = p_stream;
 
     if p_tile_index != p_j2k.m_current_tile_number {
@@ -10399,7 +10399,7 @@ pub unsafe fn opj_j2k_pre_write_tile(
     }
 
     true
-}
+}}
 
 /// Original C function: `opj_get_tile_dimensions` (openjpeg/src/lib/openjp2/j2k.c:12856).
 pub unsafe fn opj_get_tile_dimensions(
@@ -10442,7 +10442,7 @@ pub unsafe fn opj_get_tile_dimensions(
 }
 
 /// Original C function: `opj_j2k_get_tile_data` (openjpeg/src/lib/openjp2/j2k.c:12889).
-pub unsafe fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8]) {
+pub unsafe fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8]) { unsafe {
     let mut p_data = p_data.as_mut_ptr();
     let mut i = 0;
 
@@ -10540,14 +10540,14 @@ pub unsafe fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8])
 
         i += 1;
     }
-}
+}}
 
 /// Original C function: `opj_j2k_post_write_tile` (openjpeg/src/lib/openjp2/j2k.c:12978).
 pub unsafe fn opj_j2k_post_write_tile(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     debug_assert!(!p_j2k
         .m_specific_param
         .m_encoder
@@ -10588,7 +10588,7 @@ pub unsafe fn opj_j2k_post_write_tile(
     p_j2k.m_current_tile_number = p_j2k.m_current_tile_number.wrapping_add(1);
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_setup_end_compress` (openjpeg/src/lib/openjp2/j2k.c:13022).
 pub fn opj_j2k_setup_end_compress(p_j2k: &mut opj_j2k) {
@@ -10680,7 +10680,7 @@ pub unsafe fn opj_j2k_write_first_tile_part(
     p_data: &mut [u8],
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, J2kTilePartError> {
+) -> Result<u32, J2kTilePartError> { unsafe {
     let mut l_nb_bytes_written = 0u32;
     let mut data_offset = 0usize;
 
@@ -10739,7 +10739,7 @@ pub unsafe fn opj_j2k_write_first_tile_part(
     }
 
     Ok(l_nb_bytes_written)
-}
+}}
 
 /// Original C function: `opj_j2k_write_all_tile_parts` (openjpeg/src/lib/openjp2/j2k.c:13258).
 pub unsafe fn opj_j2k_write_all_tile_parts(
@@ -10747,7 +10747,7 @@ pub unsafe fn opj_j2k_write_all_tile_parts(
     p_data: &mut [u8],
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, J2kTilePartError> {
+) -> Result<u32, J2kTilePartError> { unsafe {
     let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
     let mut l_nb_bytes_written = 0u32;
     let mut data_offset = 0usize;
@@ -10881,7 +10881,7 @@ pub unsafe fn opj_j2k_write_all_tile_parts(
     }
 
     Ok(l_nb_bytes_written)
-}
+}}
 
 /// Original C function: `opj_j2k_write_updated_tlm` (openjpeg/src/lib/openjp2/j2k.c:13380).
 pub unsafe fn opj_j2k_write_updated_tlm(
@@ -10923,7 +10923,7 @@ pub unsafe fn opj_j2k_init_info(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let _ = p_stream;
 
     opj_j2k_calculate_tp(
@@ -10931,14 +10931,14 @@ pub unsafe fn opj_j2k_init_info(
         &mut p_j2k.m_specific_param.m_encoder.m_total_tile_parts,
         p_j2k.m_private_image_storage.as_deref().unwrap(),
     )
-}
+}}
 
 /// Original C function: `opj_j2k_create_tcd` (openjpeg/src/lib/openjp2/j2k.c:13538).
 pub unsafe fn opj_j2k_create_tcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     _p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     let _ = p_stream;
     let opj_j2k {
         m_tcd_storage,
@@ -10958,7 +10958,7 @@ pub unsafe fn opj_j2k_create_tcd(
     );
 
     true
-}
+}}
 
 /// Original C function: `opj_j2k_write_tile` (openjpeg/src/lib/openjp2/j2k.c:13567).
 pub unsafe fn opj_j2k_write_tile(
@@ -10967,7 +10967,7 @@ pub unsafe fn opj_j2k_write_tile(
     p_data: &[u8],
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool {
+) -> bool { unsafe {
     if !opj_j2k_pre_write_tile(p_j2k, p_tile_index, p_stream, p_manager) {
         p_manager.emit(
             event::EventKind::Error,
@@ -11004,4 +11004,4 @@ pub unsafe fn opj_j2k_write_tile(
     }
 
     true
-}
+}}

@@ -798,7 +798,7 @@ pub unsafe fn opj_pi_create<'a>(
     cp: &j2k::opj_cp,
     tileno: u32,
     manager: &'a mut dyn event::EventReporter,
-) -> Box<[PiIterator<'a>]> {
+) -> Box<[PiIterator<'a>]> { unsafe {
     let manager = NonNull::from(manager);
     let tcp = cp.tcps.add(tileno as usize);
     let l_poc_bound = (*tcp).numpocs + 1;
@@ -851,7 +851,7 @@ pub unsafe fn opj_pi_create<'a>(
         pino += 1;
     }
     l_pi_storage.into_boxed_slice()
-}
+}}
 
 /// Original C function: `opj_pi_update_encode_poc_and_final` (openjpeg/src/lib/openjp2/pi.c:1081).
 pub fn opj_pi_update_encode_poc_and_final(
@@ -1058,7 +1058,7 @@ pub unsafe fn opj_pi_create_decode<'a>(
     p_cp: &j2k::opj_cp,
     p_tile_no: u32,
     manager: &'a mut dyn event::EventReporter,
-) -> Option<Box<[PiIterator<'a>]>> {
+) -> Option<Box<[PiIterator<'a>]>> { unsafe {
     let numcomps = p_image.numcomps;
     let l_tcp = p_cp.tcps.add(p_tile_no as usize);
     let l_bound = (*l_tcp).numpocs + 1;
@@ -1142,7 +1142,7 @@ pub unsafe fn opj_pi_create_decode<'a>(
         );
     }
     Some(l_pi)
-}
+}}
 
 /// Original C function: `opj_get_encoding_packet_count` (openjpeg/src/lib/openjp2/pi.c:1582).
 pub fn opj_get_encoding_packet_count(
@@ -1162,7 +1162,7 @@ pub unsafe fn opj_pi_initialise_encode<'a>(
     p_tile_no: u32,
     p_t2_mode: t2::T2Mode,
     manager: &'a mut dyn event::EventReporter,
-) -> Option<Box<[PiIterator<'a>]>> {
+) -> Option<Box<[PiIterator<'a>]>> { unsafe {
     let numcomps = p_image.numcomps;
     let l_tcp = p_cp.tcps.add(p_tile_no as usize);
     let l_bound = (*l_tcp).numpocs + 1;
@@ -1262,7 +1262,7 @@ pub unsafe fn opj_pi_initialise_encode<'a>(
         );
     }
     Some(l_pi)
-}
+}}
 
 /// Original C function: `opj_pi_create_encode` (openjpeg/src/lib/openjp2/pi.c:1796).
 pub unsafe fn opj_pi_create_encode(
@@ -1273,7 +1273,7 @@ pub unsafe fn opj_pi_create_encode(
     tpnum: u32,
     tppos: i32,
     t2_mode: t2::T2Mode,
-) {
+) { unsafe {
     let tcps = cp.tcps.add(tileno as usize);
     let tcp = (*tcps).pocs.as_mut_ptr().add(pino as usize);
     let current_pi = pi.add(pino as usize);
@@ -1533,7 +1533,7 @@ pub unsafe fn opj_pi_create_encode(
             }
         }
     }
-}
+}}
 
 /// Original C function: `opj_pi_update_encoding_parameters` (openjpeg/src/lib/openjp2/pi.c:2091).
 pub fn opj_pi_update_encoding_parameters(

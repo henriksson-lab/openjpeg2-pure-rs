@@ -125,7 +125,7 @@ pub unsafe fn opj_t2_encode_packets(
     p_pino: u32,
     p_t2_mode: T2Mode,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, T2Error> {
+) -> Result<u32, T2Error> { unsafe {
     let mut l_current_data = p_dest.as_mut_ptr();
     let mut p_max_len = p_dest.len() as u32;
     let mut data_written = 0;
@@ -270,7 +270,7 @@ pub unsafe fn opj_t2_encode_packets(
     }
 
     Ok(data_written)
-}
+}}
 
 /// Original C function: `opj_null_jas_fprintf` (openjpeg/src/lib/openjp2/t2.c:385).
 pub fn opj_null_jas_fprintf() {}
@@ -293,7 +293,7 @@ pub unsafe fn opj_t2_decode_packets(
     p_src: &[u8],
     p_cstr_index: *mut openjpeg::opj_codestream_info_v2,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, T2Error> {
+) -> Result<u32, T2Error> { unsafe {
     let mut l_current_data = p_src.as_ptr() as *mut u8;
     let mut p_max_len = p_src.len() as u32;
     let p_src_ptr = p_src.as_ptr() as *mut u8;
@@ -416,7 +416,7 @@ pub unsafe fn opj_t2_decode_packets(
     }
 
     Ok(l_current_data.offset_from(p_src_ptr) as u32)
-}
+}}
 
 /// Original C function: `opj_t2_create` (openjpeg/src/lib/openjp2/t2.c:599).
 pub fn opj_t2_create<'a>(
@@ -442,7 +442,7 @@ pub unsafe fn opj_t2_decode_packet(
     p_pi: &mut pi::PiIterator<'_>,
     p_src: &[u8],
     p_pack_info: *mut openjpeg::opj_packet_info,
-) -> Result<u32, T2Error> {
+) -> Result<u32, T2Error> { unsafe {
     let mut l_nb_total_bytes_read = 0;
     let header = match opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info) {
         Ok(header) => header,
@@ -464,7 +464,7 @@ pub unsafe fn opj_t2_decode_packet(
     }
 
     Ok(l_nb_total_bytes_read)
-}
+}}
 
 /// Original C function: `opj_t2_encode_packet` (openjpeg/src/lib/openjp2/t2.c:662).
 ///
@@ -480,7 +480,7 @@ pub unsafe fn opj_t2_encode_packet(
     dest: &mut [u8],
     cstr_info: *mut openjpeg::opj_codestream_info,
     p_t2_mode: T2Mode,
-) -> Result<u32, T2Error> {
+) -> Result<u32, T2Error> { unsafe {
     let dest_ptr = dest.as_mut_ptr();
     let mut c = dest_ptr;
     let mut length = dest.len() as u32;
@@ -767,7 +767,7 @@ pub unsafe fn opj_t2_encode_packet(
 
     assert!(c >= dest_ptr);
     Ok(c.offset_from(dest_ptr) as u32)
-}
+}}
 
 /// Original C function: `opj_t2_skip_packet` (openjpeg/src/lib/openjp2/t2.c:1008).
 ///
@@ -782,7 +782,7 @@ pub unsafe fn opj_t2_skip_packet(
     p_pi: &mut pi::PiIterator<'_>,
     p_src: &[u8],
     p_pack_info: *mut openjpeg::opj_packet_info,
-) -> Result<u32, T2Error> {
+) -> Result<u32, T2Error> { unsafe {
     let mut l_nb_total_bytes_read = 0;
 
     let header = match opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info) {
@@ -803,7 +803,7 @@ pub unsafe fn opj_t2_skip_packet(
         l_nb_total_bytes_read += l_nb_bytes_read;
     }
     Ok(l_nb_total_bytes_read)
-}
+}}
 
 /// Original C function: `opj_t2_read_packet_header` (openjpeg/src/lib/openjp2/t2.c:1050).
 ///
@@ -818,7 +818,7 @@ pub unsafe fn opj_t2_read_packet_header(
     p_pi: &mut pi::PiIterator<'_>,
     p_src_data: &[u8],
     p_pack_info: *mut openjpeg::opj_packet_info,
-) -> Result<PacketHeader, T2Error> {
+) -> Result<PacketHeader, T2Error> { unsafe {
     let p_src_ptr = p_src_data.as_ptr() as *mut u8;
     let p_max_length = p_src_data.len() as u32;
     let mut l_current_data = p_src_ptr;
@@ -1107,7 +1107,7 @@ pub unsafe fn opj_t2_read_packet_header(
         data_present: true,
         bytes_read: l_current_data.offset_from(p_src_ptr) as u32,
     })
-}
+}}
 
 /// Original C function: `opj_t2_read_packet_data` (openjpeg/src/lib/openjp2/t2.c:1384).
 ///
@@ -1120,7 +1120,7 @@ pub unsafe fn opj_t2_read_packet_data(
     p_tile: &mut tcd::opj_tcd_tile,
     p_pi: &mut pi::PiIterator<'_>,
     p_src_data: &[u8],
-) -> Result<u32, T2Error> {
+) -> Result<u32, T2Error> { unsafe {
     let p_src_ptr = p_src_data.as_ptr() as *mut u8;
     let p_max_length = p_src_data.len() as u32;
     let mut l_current_data = p_src_ptr;
@@ -1234,7 +1234,7 @@ pub unsafe fn opj_t2_read_packet_data(
         l_current_data.offset_from(p_src_ptr) as u32
     };
     Ok(data_read)
-}
+}}
 
 /// Original C function: `opj_t2_skip_packet_data` (openjpeg/src/lib/openjp2/t2.c:1543).
 ///
@@ -1247,7 +1247,7 @@ pub unsafe fn opj_t2_skip_packet_data(
     p_tile: &mut tcd::opj_tcd_tile,
     p_pi: &mut pi::PiIterator<'_>,
     p_max_length: u32,
-) -> Result<u32, T2Error> {
+) -> Result<u32, T2Error> { unsafe {
     let mut data_read = 0;
     let l_res = (*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize))
         .resolutions
@@ -1317,7 +1317,7 @@ pub unsafe fn opj_t2_skip_packet_data(
         bandno += 1;
     }
     Ok(data_read)
-}
+}}
 
 /// Original C function: `opj_t2_init_seg` (openjpeg/src/lib/openjp2/t2.c:1659).
 ///

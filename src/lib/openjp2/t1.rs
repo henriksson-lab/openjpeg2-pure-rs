@@ -300,7 +300,7 @@ pub unsafe fn opj_t1_update_flags(
     s: u32,
     stride: u32,
     vsc: bool,
-) {
+) { unsafe {
     (*flagsp.offset(-1)) |= T1_SIGMA_5 << (3 * ci);
     *flagsp |= ((s << T1_CHI_1_I) | T1_SIGMA_4) << (3 * ci);
     (*flagsp.offset(1)) |= T1_SIGMA_3 << (3 * ci);
@@ -318,7 +318,7 @@ pub unsafe fn opj_t1_update_flags(
         (*south.offset(-1)) |= T1_SIGMA_2;
         (*south.offset(1)) |= T1_SIGMA_0;
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_sigpass_step_raw` (openjpeg/src/lib/openjp2/t1.c:412).
 pub unsafe fn opj_t1_dec_sigpass_step_raw(
@@ -329,7 +329,7 @@ pub unsafe fn opj_t1_dec_sigpass_step_raw(
     flags_stride: u32,
     vsc: bool,
     ci: u32,
-) {
+) { unsafe {
     let flags = *flagsp;
 
     if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0
@@ -342,7 +342,7 @@ pub unsafe fn opj_t1_dec_sigpass_step_raw(
         }
         *flagsp |= T1_PI_THIS << (ci * 3);
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_sigpass_step_mqc` (openjpeg/src/lib/openjp2/t1.c:462).
 pub unsafe fn opj_t1_dec_sigpass_step_mqc(
@@ -353,7 +353,7 @@ pub unsafe fn opj_t1_dec_sigpass_step_mqc(
     ci: u32,
     flags_stride: u32,
     vsc: bool,
-) {
+) { unsafe {
     let flags = *flagsp;
 
     if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0
@@ -374,7 +374,7 @@ pub unsafe fn opj_t1_dec_sigpass_step_mqc(
         }
         *flagsp |= T1_PI_THIS << (ci * 3);
     }
-}
+}}
 
 /// Original C function: `opj_t1_enc_sigpass` (openjpeg/src/lib/openjp2/t1.c:479).
 pub unsafe fn opj_t1_enc_sigpass(
@@ -383,7 +383,7 @@ pub unsafe fn opj_t1_enc_sigpass(
     nmsedec: &mut i32,
     type_: u8,
     cblksty: u32,
-) {
+) { unsafe {
     let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
     let w = t1.w;
     let h = t1.h;
@@ -503,10 +503,10 @@ pub unsafe fn opj_t1_enc_sigpass(
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_sigpass_raw` (openjpeg/src/lib/openjp2/t1.c:582).
-pub unsafe fn opj_t1_dec_sigpass_raw(t1: &mut T1, bpno: i32, cblksty: i32) {
+pub unsafe fn opj_t1_dec_sigpass_raw(t1: &mut T1, bpno: i32, cblksty: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -586,10 +586,10 @@ pub unsafe fn opj_t1_dec_sigpass_raw(t1: &mut T1, bpno: i32, cblksty: i32) {
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_sigpass_mqc_64x64_novsc` (openjpeg/src/lib/openjp2/t1.c:690).
-pub unsafe fn opj_t1_dec_sigpass_mqc_64x64_novsc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_sigpass_mqc_64x64_novsc(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -647,10 +647,10 @@ pub unsafe fn opj_t1_dec_sigpass_mqc_64x64_novsc(t1: &mut T1, bpno: i32) {
         data = data.add((3 * l_w) as usize);
         k += 4;
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_sigpass_mqc_64x64_vsc` (openjpeg/src/lib/openjp2/t1.c:697).
-pub unsafe fn opj_t1_dec_sigpass_mqc_64x64_vsc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_sigpass_mqc_64x64_vsc(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -708,10 +708,10 @@ pub unsafe fn opj_t1_dec_sigpass_mqc_64x64_vsc(t1: &mut T1, bpno: i32) {
         data = data.add((3 * l_w) as usize);
         k += 4;
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_sigpass_mqc_generic_novsc` (openjpeg/src/lib/openjp2/t1.c:704).
-pub unsafe fn opj_t1_dec_sigpass_mqc_generic_novsc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_sigpass_mqc_generic_novsc(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -791,10 +791,10 @@ pub unsafe fn opj_t1_dec_sigpass_mqc_generic_novsc(t1: &mut T1, bpno: i32) {
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_sigpass_mqc_generic_vsc` (openjpeg/src/lib/openjp2/t1.c:712).
-pub unsafe fn opj_t1_dec_sigpass_mqc_generic_vsc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_sigpass_mqc_generic_vsc(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -874,10 +874,10 @@ pub unsafe fn opj_t1_dec_sigpass_mqc_generic_vsc(t1: &mut T1, bpno: i32) {
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_sigpass_mqc` (openjpeg/src/lib/openjp2/t1.c:720).
-pub unsafe fn opj_t1_dec_sigpass_mqc(t1: &mut T1, bpno: i32, cblksty: i32) {
+pub unsafe fn opj_t1_dec_sigpass_mqc(t1: &mut T1, bpno: i32, cblksty: i32) { unsafe {
     if t1.w == 64 && t1.h == 64 {
         if (cblksty as u32 & J2K_CCP_CBLKSTY_VSC) != 0 {
             opj_t1_dec_sigpass_mqc_64x64_vsc(t1, bpno);
@@ -889,7 +889,7 @@ pub unsafe fn opj_t1_dec_sigpass_mqc(t1: &mut T1, bpno: i32, cblksty: i32) {
     } else {
         opj_t1_dec_sigpass_mqc_generic_novsc(t1, bpno);
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_refpass_step_raw` (openjpeg/src/lib/openjp2/t1.c:767).
 pub unsafe fn opj_t1_dec_refpass_step_raw(
@@ -898,7 +898,7 @@ pub unsafe fn opj_t1_dec_refpass_step_raw(
     datap: *mut i32,
     poshalf: i32,
     ci: u32,
-) {
+) { unsafe {
     if (*flagsp & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == (T1_SIGMA_THIS << (ci * 3)) {
         let v = mqc::opj_mqc_raw_decode(mqc);
         *datap += if (v ^ (*datap < 0) as u32) != 0 {
@@ -908,7 +908,7 @@ pub unsafe fn opj_t1_dec_refpass_step_raw(
         };
         *flagsp |= T1_MU_THIS << (ci * 3);
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_refpass_step_mqc` (openjpeg/src/lib/openjp2/t1.c:799).
 pub unsafe fn opj_t1_dec_refpass_step_mqc(
@@ -917,7 +917,7 @@ pub unsafe fn opj_t1_dec_refpass_step_mqc(
     datap: *mut i32,
     poshalf: i32,
     ci: u32,
-) {
+) { unsafe {
     let flags = *flagsp;
 
     if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == (T1_SIGMA_THIS << (ci * 3)) {
@@ -931,10 +931,10 @@ pub unsafe fn opj_t1_dec_refpass_step_mqc(
         };
         *flagsp |= T1_MU_THIS << (ci * 3);
     }
-}
+}}
 
 /// Original C function: `opj_t1_enc_refpass` (openjpeg/src/lib/openjp2/t1.c:814).
-pub unsafe fn opj_t1_enc_refpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, type_: u8) {
+pub unsafe fn opj_t1_enc_refpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, type_: u8) { unsafe {
     let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
     let w = t1.w;
     let h = t1.h;
@@ -1017,10 +1017,10 @@ pub unsafe fn opj_t1_enc_refpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, type
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_refpass_raw` (openjpeg/src/lib/openjp2/t1.c:925).
-pub unsafe fn opj_t1_dec_refpass_raw(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_refpass_raw(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let poshalf = one >> 1;
     let l_w = t1.w;
@@ -1082,10 +1082,10 @@ pub unsafe fn opj_t1_dec_refpass_raw(t1: &mut T1, bpno: i32) {
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_refpass_mqc_64x64` (openjpeg/src/lib/openjp2/t1.c:1023).
-pub unsafe fn opj_t1_dec_refpass_mqc_64x64(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_refpass_mqc_64x64(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let poshalf = one >> 1;
     let l_w = 64u32;
@@ -1128,10 +1128,10 @@ pub unsafe fn opj_t1_dec_refpass_mqc_64x64(t1: &mut T1, bpno: i32) {
         data = data.add((3 * l_w) as usize);
         k += 4;
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_refpass_mqc_generic` (openjpeg/src/lib/openjp2/t1.c:1030).
-pub unsafe fn opj_t1_dec_refpass_mqc_generic(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_refpass_mqc_generic(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let poshalf = one >> 1;
     let l_w = t1.w;
@@ -1194,16 +1194,16 @@ pub unsafe fn opj_t1_dec_refpass_mqc_generic(t1: &mut T1, bpno: i32) {
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_refpass_mqc` (openjpeg/src/lib/openjp2/t1.c:1037).
-pub unsafe fn opj_t1_dec_refpass_mqc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_refpass_mqc(t1: &mut T1, bpno: i32) { unsafe {
     if t1.w == 64 && t1.h == 64 {
         opj_t1_dec_refpass_mqc_64x64(t1, bpno);
     } else {
         opj_t1_dec_refpass_mqc_generic(t1, bpno);
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_clnpass_step` (openjpeg/src/lib/openjp2/t1.c:1146).
 pub unsafe fn opj_t1_dec_clnpass_step(
@@ -1214,7 +1214,7 @@ pub unsafe fn opj_t1_dec_clnpass_step(
     ci: u32,
     flags_stride: u32,
     vsc: bool,
-) {
+) { unsafe {
     let flags = *flagsp;
 
     if (flags & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0 {
@@ -1230,10 +1230,10 @@ pub unsafe fn opj_t1_dec_clnpass_step(
             opj_t1_update_flags(flagsp, ci, v, flags_stride, vsc);
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_enc_clnpass` (openjpeg/src/lib/openjp2/t1.c:1163).
-pub unsafe fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u32) {
+pub unsafe fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u32) { unsafe {
     let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
     let w = t1.w;
     let h = t1.h;
@@ -1373,10 +1373,10 @@ pub unsafe fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblk
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_clnpass_check_segsym` (openjpeg/src/lib/openjp2/t1.c:1343).
-pub unsafe fn opj_t1_dec_clnpass_check_segsym(t1: &mut T1, cblksty: i32) {
+pub unsafe fn opj_t1_dec_clnpass_check_segsym(t1: &mut T1, cblksty: i32) { unsafe {
     if (cblksty as u32 & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
         let mqc = &mut t1.mqc;
         mqc.curctx = T1_CTXNO_UNI as usize;
@@ -1388,10 +1388,10 @@ pub unsafe fn opj_t1_dec_clnpass_check_segsym(t1: &mut T1, cblksty: i32) {
         v2 = mqc::opj_mqc_decode(mqc);
         let _ = (v << 1) | v2;
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_clnpass_64x64_novsc` (openjpeg/src/lib/openjp2/t1.c:1364).
-pub unsafe fn opj_t1_dec_clnpass_64x64_novsc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_clnpass_64x64_novsc(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -1476,10 +1476,10 @@ pub unsafe fn opj_t1_dec_clnpass_64x64_novsc(t1: &mut T1, bpno: i32) {
         data = data.add((3 * l_w) as usize);
         k += 4;
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_clnpass_64x64_vsc` (openjpeg/src/lib/openjp2/t1.c:1371).
-pub unsafe fn opj_t1_dec_clnpass_64x64_vsc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_clnpass_64x64_vsc(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -1565,10 +1565,10 @@ pub unsafe fn opj_t1_dec_clnpass_64x64_vsc(t1: &mut T1, bpno: i32) {
         data = data.add((3 * l_w) as usize);
         k += 4;
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_clnpass_generic_novsc` (openjpeg/src/lib/openjp2/t1.c:1378).
-pub unsafe fn opj_t1_dec_clnpass_generic_novsc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_clnpass_generic_novsc(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -1676,10 +1676,10 @@ pub unsafe fn opj_t1_dec_clnpass_generic_novsc(t1: &mut T1, bpno: i32) {
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_clnpass_generic_vsc` (openjpeg/src/lib/openjp2/t1.c:1386).
-pub unsafe fn opj_t1_dec_clnpass_generic_vsc(t1: &mut T1, bpno: i32) {
+pub unsafe fn opj_t1_dec_clnpass_generic_vsc(t1: &mut T1, bpno: i32) { unsafe {
     let one = 1 << bpno;
     let half = one >> 1;
     let oneplushalf = one | half;
@@ -1788,10 +1788,10 @@ pub unsafe fn opj_t1_dec_clnpass_generic_vsc(t1: &mut T1, bpno: i32) {
             i += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_dec_clnpass` (openjpeg/src/lib/openjp2/t1.c:1394).
-pub unsafe fn opj_t1_dec_clnpass(t1: &mut T1, bpno: i32, cblksty: i32) {
+pub unsafe fn opj_t1_dec_clnpass(t1: &mut T1, bpno: i32, cblksty: i32) { unsafe {
     if t1.w == 64 && t1.h == 64 {
         if (cblksty as u32 & J2K_CCP_CBLKSTY_VSC) != 0 {
             opj_t1_dec_clnpass_64x64_vsc(t1, bpno);
@@ -1804,7 +1804,7 @@ pub unsafe fn opj_t1_dec_clnpass(t1: &mut T1, bpno: i32, cblksty: i32) {
         opj_t1_dec_clnpass_generic_novsc(t1, bpno);
     }
     opj_t1_dec_clnpass_check_segsym(t1, cblksty);
-}
+}}
 
 /// Original C function: `opj_t1_getwmsedec` (openjpeg/src/lib/openjp2/t1.c:1416).
 pub unsafe fn opj_t1_getwmsedec(
@@ -1818,7 +1818,7 @@ pub unsafe fn opj_t1_getwmsedec(
     numcomps: u32,
     mct_norms: *const f64,
     mct_numcomps: u32,
-) -> f64 {
+) -> f64 { unsafe {
     let mut w1 = 1.0;
     let w2;
     let _ = numcomps;
@@ -1844,7 +1844,7 @@ pub unsafe fn opj_t1_getwmsedec(
     let mut wmsedec = w1 * w2 * stepsize * (1 << bpno) as f64;
     wmsedec *= wmsedec * nmsedec as f64 / 8192.0;
     wmsedec
-}
+}}
 
 /// Original C function: `opj_t1_allocate_buffers` (openjpeg/src/lib/openjp2/t1.c:1451).
 pub fn opj_t1_allocate_buffers_line_1451(t1: &mut T1, w: u32, h: u32) {
@@ -1970,7 +1970,7 @@ pub struct T1CblkDecodeProcessingJob {
 pub unsafe fn opj_t1_clbl_decode_processor(
     payload: thread::ThreadJobPayload,
     tls: &mut thread::RustTls,
-) {
+) { unsafe {
     let thread::ThreadJobPayload::T1Decode(mut job) = payload else {
         panic!("unexpected thread job payload for opj_t1_clbl_decode_processor");
     };
@@ -2165,7 +2165,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
             j += 1;
         }
     }
-}
+}}
 
 /// Original C function: `opj_t1_decode_cblks` (openjpeg/src/lib/openjp2/t1.c:1872).
 pub unsafe fn opj_t1_decode_cblks(
@@ -2178,7 +2178,7 @@ pub unsafe fn opj_t1_decode_cblks(
     p_manager: &mut dyn event::EventReporter,
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
-) {
+) { unsafe {
     // Queued T1 decode jobs are waited on by the enclosing TCD decode loop
     // before the borrowed reporter can go out of scope. Keep this bridge
     // local until thread jobs carry scoped borrows directly.
@@ -2307,7 +2307,7 @@ pub unsafe fn opj_t1_decode_cblks(
         }
         resno += 1;
     }
-}
+}}
 
 /// Original C function: `opj_t1_decode_cblk` (openjpeg/src/lib/openjp2/t1.c:1998).
 pub unsafe fn opj_t1_decode_cblk(
@@ -2319,7 +2319,7 @@ pub unsafe fn opj_t1_decode_cblk(
     p_manager: NonNull<dyn event::EventReporter>,
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
-) -> Result<(), T1DecodeError> {
+) -> Result<(), T1DecodeError> { unsafe {
     let mut bpno_plus_one: i32;
     let mut passtype: u32;
     let cblkdata: *mut u8;
@@ -2485,13 +2485,13 @@ pub unsafe fn opj_t1_decode_cblk(
     }
 
     Ok(())
-}
+}}
 
 /// Original C function: `opj_t1_cblk_encode_processor` (openjpeg/src/lib/openjp2/t1.c:2206).
 pub unsafe fn opj_t1_cblk_encode_processor(
     payload: thread::ThreadJobPayload,
     tls: &mut thread::RustTls,
-) {
+) { unsafe {
     let thread::ThreadJobPayload::T1Encode(mut job) = payload else {
         panic!("unexpected thread job payload for opj_t1_cblk_encode_processor");
     };
@@ -2630,7 +2630,7 @@ pub unsafe fn opj_t1_cblk_encode_processor(
     );
     let _distortion_guard = thread::lock_manager(job.mutex);
     *job.tile_distortion.as_ptr() += cumwmsedec;
-}
+}}
 
 /// Original C function: `opj_t1_encode_cblks` (openjpeg/src/lib/openjp2/t1.c:2452).
 pub unsafe fn opj_t1_encode_cblks(
@@ -2639,7 +2639,7 @@ pub unsafe fn opj_t1_encode_cblks(
     tcp: &j2k::opj_tcp,
     mct_norms: *const f64,
     mct_numcomps: u32,
-) -> bool {
+) -> bool { unsafe {
     let mut ret = true;
     let tile_distortion = NonNull::from(&mut tile.distotile);
     let mutex = thread::RustMutex::default();
@@ -2711,7 +2711,7 @@ pub unsafe fn opj_t1_encode_cblks(
     thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
 
     ret
-}
+}}
 
 /// Original C function: `opj_t1_enc_is_term_pass` (openjpeg/src/lib/openjp2/t1.c:2522).
 pub unsafe fn opj_t1_enc_is_term_pass(
@@ -2753,7 +2753,7 @@ pub unsafe fn opj_t1_encode_cblk(
     numcomps: u32,
     mct_norms: *const f64,
     mct_numcomps: u32,
-) -> f64 {
+) -> f64 { unsafe {
     let mut cumwmsedec: f64 = 0.0;
     let mut passno: u32;
     let mut bpno: i32;
@@ -2926,4 +2926,4 @@ pub unsafe fn opj_t1_encode_cblk(
     }
 
     cumwmsedec
-}
+}}
