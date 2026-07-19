@@ -9175,7 +9175,7 @@ pub unsafe fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Writ
             }
         }
 
-        if (flag & OPJ_J2K_TH_INFO) != 0 {}
+        // (OPJ_J2K_TH_INFO branch is a no-op placeholder in the C source.)
 
         if (flag & OPJ_J2K_MH_IND) != 0 {
             opj_j2k_dump_mh_index(p_j2k, out_stream);
