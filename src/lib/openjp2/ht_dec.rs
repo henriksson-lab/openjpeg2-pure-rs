@@ -883,7 +883,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     orient: u32,
     roishift: u32,
     cblksty: u32,
-    p_manager: NonNull<dyn event::EventReporter>,
+    p_manager: &mut dyn event::EventReporter,
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
 ) -> bool {
@@ -928,8 +928,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let stripe_causal: bool = cblksty & J2K_CCP_CBLKSTY_VSC != 0;
     if roishift != 0 {
         let _manager_guard = thread::lock_manager(p_manager_mutex);
-        let mut manager = p_manager;
-        manager.as_mut().emit(
+        p_manager.emit(
             event::EventKind::Error,
             c"We do not support ROI in decoding HT codeblocks
 ",
@@ -1008,8 +1007,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let mut sip_shift: u32 = 0;
     if num_passes > 1 && lengths2 == 0 {
         let _manager_guard = thread::lock_manager(p_manager_mutex);
-        let mut manager = p_manager;
-        manager.as_mut().emit(
+        p_manager.emit(
             event::EventKind::Warning,
             c"A malformed codeblock that has more than one coding pass, but zero length for 2nd and potentially the 3rd pass in an HT codeblock.
 ",
@@ -1018,8 +1016,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     }
     if num_passes > 3 {
         let _manager_guard = thread::lock_manager(p_manager_mutex);
-        let mut manager = p_manager;
-        manager.as_mut().emit(
+        p_manager.emit(
             event::EventKind::Error,
             c"We do not support more than 3 coding passes in an HT codeblock; This codeblocks has %d passes.
 ",
@@ -1028,8 +1025,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     }
     if (*cblk).mb > 30 {
         let _manager_guard = thread::lock_manager(p_manager_mutex);
-        let mut manager = p_manager;
-        manager.as_mut().emit(
+        p_manager.emit(
             event::EventKind::Error,
             c"32 bits are not enough to decode this codeblock, since the number of bitplane, %d, is larger than 30.
 ",
@@ -1038,8 +1034,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     }
     if zero_bplanes > (*cblk).mb {
         let _manager_guard = thread::lock_manager(p_manager_mutex);
-        let mut manager = p_manager;
-        manager.as_mut().emit(
+        p_manager.emit(
             event::EventKind::Error,
             c"Malformed HT codeblock. Decoding this codeblock is stopped. There are %d zero bitplanes in %d bitplanes.
 ",
@@ -1051,8 +1046,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         if !ONLY_CLEANUP_PASS_IS_DECODED.swap(true, Ordering::Relaxed) {
             let _manager_guard =
                 thread::lock_manager(p_manager_mutex);
-            let mut manager = p_manager;
-            manager.as_mut().emit(
+            p_manager.emit(
                 event::EventKind::Warning,
                 c"Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
 ",
@@ -1064,8 +1058,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let zero_bplanes_p1: u32 = zero_bplanes.wrapping_add(1);
     if lengths1 < 2 || lengths1 > cblk_len || lengths1.wrapping_add(lengths2) > cblk_len {
         let _manager_guard = thread::lock_manager(p_manager_mutex);
-        let mut manager = p_manager;
-        manager.as_mut().emit(
+        p_manager.emit(
             event::EventKind::Error,
             c"Malformed HT codeblock. Invalid codeblock length values.
 ",
@@ -1077,8 +1070,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         + (*coded_data.offset((lcup - 2) as isize) as i32 & 0xf);
     if scup < 2 || scup > lcup || scup > 4079 {
         let _manager_guard = thread::lock_manager(p_manager_mutex);
-        let mut manager = p_manager;
-        manager.as_mut().emit(
+        p_manager.emit(
             event::EventKind::Error,
             c"Malformed HT codeblock. One of the following condition is not met: 2 <= Scup <= min(Lcup, 4079)
 ",
@@ -1092,8 +1084,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         Err(_) => {
             let _manager_guard =
                 thread::lock_manager(p_manager_mutex);
-            let mut manager = p_manager;
-            manager.as_mut().emit(
+            p_manager.emit(
                 event::EventKind::Error,
                 c"Malformed HT codeblock. Incorrect MEL segment sequence.
 ",
@@ -1165,8 +1156,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         if U_q[0] > zero_bplanes_p1 || U_q[1] > zero_bplanes_p1 {
             let _manager_guard =
                 thread::lock_manager(p_manager_mutex);
-            let mut manager = p_manager;
-            manager.as_mut().emit(
+            p_manager.emit(
                 event::EventKind::Error,
                 c"Malformed HT codeblock. Decoding this codeblock is stopped. U_q is larger than zero bitplanes + 1 
 ",
@@ -1182,8 +1172,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         if ((qinf[0] & 0xf0) >> 4 | qinf[1] & 0xf0) & !locs != 0 {
             let _manager_guard =
                 thread::lock_manager(p_manager_mutex);
-            let mut manager = p_manager;
-            manager.as_mut().emit(
+            p_manager.emit(
                 event::EventKind::Error,
                 c"Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
 ",
@@ -1330,8 +1319,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             if U_q_0[0] > zero_bplanes_p1 || U_q_0[1] > zero_bplanes_p1 {
                 let _manager_guard =
                     thread::lock_manager(p_manager_mutex);
-                let mut manager = p_manager;
-                manager.as_mut().emit(
+                p_manager.emit(
                     event::EventKind::Error,
                     c"Malformed HT codeblock. Decoding this codeblock is stopped. U_q islarger than bitplanes + 1 
 ",
@@ -1354,8 +1342,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             if ((qinf[0] & 0xf0) >> 4 | qinf[1] & 0xf0) & !locs_0 != 0 {
                 let _manager_guard =
                     thread::lock_manager(p_manager_mutex);
-                let mut manager = p_manager;
-                manager.as_mut().emit(
+                p_manager.emit(
                     event::EventKind::Error,
                     c"Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
 ",

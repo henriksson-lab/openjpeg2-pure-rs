@@ -2022,7 +2022,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
             (*band).bandno,
             job.roishift as u32,
             job.cblksty,
-            job.p_manager,
+            job.p_manager.as_mut(),
             job.p_manager_mutex,
             job.check_pterm,
         ) {
