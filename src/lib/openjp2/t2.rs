@@ -165,7 +165,7 @@ pub fn opj_t2_encode_packets(
                 while poc < pocno {
                     let l_tp_num = compno;
                     pi::opj_pi_create_encode(
-                        l_pi_ptr, &mut *l_cp, p_tile_no, poc, l_tp_num, p_tp_pos, p_t2_mode,
+                        &mut l_pi[..], &mut *l_cp, p_tile_no, poc, l_tp_num, p_tp_pos, p_t2_mode,
                     );
 
                     if (*l_current_pi).poc.prg == Unknown {
@@ -203,7 +203,7 @@ pub fn opj_t2_encode_packets(
             }
         } else {
             pi::opj_pi_create_encode(
-                l_pi_ptr, &mut *l_cp, p_tile_no, p_pino, p_tp_num, p_tp_pos, p_t2_mode,
+                &mut l_pi[..], &mut *l_cp, p_tile_no, p_pino, p_tp_num, p_tp_pos, p_t2_mode,
             );
 
             let l_current_pi = l_pi_ptr.add(p_pino as usize);

@@ -1275,8 +1275,8 @@ pub fn opj_pi_initialise_encode<'a>(
 }
 
 /// Original C function: `opj_pi_create_encode` (openjpeg/src/lib/openjp2/pi.c:1796).
-pub unsafe fn opj_pi_create_encode(
-    pi: *mut PiIterator<'_>,
+pub fn opj_pi_create_encode(
+    pi: &mut [PiIterator<'_>],
     cp: &mut j2k::opj_cp,
     tileno: u32,
     pino: u32,
@@ -1287,13 +1287,13 @@ pub unsafe fn opj_pi_create_encode(
     unsafe {
         let tcps = cp.tcps.add(tileno as usize);
         let tcp = (*tcps).pocs.as_mut_ptr().add(pino as usize);
-        let current_pi = pi.add(pino as usize);
+        let current_pi = &mut pi[pino as usize];
         let prog_cstr = j2k::opj_j2k_convert_progression_order((*tcp).prg);
         let prog = prog_cstr.to_bytes();
         let mut incr_top = 1;
         let mut reset_x: u32;
-        (*current_pi).first = true;
-        (*current_pi).poc.prg = (*tcp).prg;
+        current_pi.first = true;
+        current_pi.poc.prg = (*tcp).prg;
 
         let is_cinema = cp.rsiz >= OPJ_PROFILE_CINEMA_2K && cp.rsiz <= OPJ_PROFILE_CINEMA_S4K;
         let is_imf = cp.rsiz >= OPJ_PROFILE_IMF_2K && cp.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b);
@@ -1302,44 +1302,44 @@ pub unsafe fn opj_pi_create_encode(
                 || is_cinema
                 || is_imf))
         {
-            (*current_pi).poc.resno0 = (*tcp).res_s;
-            (*current_pi).poc.resno1 = (*tcp).res_e;
-            (*current_pi).poc.compno0 = (*tcp).comp_s;
-            (*current_pi).poc.compno1 = (*tcp).comp_e;
-            (*current_pi).poc.layno0 = (*tcp).lay_s;
-            (*current_pi).poc.layno1 = (*tcp).lay_e;
-            (*current_pi).poc.precno0 = (*tcp).prc_s;
-            (*current_pi).poc.precno1 = (*tcp).prc_e;
-            (*current_pi).poc.tx0 = (*tcp).tx_s;
-            (*current_pi).poc.ty0 = (*tcp).ty_s;
-            (*current_pi).poc.tx1 = (*tcp).tx_e;
-            (*current_pi).poc.ty1 = (*tcp).ty_e;
+            current_pi.poc.resno0 = (*tcp).res_s;
+            current_pi.poc.resno1 = (*tcp).res_e;
+            current_pi.poc.compno0 = (*tcp).comp_s;
+            current_pi.poc.compno1 = (*tcp).comp_e;
+            current_pi.poc.layno0 = (*tcp).lay_s;
+            current_pi.poc.layno1 = (*tcp).lay_e;
+            current_pi.poc.precno0 = (*tcp).prc_s;
+            current_pi.poc.precno1 = (*tcp).prc_e;
+            current_pi.poc.tx0 = (*tcp).tx_s;
+            current_pi.poc.ty0 = (*tcp).ty_s;
+            current_pi.poc.tx1 = (*tcp).tx_e;
+            current_pi.poc.ty1 = (*tcp).ty_e;
         } else {
             let mut i = tppos + 1;
             while i < 4 {
                 match prog[i as usize] {
                     b'R' => {
-                        (*current_pi).poc.resno0 = (*tcp).res_s;
-                        (*current_pi).poc.resno1 = (*tcp).res_e;
+                        current_pi.poc.resno0 = (*tcp).res_s;
+                        current_pi.poc.resno1 = (*tcp).res_e;
                     }
                     b'C' => {
-                        (*current_pi).poc.compno0 = (*tcp).comp_s;
-                        (*current_pi).poc.compno1 = (*tcp).comp_e;
+                        current_pi.poc.compno0 = (*tcp).comp_s;
+                        current_pi.poc.compno1 = (*tcp).comp_e;
                     }
                     b'L' => {
-                        (*current_pi).poc.layno0 = (*tcp).lay_s;
-                        (*current_pi).poc.layno1 = (*tcp).lay_e;
+                        current_pi.poc.layno0 = (*tcp).lay_s;
+                        current_pi.poc.layno1 = (*tcp).lay_e;
                     }
                     b'P' => match (*tcp).prg {
                         Lrcp | Rlcp => {
-                            (*current_pi).poc.precno0 = (*tcp).prc_s;
-                            (*current_pi).poc.precno1 = (*tcp).prc_e;
+                            current_pi.poc.precno0 = (*tcp).prc_s;
+                            current_pi.poc.precno1 = (*tcp).prc_e;
                         }
                         _ => {
-                            (*current_pi).poc.tx0 = (*tcp).tx_s;
-                            (*current_pi).poc.ty0 = (*tcp).ty_s;
-                            (*current_pi).poc.tx1 = (*tcp).tx_e;
-                            (*current_pi).poc.ty1 = (*tcp).ty_e;
+                            current_pi.poc.tx0 = (*tcp).tx_s;
+                            current_pi.poc.ty0 = (*tcp).ty_s;
+                            current_pi.poc.tx1 = (*tcp).tx_e;
+                            current_pi.poc.ty1 = (*tcp).ty_e;
                         }
                     },
                     _ => {}
@@ -1353,40 +1353,40 @@ pub unsafe fn opj_pi_create_encode(
                     match prog[i as usize] {
                         b'C' => {
                             (*tcp).comp_t = (*tcp).comp_s;
-                            (*current_pi).poc.compno0 = (*tcp).comp_t;
-                            (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
+                            current_pi.poc.compno0 = (*tcp).comp_t;
+                            current_pi.poc.compno1 = (*tcp).comp_t + 1;
                             (*tcp).comp_t += 1;
                         }
                         b'R' => {
                             (*tcp).res_t = (*tcp).res_s;
-                            (*current_pi).poc.resno0 = (*tcp).res_t;
-                            (*current_pi).poc.resno1 = (*tcp).res_t + 1;
+                            current_pi.poc.resno0 = (*tcp).res_t;
+                            current_pi.poc.resno1 = (*tcp).res_t + 1;
                             (*tcp).res_t += 1;
                         }
                         b'L' => {
                             (*tcp).lay_t = (*tcp).lay_s;
-                            (*current_pi).poc.layno0 = (*tcp).lay_t;
-                            (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
+                            current_pi.poc.layno0 = (*tcp).lay_t;
+                            current_pi.poc.layno1 = (*tcp).lay_t + 1;
                             (*tcp).lay_t += 1;
                         }
                         b'P' => match (*tcp).prg {
                             Lrcp | Rlcp => {
                                 (*tcp).prc_t = (*tcp).prc_s;
-                                (*current_pi).poc.precno0 = (*tcp).prc_t;
-                                (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
+                                current_pi.poc.precno0 = (*tcp).prc_t;
+                                current_pi.poc.precno1 = (*tcp).prc_t + 1;
                                 (*tcp).prc_t += 1;
                             }
                             _ => {
                                 (*tcp).tx0_t = (*tcp).tx_s;
                                 (*tcp).ty0_t = (*tcp).ty_s;
-                                (*current_pi).poc.tx0 = (*tcp).tx0_t;
-                                (*current_pi).poc.tx1 =
+                                current_pi.poc.tx0 = (*tcp).tx0_t;
+                                current_pi.poc.tx1 =
                                     (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                                (*current_pi).poc.ty0 = (*tcp).ty0_t;
-                                (*current_pi).poc.ty1 =
+                                current_pi.poc.ty0 = (*tcp).ty0_t;
+                                current_pi.poc.ty1 =
                                     (*tcp).ty0_t + (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
-                                (*tcp).tx0_t = (*current_pi).poc.tx1;
-                                (*tcp).ty0_t = (*current_pi).poc.ty1;
+                                (*tcp).tx0_t = current_pi.poc.tx1;
+                                (*tcp).ty0_t = current_pi.poc.ty1;
                             }
                         },
                         _ => {}
@@ -1398,29 +1398,29 @@ pub unsafe fn opj_pi_create_encode(
                 while i >= 0 {
                     match prog[i as usize] {
                         b'C' => {
-                            (*current_pi).poc.compno0 = (*tcp).comp_t - 1;
-                            (*current_pi).poc.compno1 = (*tcp).comp_t;
+                            current_pi.poc.compno0 = (*tcp).comp_t - 1;
+                            current_pi.poc.compno1 = (*tcp).comp_t;
                         }
                         b'R' => {
-                            (*current_pi).poc.resno0 = (*tcp).res_t - 1;
-                            (*current_pi).poc.resno1 = (*tcp).res_t;
+                            current_pi.poc.resno0 = (*tcp).res_t - 1;
+                            current_pi.poc.resno1 = (*tcp).res_t;
                         }
                         b'L' => {
-                            (*current_pi).poc.layno0 = (*tcp).lay_t - 1;
-                            (*current_pi).poc.layno1 = (*tcp).lay_t;
+                            current_pi.poc.layno0 = (*tcp).lay_t - 1;
+                            current_pi.poc.layno1 = (*tcp).lay_t;
                         }
                         b'P' => match (*tcp).prg {
                             Lrcp | Rlcp => {
-                                (*current_pi).poc.precno0 = (*tcp).prc_t - 1;
-                                (*current_pi).poc.precno1 = (*tcp).prc_t;
+                                current_pi.poc.precno0 = (*tcp).prc_t - 1;
+                                current_pi.poc.precno1 = (*tcp).prc_t;
                             }
                             _ => {
-                                (*current_pi).poc.tx0 =
+                                current_pi.poc.tx0 =
                                     (*tcp).tx0_t - (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                                (*current_pi).poc.tx1 = (*tcp).tx0_t;
-                                (*current_pi).poc.ty0 =
+                                current_pi.poc.tx1 = (*tcp).tx0_t;
+                                current_pi.poc.ty0 =
                                     (*tcp).ty0_t - (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
-                                (*current_pi).poc.ty1 = (*tcp).ty0_t;
+                                current_pi.poc.ty1 = (*tcp).ty0_t;
                             }
                         },
                         _ => {}
@@ -1431,16 +1431,16 @@ pub unsafe fn opj_pi_create_encode(
                                 if (*tcp).res_t == (*tcp).res_e {
                                     if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
                                         (*tcp).res_t = (*tcp).res_s;
-                                        (*current_pi).poc.resno0 = (*tcp).res_t;
-                                        (*current_pi).poc.resno1 = (*tcp).res_t + 1;
+                                        current_pi.poc.resno0 = (*tcp).res_t;
+                                        current_pi.poc.resno1 = (*tcp).res_t + 1;
                                         (*tcp).res_t += 1;
                                         incr_top = 1;
                                     } else {
                                         incr_top = 0;
                                     }
                                 } else {
-                                    (*current_pi).poc.resno0 = (*tcp).res_t;
-                                    (*current_pi).poc.resno1 = (*tcp).res_t + 1;
+                                    current_pi.poc.resno0 = (*tcp).res_t;
+                                    current_pi.poc.resno1 = (*tcp).res_t + 1;
                                     (*tcp).res_t += 1;
                                     incr_top = 0;
                                 }
@@ -1449,16 +1449,16 @@ pub unsafe fn opj_pi_create_encode(
                                 if (*tcp).comp_t == (*tcp).comp_e {
                                     if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
                                         (*tcp).comp_t = (*tcp).comp_s;
-                                        (*current_pi).poc.compno0 = (*tcp).comp_t;
-                                        (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
+                                        current_pi.poc.compno0 = (*tcp).comp_t;
+                                        current_pi.poc.compno1 = (*tcp).comp_t + 1;
                                         (*tcp).comp_t += 1;
                                         incr_top = 1;
                                     } else {
                                         incr_top = 0;
                                     }
                                 } else {
-                                    (*current_pi).poc.compno0 = (*tcp).comp_t;
-                                    (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
+                                    current_pi.poc.compno0 = (*tcp).comp_t;
+                                    current_pi.poc.compno1 = (*tcp).comp_t + 1;
                                     (*tcp).comp_t += 1;
                                     incr_top = 0;
                                 }
@@ -1467,16 +1467,16 @@ pub unsafe fn opj_pi_create_encode(
                                 if (*tcp).lay_t == (*tcp).lay_e {
                                     if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
                                         (*tcp).lay_t = (*tcp).lay_s;
-                                        (*current_pi).poc.layno0 = (*tcp).lay_t;
-                                        (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
+                                        current_pi.poc.layno0 = (*tcp).lay_t;
+                                        current_pi.poc.layno1 = (*tcp).lay_t + 1;
                                         (*tcp).lay_t += 1;
                                         incr_top = 1;
                                     } else {
                                         incr_top = 0;
                                     }
                                 } else {
-                                    (*current_pi).poc.layno0 = (*tcp).lay_t;
-                                    (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
+                                    current_pi.poc.layno0 = (*tcp).lay_t;
+                                    current_pi.poc.layno1 = (*tcp).lay_t + 1;
                                     (*tcp).lay_t += 1;
                                     incr_top = 0;
                                 }
@@ -1486,16 +1486,16 @@ pub unsafe fn opj_pi_create_encode(
                                     if (*tcp).prc_t == (*tcp).prc_e {
                                         if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
                                             (*tcp).prc_t = (*tcp).prc_s;
-                                            (*current_pi).poc.precno0 = (*tcp).prc_t;
-                                            (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
+                                            current_pi.poc.precno0 = (*tcp).prc_t;
+                                            current_pi.poc.precno1 = (*tcp).prc_t + 1;
                                             (*tcp).prc_t += 1;
                                             incr_top = 1;
                                         } else {
                                             incr_top = 0;
                                         }
                                     } else {
-                                        (*current_pi).poc.precno0 = (*tcp).prc_t;
-                                        (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
+                                        current_pi.poc.precno0 = (*tcp).prc_t;
+                                        current_pi.poc.precno1 = (*tcp).prc_t + 1;
                                         (*tcp).prc_t += 1;
                                         incr_top = 0;
                                     }
@@ -1511,10 +1511,10 @@ pub unsafe fn opj_pi_create_encode(
                                                 prog,
                                             ) {
                                                 (*tcp).ty0_t = (*tcp).ty_s;
-                                                (*current_pi).poc.ty0 = (*tcp).ty0_t;
-                                                (*current_pi).poc.ty1 = (*tcp).ty0_t + (*tcp).dy
+                                                current_pi.poc.ty0 = (*tcp).ty0_t;
+                                                current_pi.poc.ty1 = (*tcp).ty0_t + (*tcp).dy
                                                     - ((*tcp).ty0_t % (*tcp).dy);
-                                                (*tcp).ty0_t = (*current_pi).poc.ty1;
+                                                (*tcp).ty0_t = current_pi.poc.ty1;
                                                 incr_top = 1;
                                                 reset_x = 1;
                                             } else {
@@ -1522,25 +1522,25 @@ pub unsafe fn opj_pi_create_encode(
                                                 reset_x = 0;
                                             }
                                         } else {
-                                            (*current_pi).poc.ty0 = (*tcp).ty0_t;
-                                            (*current_pi).poc.ty1 = (*tcp).ty0_t + (*tcp).dy
+                                            current_pi.poc.ty0 = (*tcp).ty0_t;
+                                            current_pi.poc.ty1 = (*tcp).ty0_t + (*tcp).dy
                                                 - ((*tcp).ty0_t % (*tcp).dy);
-                                            (*tcp).ty0_t = (*current_pi).poc.ty1;
+                                            (*tcp).ty0_t = current_pi.poc.ty1;
                                             incr_top = 0;
                                             reset_x = 1;
                                         }
                                         if reset_x == 1 {
                                             (*tcp).tx0_t = (*tcp).tx_s;
-                                            (*current_pi).poc.tx0 = (*tcp).tx0_t;
-                                            (*current_pi).poc.tx1 = (*tcp).tx0_t + (*tcp).dx
+                                            current_pi.poc.tx0 = (*tcp).tx0_t;
+                                            current_pi.poc.tx1 = (*tcp).tx0_t + (*tcp).dx
                                                 - ((*tcp).tx0_t % (*tcp).dx);
-                                            (*tcp).tx0_t = (*current_pi).poc.tx1;
+                                            (*tcp).tx0_t = current_pi.poc.tx1;
                                         }
                                     } else {
-                                        (*current_pi).poc.tx0 = (*tcp).tx0_t;
-                                        (*current_pi).poc.tx1 =
+                                        current_pi.poc.tx0 = (*tcp).tx0_t;
+                                        current_pi.poc.tx1 =
                                             (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                                        (*tcp).tx0_t = (*current_pi).poc.tx1;
+                                        (*tcp).tx0_t = current_pi.poc.tx1;
                                         incr_top = 0;
                                     }
                                 }
