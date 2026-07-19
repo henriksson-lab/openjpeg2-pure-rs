@@ -1445,33 +1445,32 @@ pub unsafe fn opj_j2k_write_soc(
 }
 
 /// Original C function: `opj_j2k_read_soc` (openjpeg/src/lib/openjp2/j2k.c:1927).
-pub unsafe fn opj_j2k_read_soc(
+pub fn opj_j2k_read_soc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let mut l_data = [0u8; 2];
-        let cstr_index = p_j2k.cstr_index;
+    let mut l_data = [0u8; 2];
 
-        if p_stream.read(&mut l_data[..2], &mut *p_manager) != Ok(2) {
-            return false;
-        }
-
-        let l_marker = cio::opj_read_bytes_be_buf(&l_data, 2);
-        if l_marker != J2K_MS_SOC {
-            return false;
-        }
-
-        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSIZ;
-        (*cstr_index).main_head_start = p_stream.tell() - 2;
-
-        p_manager.emit(event::EventKind::Info, c"Start to read j2k main header.\n");
-
-        opj_j2k_add_mhmarker(cstr_index, J2K_MS_SOC, (*cstr_index).main_head_start, 2);
-
-        true
+    if p_stream.read(&mut l_data[..2], p_manager) != Ok(2) {
+        return false;
     }
+
+    let l_marker = cio::opj_read_bytes_be_buf(&l_data, 2);
+    if l_marker != J2K_MS_SOC {
+        return false;
+    }
+
+    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSIZ;
+    let main_head_start = p_stream.tell() - 2;
+    let cstr_index = p_j2k.cstr_index_storage.as_mut().unwrap();
+    cstr_index.main_head_start = main_head_start;
+
+    p_manager.emit(event::EventKind::Info, c"Start to read j2k main header.\n");
+
+    opj_j2k_add_mhmarker(cstr_index, J2K_MS_SOC, main_head_start, 2);
+
+    true
 }
 
 /// Original C function: `opj_j2k_write_siz` (openjpeg/src/lib/openjp2/j2k.c:1968).
@@ -4131,7 +4130,7 @@ unsafe fn opj_j2k_read_unk(
                 } else if l_marker_handler.id != J2K_MS_UNK {
                     if l_marker_handler.id != J2K_MS_SOT {
                         opj_j2k_add_mhmarker(
-                            p_j2k.cstr_index,
+                            p_j2k.cstr_index_storage.as_mut().unwrap(),
                             J2K_MS_UNK,
                             (p_stream.tell() as u32).wrapping_sub(l_size_unk) as i64,
                             l_size_unk,
@@ -6478,30 +6477,27 @@ pub unsafe fn opj_j2k_setup_encoder(
 }
 
 /// Original C function: `opj_j2k_add_mhmarker` (openjpeg/src/lib/openjp2/j2k.c:8394).
-pub unsafe fn opj_j2k_add_mhmarker(
-    cstr_index: *mut openjpeg::opj_codestream_index,
+pub fn opj_j2k_add_mhmarker(
+    cstr_index: &mut openjpeg::opj_codestream_index,
     type_: u32,
     pos: i64,
     len: u32,
 ) {
-    unsafe {
-        debug_assert!(!cstr_index.is_null());
-
-        if ((*cstr_index).marknum + 1) > (*cstr_index).maxmarknum {
-            (*cstr_index).maxmarknum += 100;
-            (*cstr_index).marker_storage.resize(
-                (*cstr_index).maxmarknum as usize,
-                openjpeg::opj_marker_info::default(),
-            );
-            (*cstr_index).marker = (*cstr_index).marker_storage.as_mut_ptr();
-        }
-
-        let marker = (*cstr_index).marker.add((*cstr_index).marknum as usize);
-        (*marker).type_ = type_ as u16;
-        (*marker).pos = pos;
-        (*marker).len = len as i32;
-        (*cstr_index).marknum += 1;
+    if (cstr_index.marknum + 1) > cstr_index.maxmarknum {
+        cstr_index.maxmarknum += 100;
+        cstr_index.marker_storage.resize(
+            cstr_index.maxmarknum as usize,
+            openjpeg::opj_marker_info::default(),
+        );
+        cstr_index.marker = cstr_index.marker_storage.as_mut_ptr();
     }
+
+    let marknum = cstr_index.marknum as usize;
+    let marker = &mut cstr_index.marker_storage[marknum];
+    marker.type_ = type_ as u16;
+    marker.pos = pos;
+    marker.len = len as i32;
+    cstr_index.marknum += 1;
 }
 
 /// Original C function: `opj_j2k_add_tlmarker` (openjpeg/src/lib/openjp2/j2k.c:8425).
@@ -7062,7 +7058,7 @@ pub unsafe fn opj_j2k_read_header_procedure(
             }
 
             opj_j2k_add_mhmarker(
-                p_j2k.cstr_index,
+                p_j2k.cstr_index_storage.as_mut().unwrap(),
                 l_marker_handler.id,
                 p_stream.tell() - l_marker_size as i64 - 4,
                 l_marker_size + 4,
