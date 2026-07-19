@@ -3591,7 +3591,7 @@ pub unsafe fn opj_j2k_read_sod(
 }
 
 /// Original C function: `opj_j2k_write_rgn` (openjpeg/src/lib/openjp2/j2k.c:5133).
-pub unsafe fn opj_j2k_write_rgn(
+pub fn opj_j2k_write_rgn(
     p_j2k: &mut opj_j2k,
     p_tile_no: u32,
     p_comp_no: u32,
@@ -3599,37 +3599,30 @@ pub unsafe fn opj_j2k_write_rgn(
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
-        let l_tcp = (*l_cp).tcps.add(p_tile_no as usize);
-        let l_tccp = (*l_tcp).tccps.add(p_comp_no as usize);
-        let l_comp_room = if nb_comps <= 256 { 1 } else { 2 };
-        let l_rgn_size = 6u32.wrapping_add(l_comp_room);
+    let roishift = p_j2k.m_cp.tcps_storage[p_tile_no as usize].tccps_storage[p_comp_no as usize]
+        .roishift as u32;
+    let l_comp_room = if nb_comps <= 256 { 1 } else { 2 };
+    let l_rgn_size = 6u32.wrapping_add(l_comp_room);
 
-        let l_header_data = core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_rgn_size as usize,
-        );
-        let mut offset = 0usize;
+    let l_header_data =
+        &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage[..l_rgn_size as usize];
+    let mut offset = 0usize;
 
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_RGN, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_rgn_size.wrapping_sub(2), 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], p_comp_no, l_comp_room);
-        offset += l_comp_room as usize;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 0, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tccp).roishift as u32, 1);
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_RGN, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_rgn_size.wrapping_sub(2), 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], p_comp_no, l_comp_room);
+    offset += l_comp_room as usize;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 0, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], roishift, 1);
 
-        if p_stream.write(&l_header_data[..l_rgn_size as usize], p_manager)
-            != Ok(l_rgn_size as usize)
-        {
-            return false;
-        }
-
-        true
+    if p_stream.write(&l_header_data[..l_rgn_size as usize], p_manager) != Ok(l_rgn_size as usize) {
+        return false;
     }
+
+    true
 }
 
 /// Original C function: `opj_j2k_write_eoc` (openjpeg/src/lib/openjp2/j2k.c:5196).
@@ -3952,9 +3945,7 @@ pub fn opj_j2k_write_regions(
     for compno in 0..l_numcomps {
         let roishift = p_j2k.m_cp.tcps_storage[0].tccps_storage[compno as usize].roishift;
         if roishift != 0 {
-            // Safety: opj_j2k_write_rgn is still an unsafe function.
-            let ok =
-                unsafe { opj_j2k_write_rgn(p_j2k, 0, compno, l_numcomps, p_stream, p_manager) };
+            let ok = opj_j2k_write_rgn(p_j2k, 0, compno, l_numcomps, p_stream, p_manager);
             if !ok {
                 return false;
             }
