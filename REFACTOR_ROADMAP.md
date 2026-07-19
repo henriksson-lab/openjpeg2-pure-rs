@@ -236,11 +236,25 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     surfaces those views as typed refs. **Pattern:** a callee stops derefing the
     self-referential field and takes the leaf as a param; the already-unsafe
     caller supplies it, pushing the raw access one level up — repeat until it
-    bottoms out at j2k's safe `m_private_image_storage` / `m_cp`. The
-    `unsafe fn` count only drops once a whole call subtree is threaded AND its
-    terminal leaves (t1 flag-planes, t2 deep packet walk) are rewritten, so this
-    is a long unwind whose payoff is back-loaded — but it is now underway and
-    each step stays gate-green.
+    bottoms out at j2k's safe `m_private_image_storage` / `m_cp`.
+  - [x] **raw-ptr-arg → `&mut` transform (a big, sound batch).** Many functions
+    were `unsafe fn` *only* because `clippy::not_unsafe_ptr_arg_deref` fires on a
+    raw-pointer **argument** — not because of any caller contract. When that arg
+    is a **whole struct disjoint from the fn's other reference args**, retyping it
+    `*mut T → &mut T` and shadowing it back to a raw local (`let x: *mut T = x;`)
+    leaves the body byte-identical, is sound (the `&mut` guarantees validity), and
+    turns the fn into a safe `pub fn`. Applied to: the 4 dwt entry points
+    (`opj_dwt_{decode,decode_real,encode,encode_real}`), the 5 dwt tile procedures
+    (`encode_procedure`, `decode_tile{,_97}`, `decode_partial_{tile,97}`),
+    `init_sparse_array`, `opj_t1_decode_cblk`, `opj_t1_ht_decode_cblk` (the
+    ~1000-line HT decoder — **ht_dec now 0 unsafe fns**), `opj_jpip_write_iptr`,
+    and (with the `mct_norms: *const f64 → &[f64]` slice cascade)
+    `opj_t1_getwmsedec` + `opj_t1_encode_cblk`. **Soundness guard:** the transform
+    is INVALID when the raw arg aliases another arg — e.g. `opj_t1_decode_cblks`
+    takes both `&mut tcd` and `tilec: *mut` where `tilec ⊂ tcd.tcd_image`; two
+    `&mut` into overlapping memory would be UB, so it (and the other self-alias
+    orchestrators) correctly stays `unsafe fn`. Crate `unsafe fn` **147 → 132**
+    this batch, zero gate regressions.
   - [ ] **THE gating structural blocker for the whole remaining unsafe surface:**
     `opj_tcd` holds **borrowed** raw pointers `image: *mut opj_image`,
     `cp: *mut opj_cp`, `tcp: *mut opj_tcp` (views into caller-owned state, **no
