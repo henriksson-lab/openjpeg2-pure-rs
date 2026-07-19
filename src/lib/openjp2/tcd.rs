@@ -689,259 +689,299 @@ pub unsafe fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: boo
 }
 
 /// Original C function: `opj_tcd_rateallocate` (openjpeg/src/lib/openjp2/tcd.c:465).
-pub unsafe fn opj_tcd_rateallocate(
+pub fn opj_tcd_rateallocate(
     tcd: &mut opj_tcd,
     dest: &mut [u8],
     mut cstr_info: Option<&mut openjpeg::opj_codestream_info>,
     p_manager: &mut dyn event::EventReporter,
 ) {
-    unsafe {
-        let cp = tcd.cp;
-        let tcd_tile = (*tcd.tcd_image).tiles;
-        let tcd_tcp = tcd.tcp;
-        let l_enc = &raw const (*cp).m_specific_param.m_enc;
-        let rates = (*tcd_tcp).rates.as_ptr();
-        let distoratio = (*tcd_tcp).distoratio.as_ptr();
-        let mut min = f64::MAX;
-        let mut max = 0.0f64;
-        let mut cumdisto = [0.0f64; 100];
-        let k = 1.0f64;
-        let mut max_se = 0.0f64;
+    // Copy the scalars we need out of the borrowed cp / tcp views up front, so
+    // the rate loops can freely re-borrow `tcd` (for the safe makelayer calls
+    // and tile access). Safety: `tcd.cp` / `tcd.tcp` are live views for the
+    // duration of a tcd operation.
+    let (numlayers, rates, distoratio, alloc_strategy, rsiz) = unsafe {
+        let cp = &*tcd.cp;
+        let tcp = &*tcd.tcp;
+        (
+            tcp.numlayers,
+            tcp.rates,
+            tcp.distoratio,
+            cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy,
+            cp.rsiz,
+        )
+    };
+    let tileno = tcd.tcd_tileno;
+    let (cur_tp_num, tp_pos, cur_pino) = (tcd.cur_tp_num, tcd.tp_pos, tcd.cur_pino);
+    // Per-component precision from the borrowed source image.
+    let precs: Vec<u32> = unsafe {
+        let image = &*tcd.image;
+        (0..image.numcomps as usize)
+            .map(|c| image.comps_storage[c].prec)
+            .collect()
+    };
 
-        (*tcd_tile).numpix = 0;
+    let mut min = f64::MAX;
+    let mut max = 0.0f64;
+    let mut cumdisto = [0.0f64; 100];
+    let k = 1.0f64;
+    let mut max_se = 0.0f64;
 
-        let mut compno = 0;
-        while compno < (*tcd_tile).numcomps {
-            let tilec = (*tcd_tile).comps.as_mut_ptr().add(compno as usize);
-            let img_comp = (*tcd.image).comps.add(compno as usize);
-            (*tilec).numpix = 0;
-
-            let mut resno = 0;
-            while resno < (*tilec).numresolutions {
-                let res = (*tilec).resolutions.add(resno as usize);
-                let mut bandno = 0;
-                while bandno < (*res).numbands {
-                    let band = (*res).bands.as_mut_ptr().add(bandno as usize);
-                    if opj_tcd_is_band_empty(&*band) {
-                        bandno += 1;
-                        continue;
-                    }
-
-                    let mut precno = 0;
-                    while precno < (*res).pw * (*res).ph {
-                        let prc = (*band).precincts.add(precno as usize);
-                        let mut cblkno = 0;
-                        while cblkno < (*prc).cw * (*prc).ch {
-                            let cblk = match (*prc).cblks {
-                                TcdCblks::Enc(cblks) => cblks.add(cblkno as usize),
-                                _ => ptr::null_mut(),
-                            };
-                            let mut passno = 0;
-                            while passno < (*cblk).totalpasses {
-                                let pass = (*cblk).passes.add(passno as usize);
-                                let (dr, dd) = if passno == 0 {
-                                    ((*pass).rate as i32, (*pass).distortiondec)
-                                } else {
-                                    let prev = (*cblk).passes.add((passno - 1) as usize);
-                                    (
-                                        ((*pass).rate - (*prev).rate) as i32,
-                                        (*pass).distortiondec - (*prev).distortiondec,
-                                    )
-                                };
-
-                                if dr != 0 {
-                                    let rdslope = dd / dr as f64;
-                                    if rdslope < min {
-                                        min = rdslope;
-                                    }
-                                    if rdslope > max {
-                                        max = rdslope;
+    // Phase 1: gather min/max R-D slope and pixel counts via safe storage
+    // navigation of the (owned) tile tree.
+    {
+        let tile = tcd
+            .tcd_image_storage
+            .as_deref_mut()
+            .unwrap()
+            .tile_storage
+            .as_deref_mut()
+            .unwrap();
+        let mut tile_numpix = 0usize;
+        let numcomps = tile.numcomps as usize;
+        for compno in 0..numcomps {
+            let mut comp_numpix = 0usize;
+            {
+                let tilec = &mut tile.comps[compno];
+                for resno in 0..tilec.numresolutions as usize {
+                    let res = &mut tilec.resolutions_storage[resno];
+                    for bandno in 0..res.numbands as usize {
+                        if opj_tcd_is_band_empty(&res.bands[bandno]) {
+                            continue;
+                        }
+                        for precno in 0..(res.pw * res.ph) as usize {
+                            let prc = &mut res.bands[bandno].precincts_storage[precno];
+                            if !matches!(prc.cblks, TcdCblks::Enc(_)) {
+                                continue;
+                            }
+                            for cblkno in 0..(prc.cw * prc.ch) as usize {
+                                let cblk = &mut prc.cblks_enc_storage[cblkno];
+                                for passno in 0..cblk.totalpasses as usize {
+                                    let (dr, dd) = if passno == 0 {
+                                        (
+                                            cblk.passes_storage[passno].rate as i32,
+                                            cblk.passes_storage[passno].distortiondec,
+                                        )
+                                    } else {
+                                        (
+                                            (cblk.passes_storage[passno].rate
+                                                - cblk.passes_storage[passno - 1].rate)
+                                                as i32,
+                                            cblk.passes_storage[passno].distortiondec
+                                                - cblk.passes_storage[passno - 1].distortiondec,
+                                        )
+                                    };
+                                    if dr != 0 {
+                                        let rdslope = dd / dr as f64;
+                                        if rdslope < min {
+                                            min = rdslope;
+                                        }
+                                        if rdslope > max {
+                                            max = rdslope;
+                                        }
                                     }
                                 }
-                                passno += 1;
+                                comp_numpix += (cblk.x1 - cblk.x0) as usize
+                                    * (cblk.y1 - cblk.y0) as usize;
                             }
-
-                            let cblk_pix_count = ((*cblk).x1 - (*cblk).x0) as usize
-                                * ((*cblk).y1 - (*cblk).y0) as usize;
-                            (*tcd_tile).numpix += cblk_pix_count;
-                            (*tilec).numpix += cblk_pix_count;
-                            cblkno += 1;
                         }
-                        precno += 1;
                     }
-                    bandno += 1;
                 }
-                resno += 1;
+                tilec.numpix = comp_numpix;
             }
-
-            let max_sample = (1u64 << (*img_comp).prec) as f64 - 1.0;
-            max_se += (max_sample * max_sample) * (*tilec).numpix as f64;
-            compno += 1;
+            tile_numpix += comp_numpix;
+            let max_sample = (1u64 << precs[compno]) as f64 - 1.0;
+            max_se += (max_sample * max_sample) * comp_numpix as f64;
         }
+        tile.numpix = tile_numpix;
+    }
 
-        let cstr_info_raw = cstr_info
-            .as_deref_mut()
-            .map_or(ptr::null_mut(), |cstr_info| cstr_info as *mut _);
+    let cstr_info_raw = cstr_info
+        .as_deref_mut()
+        .map_or(ptr::null_mut(), |cstr_info| cstr_info as *mut _);
 
-        if let Some(cstr_info) = cstr_info.as_deref_mut() {
-            let tile_info = cstr_info.tile.add(tcd.tcd_tileno as usize);
-            (*tile_info).numpix = (*tcd_tile).numpix as i32;
-            (*tile_info).distotile = (*tcd_tile).distotile;
-            (*tile_info)
-                .thresh_storage
-                .resize((*tcd_tcp).numlayers as usize, 0.0);
+    // cstr_info.tile is an externally-managed raw array (only touched when the
+    // caller requested codestream info — not exercised by the gates).
+    if let Some(cstr_info) = cstr_info.as_deref_mut() {
+        let (numpix, distotile) = {
+            let tile = tcd.tcd_image_storage.as_deref().unwrap().tile_storage.as_deref().unwrap();
+            (tile.numpix, tile.distotile)
+        };
+        unsafe {
+            let tile_info = cstr_info.tile.add(tileno as usize);
+            (*tile_info).numpix = numpix as i32;
+            (*tile_info).distotile = distotile;
+            (*tile_info).thresh_storage.resize(numlayers as usize, 0.0);
             (*tile_info).thresh = (*tile_info).thresh_storage.as_mut_ptr();
         }
+    }
 
-        let mut layno = 0;
-        while layno < (*tcd_tcp).numlayers {
-            let mut lo = min;
-            let mut hi = max;
-            let maxlen = if *rates.add(layno as usize) > 0.0 {
-                ((*rates.add(layno as usize)).ceil() as u32).min(dest.len() as u32)
-            } else {
-                dest.len() as u32
-            };
-            let goodthresh;
-            let mut stable_thresh = 0.0f64;
-            let distotarget = (*tcd_tile).distotile
-                - ((k * max_se) / 10.0f64.powf(*distoratio.add(layno as usize) as f64 / 10.0));
+    for layno in 0..numlayers {
+        let mut lo = min;
+        let mut hi = max;
+        let maxlen = if rates[layno as usize] > 0.0 {
+            (rates[layno as usize].ceil() as u32).min(dest.len() as u32)
+        } else {
+            dest.len() as u32
+        };
+        let goodthresh;
+        let mut stable_thresh = 0.0f64;
+        let distotile = tcd
+            .tcd_image_storage
+            .as_deref()
+            .unwrap()
+            .tile_storage
+            .as_deref()
+            .unwrap()
+            .distotile;
+        let distotarget =
+            distotile - ((k * max_se) / 10.0f64.powf(distoratio[layno as usize] as f64 / 10.0));
 
-            if (((*l_enc).m_quality_layer_alloc_strategy
-                == j2k::QualityLayerAllocationStrategy::RateDistortionRatio)
-                && (*rates.add(layno as usize) > 0.0))
-                || (((*l_enc).m_quality_layer_alloc_strategy
-                    == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio)
-                    && (*distoratio.add(layno as usize) > 0.0))
-            {
-                let mut t2 = t2::opj_t2_create(&mut *tcd.image, &mut *cp);
-                let mut thresh = 0.0f64;
-                let mut last_layer_allocation_ok = false;
+        let is_rd = alloc_strategy == j2k::QualityLayerAllocationStrategy::RateDistortionRatio;
+        let is_fd = alloc_strategy == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio;
 
-                let mut i = 0;
-                while i < 128 {
-                    let distoachieved;
-                    let new_thresh = (lo + hi) / 2.0;
-                    if (new_thresh - thresh).abs() <= 0.5 * 1e-5 * thresh {
-                        break;
+        if (is_rd && rates[layno as usize] > 0.0) || (is_fd && distoratio[layno as usize] > 0.0) {
+            // t2 borrows the source image / cp pointees (separate allocations
+            // from the tcd struct), so the safe makelayer(tcd) calls below do
+            // not alias it.
+            let mut t2 = unsafe { t2::opj_t2_create(&mut *tcd.image, &mut *tcd.cp) };
+            let mut thresh = 0.0f64;
+            let mut last_layer_allocation_ok = false;
+
+            let mut i = 0;
+            while i < 128 {
+                let distoachieved;
+                let new_thresh = (lo + hi) / 2.0;
+                if (new_thresh - thresh).abs() <= 0.5 * 1e-5 * thresh {
+                    break;
+                }
+                thresh = new_thresh;
+
+                let layer_allocation_is_same =
+                    opj_tcd_makelayer(tcd, layno, thresh, false) && i != 0;
+
+                // Fresh raw view of the (owned) tile for the still-unsafe t2
+                // encoder; not held across the makelayer call above.
+                let mut encode_failed = |t2: &mut t2::T2, tcd: &mut opj_tcd| -> bool {
+                    let tcd_tile = tcd
+                        .tcd_image_storage
+                        .as_deref_mut()
+                        .unwrap()
+                        .tile_storage
+                        .as_deref_mut()
+                        .unwrap() as *mut opj_tcd_tile;
+                    unsafe {
+                        t2::opj_t2_encode_packets(
+                            t2,
+                            tileno,
+                            &mut *tcd_tile,
+                            layno + 1,
+                            &mut dest[..maxlen as usize],
+                            cstr_info_raw,
+                            ptr::null_mut(),
+                            cur_tp_num,
+                            tp_pos,
+                            cur_pino,
+                            t2::T2Mode::ThresholdCalculation,
+                            p_manager,
+                        )
+                        .is_err()
                     }
-                    thresh = new_thresh;
+                };
+                let distolayer = |tcd: &opj_tcd| -> [f64; 100] {
+                    tcd.tcd_image_storage
+                        .as_deref()
+                        .unwrap()
+                        .tile_storage
+                        .as_deref()
+                        .unwrap()
+                        .distolayer
+                };
 
-                    let layer_allocation_is_same =
-                        opj_tcd_makelayer(tcd, layno, thresh, false) && i != 0;
-                    if (*l_enc).m_quality_layer_alloc_strategy
-                        == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio
-                    {
-                        if (u32::from((*cp).rsiz) >= u32::from(OPJ_PROFILE_CINEMA_2K)
-                            && u32::from((*cp).rsiz) <= u32::from(OPJ_PROFILE_CINEMA_S4K))
-                            || (u32::from((*cp).rsiz) >= u32::from(OPJ_PROFILE_IMF_2K)
-                                && u32::from((*cp).rsiz)
-                                    <= (u32::from(OPJ_PROFILE_IMF_8K_R) | 0x009b))
-                        {
-                            if t2::opj_t2_encode_packets(
-                                &mut t2,
-                                tcd.tcd_tileno,
-                                &mut *tcd_tile,
-                                layno + 1,
-                                &mut dest[..maxlen as usize],
-                                cstr_info_raw,
-                                ptr::null_mut(),
-                                tcd.cur_tp_num,
-                                tcd.tp_pos,
-                                tcd.cur_pino,
-                                t2::T2Mode::ThresholdCalculation,
-                                &mut *p_manager,
-                            )
-                            .is_err()
-                            {
-                                lo = thresh;
-                                i += 1;
-                                continue;
-                            } else {
-                                distoachieved = if layno == 0 {
-                                    (*tcd_tile).distolayer[0]
-                                } else {
-                                    cumdisto[(layno - 1) as usize]
-                                        + (*tcd_tile).distolayer[layno as usize]
-                                };
-
-                                if distoachieved < distotarget {
-                                    hi = thresh;
-                                    stable_thresh = thresh;
-                                    i += 1;
-                                    continue;
-                                } else {
-                                    lo = thresh;
-                                }
-                            }
+                if is_fd {
+                    let cinema_imf = (u32::from(rsiz) >= u32::from(OPJ_PROFILE_CINEMA_2K)
+                        && u32::from(rsiz) <= u32::from(OPJ_PROFILE_CINEMA_S4K))
+                        || (u32::from(rsiz) >= u32::from(OPJ_PROFILE_IMF_2K)
+                            && u32::from(rsiz) <= (u32::from(OPJ_PROFILE_IMF_8K_R) | 0x009b));
+                    if cinema_imf {
+                        if encode_failed(&mut t2, tcd) {
+                            lo = thresh;
+                            i += 1;
+                            continue;
+                        }
+                        let dl = distolayer(tcd);
+                        distoachieved = if layno == 0 {
+                            dl[0]
                         } else {
-                            distoachieved = if layno == 0 {
-                                (*tcd_tile).distolayer[0]
-                            } else {
-                                cumdisto[(layno - 1) as usize]
-                                    + (*tcd_tile).distolayer[layno as usize]
-                            };
-
-                            if distoachieved < distotarget {
-                                hi = thresh;
-                                stable_thresh = thresh;
-                                i += 1;
-                                continue;
-                            }
+                            cumdisto[(layno - 1) as usize] + dl[layno as usize]
+                        };
+                        if distoachieved < distotarget {
+                            hi = thresh;
+                            stable_thresh = thresh;
+                            i += 1;
+                            continue;
+                        } else {
                             lo = thresh;
                         }
-                    } else if (layer_allocation_is_same && !last_layer_allocation_ok)
-                        || (!layer_allocation_is_same
-                            && t2::opj_t2_encode_packets(
-                                &mut t2,
-                                tcd.tcd_tileno,
-                                &mut *tcd_tile,
-                                layno + 1,
-                                &mut dest[..maxlen as usize],
-                                cstr_info_raw,
-                                ptr::null_mut(),
-                                tcd.cur_tp_num,
-                                tcd.tp_pos,
-                                tcd.cur_pino,
-                                t2::T2Mode::ThresholdCalculation,
-                                &mut *p_manager,
-                            )
-                            .is_err())
-                    {
-                        last_layer_allocation_ok = false;
-                        lo = thresh;
-                        i += 1;
-                        continue;
                     } else {
-                        last_layer_allocation_ok = true;
-                        hi = thresh;
-                        stable_thresh = thresh;
+                        let dl = distolayer(tcd);
+                        distoachieved = if layno == 0 {
+                            dl[0]
+                        } else {
+                            cumdisto[(layno - 1) as usize] + dl[layno as usize]
+                        };
+                        if distoachieved < distotarget {
+                            hi = thresh;
+                            stable_thresh = thresh;
+                            i += 1;
+                            continue;
+                        }
+                        lo = thresh;
                     }
+                } else if (layer_allocation_is_same && !last_layer_allocation_ok)
+                    || (!layer_allocation_is_same && encode_failed(&mut t2, tcd))
+                {
+                    last_layer_allocation_ok = false;
+                    lo = thresh;
                     i += 1;
-                }
-
-                goodthresh = if stable_thresh == 0.0 {
-                    thresh
+                    continue;
                 } else {
-                    stable_thresh
-                };
-            } else {
-                goodthresh = -1.0;
+                    last_layer_allocation_ok = true;
+                    hi = thresh;
+                    stable_thresh = thresh;
+                }
+                i += 1;
             }
 
-            if let Some(cstr_info) = cstr_info.as_deref_mut() {
-                let tile_info = cstr_info.tile.add(tcd.tcd_tileno as usize);
+            goodthresh = if stable_thresh == 0.0 {
+                thresh
+            } else {
+                stable_thresh
+            };
+        } else {
+            goodthresh = -1.0;
+        }
+
+        if let Some(cstr_info) = cstr_info.as_deref_mut() {
+            unsafe {
+                let tile_info = cstr_info.tile.add(tileno as usize);
                 *(*tile_info).thresh.add(layno as usize) = goodthresh;
             }
-
-            opj_tcd_makelayer(tcd, layno, goodthresh, true);
-            cumdisto[layno as usize] = if layno == 0 {
-                (*tcd_tile).distolayer[0]
-            } else {
-                cumdisto[(layno - 1) as usize] + (*tcd_tile).distolayer[layno as usize]
-            };
-            layno += 1;
         }
+
+        opj_tcd_makelayer(tcd, layno, goodthresh, true);
+        let dl = tcd
+            .tcd_image_storage
+            .as_deref()
+            .unwrap()
+            .tile_storage
+            .as_deref()
+            .unwrap()
+            .distolayer;
+        cumdisto[layno as usize] = if layno == 0 {
+            dl[0]
+        } else {
+            cumdisto[(layno - 1) as usize] + dl[layno as usize]
+        };
     }
 }
 
@@ -2595,8 +2635,7 @@ pub fn opj_tcd_rate_allocate_encode(
     if strategy == j2k::QualityLayerAllocationStrategy::RateDistortionRatio
         || strategy == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio
     {
-        // Safety: opj_tcd_rateallocate is still an unsafe function.
-        unsafe { opj_tcd_rateallocate(p_tcd, p_dest_data, p_cstr_info, p_manager) };
+        opj_tcd_rateallocate(p_tcd, p_dest_data, p_cstr_info, p_manager);
     } else {
         // Safety: opj_tcd_rateallocate_fixed is still an unsafe function.
         unsafe { opj_tcd_rateallocate_fixed(p_tcd) };
