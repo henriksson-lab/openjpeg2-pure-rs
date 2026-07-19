@@ -58,11 +58,17 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
   - [ ] `dwt` remaining: the v8 **interleave** functions have uncertain input-buffer
     lengths (unsafe to slice with a guessed length) and the dispatchers take
     `DwtLocal`/tile structs — the harder structural tier.
-  - [ ] modules `mqc` (decode path), `t1`,
-    `tcd`, `pi`, `t2`. Recurring blocker:
-    c2rust `#[derive(Copy)]` structs hold `*mut T` + a `Vec` storage sibling; making a
-    field a real reference/slice breaks `Copy` and threads a lifetime through every
-    accessor. Convert one struct at a time, gate-verified.
+  - [ ] modules `mqc` (decode path), `t1`, `tcd`, `pi`, `t2`.
+    **Refined understanding of the c2rust `*mut T` + `Vec` storage pattern:**
+    - When the raw `field` is just a cached `field_storage.as_mut_ptr()`, code that
+      does `(*field.add(i)).x` can be rewritten as `field_storage[i].x` — **safe,
+      no lifetime, no Copy break** (see `opj_tcd_is_subband_area_of_interest`). This
+      is the main lever and applies to many accessors.
+    - The genuinely hard cases are **borrowed** raw pointers with no storage sibling
+      (e.g. `opj_tcd.image: *mut opj_image` points at the caller's image) — those do
+      need a lifetime on the containing struct, or the function should take the leaf
+      struct (`image`/`tile`/`tccp`) as a parameter instead of dereferencing it.
+    - Convert one function/struct at a time, gate-verified.
 - [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
   and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
   and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
