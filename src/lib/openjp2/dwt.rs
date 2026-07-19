@@ -1980,10 +1980,11 @@ pub fn opj_dwt_segment_grow(filter_width: u32, max_size: u32, start: &mut u32, e
 }
 
 /// Original C function: `opj_dwt_init_sparse_array` (openjpeg/src/lib/openjp2/dwt.c:2788).
-pub unsafe fn opj_dwt_init_sparse_array(
-    tilec: *mut tcd::opj_tcd_tilecomp,
+pub fn opj_dwt_init_sparse_array(
+    tilec: &mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Option<Box<sparse_array::SparseArrayInt32>> {
+    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
     unsafe {
         let tr_max = (*tilec).resolutions.add(numres as usize - 1);
         let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
@@ -2077,7 +2078,7 @@ pub fn opj_dwt_decode_partial_tile(
             return Ok(());
         }
 
-        let sa = opj_dwt_init_sparse_array(tilec, numres);
+        let sa = opj_dwt_init_sparse_array(&mut *tilec, numres);
         let Some(mut sa) = sa else {
             return Err(DwtError::SparseArray);
         };
@@ -2979,7 +2980,7 @@ pub fn opj_dwt_decode_partial_97(
             return Ok(());
         }
 
-        let sa = opj_dwt_init_sparse_array(tilec, numres);
+        let sa = opj_dwt_init_sparse_array(&mut *tilec, numres);
         let Some(mut sa) = sa else {
             return Err(DwtError::SparseArray);
         };
