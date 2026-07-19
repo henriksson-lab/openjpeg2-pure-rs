@@ -155,6 +155,8 @@ pub struct Dwt97DecodeHJob {
     pub rw: u32,
     pub w: u32,
     pub aj: *mut f32,
+    /// Number of f32 elements from `aj` to the end of the component buffer.
+    pub aj_len: usize,
     pub nb_rows: u32,
 }
 
@@ -165,6 +167,8 @@ pub struct Dwt97DecodeVJob {
     pub rh: u32,
     pub w: u32,
     pub aj: *mut f32,
+    /// Number of f32 elements from `aj` to the end of the component buffer.
+    pub aj_len: usize,
     pub nb_columns: u32,
 }
 
@@ -2306,12 +2310,16 @@ pub fn opj_dwt_decode_partial_tile(
 }
 
 /// Original C function: `opj_v8dwt_interleave_h` (openjpeg/src/lib/openjp2/dwt.c:3090).
-pub unsafe fn opj_v8dwt_interleave_h(
-    dwt: *mut V8DwtLocal,
-    mut a: *mut f32,
+pub fn opj_v8dwt_interleave_h(
+    dwt: &mut V8DwtLocal,
+    a: &[f32],
     width: u32,
     remaining_height: u32,
 ) {
+    // `dwt.wavelet` is a codec-owned scratch buffer accessed via raw pointer
+    // (its length is guaranteed by construction); `a` is now a checked slice.
+    let dwt: *mut V8DwtLocal = dwt;
+    let mut a = a;
     unsafe {
         let mut bi = (*dwt).wavelet.add((*dwt).cas as usize) as *mut f32;
         let mut x0 = (*dwt).win_l_x0;
@@ -2324,14 +2332,14 @@ pub unsafe fn opj_v8dwt_interleave_h(
                 let dst = bi.add(i as usize * 2 * NB_ELTS_V8);
                 let mut k = 0;
                 while k < remaining_height {
-                    *dst.add(k as usize) = *a.add(j as usize);
+                    *dst.add(k as usize) = a[j as usize];
                     j += width;
                     k += 1;
                 }
                 i += 1;
             }
             bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize) as *mut f32;
-            a = a.add((*dwt).sn as usize);
+            a = &a[(*dwt).sn as usize..];
             x0 = (*dwt).win_h_x0;
             x1 = (*dwt).win_h_x1;
         }
@@ -2407,31 +2415,37 @@ pub fn opj_v8dwt_interleave_partial_h(
 }
 
 /// Original C function: `opj_v8dwt_interleave_v` (openjpeg/src/lib/openjp2/dwt.c:3200).
-pub unsafe fn opj_v8dwt_interleave_v(
-    dwt: *mut V8DwtLocal,
-    mut a: *mut f32,
+pub fn opj_v8dwt_interleave_v(
+    dwt: &mut V8DwtLocal,
+    a: &[f32],
     width: u32,
     nb_elts_read: u32,
 ) {
+    // `dwt.wavelet` is codec-owned scratch (raw, length guaranteed by
+    // construction); `a` is a checked slice sub-sliced for each copy.
+    let dwt: *mut V8DwtLocal = dwt;
+    let nb = nb_elts_read as usize;
     unsafe {
         let mut bi = (*dwt).wavelet.add((*dwt).cas as usize);
         let mut i = (*dwt).win_l_x0;
         while i < (*dwt).win_l_x1 {
+            let base = i as usize * width as usize;
             core::ptr::copy_nonoverlapping(
-                a.add(i as usize * width as usize),
+                a[base..base + nb].as_ptr(),
                 (*bi.add(i as usize * 2)).f.as_mut_ptr(),
-                nb_elts_read as usize,
+                nb,
             );
             i += 1;
         }
-        a = a.add((*dwt).sn as usize * width as usize);
+        let a = &a[(*dwt).sn as usize * width as usize..];
         bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize);
         i = (*dwt).win_h_x0;
         while i < (*dwt).win_h_x1 {
+            let base = i as usize * width as usize;
             core::ptr::copy_nonoverlapping(
-                a.add(i as usize * width as usize),
+                a[base..base + nb].as_ptr(),
                 (*bi.add(i as usize * 2)).f.as_mut_ptr(),
-                nb_elts_read as usize,
+                nb,
             );
             i += 1;
         }
@@ -2633,7 +2647,9 @@ pub fn opj_dwt97_decode_h_func(
         let mut aj = job.aj;
         let mut j = 0;
         while j + NB_ELTS_V8 as u32 <= job.nb_rows {
-            opj_v8dwt_interleave_h(&mut job.h, aj, job.w, NB_ELTS_V8 as u32);
+            let off = aj.offset_from(job.aj) as usize;
+            let a = core::slice::from_raw_parts(aj as *const f32, job.aj_len - off);
+            opj_v8dwt_interleave_h(&mut job.h, a, job.w, NB_ELTS_V8 as u32);
             opj_v8dwt_decode(&mut job.h);
 
             let mut k = 0;
@@ -2675,7 +2691,9 @@ pub fn opj_dwt97_decode_v_func(
         let mut aj = job.aj;
         let mut j = 0;
         while j + NB_ELTS_V8 as u32 <= job.nb_columns {
-            opj_v8dwt_interleave_v(&mut job.v, aj, job.w, NB_ELTS_V8 as u32);
+            let off = aj.offset_from(job.aj) as usize;
+            let a = core::slice::from_raw_parts(aj as *const f32, job.aj_len - off);
+            opj_v8dwt_interleave_v(&mut job.v, a, job.w, NB_ELTS_V8 as u32);
             opj_v8dwt_decode(&mut job.v);
 
             let mut k = 0;
@@ -2728,6 +2746,18 @@ pub fn opj_dwt_decode_tile_97(
         h.wavelet = h.wavelet_storage.as_mut_ptr();
         v.wavelet = h.wavelet;
 
+        // The tile-component data buffer, as f32, and its exact element count.
+        // `aj` always points into it; interleave reads a sub-slice to the end
+        // via `a_slice!(aj)` (all reads were in-bounds of this buffer in C).
+        let a_base = (*tilec).data as *const f32;
+        let data_len = (*tilec).data_storage.len();
+        macro_rules! a_slice {
+            ($aj:expr) => {{
+                let off = ($aj as *const f32).offset_from(a_base) as usize;
+                core::slice::from_raw_parts($aj as *const f32, data_len - off)
+            }};
+        }
+
         while {
             numres -= 1;
             numres != 0
@@ -2752,7 +2782,7 @@ pub fn opj_dwt_decode_tile_97(
             if num_threads <= 1 || rh < 2 * NB_ELTS_V8 as u32 {
                 j = 0;
                 while j + (NB_ELTS_V8 as u32 - 1) < rh {
-                    opj_v8dwt_interleave_h(&mut h, aj, w, NB_ELTS_V8 as u32);
+                    opj_v8dwt_interleave_h(&mut h, a_slice!(aj), w, NB_ELTS_V8 as u32);
                     opj_v8dwt_decode(&mut h);
 
                     let mut k = 0;
@@ -2803,6 +2833,7 @@ pub fn opj_dwt_decode_tile_97(
                         rw,
                         w,
                         aj,
+                        aj_len: data_len - (aj as *const f32).offset_from(a_base) as usize,
                         nb_rows,
                     });
                     job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
@@ -2819,7 +2850,7 @@ pub fn opj_dwt_decode_tile_97(
             }
 
             if j < rh {
-                opj_v8dwt_interleave_h(&mut h, aj, w, rh - j);
+                opj_v8dwt_interleave_h(&mut h, a_slice!(aj), w, rh - j);
                 opj_v8dwt_decode(&mut h);
                 let mut k = 0;
                 while k < rw {
@@ -2844,7 +2875,7 @@ pub fn opj_dwt_decode_tile_97(
             if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
                 j = rw;
                 while j > NB_ELTS_V8 as u32 - 1 {
-                    opj_v8dwt_interleave_v(&mut v, aj, w, NB_ELTS_V8 as u32);
+                    opj_v8dwt_interleave_v(&mut v, a_slice!(aj), w, NB_ELTS_V8 as u32);
                     opj_v8dwt_decode(&mut v);
 
                     let mut k = 0;
@@ -2887,6 +2918,7 @@ pub fn opj_dwt_decode_tile_97(
                         rh,
                         w,
                         aj,
+                        aj_len: data_len - (aj as *const f32).offset_from(a_base) as usize,
                         nb_columns,
                     });
                     job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
@@ -2903,7 +2935,7 @@ pub fn opj_dwt_decode_tile_97(
 
             if (rw & (NB_ELTS_V8 as u32 - 1)) != 0 {
                 let j = rw & (NB_ELTS_V8 as u32 - 1);
-                opj_v8dwt_interleave_v(&mut v, aj, w, j);
+                opj_v8dwt_interleave_v(&mut v, a_slice!(aj), w, j);
                 opj_v8dwt_decode(&mut v);
 
                 let mut k = 0;
