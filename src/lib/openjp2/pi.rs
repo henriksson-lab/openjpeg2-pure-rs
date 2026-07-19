@@ -855,7 +855,7 @@ pub unsafe fn opj_pi_create<'a>(
 }
 
 /// Original C function: `opj_pi_update_encode_poc_and_final` (openjpeg/src/lib/openjp2/pi.c:1081).
-pub unsafe fn opj_pi_update_encode_poc_and_final(
+pub fn opj_pi_update_encode_poc_and_final(
     p_cp: &mut j2k::opj_cp,
     p_tileno: u32,
     p_tx0: u32,
@@ -867,53 +867,53 @@ pub unsafe fn opj_pi_update_encode_poc_and_final(
     p_dx_min: u32,
     p_dy_min: u32,
 ) {
-    let l_tcp = p_cp.tcps.add(p_tileno as usize);
-    let l_poc_bound = (*l_tcp).numpocs + 1;
-    let mut l_current_poc = (*l_tcp).pocs.as_mut_ptr();
-    (*l_current_poc).comp_s = (*l_current_poc).compno0;
-    (*l_current_poc).comp_e = (*l_current_poc).compno1;
-    (*l_current_poc).res_s = (*l_current_poc).resno0;
-    (*l_current_poc).res_e = (*l_current_poc).resno1;
-    (*l_current_poc).lay_e = (*l_current_poc).layno1;
-    (*l_current_poc).lay_s = 0;
-    (*l_current_poc).prg = (*l_current_poc).prg1;
-    (*l_current_poc).prc_s = 0;
-    (*l_current_poc).prc_e = p_max_prec;
-    (*l_current_poc).tx_s = p_tx0;
-    (*l_current_poc).tx_e = p_tx1;
-    (*l_current_poc).ty_s = p_ty0;
-    (*l_current_poc).ty_e = p_ty1;
-    (*l_current_poc).dx = p_dx_min;
-    (*l_current_poc).dy = p_dy_min;
-    l_current_poc = l_current_poc.add(1);
-    let mut pino = 1;
-    while pino < l_poc_bound {
-        (*l_current_poc).comp_s = (*l_current_poc).compno0;
-        (*l_current_poc).comp_e = (*l_current_poc).compno1;
-        (*l_current_poc).res_s = (*l_current_poc).resno0;
-        (*l_current_poc).res_e = (*l_current_poc).resno1;
-        (*l_current_poc).lay_e = (*l_current_poc).layno1;
-        (*l_current_poc).prg = (*l_current_poc).prg1;
-        (*l_current_poc).prc_s = 0;
-        (*l_current_poc).lay_s = if (*l_current_poc).lay_e > (*l_current_poc.sub(1)).lay_e {
-            (*l_current_poc).lay_e
+    let l_tcp = &mut p_cp.tcps_storage[p_tileno as usize];
+    let l_poc_bound = (l_tcp.numpocs + 1) as usize;
+    {
+        let poc = &mut l_tcp.pocs[0];
+        poc.comp_s = poc.compno0;
+        poc.comp_e = poc.compno1;
+        poc.res_s = poc.resno0;
+        poc.res_e = poc.resno1;
+        poc.lay_e = poc.layno1;
+        poc.lay_s = 0;
+        poc.prg = poc.prg1;
+        poc.prc_s = 0;
+        poc.prc_e = p_max_prec;
+        poc.tx_s = p_tx0;
+        poc.tx_e = p_tx1;
+        poc.ty_s = p_ty0;
+        poc.ty_e = p_ty1;
+        poc.dx = p_dx_min;
+        poc.dy = p_dy_min;
+    }
+    for pino in 1..l_poc_bound {
+        let prev_lay_e = l_tcp.pocs[pino - 1].lay_e;
+        let poc = &mut l_tcp.pocs[pino];
+        poc.comp_s = poc.compno0;
+        poc.comp_e = poc.compno1;
+        poc.res_s = poc.resno0;
+        poc.res_e = poc.resno1;
+        poc.lay_e = poc.layno1;
+        poc.prg = poc.prg1;
+        poc.prc_s = 0;
+        poc.lay_s = if poc.lay_e > prev_lay_e {
+            poc.lay_e
         } else {
             0
         };
-        (*l_current_poc).prc_e = p_max_prec;
-        (*l_current_poc).tx_s = p_tx0;
-        (*l_current_poc).tx_e = p_tx1;
-        (*l_current_poc).ty_s = p_ty0;
-        (*l_current_poc).ty_e = p_ty1;
-        (*l_current_poc).dx = p_dx_min;
-        (*l_current_poc).dy = p_dy_min;
-        l_current_poc = l_current_poc.add(1);
-        pino += 1;
+        poc.prc_e = p_max_prec;
+        poc.tx_s = p_tx0;
+        poc.tx_e = p_tx1;
+        poc.ty_s = p_ty0;
+        poc.ty_e = p_ty1;
+        poc.dx = p_dx_min;
+        poc.dy = p_dy_min;
     }
 }
 
 /// Original C function: `opj_pi_update_encode_not_poc` (openjpeg/src/lib/openjp2/pi.c:1160).
-pub unsafe fn opj_pi_update_encode_not_poc(
+pub fn opj_pi_update_encode_not_poc(
     p_cp: &mut j2k::opj_cp,
     p_num_comps: u32,
     p_tileno: u32,
@@ -926,28 +926,27 @@ pub unsafe fn opj_pi_update_encode_not_poc(
     p_dx_min: u32,
     p_dy_min: u32,
 ) {
-    let l_tcp = p_cp.tcps.add(p_tileno as usize);
-    let l_poc_bound = (*l_tcp).numpocs + 1;
-    let mut l_current_poc = (*l_tcp).pocs.as_mut_ptr();
-    let mut pino = 0;
-    while pino < l_poc_bound {
-        (*l_current_poc).comp_s = 0;
-        (*l_current_poc).comp_e = p_num_comps;
-        (*l_current_poc).res_s = 0;
-        (*l_current_poc).res_e = p_max_res;
-        (*l_current_poc).lay_s = 0;
-        (*l_current_poc).lay_e = (*l_tcp).numlayers;
-        (*l_current_poc).prg = (*l_tcp).prg;
-        (*l_current_poc).prc_s = 0;
-        (*l_current_poc).prc_e = p_max_prec;
-        (*l_current_poc).tx_s = p_tx0;
-        (*l_current_poc).tx_e = p_tx1;
-        (*l_current_poc).ty_s = p_ty0;
-        (*l_current_poc).ty_e = p_ty1;
-        (*l_current_poc).dx = p_dx_min;
-        (*l_current_poc).dy = p_dy_min;
-        l_current_poc = l_current_poc.add(1);
-        pino += 1;
+    let l_tcp = &mut p_cp.tcps_storage[p_tileno as usize];
+    let l_poc_bound = (l_tcp.numpocs + 1) as usize;
+    let l_numlayers = l_tcp.numlayers;
+    let l_prg = l_tcp.prg;
+    for pino in 0..l_poc_bound {
+        let poc = &mut l_tcp.pocs[pino];
+        poc.comp_s = 0;
+        poc.comp_e = p_num_comps;
+        poc.res_s = 0;
+        poc.res_e = p_max_res;
+        poc.lay_s = 0;
+        poc.lay_e = l_numlayers;
+        poc.prg = l_prg;
+        poc.prc_s = 0;
+        poc.prc_e = p_max_prec;
+        poc.tx_s = p_tx0;
+        poc.tx_e = p_tx1;
+        poc.ty_s = p_ty0;
+        poc.ty_e = p_ty1;
+        poc.dx = p_dx_min;
+        poc.dy = p_dy_min;
     }
 }
 
