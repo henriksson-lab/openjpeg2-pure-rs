@@ -100,9 +100,20 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       RCT) and the round-trip RGB±MCT configs (RCT i32 + ICT f32).
     - [~] **tcd decode functions converted (25 → 19):** `get_decoded_tile_size`,
       `get_encoder_input_buffer_size`, `dc_level_shift_decode`, `mct_decode`,
-      `update_tile_data` (final output pack), and `t2_decode` (tier-2 dispatcher —
-      `opj_t2_create` is safe, only the borrowed image/cp derefs + still-unsafe
-      `t2_decode_packets` call stay localized). All parity/round-trip byte-exact.
+      `update_tile_data` (final output pack), `dwt_decode`. All parity/round-trip
+      byte-exact. (`t2_decode` keeps `unsafe fn` + a `# Safety` doc: it takes a raw
+      `p_cstr_index` arg with a real safety contract — `clippy::not_unsafe_ptr_arg_deref`
+      correctly flags making it safe; its body was still cleaned up. A raw-pointer
+      *argument* forces `unsafe fn`; raw pointers created *internally* do not.)
+    - **De-alias pattern for dispatcher self-aliases:** `dwt::opj_dwt_decode/_real`
+      took `&opj_tcd` **and** a raw `*mut tilec` pointing *into* it (only raw pointers
+      can express that overlap). They read just `whole_tile_decoding` + `thread_pool`,
+      so changing the signature to pass **those two fields by value** removes the
+      `&opj_tcd`, and the tcd dispatcher (`opj_tcd_dwt_decode`) becomes `pub fn` — it
+      reads the tile from `tcd_image_storage`, gets per-component scalars via localized
+      borrowed derefs, and hands the callee a `tilec` raw ptr with no aliased `&tcd`.
+      Works when the callee needs only a few *copyable* fields; `t1_decode_cblks` reads
+      ~7 fields incl. `tcd_image`/`image`/`tcp`, so it needs a larger refactor.
     - **Encode-side data-walks stay blocked (confirmed, not assumed):** on encode
       `tilec.data` aliases `image_comp.data` (`== image_comp.data_storage.as_mut_ptr()`,
       image.rs:51), but that is the buffer for the *whole image component* while the
