@@ -944,67 +944,55 @@ pub fn opj_jp2_read_cmap(
 }
 
 /// Original C function: `opj_jp2_apply_cdef` (openjpeg/src/lib/openjp2/jp2.c:1329).
-pub unsafe fn opj_jp2_apply_cdef(
+pub fn opj_jp2_apply_cdef(
     image: &mut openjpeg::opj_image,
     color: &mut opj_jp2_color,
     manager: &mut dyn event::EventReporter,
 ) {
-    unsafe {
-        let image = image as *mut openjpeg::opj_image;
-        let cdef = color.jp2_cdef.as_mut().unwrap();
-        let info = cdef.info;
-        let n = cdef.n;
-        let comps = (*image).comps;
+    let cdef = color.jp2_cdef.as_mut().unwrap();
+    let n = cdef.n;
 
-        let mut i = 0u16;
-        while i < n {
-            let asoc = (*info.add(i as usize)).asoc;
-            let cn = (*info.add(i as usize)).cn;
+    for i in 0..n as usize {
+        let asoc = cdef.info_storage[i].asoc;
+        let cn = cdef.info_storage[i].cn;
 
-            if cn as u32 >= (*image).numcomps {
-                manager.emit(
-                    event::EventKind::Warning,
-                    c"opj_jp2_apply_cdef: cn >= numcomps\n",
-                );
-                i += 1;
-                continue;
-            }
-            if asoc == 0 || asoc == 65535 {
-                (*comps.add(cn as usize)).alpha = (*info.add(i as usize)).typ;
-                i += 1;
-                continue;
-            }
-
-            let acn = asoc - 1;
-            if acn as u32 >= (*image).numcomps {
-                manager.emit(
-                    event::EventKind::Warning,
-                    c"opj_jp2_apply_cdef: acn >= numcomps\n",
-                );
-                i += 1;
-                continue;
-            }
-
-            if cn != acn && (*info.add(i as usize)).typ == 0 {
-                ptr::swap(comps.add(cn as usize), comps.add(acn as usize));
-
-                let mut j = i + 1;
-                while j < n {
-                    if (*info.add(j as usize)).cn == cn {
-                        (*info.add(j as usize)).cn = acn;
-                    } else if (*info.add(j as usize)).cn == acn {
-                        (*info.add(j as usize)).cn = cn;
-                    }
-                    j += 1;
-                }
-            }
-
-            (*comps.add(cn as usize)).alpha = (*info.add(i as usize)).typ;
-            i += 1;
+        if cn as u32 >= image.numcomps {
+            manager.emit(
+                event::EventKind::Warning,
+                c"opj_jp2_apply_cdef: cn >= numcomps\n",
+            );
+            continue;
+        }
+        if asoc == 0 || asoc == 65535 {
+            image.comps_storage[cn as usize].alpha = cdef.info_storage[i].typ;
+            continue;
         }
 
-        color.jp2_cdef.take();
+        let acn = asoc - 1;
+        if acn as u32 >= image.numcomps {
+            manager.emit(
+                event::EventKind::Warning,
+                c"opj_jp2_apply_cdef: acn >= numcomps\n",
+            );
+            continue;
+        }
+
+        if cn != acn && cdef.info_storage[i].typ == 0 {
+            image.comps_storage.swap(cn as usize, acn as usize);
+
+            for j in (i + 1)..n as usize {
+                if cdef.info_storage[j].cn == cn {
+                    cdef.info_storage[j].cn = acn;
+                } else if cdef.info_storage[j].cn == acn {
+                    cdef.info_storage[j].cn = cn;
+                }
+            }
+        }
+
+        image.comps_storage[cn as usize].alpha = cdef.info_storage[i].typ;
     }
+
+    color.jp2_cdef.take();
 }
 
 /// Original C function: `opj_jp2_read_cdef` (openjpeg/src/lib/openjp2/jp2.c:1392).
@@ -1999,63 +1987,53 @@ pub fn opj_jp2_read_jp(
 }
 
 /// Original C function: `opj_jp2_read_ftyp` (openjpeg/src/lib/openjp2/jp2.c:2586).
-pub unsafe fn opj_jp2_read_ftyp(
+pub fn opj_jp2_read_ftyp(
     jp2: &mut opj_jp2,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
+    let p_header_size = p_header_data.len() as u32;
 
-        if jp2.jp2_state != JP2_STATE_SIGNATURE {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"The ftyp box must be the second box in the file.\n",
-            );
-            return false;
-        }
-        if p_header_size < 8 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error with FTYP signature Box size\n",
-            );
-            return false;
-        }
-
-        let mut offset = 0usize;
-        jp2.brand = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-        jp2.minversion = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-        offset += 4;
-
-        let l_remaining_bytes = p_header_size - 8;
-        if (l_remaining_bytes & 0x3) != 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error with FTYP signature Box size\n",
-            );
-            return false;
-        }
-
-        jp2.numcl = l_remaining_bytes >> 2;
-        if jp2.numcl != 0 {
-            jp2.cl_storage.resize(jp2.numcl as usize, 0);
-            jp2.cl = jp2.cl_storage.as_mut_ptr();
-        } else {
-            jp2.cl_storage.clear();
-            jp2.cl = ptr::null_mut();
-        }
-
-        let mut i = 0u32;
-        while i < jp2.numcl {
-            *jp2.cl.add(i as usize) = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-            offset += 4;
-            i += 1;
-        }
-
-        jp2.jp2_state |= JP2_STATE_FILE_TYPE;
-        true
+    if jp2.jp2_state != JP2_STATE_SIGNATURE {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"The ftyp box must be the second box in the file.\n",
+        );
+        return false;
     }
+    if p_header_size < 8 {
+        p_manager.emit(event::EventKind::Error, c"Error with FTYP signature Box size\n");
+        return false;
+    }
+
+    let mut offset = 0usize;
+    jp2.brand = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+    jp2.minversion = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+    offset += 4;
+
+    let l_remaining_bytes = p_header_size - 8;
+    if (l_remaining_bytes & 0x3) != 0 {
+        p_manager.emit(event::EventKind::Error, c"Error with FTYP signature Box size\n");
+        return false;
+    }
+
+    jp2.numcl = l_remaining_bytes >> 2;
+    if jp2.numcl != 0 {
+        jp2.cl_storage.resize(jp2.numcl as usize, 0);
+        jp2.cl = jp2.cl_storage.as_mut_ptr();
+    } else {
+        jp2.cl_storage.clear();
+        jp2.cl = ptr::null_mut();
+    }
+
+    for i in 0..jp2.numcl as usize {
+        jp2.cl_storage[i] = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+    }
+
+    jp2.jp2_state |= JP2_STATE_FILE_TYPE;
+    true
 }
 
 /// Original C function: `opj_jp2_skip_jp2c` (openjpeg/src/lib/openjp2/jp2.c:2645).
