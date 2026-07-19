@@ -1629,14 +1629,9 @@ pub fn opj_get_cstr_info(p_codec: &mut opj_codec_private) -> Option<Box<opj_code
 pub fn opj_get_cstr_index(p_codec: &mut opj_codec_private) -> Option<Box<opj_codestream_index>> {
     let l_codec = p_codec;
 
-    unsafe {
-        // Safety: codec payloads are created by the OpenJPEG constructors and
-        // remain owned by `opj_codec_private`; the returned codestream-index
-        // value, when present, is owned by the caller.
-        match &mut l_codec.codec {
-            CodecPayload::J2k(j2k) => Some(j2k::j2k_get_cstr_index(j2k.as_mut())),
-            CodecPayload::Jp2(jp2) => Some(jp2::jp2_get_cstr_index(jp2.as_mut())),
-            CodecPayload::None => None,
-        }
+    match &mut l_codec.codec {
+        CodecPayload::J2k(j2k) => Some(j2k::j2k_get_cstr_index(j2k.as_mut())),
+        CodecPayload::Jp2(jp2) => Some(jp2::jp2_get_cstr_index(jp2.as_mut())),
+        CodecPayload::None => None,
     }
 }

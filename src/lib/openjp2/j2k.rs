@@ -9346,87 +9346,48 @@ pub unsafe fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codest
 }
 
 /// Original C function: `j2k_get_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11763).
-pub unsafe fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_index> {
-    unsafe {
-        let src_cstr_index = p_j2k.cstr_index;
-        let mut l_cstr_index = Box::new(openjpeg::opj_codestream_index::default());
-        let l_cstr_index_ptr = &mut *l_cstr_index as *mut openjpeg::opj_codestream_index;
+pub fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_index> {
+    let src = p_j2k.cstr_index_storage.as_deref().unwrap();
+    let mut dst = Box::new(openjpeg::opj_codestream_index {
+        main_head_start: src.main_head_start,
+        main_head_end: src.main_head_end,
+        codestream_size: src.codestream_size,
+        marknum: src.marknum,
+        maxmarknum: src.maxmarknum,
+        nb_of_tiles: src.nb_of_tiles,
+        ..openjpeg::opj_codestream_index::default()
+    });
 
-        (*l_cstr_index_ptr).main_head_start = (*src_cstr_index).main_head_start;
-        (*l_cstr_index_ptr).main_head_end = (*src_cstr_index).main_head_end;
-        (*l_cstr_index_ptr).codestream_size = (*src_cstr_index).codestream_size;
+    if !src.marker.is_null() {
+        dst.marker_storage = src.marker_storage[..src.marknum as usize].to_vec();
+        dst.marker = dst.marker_storage.as_mut_ptr();
+    }
 
-        (*l_cstr_index_ptr).marknum = (*src_cstr_index).marknum;
-        (*l_cstr_index_ptr).maxmarknum = (*src_cstr_index).maxmarknum;
+    if !src.tile_index.is_null() {
+        dst.tile_index_storage =
+            vec![openjpeg::opj_tile_index::default(); src.nb_of_tiles as usize];
+        for it_tile in 0..src.nb_of_tiles as usize {
+            let src_tile = &src.tile_index_storage[it_tile];
+            let dst_tile = &mut dst.tile_index_storage[it_tile];
 
-        if !(*src_cstr_index).marker.is_null() {
-            (*l_cstr_index_ptr).marker_storage.resize(
-                (*l_cstr_index_ptr).marknum as usize,
-                openjpeg::opj_marker_info::default(),
-            );
-            (*l_cstr_index_ptr).marker = (*l_cstr_index_ptr).marker_storage.as_mut_ptr();
-            core::ptr::copy_nonoverlapping(
-                (*src_cstr_index).marker,
-                (*l_cstr_index_ptr).marker,
-                (*l_cstr_index_ptr).marknum as usize,
-            );
-        } else {
-            (*l_cstr_index_ptr).marker = core::ptr::null_mut();
-        }
+            dst_tile.marknum = src_tile.marknum;
+            if !src_tile.marker.is_null() {
+                dst_tile.marker_storage =
+                    src_tile.marker_storage[..src_tile.marknum as usize].to_vec();
+                dst_tile.marker = dst_tile.marker_storage.as_mut_ptr();
+            }
 
-        (*l_cstr_index_ptr).nb_of_tiles = (*src_cstr_index).nb_of_tiles;
-
-        if (*src_cstr_index).tile_index.is_null() {
-            (*l_cstr_index_ptr).tile_index = core::ptr::null_mut();
-        } else {
-            (*l_cstr_index_ptr).tile_index_storage.resize(
-                (*l_cstr_index_ptr).nb_of_tiles as usize,
-                openjpeg::opj_tile_index::default(),
-            );
-            (*l_cstr_index_ptr).tile_index = (*l_cstr_index_ptr).tile_index_storage.as_mut_ptr();
-            for it_tile in 0..(*l_cstr_index_ptr).nb_of_tiles {
-                let dst_tile = (*l_cstr_index_ptr).tile_index.add(it_tile as usize);
-                let src_tile = (*src_cstr_index).tile_index.add(it_tile as usize);
-
-                (*dst_tile).marknum = (*src_tile).marknum;
-                if !(*src_tile).marker.is_null() {
-                    (*dst_tile).marker_storage.resize(
-                        (*dst_tile).marknum as usize,
-                        openjpeg::opj_marker_info::default(),
-                    );
-                    (*dst_tile).marker = (*dst_tile).marker_storage.as_mut_ptr();
-                    core::ptr::copy_nonoverlapping(
-                        (*src_tile).marker,
-                        (*dst_tile).marker,
-                        (*dst_tile).marknum as usize,
-                    );
-                } else {
-                    (*dst_tile).marker = core::ptr::null_mut();
-                }
-
-                (*dst_tile).nb_tps = (*src_tile).nb_tps;
-                if !(*src_tile).tp_index.is_null() {
-                    (*dst_tile).tp_index_storage.resize(
-                        (*dst_tile).nb_tps as usize,
-                        openjpeg::opj_tp_index::default(),
-                    );
-                    (*dst_tile).tp_index = (*dst_tile).tp_index_storage.as_mut_ptr();
-                    core::ptr::copy_nonoverlapping(
-                        (*src_tile).tp_index,
-                        (*dst_tile).tp_index,
-                        (*dst_tile).nb_tps as usize,
-                    );
-                } else {
-                    (*dst_tile).tp_index = core::ptr::null_mut();
-                }
-
-                (*dst_tile).nb_packet = 0;
-                (*dst_tile).packet_index = core::ptr::null_mut();
+            dst_tile.nb_tps = src_tile.nb_tps;
+            if !src_tile.tp_index.is_null() {
+                dst_tile.tp_index_storage =
+                    src_tile.tp_index_storage[..src_tile.nb_tps as usize].to_vec();
+                dst_tile.tp_index = dst_tile.tp_index_storage.as_mut_ptr();
             }
         }
-
-        l_cstr_index
+        dst.tile_index = dst.tile_index_storage.as_mut_ptr();
     }
+
+    dst
 }
 
 /// Original C function: `opj_j2k_allocate_tile_element_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11878).
