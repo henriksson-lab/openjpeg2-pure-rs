@@ -20,20 +20,27 @@ alters output (should be rare — most refactors must be output-preserving).
 Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add`,
 1 `static mut`.** Target: drive these toward zero, module by module.
 
-**STATUS: `unsafe fn` count 435 → 21 (−95%).** Fully-safe modules (0 `unsafe fn`):
+**STATUS: `unsafe fn` count 435 → 17 (−96%).** Fully-safe modules (0 `unsafe fn`):
 `j2k`, `tcd`, `mqc`, `jp2`, `t2`, `pi`, `ht_dec`, `bio`, `tgt`, `image`, `invert`,
-`cio`, `mct`, `sparse_array`, `thread` — everything except the tier-1/DWT hot core.
-The **21 remaining** are `t1` (7) + `dwt` (14): all take a **data-buffer** raw
-pointer arg (`flagsp`/`datap` flag & sample planes; `tmp`/`tiledp`/`array`/`row`/
-`dest`/`a` DWT scratch & tile buffers). These are the true irreducible core — the
-`cstr_info`/`Option<&mut>`, whole-struct (`tilec`/`cblk`/`V8DwtLocal`) and
-slice-array (`mct_norms`/`pi`) arg retypes are all done; what's left needs the
-buffer arg retyped to a **slice with a determined length** (the v8 interleave
-functions have the documented uncertain-input-length hazard) and, for the t1
-pass-steps, the **double-buffered flag-plane aliasing** restructured with
-`split_at_mut` — plus fn-pointer-type coordination for the
-`encode_and_deinterleave_*` callbacks. This is the deepest P2 work; a mistake is
-UB/silent corruption in the hot loops, so it is done case-by-case, gate-verified.
+`cio`, `mct`, `sparse_array`, `thread`. The **17 remaining** are `t1` (7) + `dwt`
+(10) — the innermost DWT-lifting and tier-1 flag-plane hot loops:
+- `dwt` (10): `idwt53_h`/`idwt53_v` (+ SIMD `_mcols_simd`), the four
+  `encode_and_deinterleave_*` (fn-pointer-typed callbacks), `v8dwt_interleave_h/v`.
+  Each walks the **tile-sample buffer** (`tiledp`/`array`/`row`) and DWT scratch
+  (`tmp`) with strided pointer arithmetic; retyping needs the tile-data slice with
+  its full length reconstructed at the caller (the job handler) and, for the
+  encode callbacks, the shared `opj_encode_and_deinterleave_*_fnptr_type` alias
+  changed in lockstep.
+- `t1` (7): `update_flags` + the sig/ref/cln **pass-steps** (`flagsp`/`datap` into
+  the flag & sample planes with deliberate `cur_sig`/`nxt_sig` double-buffering by
+  `y&4`, needing `split_at_mut`) + `decode_cblks` (the `tilec ⊂ tcd` self-alias).
+
+Everything *outside* these innermost loops is converted: the DWT
+`decode_partial_1(_parallel)` and `interleave_partial_h/v` (slice-indexed macros /
+scoped `&mut dest[off..]` sub-slices), the `V8DwtLocal`/`cblk`/`tilec` whole-struct
+shadow transforms, and all `Option<&mut>`/`&[f64]`/`&[u32]`/`&mut [PiIterator]`
+arg retypes. What's left is the true hot core; a mistake there is UB/silent
+corruption, so it's done case-by-case, gate-verified — not mechanically.
 
 The final relabel wave used the key lever: with `#![deny(unsafe_op_in_unsafe_fn)]`
 every unsafe op already sits in an explicit block, so **any `unsafe fn` with no
