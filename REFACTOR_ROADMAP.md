@@ -43,11 +43,18 @@ Also fixed a **latent encode-path crash** found by the round-trip gate: the
 `mct_norms` `&[f64]` retype passed null/dangling pointers for non-MCT tiles
 (SIGABRT/SIGSEGV on grayscale) — now guarded in `tcd` and `t1::encode_cblks`.
 
-Note: the multi-threaded encode/decode paths (thread-pool job handlers) are
-uncovered by the gates because the thread pool **deadlocks on `OPJ_NUM_THREADS`**
-— a pre-existing concurrency bug orthogonal to this refactor (confirmed by
-stashing). Those job handlers use identical slice logic to the verified
-single-threaded paths.
+Multi-threading now works and is gate-covered. Two pre-existing bugs (latent
+because the threaded path had never run) were fixed:
+1. **Thread-pool deadlock** — the port had merged the C's two-tier condvar design
+   into one `Condvar` + `notify_one`, causing lost-wakeup hangs on
+   `OPJ_NUM_THREADS`. Split into `job_available` (workers) + `job_progress`
+   (producer/setup) condvars.
+2. **Job-scratch heap corruption** — parallel DWT jobs sized `mem_storage` as
+   `SIZE / size_of::<i32>()` (¼ too small; `SIZE` is already an element count),
+   so `opj_idwt53_v`'s mcols SIMD wrote off the end. Now `vec![0; SIZE]`.
+Verified: `OPJ_NUM_THREADS=ALL_CPUS` parity 13/13 + round-trip 10/10, alongside
+the single-threaded gates. The pool is pure `std::sync`/`std::thread` — fully
+portable, no platform code (the C had pthread/win32/stub backends).
 
 The final relabel wave used the key lever: with `#![deny(unsafe_op_in_unsafe_fn)]`
 every unsafe op already sits in an explicit block, so **any `unsafe fn` with no
