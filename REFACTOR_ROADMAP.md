@@ -106,18 +106,21 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       fill+stream `buf`, then restore `…scratch_storage = buf`. The heap allocation
       (and the cached raw ptr) survive the move, so it stays bit-exact. Applied to
       `write_poc/coc/qcc/eoc` and their `*_in_memory` helpers.
-    - **Spurious-`unsafe fn` sweep (enabled by the P6 deny-lint):** once
-      `#![deny(unsafe_op_in_unsafe_fn)]` is on and every real unsafe op is inside an
-      explicit block, any `unsafe fn` whose **body contains no `unsafe {` block at
-      all** provably has **zero unsafe ops** — its `unsafe` marker is spurious and can
-      be dropped, with the compiler as backstop (a real op would fail to build). A
-      scripted scan found **36** such fns crate-wide (j2k box readers, cinema/imf
-      helpers, `exec`, `thread_pool_setup`, jp2 box readers/writers, …); dropping their
-      `unsafe` cascaded a few callers' body-wrappers to redundant (removed two openjpeg
-      dispatch arms, `#[allow(unused_unsafe)]` on the rest pending a brace-safe cleanup).
+    - **Spurious-`unsafe fn` sweep (enabled by the P6 deny-lint) — COMPLETE to a
+      fixpoint.** Once `#![deny(unsafe_op_in_unsafe_fn)]` is on and every real unsafe
+      op is inside an explicit block, an `unsafe fn` with no `unsafe {` in its body
+      provably has zero unsafe ops, and one whose body is a single *redundant* wrapper
+      (rustc `unused_unsafe`) likewise has none. Swept both: **36 no-block fns** dropped
+      their `unsafe`, then the cascade of newly-redundant body-wrappers was removed too
+      (`read_header`, `end_compress`, `set_imf_parameters`, `need_nb_tile_parts_correction`,
+      `set_decoded_components`, `write_fidx` + their openjpeg dispatch arms). Re-scan now
+      reports **0** no-block and **0** redundant-wrapper unsafe fns — every remaining
+      `unsafe fn` genuinely performs an unsafe op. Only the two procedure-macro
+      `#[allow(unused_unsafe)]` remain (they wrap both safe and still-unsafe procedures).
+      `copy_default_tcp_and_create_tcd` was verified to genuinely need its block (kept).
     - **j2k progress:** unsafe fns 134 → ~110 via the patterns above (size/compare
       helpers, `get_num_tp`, poc/coc/qcc/eoc writer pairs, `read_coc`, and the spurious
-      sweep). **Crate-wide `unsafe fn` count 435 → 251 (~42%).** Remaining j2k unsafe is
+      sweep). **Crate-wide `unsafe fn` count 435 → 245 (~44%), and the spurious sweep is at a fixpoint.** Remaining j2k unsafe is
       the harder tier: raw C-string fields (`m_cp.comment` in `write_com`), thinly
       gate-covered marker writers (tlm/rgn/mct-mcc-mco/cbd records), the `read_*`
       markers that alias `default_tcp`, and the structural lifetime cases (borrowed
