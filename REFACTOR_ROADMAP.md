@@ -36,6 +36,11 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
 - [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
   and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
   and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
+  - [x] `thread::lock_manager` safe helper encapsulates the mutex-handle deref
+    (17 open-coded `unsafe { m.as_ref() }.lock()` sites → 1 audited place).
+  - [x] `opj_t1_ht_decode_cblk` takes `p_manager: &mut dyn EventReporter` (was
+    `NonNull`); 11 `manager.as_mut().emit()` derefs are now safe `emit()` calls.
+  - [ ] apply the same `&mut dyn` / `Result` treatment across j2k/jp2/tcd.
 - [ ] **P4 — Replace C-isms.** Procedure/validation function-pointer lists → direct
   typed calls; `CodecStream` → `std::io::{Read,Seek}`-based; drop defensive checks
   that only existed to mirror C control flow.
