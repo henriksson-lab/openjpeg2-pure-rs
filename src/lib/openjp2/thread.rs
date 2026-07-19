@@ -84,9 +84,19 @@ struct PoolState {
 }
 
 /// Shared synchronization state for the worker pool.
+///
+/// Two condition variables keep the two wait-predicates on separate channels so
+/// a wakeup for one can never be swallowed by a waiter for the other (the
+/// single-`Condvar` + `notify_one` design deadlocked via lost wakeups):
+/// - `job_available`: all waiters are workers watching the same predicate
+///   ("queue non-empty or stop"), so `notify_one` dispatch is correct.
+/// - `job_progress`: the producer (submit backpressure / `wait_completion`) and
+///   `setup` watch heterogeneous predicates over the counters, so it is always
+///   signalled with `notify_all`.
 struct PoolShared {
     mutex: Mutex<PoolState>,
-    cond: Condvar,
+    job_available: Condvar,
+    job_progress: Condvar,
 }
 
 /// Rust worker pool used for tier-1 and DWT parallel jobs.
@@ -108,7 +118,8 @@ impl Drop for RustThreadPool {
         let shared = self.shared.as_ref().unwrap();
         let mut state = shared.mutex.lock().unwrap();
         state.state = WorkerThreadState::Stop;
-        shared.cond.notify_all();
+        shared.job_available.notify_all();
+        shared.job_progress.notify_all();
         drop(state);
 
         for handle in self.worker_threads.drain(..) {
@@ -202,7 +213,8 @@ pub fn opj_thread_pool_setup(
             waiting_worker_thread_count: 0,
             signaling_threshold: 0,
         }),
-        cond: Condvar::new(),
+        job_available: Condvar::new(),
+        job_progress: Condvar::new(),
     }));
 
     for i in 0..num_threads {
@@ -220,7 +232,7 @@ pub fn opj_thread_pool_setup(
     let shared = tp_ref.shared.as_ref().unwrap();
     let mut state = shared.mutex.lock().unwrap();
     while state.waiting_worker_thread_count < tp_ref.worker_threads_count {
-        state = shared.cond.wait(state).unwrap();
+        state = shared.job_progress.wait(state).unwrap();
         if state.state == WorkerThreadState::Error {
             return Err(ThreadError::WorkerStartupFailed);
         }
@@ -247,7 +259,7 @@ fn opj_thread_pool_get_next_job(
             signal_job_finished = false;
             state.pending_jobs_count -= 1;
             if state.pending_jobs_count <= state.signaling_threshold {
-                shared.cond.notify_one();
+                shared.job_progress.notify_all();
             }
         }
 
@@ -265,10 +277,11 @@ fn opj_thread_pool_get_next_job(
             assert!(state.waiting_worker_thread_count <= worker_threads_count);
         }
 
-        shared.cond.notify_one();
+        // Announce the increased idle-worker count to `setup`.
+        shared.job_progress.notify_all();
 
         while state.state != WorkerThreadState::Stop && state.job_queue.is_empty() {
-            state = shared.cond.wait(state).unwrap();
+            state = shared.job_available.wait(state).unwrap();
         }
 
         if *marked_as_waiting {
@@ -300,14 +313,14 @@ pub fn opj_thread_pool_submit_job(
 
     state.signaling_threshold = (100 * tp.worker_threads_count) as i32;
     while state.pending_jobs_count > state.signaling_threshold {
-        state = shared.cond.wait(state).unwrap();
+        state = shared.job_progress.wait(state).unwrap();
     }
 
     state
         .job_queue
         .push_back(WorkerThreadJob { job_fn, payload });
     state.pending_jobs_count += 1;
-    shared.cond.notify_one();
+    shared.job_available.notify_one();
     Ok(())
 }
 
@@ -324,7 +337,7 @@ pub fn opj_thread_pool_wait_completion(tp: Option<&RustThreadPool>, max_remainin
     let mut state = shared.mutex.lock().unwrap();
     state.signaling_threshold = max_remaining_jobs;
     while state.pending_jobs_count > max_remaining_jobs {
-        state = shared.cond.wait(state).unwrap();
+        state = shared.job_progress.wait(state).unwrap();
     }
 }
 
