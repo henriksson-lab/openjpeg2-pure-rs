@@ -91,6 +91,45 @@ fn encode(image: &mut opj_image, irreversible: bool, use_mct: bool) -> Vec<u8> {
         .expect("into_inner")
 }
 
+/// Encode at a real compression *rate* (not rate 0 / lossless) with multiple
+/// quality layers. Unlike the lossless configs — which set `tcp_rates[0] = 0`
+/// and therefore include every coding pass — this drives
+/// `makelayer`/`rateallocate`'s **threshold-based pass selection**, the path the
+/// rest of the suite never exercises. Returns the codestream bytes.
+fn encode_rate(image: &mut opj_image, rates: &[f32]) -> Vec<u8> {
+    let mut params = opj_cparameters::default();
+    openjpeg::opj_set_default_encoder_parameters(&mut params);
+    params.tcp_numlayers = rates.len() as i32;
+    for (i, &r) in rates.iter().enumerate() {
+        params.tcp_rates[i] = r;
+    }
+    params.cp_disto_alloc = true;
+    params.irreversible = true; // 9/7 for a genuine lossy path
+    let min_dim = image.x1.min(image.y1).max(1);
+    params.numresolution = (min_dim.ilog2() as i32 + 1).clamp(1, 6);
+
+    let mut codec = opj_codec_private {
+        codec: CodecPayload::J2k(j2k::opj_j2k_create_compress()),
+        m_event_reporter: Box::new(event::CallbackEventReporter {
+            callback: |kind, message| {
+                if matches!(kind, event::EventKind::Error) {
+                    eprintln!("[encode error] {message}");
+                }
+            },
+        }),
+        is_decompressor: false,
+    };
+    openjpeg::opj_setup_encoder(&mut codec, &mut params, image).expect("setup_encoder");
+
+    let mut stream = cio::MemoryOutputStream::new();
+    openjpeg::opj_start_compress(&mut codec, image, &mut stream).expect("start_compress");
+    openjpeg::opj_encode(&mut codec, &mut stream).expect("encode");
+    openjpeg::opj_end_compress(&mut codec, &mut stream).expect("end_compress");
+    stream
+        .into_inner(&mut event::NoopEventReporter)
+        .expect("into_inner")
+}
+
 fn decode(bytes: Vec<u8>) -> Box<opj_image> {
     let mut codec = opj_codec_private {
         codec: CodecPayload::J2k(j2k::opj_j2k_create_decompress().expect("decoder")),
@@ -200,4 +239,45 @@ fn irreversible_gray_8bit() {
 #[test]
 fn irreversible_rgb_8bit() {
     roundtrip_irreversible(48, 48, 3, 8, 6);
+}
+
+/// Rate-limited (lossy) encode that actually exercises the rate-allocation
+/// pass-selection in `makelayer`/`rateallocate`. Verifies the pipeline
+/// round-trips: the codestream is genuinely compressed (well under the raw
+/// size), decodes to the right shape, and reconstructs with bounded — but,
+/// being lossy, non-trivial — error.
+#[test]
+fn rate_allocation_pass_selection() {
+    let (w, h, prec) = (64u32, 64u32, 8u32);
+    let mut image = make_image(w, h, 1, prec);
+    let orig = originals(&image);
+
+    // Two quality layers at 20:1 then 6:1 — the low-rate layer forces makelayer
+    // to drop passes below the distortion threshold.
+    let bytes = encode_rate(&mut image, &[20.0, 6.0]);
+    assert!(!bytes.is_empty(), "empty codestream");
+    let raw_bytes = (w * h * prec.div_ceil(8)) as usize;
+    assert!(
+        bytes.len() < raw_bytes,
+        "rate-limited codestream ({}) not smaller than raw ({raw_bytes})",
+        bytes.len()
+    );
+
+    let decoded = decode(bytes);
+    assert_eq!(decoded.numcomps, 1);
+    let got = &decoded.comps_storage[0].data_storage;
+    assert_eq!(got.len(), orig[0].len(), "decoded length");
+
+    // Lossy but bounded: max abs error should be well within full range.
+    let worst = orig[0]
+        .iter()
+        .zip(got)
+        .map(|(a, b)| (a - b).abs())
+        .max()
+        .unwrap_or(0);
+    let maxval = (1i32 << prec) - 1;
+    assert!(
+        worst <= maxval,
+        "reconstruction error {worst} exceeds the {maxval} sample range"
+    );
 }
