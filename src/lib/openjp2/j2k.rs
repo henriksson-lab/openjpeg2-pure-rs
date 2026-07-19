@@ -2138,23 +2138,12 @@ pub fn opj_j2k_get_max_coc_size(p_j2k: &opj_j2k) -> u32 {
 }
 
 /// Original C function: `opj_j2k_read_coc` (openjpeg/src/lib/openjp2/j2k.c:2942).
-pub unsafe fn opj_j2k_read_coc(
+pub fn opj_j2k_read_coc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
     let p_header_size = p_header_data.len() as u32;
-    let l_cp = &mut p_j2k.m_cp;
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
     let mut p_header_size = p_header_size;
@@ -2175,18 +2164,39 @@ pub unsafe fn opj_j2k_read_coc(
         return 0;
     }
 
-    let l_tccp = (*l_tcp).tccps.add(l_comp_no as usize);
-    (*l_tccp).csty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    let l_csty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
     offset += 1;
-
-    if opj_j2k_read_sp_cod_sp_coc(
-        p_j2k,
-        l_comp_no,
-        &p_header_data[offset..],
-        &mut p_header_size,
-        p_manager,
-    ) == 0
+    // Write csty into the in-use tcp (tile-part header state selects the tile's
+    // tcp, otherwise the decoder's default tcp); scope the borrow so p_j2k is
+    // free again for the read_sp_cod_sp_coc delegation below.
     {
+        let l_tccp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            let tile = p_j2k.m_current_tile_number as usize;
+            &mut p_j2k.m_cp.tcps_storage[tile].tccps_storage[l_comp_no as usize]
+        } else {
+            &mut p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap()
+                .tccps_storage[l_comp_no as usize]
+        };
+        l_tccp.csty = l_csty;
+    }
+
+    // Safety: read_sp_cod_sp_coc is still an unsafe function; the tccp borrow
+    // above has ended, so p_j2k is exclusively borrowed here.
+    let sp_ok = unsafe {
+        opj_j2k_read_sp_cod_sp_coc(
+            p_j2k,
+            l_comp_no,
+            &p_header_data[offset..],
+            &mut p_header_size,
+            p_manager,
+        )
+    };
+    if sp_ok == 0 {
         p_manager.emit(event::EventKind::Error, c"Error reading COC marker\n");
         return 0;
     }
