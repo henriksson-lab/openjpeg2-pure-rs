@@ -176,9 +176,19 @@ fn main() {
     unsafe {
         let result = if args.decode {
             if args.irreversible {
-                dwt::opj_dwt_decode_real(&mut tcd, tilec, (*tilec).numresolutions)
+                dwt::opj_dwt_decode_real(
+                    tcd.whole_tile_decoding,
+                    tcd.thread_pool,
+                    tilec,
+                    (*tilec).numresolutions,
+                )
             } else {
-                dwt::opj_dwt_decode(&mut tcd, tilec, (*tilec).numresolutions)
+                dwt::opj_dwt_decode(
+                    tcd.whole_tile_decoding,
+                    tcd.thread_pool,
+                    tilec,
+                    (*tilec).numresolutions,
+                )
             }
         } else if args.irreversible {
             dwt::opj_dwt_encode_real(&mut tcd, tilec)
@@ -191,8 +201,13 @@ fn main() {
             if args.decode {
                 dwt::opj_dwt_encode(&mut tcd, tilec).expect("check encode failed");
             } else {
-                dwt::opj_dwt_decode(&mut tcd, tilec, (*tilec).numresolutions)
-                    .expect("check decode failed");
+                dwt::opj_dwt_decode(
+                    tcd.whole_tile_decoding,
+                    tcd.thread_pool,
+                    tilec,
+                    (*tilec).numresolutions,
+                )
+                .expect("check decode failed");
             }
             for (idx, value) in (*tilec).data_storage.iter().enumerate() {
                 assert_eq!(*value, get_value(idx as u32), "difference at idx {idx}");

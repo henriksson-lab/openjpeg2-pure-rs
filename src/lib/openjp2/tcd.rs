@@ -2013,42 +2013,50 @@ pub unsafe fn opj_tcd_t1_decode(
 /// `p_tcd` must contain valid TCP/TCD/image pointers, and each selected tile
 /// component must satisfy the raw-buffer invariants required by the lower DWT
 /// decode routines.
-pub unsafe fn opj_tcd_dwt_decode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
-    unsafe {
-        let l_tile = (*p_tcd.tcd_image).tiles;
-        let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
-        let mut l_tccp = (*p_tcd.tcp).tccps;
-        let mut l_img_comp = (*p_tcd.image).comps;
+pub fn opj_tcd_dwt_decode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
+    let whole = p_tcd.whole_tile_decoding;
+    let tp = p_tcd.thread_pool;
+    let tcp_ptr = p_tcd.tcp;
+    let image_ptr = p_tcd.image;
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_mut()
+        .unwrap()
+        .tile_storage
+        .as_mut()
+        .unwrap();
+    let numcomps = tile.numcomps as usize;
 
-        let mut compno = 0;
-        while compno < (*l_tile).numcomps {
-            if !p_tcd.used_component.is_empty() && !(&p_tcd.used_component)[compno as usize] {
-                l_tile_comp = l_tile_comp.add(1);
-                l_img_comp = l_img_comp.add(1);
-                l_tccp = l_tccp.add(1);
-                compno += 1;
-                continue;
-            }
-
-            if (*l_tccp).qmfbid == 1 {
-                if dwt::opj_dwt_decode(p_tcd, l_tile_comp, (*l_img_comp).resno_decoded + 1).is_err()
-                {
-                    return Err(TcdError::DwtDecodeFailed);
-                }
-            } else if dwt::opj_dwt_decode_real(p_tcd, l_tile_comp, (*l_img_comp).resno_decoded + 1)
-                .is_err()
-            {
-                return Err(TcdError::DwtDecodeFailed);
-            }
-
-            l_tile_comp = l_tile_comp.add(1);
-            l_img_comp = l_img_comp.add(1);
-            l_tccp = l_tccp.add(1);
-            compno += 1;
+    for compno in 0..numcomps {
+        if !p_tcd.used_component.is_empty() && !p_tcd.used_component[compno] {
+            continue;
         }
-
-        Ok(())
+        // Safety: p_tcd.tcp / p_tcd.image are borrowed views into the live cp / image.
+        let qmfbid = unsafe {
+            let tcp = &*tcp_ptr;
+            tcp.tccps_storage[compno].qmfbid
+        };
+        let resno_decoded = unsafe {
+            let image = &*image_ptr;
+            image.comps_storage[compno].resno_decoded
+        };
+        let tilec: *mut opj_tcd_tilecomp = &mut tile.comps[compno];
+        // Safety: the dwt decode entry points are still unsafe functions that walk
+        // `tilec`; nothing else aliases this component during the call. The p_tcd
+        // self-alias is gone now that dwt takes whole/thread_pool by value.
+        let res = unsafe {
+            if qmfbid == 1 {
+                dwt::opj_dwt_decode(whole, tp, tilec, resno_decoded + 1)
+            } else {
+                dwt::opj_dwt_decode_real(whole, tp, tilec, resno_decoded + 1)
+            }
+        };
+        if res.is_err() {
+            return Err(TcdError::DwtDecodeFailed);
+        }
     }
+
+    Ok(())
 }
 
 /// Original C function: `opj_tcd_mct_decode` (openjpeg/src/lib/openjp2/tcd.c:2114).

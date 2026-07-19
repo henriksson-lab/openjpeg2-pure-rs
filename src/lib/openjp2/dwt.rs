@@ -1247,13 +1247,14 @@ pub unsafe fn opj_dwt_encode(
 
 /// Original C function: `opj_dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:2136).
 pub unsafe fn opj_dwt_decode(
-    p_tcd: &tcd::opj_tcd,
+    whole_tile_decoding: bool,
+    thread_pool: Option<NonNull<thread::RustThreadPool>>,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Result<(), DwtError> {
     unsafe {
-        if p_tcd.whole_tile_decoding {
-            opj_dwt_decode_tile(p_tcd.thread_pool, tilec, numres)
+        if whole_tile_decoding {
+            opj_dwt_decode_tile(thread_pool, tilec, numres)
         } else {
             opj_dwt_decode_partial_tile(tilec, numres)
         }
@@ -3257,13 +3258,14 @@ pub unsafe fn opj_dwt_decode_partial_97(
 
 /// Original C function: `opj_dwt_decode_real` (openjpeg/src/lib/openjp2/dwt.c:4070).
 pub unsafe fn opj_dwt_decode_real(
-    p_tcd: &tcd::opj_tcd,
+    whole_tile_decoding: bool,
+    thread_pool: Option<NonNull<thread::RustThreadPool>>,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Result<(), DwtError> {
     unsafe {
-        if p_tcd.whole_tile_decoding {
-            opj_dwt_decode_tile_97(p_tcd.thread_pool, tilec, numres)
+        if whole_tile_decoding {
+            opj_dwt_decode_tile_97(thread_pool, tilec, numres)
         } else {
             opj_dwt_decode_partial_97(tilec, numres)
         }
