@@ -1931,7 +1931,7 @@ pub fn opj_t1_allocate_buffers_line_1451(t1: &mut T1, w: u32, h: u32) {
     t1.data = t1.data_storage.as_mut_ptr();
 
     let flags_stride = w + 2;
-    let flags_height = (h + 3) / 4;
+    let flags_height = h.div_ceil(4);
     let flagssize = (flags_height + 2) * flags_stride;
 
     if flagssize > t1.flagssize {

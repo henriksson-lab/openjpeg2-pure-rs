@@ -3256,18 +3256,16 @@ pub unsafe fn opj_j2k_read_sot(
         let l_tile_x = p_j2k.m_current_tile_number % l_cp.tw;
         let l_tile_y = p_j2k.m_current_tile_number / l_cp.tw;
 
-        if p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec < 0
+        if (p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec < 0
             || p_j2k.m_current_tile_number
-                == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32
-        {
-            if (*l_tcp).m_current_tile_part_number + 1 != l_current_part as i32 {
+                == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32)
+            && (*l_tcp).m_current_tile_part_number + 1 != l_current_part as i32 {
                 p_manager.emit(
                     event::EventKind::Error,
                     c"Invalid tile part index for tile number\n",
                 );
                 return 0;
             }
-        }
 
         (*l_tcp).m_current_tile_part_number = l_current_part as i32;
 
@@ -6216,12 +6214,10 @@ pub unsafe fn opj_j2k_setup_encoder(
                         (*tcp).distoratio[j as usize] = parameters.tcp_distoratio[j as usize];
                     }
                     (*tcp).rates[j as usize] = parameters.tcp_rates[j as usize];
+                } else if fixed_distoratio != 0 {
+                    (*tcp).distoratio[j as usize] = parameters.tcp_distoratio[j as usize];
                 } else {
-                    if fixed_distoratio != 0 {
-                        (*tcp).distoratio[j as usize] = parameters.tcp_distoratio[j as usize];
-                    } else {
-                        (*tcp).rates[j as usize] = parameters.tcp_rates[j as usize];
-                    }
+                    (*tcp).rates[j as usize] = parameters.tcp_rates[j as usize];
                 }
                 if fixed_distoratio == 0 && (*tcp).rates[j as usize] <= 1.0 {
                     (*tcp).rates[j as usize] = 0.0;
@@ -6559,10 +6555,7 @@ pub fn opj_j2k_read_header(
     // Leave an empty placeholder (not None) so validators that inspect
     // `m_validation_list`/`m_procedure_list` during execution still see `Some`,
     // matching the C where the list stays attached to the struct while running.
-    let mut validation_list = core::mem::replace(
-        &mut p_j2k.m_validation_list,
-        Some(function_list::ProcedureList::default()),
-    )
+    let mut validation_list = p_j2k.m_validation_list.replace(function_list::ProcedureList::default())
     .unwrap();
     let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
     p_j2k.m_validation_list = Some(validation_list);
@@ -6572,10 +6565,7 @@ pub fn opj_j2k_read_header(
 
     opj_j2k_setup_header_reading(p_j2k);
 
-    let mut procedure_list = core::mem::replace(
-        &mut p_j2k.m_procedure_list,
-        Some(function_list::ProcedureList::default()),
-    )
+    let mut procedure_list = p_j2k.m_procedure_list.replace(function_list::ProcedureList::default())
     .unwrap();
     let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
     p_j2k.m_procedure_list = Some(procedure_list);
@@ -6656,7 +6646,7 @@ pub unsafe fn opj_j2k_setup_mct_encoding(
         let mut l_indix = 1u32;
         let mut l_mct_deco_data: *mut opj_mct_data = core::ptr::null_mut();
         let mut l_mct_offset_data: *mut opj_mct_data;
-        let l_mcc_data: *mut opj_simple_mcc_decorrelation_data;
+        
 
         if p_tcp.mct != 2 {
             return true;
@@ -6762,7 +6752,7 @@ pub unsafe fn opj_j2k_setup_mct_encoding(
             p_tcp.m_mcc_records = new_mcc_records;
         }
 
-        l_mcc_data = p_tcp.m_mcc_records.add(p_tcp.m_nb_mcc_records as usize);
+        let l_mcc_data: *mut opj_simple_mcc_decorrelation_data = p_tcp.m_mcc_records.add(p_tcp.m_nb_mcc_records as usize);
         (*l_mcc_data).m_decorrelation_array = l_mct_deco_data;
         (*l_mcc_data).m_is_irreversible = true;
         (*l_mcc_data).m_nb_comps = p_image.numcomps;
@@ -9945,7 +9935,7 @@ pub unsafe fn opj_j2k_decode_one_tile(
                 }
             } else {
                 let sot_pos = (*(*tile_index).tp_index).start_pos;
-                let l_marker;
+                
                 if p_stream.seek(sot_pos, p_manager).is_err() {
                     p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
                     return false;
@@ -9961,7 +9951,7 @@ pub unsafe fn opj_j2k_decode_one_tile(
                     p_manager.emit(event::EventKind::Error, c"Stream too short\n");
                     return false;
                 }
-                l_marker = cio::opj_read_bytes_be_buf(
+                let l_marker = cio::opj_read_bytes_be_buf(
                     core::slice::from_raw_parts(
                         p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
                         2,
@@ -10572,10 +10562,7 @@ pub unsafe fn opj_j2k_start_compress(
 
         // Leave an empty placeholder (not None) so validators that inspect the list
         // fields during execution still see `Some` (see opj_j2k_read_header).
-        let mut validation_list = core::mem::replace(
-            &mut p_j2k.m_validation_list,
-            Some(function_list::ProcedureList::default()),
-        )
+        let mut validation_list = p_j2k.m_validation_list.replace(function_list::ProcedureList::default())
         .unwrap();
         let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
         p_j2k.m_validation_list = Some(validation_list);
@@ -10585,10 +10572,7 @@ pub unsafe fn opj_j2k_start_compress(
 
         opj_j2k_setup_header_writing(p_j2k);
 
-        let mut procedure_list = core::mem::replace(
-            &mut p_j2k.m_procedure_list,
-            Some(function_list::ProcedureList::default()),
-        )
+        let mut procedure_list = p_j2k.m_procedure_list.replace(function_list::ProcedureList::default())
         .unwrap();
         let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
         p_j2k.m_procedure_list = Some(procedure_list);

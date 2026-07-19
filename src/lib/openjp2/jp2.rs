@@ -2465,9 +2465,7 @@ pub unsafe fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
             Some(j2k::opj_j2k_create_compress())
         };
 
-        if jp2.j2k.is_none() {
-            return None;
-        }
+        jp2.j2k.as_ref()?;
 
         jp2.color.icc_profile_buf = ptr::null_mut();
         jp2.color.icc_profile_len = 0;

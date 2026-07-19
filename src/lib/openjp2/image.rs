@@ -59,8 +59,8 @@ pub fn opj_image_create(
 pub fn opj_image_comp_header_update(p_image_header: &mut openjpeg::opj_image, p_cp: &j2k::opj_cp) {
     let mut l_width: u32;
     let mut l_height: u32;
-    let l_x0: u32;
-    let l_y0: u32;
+    
+    
     let mut l_x1: u32;
     let mut l_y1: u32;
     let mut l_comp_x0: u32;
@@ -68,8 +68,8 @@ pub fn opj_image_comp_header_update(p_image_header: &mut openjpeg::opj_image, p_
     let mut l_comp_x1: u32;
     let mut l_comp_y1: u32;
 
-    l_x0 = p_cp.tx0.max(p_image_header.x0);
-    l_y0 = p_cp.ty0.max(p_image_header.y0);
+    let l_x0: u32 = p_cp.tx0.max(p_image_header.x0);
+    let l_y0: u32 = p_cp.ty0.max(p_image_header.y0);
     l_x1 = p_cp
         .tx0
         .wrapping_add((p_cp.tw.wrapping_sub(1)).wrapping_mul(p_cp.tdx));

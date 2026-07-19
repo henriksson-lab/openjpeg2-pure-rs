@@ -260,7 +260,8 @@ pub unsafe fn opj_t2_encode_packets(
                                 // C ternary: keep start_pos when (tp_on|POC) && start_pos!=0,
                                 // else take prev.end_pos+1. The keep branch is a no-op, so only
                                 // assign in the else case.
-                                if !(((*l_enc).m_tp_on || (*l_tcp).poc) && (*info_pk).start_pos != 0)
+                                if !(((*l_enc).m_tp_on || (*l_tcp).poc)
+                                    && (*info_pk).start_pos != 0)
                                 {
                                     (*info_pk).start_pos = (*prev).end_pos + 1;
                                 }
@@ -455,11 +456,7 @@ pub unsafe fn opj_t2_decode_packet(
 ) -> Result<u32, T2Error> {
     unsafe {
         let mut l_nb_total_bytes_read = 0;
-        let header = match opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info)
-        {
-            Ok(header) => header,
-            Err(err) => return Err(err),
-        };
+        let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info)?;
 
         l_nb_total_bytes_read += header.bytes_read;
 
@@ -631,11 +628,9 @@ pub unsafe fn opj_t2_encode_packet(
                         {
                             return Err(T2Error::PacketHeader);
                         }
-                    } else {
-                        if bio::opj_bio_putbit(&mut bio, ((*layer).numpasses != 0) as u32).is_err()
-                        {
-                            return Err(T2Error::PacketHeader);
-                        }
+                    } else if bio::opj_bio_putbit(&mut bio, ((*layer).numpasses != 0) as u32).is_err()
+                    {
+                        return Err(T2Error::PacketHeader);
                     }
 
                     if (*layer).numpasses == 0 {
@@ -822,11 +817,7 @@ pub unsafe fn opj_t2_skip_packet(
     unsafe {
         let mut l_nb_total_bytes_read = 0;
 
-        let header = match opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info)
-        {
-            Ok(header) => header,
-            Err(err) => return Err(err),
-        };
+        let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info)?;
 
         l_nb_total_bytes_read += header.bytes_read;
         let p_max_length = (p_src.len() as u32) - header.bytes_read;
@@ -873,9 +864,8 @@ pub unsafe fn opj_t2_read_packet_header(
             let mut bandno = 0;
             while bandno < (*l_res).numbands {
                 if !tcd::opj_tcd_is_band_empty(&*l_band) {
-                    if !(p_pi.precno
-                        < ((*l_band).precincts_data_size as usize
-                            / size_of::<tcd::opj_tcd_precinct>()) as u32)
+                    if p_pi.precno >= ((*l_band).precincts_data_size as usize
+                            / size_of::<tcd::opj_tcd_precinct>()) as u32
                     {
                         manager
                             .as_mut()
