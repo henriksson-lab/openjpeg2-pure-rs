@@ -2078,21 +2078,21 @@ pub fn opj_j2k_compare_coc(p_j2k: &opj_j2k, p_first_comp_no: u32, p_second_comp_
 }
 
 /// Original C function: `opj_j2k_write_coc_in_memory` (openjpeg/src/lib/openjp2/j2k.c:2864).
-pub unsafe fn opj_j2k_write_coc_in_memory(
+pub fn opj_j2k_write_coc_in_memory(
     p_j2k: &mut opj_j2k,
     p_comp_no: u32,
     p_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<u32, J2kMarkerWriteError> {
-    let l_cp = &mut p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+    let tile = p_j2k.m_current_tile_number as usize;
     let l_nb_comps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let l_comp_room = if l_nb_comps <= 256 { 1 } else { 2 };
     let l_coc_size = 5
         + l_comp_room
         + opj_j2k_get_sp_cod_sp_coc_size(p_j2k, p_j2k.m_current_tile_number, p_comp_no);
     let mut l_remaining_size = l_coc_size;
-    let l_tccp = (*l_tcp).tccps.add(p_comp_no as usize);
+    // Copy csty before the write_sp_cod_sp_coc call re-borrows p_j2k mutably.
+    let l_csty = p_j2k.m_cp.tcps_storage[tile].tccps_storage[p_comp_no as usize].csty;
 
     assert!(p_data.len() >= l_coc_size as usize);
     let mut offset = 0usize;
@@ -2102,18 +2102,23 @@ pub unsafe fn opj_j2k_write_coc_in_memory(
     offset += 2;
     cio::opj_write_bytes_be_buf(&mut p_data[offset..], p_comp_no, l_comp_room);
     offset += l_comp_room as usize;
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*l_tccp).csty, 1);
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_csty, 1);
     offset += 1;
 
     l_remaining_size -= 5 + l_comp_room;
-    if !opj_j2k_write_sp_cod_sp_coc(
-        p_j2k,
-        p_j2k.m_current_tile_number,
-        0,
-        &mut p_data[offset..],
-        &mut l_remaining_size,
-        p_manager,
-    ) {
+    // Safety: forwards p_j2k to the still-unsafe body writer; no aliasing since
+    // every earlier p_j2k read was copied into a local above.
+    let ok = unsafe {
+        opj_j2k_write_sp_cod_sp_coc(
+            p_j2k,
+            p_j2k.m_current_tile_number,
+            0,
+            &mut p_data[offset..],
+            &mut l_remaining_size,
+            p_manager,
+        )
+    };
+    if !ok {
         return Err(J2kMarkerWriteError::CocBodyWriteFailed);
     }
     Ok(l_coc_size)
@@ -2325,7 +2330,7 @@ pub fn opj_j2k_compare_qcc(
 }
 
 /// Original C function: `opj_j2k_write_qcc_in_memory` (openjpeg/src/lib/openjp2/j2k.c:3149).
-pub unsafe fn opj_j2k_write_qcc_in_memory(
+pub fn opj_j2k_write_qcc_in_memory(
     p_j2k: &mut opj_j2k,
     p_comp_no: u32,
     p_data: &mut [u8],
@@ -2358,14 +2363,19 @@ pub unsafe fn opj_j2k_write_qcc_in_memory(
         l_remaining_size -= 6;
     }
 
-    if !opj_j2k_write_s_qcd_s_qcc(
-        p_j2k,
-        p_j2k.m_current_tile_number,
-        p_comp_no,
-        &mut p_data[offset..],
-        &mut l_remaining_size,
-        p_manager,
-    ) {
+    // Safety: forwards p_j2k to the still-unsafe body writer; this wrapper only
+    // reads p_j2k scalars (all copied into locals) before the call.
+    let ok = unsafe {
+        opj_j2k_write_s_qcd_s_qcc(
+            p_j2k,
+            p_j2k.m_current_tile_number,
+            p_comp_no,
+            &mut p_data[offset..],
+            &mut l_remaining_size,
+            p_manager,
+        )
+    };
+    if !ok {
         return Err(J2kMarkerWriteError::QccBodyWriteFailed);
     }
 
