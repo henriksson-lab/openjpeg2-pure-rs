@@ -2342,27 +2342,26 @@ pub fn opj_jp2_get_tile(
 }
 
 /// Original C function: `opj_jp2_create` (openjpeg/src/lib/openjp2/jp2.c:3155).
-pub unsafe fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
-    unsafe {
-        let mut jp2 = Box::new(opj_jp2::default());
+pub fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
+    let mut jp2 = Box::new(opj_jp2::default());
 
-        jp2.j2k = if p_is_decoder {
-            j2k::opj_j2k_create_decompress()
-        } else {
-            Some(j2k::opj_j2k_create_compress())
-        };
+    // Safety: the j2k create functions are still unsafe.
+    jp2.j2k = if p_is_decoder {
+        unsafe { j2k::opj_j2k_create_decompress() }
+    } else {
+        Some(unsafe { j2k::opj_j2k_create_compress() })
+    };
 
-        jp2.j2k.as_ref()?;
+    jp2.j2k.as_ref()?;
 
-        jp2.color.icc_profile_buf = ptr::null_mut();
-        jp2.color.icc_profile_len = 0;
-        jp2.color.jp2_has_colr = 0;
+    jp2.color.icc_profile_buf = ptr::null_mut();
+    jp2.color.icc_profile_len = 0;
+    jp2.color.jp2_has_colr = 0;
 
-        jp2.m_validation_list = Some(function_list::ProcedureList::default());
-        jp2.m_procedure_list = Some(function_list::ProcedureList::default());
+    jp2.m_validation_list = Some(function_list::ProcedureList::default());
+    jp2.m_procedure_list = Some(function_list::ProcedureList::default());
 
-        Some(jp2)
-    }
+    Some(jp2)
 }
 
 /// Original C function: `jp2_dump` (openjpeg/src/lib/openjp2/jp2.c:3197).
