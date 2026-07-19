@@ -986,12 +986,14 @@ pub fn opj_tcd_rateallocate(
 }
 
 /// Original C function: `opj_tcd_init` (openjpeg/src/lib/openjp2/tcd.c:714).
-pub unsafe fn opj_tcd_init(
+pub fn opj_tcd_init(
     p_tcd: &mut opj_tcd,
     p_image: &mut openjpeg::opj_image,
     p_cp: &mut j2k::opj_cp,
     p_tp: Option<&mut thread::RustThreadPool>,
 ) {
+    // Stores the borrowed image/cp views and initializes the owned tcd_image
+    // via its cached raw `tiles` pointer.
     unsafe {
         p_tcd.image = p_image as *mut openjpeg::opj_image;
         p_tcd.cp = p_cp as *mut j2k::opj_cp;

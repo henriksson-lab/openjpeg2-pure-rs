@@ -10885,32 +10885,30 @@ pub fn opj_j2k_init_info(
 }
 
 /// Original C function: `opj_j2k_create_tcd` (openjpeg/src/lib/openjp2/j2k.c:13538).
-pub unsafe fn opj_j2k_create_tcd(
+pub fn opj_j2k_create_tcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     _p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let _ = p_stream;
-        let opj_j2k {
-            m_tcd_storage,
-            m_private_image_storage,
-            m_cp,
-            m_tp,
-            ..
-        } = p_j2k;
+    let _ = p_stream;
+    let opj_j2k {
+        m_tcd_storage,
+        m_private_image_storage,
+        m_cp,
+        m_tp,
+        ..
+    } = p_j2k;
 
-        *m_tcd_storage = Some(tcd::opj_tcd_create(false));
+    *m_tcd_storage = Some(tcd::opj_tcd_create(false));
 
-        tcd::opj_tcd_init(
-            m_tcd_storage.as_deref_mut().unwrap(),
-            m_private_image_storage.as_deref_mut().unwrap(),
-            m_cp,
-            m_tp.as_deref_mut(),
-        );
+    tcd::opj_tcd_init(
+        m_tcd_storage.as_deref_mut().unwrap(),
+        m_private_image_storage.as_deref_mut().unwrap(),
+        m_cp,
+        m_tp.as_deref_mut(),
+    );
 
-        true
-    }
+    true
 }
 
 /// Original C function: `opj_j2k_write_tile` (openjpeg/src/lib/openjp2/j2k.c:13567).
