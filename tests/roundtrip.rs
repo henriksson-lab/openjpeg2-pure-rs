@@ -148,3 +148,20 @@ fn lossless_rgb_8bit_no_mct() {
 fn lossless_rgb_8bit_mct() {
     roundtrip_lossless(40, 40, 3, 8, true);
 }
+
+#[test]
+fn lossless_larger_gray() {
+    roundtrip_lossless(128, 96, 1, 8, false);
+}
+
+#[test]
+fn lossless_wide_and_tall() {
+    // Non-square shapes exercise the horizontal vs vertical DWT paths differently.
+    roundtrip_lossless(200, 8, 1, 8, false);
+    roundtrip_lossless(8, 200, 1, 8, false);
+}
+
+#[test]
+fn lossless_rgb_16bit() {
+    roundtrip_lossless(48, 48, 3, 16, false);
+}
