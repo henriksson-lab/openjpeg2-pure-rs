@@ -1908,7 +1908,10 @@ pub fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Result<()
 }
 
 /// Original C function: `opj_tcd_t2_decode` (openjpeg/src/lib/openjp2/tcd.c:2009).
-pub fn opj_tcd_t2_decode(
+/// # Safety
+///
+/// `p_cstr_index` must be null or point to a valid `opj_codestream_info_v2`.
+pub unsafe fn opj_tcd_t2_decode(
     p_tcd: &mut opj_tcd,
     p_src_data: &[u8],
     p_cstr_index: *mut openjpeg::opj_codestream_info_v2,
