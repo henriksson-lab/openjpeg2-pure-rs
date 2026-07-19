@@ -448,35 +448,30 @@ pub fn opj_jp2_write_bpcc(jp2: &opj_jp2) -> Vec<u8> {
 }
 
 /// Original C function: `opj_jp2_read_bpcc` (openjpeg/src/lib/openjp2/jp2.c:727).
-pub unsafe fn opj_jp2_read_bpcc(
+pub fn opj_jp2_read_bpcc(
     jp2: &mut opj_jp2,
     p_bpc_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let p_bpc_header_size = p_bpc_header_data.len() as u32;
+    let p_bpc_header_size = p_bpc_header_data.len() as u32;
 
-        if jp2.bpc != 255 {
-            p_manager.emit(
-                event::EventKind::Warning,
-                c"A BPCC header box is available although IHDR indicates constant bit depth\n",
-            );
-        }
-
-        if p_bpc_header_size != jp2.numcomps {
-            p_manager.emit(event::EventKind::Error, c"Bad BPCC header box (bad size)\n");
-            return false;
-        }
-
-        let mut i = 0u32;
-        while i < jp2.numcomps {
-            (*jp2.comps.add(i as usize)).bpcc =
-                cio::opj_read_bytes_be_buf(&p_bpc_header_data[i as usize..], 1);
-            i += 1;
-        }
-
-        true
+    if jp2.bpc != 255 {
+        p_manager.emit(
+            event::EventKind::Warning,
+            c"A BPCC header box is available although IHDR indicates constant bit depth\n",
+        );
     }
+
+    if p_bpc_header_size != jp2.numcomps {
+        p_manager.emit(event::EventKind::Error, c"Bad BPCC header box (bad size)\n");
+        return false;
+    }
+
+    for i in 0..jp2.numcomps as usize {
+        jp2.comps_storage[i].bpcc = cio::opj_read_bytes_be_buf(&p_bpc_header_data[i..], 1);
+    }
+
+    true
 }
 
 /// Original C function: `opj_jp2_write_cdef` (openjpeg/src/lib/openjp2/jp2.c:762).
