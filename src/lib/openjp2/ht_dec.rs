@@ -2101,4 +2101,18 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn read_le_uint32_is_little_endian() {
+        assert_eq!(read_le_uint32(&[0x78, 0x56, 0x34, 0x12]), 0x1234_5678);
+        assert_eq!(read_le_uint32(&[0xff, 0xff, 0xff, 0xff]), 0xffff_ffff);
+        assert_eq!(read_le_uint32(&[0, 0, 0, 0, 0xaa]), 0);
+    }
+
+    #[test]
+    fn uvlc_mode_zero_is_unit() {
+        // Mode 0 signals both u values are 1 and consumes no bits.
+        assert_eq!(decode_init_uvlc(0xffff_ffff, 0), (0, [1, 1]));
+        assert_eq!(decode_noninit_uvlc(0xffff_ffff, 0), (0, [1, 1]));
+    }
 }
