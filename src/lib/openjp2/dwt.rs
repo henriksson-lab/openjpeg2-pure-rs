@@ -730,32 +730,26 @@ pub unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut
 }
 
 /// Original C function: `opj_dwt_fetch_cols_vertical_pass` (openjpeg/src/lib/openjp2/dwt.c:1473).
-pub unsafe fn opj_dwt_fetch_cols_vertical_pass(
-    array: *const i32,
-    tmp: *mut i32,
+pub fn opj_dwt_fetch_cols_vertical_pass(
+    array: &[i32],
+    tmp: &mut [i32],
     height: u32,
     stride_width: u32,
     cols: u32,
 ) {
+    let stride = stride_width as usize;
     if cols == NB_ELTS_V8 as u32 {
-        for k in 0..height {
-            core::ptr::copy_nonoverlapping(
-                array.add(k as usize * stride_width as usize),
-                tmp.add(NB_ELTS_V8 * k as usize),
-                NB_ELTS_V8,
-            );
+        for k in 0..height as usize {
+            tmp[NB_ELTS_V8 * k..NB_ELTS_V8 * k + NB_ELTS_V8]
+                .copy_from_slice(&array[k * stride..k * stride + NB_ELTS_V8]);
         }
     } else {
-        for k in 0..height {
-            let mut c = 0;
-            while c < cols {
-                *tmp.add(NB_ELTS_V8 * k as usize + c as usize) =
-                    *array.add(c as usize + k as usize * stride_width as usize);
-                c += 1;
+        for k in 0..height as usize {
+            for c in 0..cols as usize {
+                tmp[NB_ELTS_V8 * k + c] = array[c + k * stride];
             }
-            while c < NB_ELTS_V8 as u32 {
-                *tmp.add(NB_ELTS_V8 * k as usize + c as usize) = 0;
-                c += 1;
+            for c in cols as usize..NB_ELTS_V8 {
+                tmp[NB_ELTS_V8 * k + c] = 0;
             }
         }
     }
@@ -806,7 +800,16 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v(
     let sn = (height + if even { 1 } else { 0 }) >> 1;
     let dn = height - sn;
 
-    opj_dwt_fetch_cols_vertical_pass(array, tmp, height, stride_width, cols);
+    opj_dwt_fetch_cols_vertical_pass(
+        core::slice::from_raw_parts(
+            array,
+            (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
+        ),
+        core::slice::from_raw_parts_mut(tmp, height as usize * NB_ELTS_V8),
+        height,
+        stride_width,
+        cols,
+    );
 
     if even {
         if height > 1 {
@@ -963,7 +966,16 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
         return;
     }
 
-    opj_dwt_fetch_cols_vertical_pass(array_in, tmp_in, height, stride_width, cols);
+    opj_dwt_fetch_cols_vertical_pass(
+        core::slice::from_raw_parts(
+            array_in,
+            (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
+        ),
+        core::slice::from_raw_parts_mut(tmp_in, height as usize * NB_ELTS_V8),
+        height,
+        stride_width,
+        cols,
+    );
 
     let (a, b) = if even {
         (0usize, 1usize)
