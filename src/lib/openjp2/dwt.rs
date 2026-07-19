@@ -294,7 +294,26 @@ pub fn opj_idwt53_h(dwt: &mut DwtLocal, tiledp: &mut [i32]) {
 }
 
 /// Original C function: `opj_idwt53_v_cas0_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:773).
+///
+/// Dispatches to an SSE2 kernel (pure integer add/sub/arithmetic-shift, bit-exact
+/// with the scalar per-column path) when available; otherwise the scalar loop.
 pub fn opj_idwt53_v_cas0_mcols_simd(
+    tmp: &mut [i32],
+    sn: i32,
+    len: i32,
+    tiledp_col: &mut [i32],
+    stride: usize,
+) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse2") {
+        // Safety: sse2 confirmed present.
+        unsafe { x86_simd::idwt53_v_cas0_mcols_sse2(tmp, sn, len, tiledp_col, stride) };
+        return;
+    }
+    idwt53_v_cas0_mcols_scalar(tmp, sn, len, tiledp_col, stride);
+}
+
+fn idwt53_v_cas0_mcols_scalar(
     tmp: &mut [i32],
     sn: i32,
     len: i32,
@@ -313,7 +332,26 @@ pub fn opj_idwt53_v_cas0_mcols_simd(
 }
 
 /// Original C function: `opj_idwt53_v_cas1_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:880).
+///
+/// Dispatches to an SSE2 kernel (bit-exact with the scalar per-column path) when
+/// available; otherwise the scalar loop.
 pub fn opj_idwt53_v_cas1_mcols_simd(
+    tmp: &mut [i32],
+    sn: i32,
+    len: i32,
+    tiledp_col: &mut [i32],
+    stride: usize,
+) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse2") {
+        // Safety: sse2 confirmed present.
+        unsafe { x86_simd::idwt53_v_cas1_mcols_sse2(tmp, sn, len, tiledp_col, stride) };
+        return;
+    }
+    idwt53_v_cas1_mcols_scalar(tmp, sn, len, tiledp_col, stride);
+}
+
+fn idwt53_v_cas1_mcols_scalar(
     tmp: &mut [i32],
     sn: i32,
     len: i32,
@@ -2517,7 +2555,20 @@ pub fn opj_v8dwt_interleave_partial_v(
 // scalar-delegating stubs in this translation and have been removed.
 
 /// Original C function: `opj_v8dwt_decode_step1` (openjpeg/src/lib/openjp2/dwt.c:3366).
+///
+/// The `_sse` path (openjpeg `opj_v8dwt_decode_step1_sse`) vectorises the two
+/// `__m128` halves of each `V8`; it is bit-identical to the scalar multiply.
 pub fn opj_v8dwt_decode_step1(w: &mut [V8], off: usize, start: u32, end: u32, c: f32) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse") {
+        // Safety: sse confirmed present.
+        unsafe { x86_simd::v8dwt_decode_step1_sse(w, off, start, end, c) };
+        return;
+    }
+    opj_v8dwt_decode_step1_scalar(w, off, start, end, c);
+}
+
+fn opj_v8dwt_decode_step1_scalar(w: &mut [V8], off: usize, start: u32, end: u32, c: f32) {
     let mut i = start;
     while i < end {
         let v = &mut w[off + i as usize * 2];
@@ -2529,7 +2580,28 @@ pub fn opj_v8dwt_decode_step1(w: &mut [V8], off: usize, start: u32, end: u32, c:
 }
 
 /// Original C function: `opj_v8dwt_decode_step2` (openjpeg/src/lib/openjp2/dwt.c:3386).
+///
+/// The `_sse` path (openjpeg `opj_v8dwt_decode_step2_sse`) keeps the exact scalar
+/// operation order (`(l + w) * c` then add, no FMA), so it is bit-identical.
 pub fn opj_v8dwt_decode_step2(
+    w: &mut [V8],
+    l_off: usize,
+    w_off: usize,
+    start: u32,
+    end: u32,
+    m: u32,
+    c: f32,
+) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse") {
+        // Safety: sse confirmed present.
+        unsafe { x86_simd::v8dwt_decode_step2_sse(w, l_off, w_off, start, end, m, c) };
+        return;
+    }
+    opj_v8dwt_decode_step2_scalar(w, l_off, w_off, start, end, m, c);
+}
+
+fn opj_v8dwt_decode_step2_scalar(
     w: &mut [V8],
     l_off: usize,
     w_off: usize,
@@ -3266,5 +3338,464 @@ pub fn opj_dwt_decode_real(
         opj_dwt_decode_tile_97(thread_pool, tilec, numres)
     } else {
         opj_dwt_decode_partial_97(tilec, numres)
+    }
+}
+
+/// x86 SSE/SSE2 kernels for the vertical 5/3 inverse DWT and the 9/7 float
+/// lifting steps.
+///
+/// Straight translations of the OpenJPEG intrinsic paths (dwt.c), using
+/// unaligned load/store since the DWT scratch / tile buffers are not 16-byte
+/// aligned here. The 5/3 kernels are pure integer add/sub/arithmetic-shift, so
+/// they are bit-exact with the scalar per-column path. The 9/7 kernels vectorise
+/// the two `__m128` halves of each `V8` keeping the exact scalar operation order
+/// (no FMA), so they are bit-exact with the scalar lifting too. Raw-pointer and
+/// intrinsic ops sit in explicit `unsafe` blocks (the crate enforces
+/// `deny(unsafe_op_in_unsafe_fn)`).
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod x86_simd {
+    use super::{NB_ELTS_V8, PARALLEL_COLS_53, V8};
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::*;
+
+    /// `s - ((a + b + 2) >> 2)` — vectorised `SUB(s, SAR(ADD3(a, b, two), 2))`.
+    #[target_feature(enable = "sse2")]
+    #[inline]
+    unsafe fn sub_sar2(s: __m128i, a: __m128i, b: __m128i, two: __m128i) -> __m128i {
+        _mm_sub_epi32(
+            s,
+            _mm_srai_epi32(_mm_add_epi32(_mm_add_epi32(a, b), two), 2),
+        )
+    }
+
+    /// Vertical inverse 5/3 for `PARALLEL_COLS_53` columns, top-most on even
+    /// coordinate. Original: `opj_idwt53_v_cas0_mcols_SIMD` (SSE2 path).
+    #[target_feature(enable = "sse2")]
+    pub unsafe fn idwt53_v_cas0_mcols_sse2(
+        tmp: &mut [i32],
+        sn: i32,
+        len: i32,
+        tiledp_col: &mut [i32],
+        stride: usize,
+    ) {
+        assert!(len > 1);
+        let sn = sn as usize;
+        let len = len as usize;
+        let base = tiledp_col.as_mut_ptr();
+        let tp = tmp.as_mut_ptr();
+        // in_even = &tiledp_col[0]; in_odd = &tiledp_col[sn * stride]
+        let odd = sn * stride;
+        unsafe {
+            let two = _mm_set1_epi32(2);
+            let ld = |off: usize| _mm_loadu_si128(base.add(off) as *const __m128i);
+            let st = |off: usize, v: __m128i| _mm_storeu_si128(tp.add(off) as *mut __m128i, v);
+
+            let mut s1n_0 = ld(0);
+            let mut s1n_1 = ld(4);
+            let mut d1n_0 = ld(odd);
+            let mut d1n_1 = ld(odd + 4);
+            let mut s0n_0 = sub_sar2(s1n_0, d1n_0, d1n_0, two);
+            let mut s0n_1 = sub_sar2(s1n_1, d1n_1, d1n_1, two);
+
+            let mut i = 0usize;
+            let mut j = 1usize;
+            while i + 3 < len {
+                let d1c_0 = d1n_0;
+                let s0c_0 = s0n_0;
+                let d1c_1 = d1n_1;
+                let s0c_1 = s0n_1;
+
+                s1n_0 = ld(j * stride);
+                s1n_1 = ld(j * stride + 4);
+                d1n_0 = ld(odd + j * stride);
+                d1n_1 = ld(odd + j * stride + 4);
+                s0n_0 = sub_sar2(s1n_0, d1c_0, d1n_0, two);
+                s0n_1 = sub_sar2(s1n_1, d1c_1, d1n_1, two);
+
+                st(PARALLEL_COLS_53 * i, s0c_0);
+                st(PARALLEL_COLS_53 * i + 4, s0c_1);
+                st(
+                    PARALLEL_COLS_53 * (i + 1),
+                    _mm_add_epi32(d1c_0, _mm_srai_epi32(_mm_add_epi32(s0c_0, s0n_0), 1)),
+                );
+                st(
+                    PARALLEL_COLS_53 * (i + 1) + 4,
+                    _mm_add_epi32(d1c_1, _mm_srai_epi32(_mm_add_epi32(s0c_1, s0n_1), 1)),
+                );
+                i += 2;
+                j += 1;
+            }
+
+            st(PARALLEL_COLS_53 * i, s0n_0);
+            st(PARALLEL_COLS_53 * i + 4, s0n_1);
+
+            if len & 1 != 0 {
+                let s = ((len - 1) / 2) * stride;
+                let t0 = sub_sar2(ld(s), d1n_0, d1n_0, two);
+                st(PARALLEL_COLS_53 * (len - 1), t0);
+                st(
+                    PARALLEL_COLS_53 * (len - 2),
+                    _mm_add_epi32(d1n_0, _mm_srai_epi32(_mm_add_epi32(s0n_0, t0), 1)),
+                );
+                let t1 = sub_sar2(ld(s + 4), d1n_1, d1n_1, two);
+                st(PARALLEL_COLS_53 * (len - 1) + 4, t1);
+                st(
+                    PARALLEL_COLS_53 * (len - 2) + 4,
+                    _mm_add_epi32(d1n_1, _mm_srai_epi32(_mm_add_epi32(s0n_1, t1), 1)),
+                );
+            } else {
+                st(PARALLEL_COLS_53 * (len - 1), _mm_add_epi32(d1n_0, s0n_0));
+                st(PARALLEL_COLS_53 * (len - 1) + 4, _mm_add_epi32(d1n_1, s0n_1));
+            }
+
+            idwt53_v_final_memcpy(base, tp, len, stride);
+        }
+    }
+
+    /// Vertical inverse 5/3 for `PARALLEL_COLS_53` columns, top-most on odd
+    /// coordinate. Original: `opj_idwt53_v_cas1_mcols_SIMD` (SSE2 path).
+    #[target_feature(enable = "sse2")]
+    pub unsafe fn idwt53_v_cas1_mcols_sse2(
+        tmp: &mut [i32],
+        sn: i32,
+        len: i32,
+        tiledp_col: &mut [i32],
+        stride: usize,
+    ) {
+        assert!(len > 2);
+        let sn = sn as usize;
+        let len = len as usize;
+        let base = tiledp_col.as_mut_ptr();
+        let tp = tmp.as_mut_ptr();
+        // in_even = &tiledp_col[sn * stride]; in_odd = &tiledp_col[0]
+        let even = sn * stride;
+        unsafe {
+            let two = _mm_set1_epi32(2);
+            let ld = |off: usize| _mm_loadu_si128(base.add(off) as *const __m128i);
+            let st = |off: usize, v: __m128i| _mm_storeu_si128(tp.add(off) as *mut __m128i, v);
+
+            let mut s1_0 = ld(even + stride);
+            let mut dc_0 = sub_sar2(ld(0), ld(even), s1_0, two);
+            st(0, _mm_add_epi32(ld(even), dc_0));
+            let mut s1_1 = ld(even + stride + 4);
+            let mut dc_1 = sub_sar2(ld(4), ld(even + 4), s1_1, two);
+            st(4, _mm_add_epi32(ld(even + 4), dc_1));
+
+            let extra = if len & 1 == 0 { 1usize } else { 0 };
+            let mut i = 1usize;
+            let mut j = 1usize;
+            while i + 2 + extra < len {
+                let s2_0 = ld(even + (j + 1) * stride);
+                let s2_1 = ld(even + (j + 1) * stride + 4);
+                let dn_0 = sub_sar2(ld(j * stride), s1_0, s2_0, two);
+                let dn_1 = sub_sar2(ld(j * stride + 4), s1_1, s2_1, two);
+
+                st(PARALLEL_COLS_53 * i, dc_0);
+                st(PARALLEL_COLS_53 * i + 4, dc_1);
+                st(
+                    PARALLEL_COLS_53 * (i + 1),
+                    _mm_add_epi32(s1_0, _mm_srai_epi32(_mm_add_epi32(dn_0, dc_0), 1)),
+                );
+                st(
+                    PARALLEL_COLS_53 * (i + 1) + 4,
+                    _mm_add_epi32(s1_1, _mm_srai_epi32(_mm_add_epi32(dn_1, dc_1), 1)),
+                );
+                dc_0 = dn_0;
+                s1_0 = s2_0;
+                dc_1 = dn_1;
+                s1_1 = s2_1;
+                i += 2;
+                j += 1;
+            }
+            st(PARALLEL_COLS_53 * i, dc_0);
+            st(PARALLEL_COLS_53 * i + 4, dc_1);
+
+            if len & 1 == 0 {
+                let s = (len / 2 - 1) * stride;
+                let dn_0 = sub_sar2(ld(s), s1_0, s1_0, two);
+                let dn_1 = sub_sar2(ld(s + 4), s1_1, s1_1, two);
+                st(
+                    PARALLEL_COLS_53 * (len - 2),
+                    _mm_add_epi32(s1_0, _mm_srai_epi32(_mm_add_epi32(dn_0, dc_0), 1)),
+                );
+                st(
+                    PARALLEL_COLS_53 * (len - 2) + 4,
+                    _mm_add_epi32(s1_1, _mm_srai_epi32(_mm_add_epi32(dn_1, dc_1), 1)),
+                );
+                st(PARALLEL_COLS_53 * (len - 1), dn_0);
+                st(PARALLEL_COLS_53 * (len - 1) + 4, dn_1);
+            } else {
+                st(PARALLEL_COLS_53 * (len - 1), _mm_add_epi32(s1_0, dc_0));
+                st(PARALLEL_COLS_53 * (len - 1) + 4, _mm_add_epi32(s1_1, dc_1));
+            }
+
+            idwt53_v_final_memcpy(base, tp, len, stride);
+        }
+    }
+
+    /// Store the row-major `tmp` scratch back to the strided tile columns.
+    /// Original: `opj_idwt53_v_final_memcpy`.
+    #[target_feature(enable = "sse2")]
+    #[inline]
+    unsafe fn idwt53_v_final_memcpy(base: *mut i32, tp: *const i32, len: usize, stride: usize) {
+        unsafe {
+            for r in 0..len {
+                _mm_storeu_si128(
+                    base.add(r * stride) as *mut __m128i,
+                    _mm_loadu_si128(tp.add(PARALLEL_COLS_53 * r) as *const __m128i),
+                );
+                _mm_storeu_si128(
+                    base.add(r * stride + 4) as *mut __m128i,
+                    _mm_loadu_si128(tp.add(PARALLEL_COLS_53 * r + 4) as *const __m128i),
+                );
+            }
+        }
+    }
+
+    /// 9/7 inverse lifting step 1 (scaling). Original: `opj_v8dwt_decode_step1_sse`.
+    #[target_feature(enable = "sse")]
+    pub unsafe fn v8dwt_decode_step1_sse(
+        w: &mut [V8],
+        off: usize,
+        start: u32,
+        end: u32,
+        c: f32,
+    ) {
+        let base = w.as_mut_ptr();
+        unsafe {
+            let vc = _mm_set1_ps(c);
+            let mut i = start;
+            while i < end {
+                let p = (*base.add(off + i as usize * 2)).f.as_mut_ptr();
+                _mm_storeu_ps(p, _mm_mul_ps(_mm_loadu_ps(p), vc));
+                _mm_storeu_ps(p.add(4), _mm_mul_ps(_mm_loadu_ps(p.add(4)), vc));
+                i += 1;
+            }
+        }
+    }
+
+    /// 9/7 inverse lifting step 2. Original: `opj_v8dwt_decode_step2_sse`.
+    #[target_feature(enable = "sse")]
+    pub unsafe fn v8dwt_decode_step2_sse(
+        w: &mut [V8],
+        l_off: usize,
+        w_off: usize,
+        start: u32,
+        end: u32,
+        m: u32,
+        mut c: f32,
+    ) {
+        debug_assert_eq!(NB_ELTS_V8, 8);
+        let base = w.as_mut_ptr();
+        let mut fl = l_off;
+        let mut fw = w_off;
+        let imax = end.min(m);
+        if start > 0 {
+            fw += 2 * start as usize;
+            fl = fw - 2;
+        }
+        unsafe {
+            let mut vc = _mm_set1_ps(c);
+            let mut i = start;
+            while i < imax {
+                let pl = (*base.add(fl)).f.as_ptr();
+                let pw = (*base.add(fw)).f.as_ptr();
+                let pwm1 = (*base.add(fw - 1)).f.as_mut_ptr();
+                let r0 = _mm_add_ps(
+                    _mm_loadu_ps(pwm1),
+                    _mm_mul_ps(_mm_add_ps(_mm_loadu_ps(pl), _mm_loadu_ps(pw)), vc),
+                );
+                _mm_storeu_ps(pwm1, r0);
+                let r1 = _mm_add_ps(
+                    _mm_loadu_ps(pwm1.add(4)),
+                    _mm_mul_ps(_mm_add_ps(_mm_loadu_ps(pl.add(4)), _mm_loadu_ps(pw.add(4))), vc),
+                );
+                _mm_storeu_ps(pwm1.add(4), r1);
+                fl = fw;
+                fw += 2;
+                i += 1;
+            }
+            if m < end {
+                assert!(m + 1 == end);
+                c += c;
+                vc = _mm_set1_ps(c);
+                let pl = (*base.add(fl)).f.as_ptr();
+                let pwm1 = (*base.add(fw - 1)).f.as_mut_ptr();
+                let r0 = _mm_add_ps(_mm_loadu_ps(pwm1), _mm_mul_ps(_mm_loadu_ps(pl), vc));
+                _mm_storeu_ps(pwm1, r0);
+                let r1 = _mm_add_ps(
+                    _mm_loadu_ps(pwm1.add(4)),
+                    _mm_mul_ps(_mm_loadu_ps(pl.add(4)), vc),
+                );
+                _mm_storeu_ps(pwm1.add(4), r1);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64")))]
+mod simd_tests {
+    use super::*;
+
+    // Deterministic pseudo-random stream (LCG).
+    fn lcg(seed: &mut u64) -> i32 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (*seed >> 33) as i32
+    }
+
+    fn lcg_i(seed: &mut u64, range: i32) -> i32 {
+        lcg(seed).rem_euclid(range) - range / 2
+    }
+
+    fn lcg_f(seed: &mut u64) -> f32 {
+        lcg(seed) as f32 / 4096.0
+    }
+
+    // For a 5/3 vertical transform of `len` samples with the given `cas`, the
+    // standard split into low (sn) / high (dn) counts.
+    fn split(len: i32, cas: i32) -> (i32, i32) {
+        if cas == 0 {
+            ((len + 1) / 2, len / 2)
+        } else {
+            (len / 2, (len + 1) / 2)
+        }
+    }
+
+    #[test]
+    fn idwt53_v_cas0_mcols_simd_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse2") {
+            return;
+        }
+        let stride = PARALLEL_COLS_53 + 5; // non-trivial stride, > 8 columns
+        for len in [2i32, 3, 4, 5, 6, 7, 8, 9, 16, 17, 33, 64, 65] {
+            let (sn, _dn) = split(len, 0);
+            let rows = (len as usize + 2) * stride + PARALLEL_COLS_53;
+            let mut seed = 0xC0FFEE ^ (len as u64);
+            let src: Vec<i32> = (0..rows).map(|_| lcg_i(&mut seed, 1 << 20)).collect();
+
+            let mut a = src.clone();
+            let mut b = src.clone();
+            let mut tmp_a = vec![0i32; PARALLEL_COLS_53 * len as usize];
+            let mut tmp_b = vec![0i32; PARALLEL_COLS_53 * len as usize];
+
+            idwt53_v_cas0_mcols_scalar(&mut tmp_a, sn, len, &mut a, stride);
+            unsafe {
+                x86_simd::idwt53_v_cas0_mcols_sse2(&mut tmp_b, sn, len, &mut b, stride);
+            }
+            assert_eq!(a, b, "cas0 len={len}");
+        }
+    }
+
+    #[test]
+    fn idwt53_v_cas1_mcols_simd_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse2") {
+            return;
+        }
+        let stride = PARALLEL_COLS_53 + 5;
+        for len in [3i32, 4, 5, 6, 7, 8, 9, 16, 17, 33, 64, 65] {
+            let (sn, _dn) = split(len, 1);
+            let rows = (len as usize + 2) * stride + PARALLEL_COLS_53;
+            let mut seed = 0xBADC0DE ^ (len as u64);
+            let src: Vec<i32> = (0..rows).map(|_| lcg_i(&mut seed, 1 << 20)).collect();
+
+            let mut a = src.clone();
+            let mut b = src.clone();
+            let mut tmp_a = vec![0i32; PARALLEL_COLS_53 * len as usize];
+            let mut tmp_b = vec![0i32; PARALLEL_COLS_53 * len as usize];
+
+            idwt53_v_cas1_mcols_scalar(&mut tmp_a, sn, len, &mut a, stride);
+            unsafe {
+                x86_simd::idwt53_v_cas1_mcols_sse2(&mut tmp_b, sn, len, &mut b, stride);
+            }
+            assert_eq!(a, b, "cas1 len={len}");
+        }
+    }
+
+    fn bits(w: &[V8]) -> Vec<u32> {
+        w.iter().flat_map(|v| v.f.iter().map(|x| x.to_bits())).collect()
+    }
+
+    #[test]
+    fn v8dwt_decode_step1_simd_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        for n in [2usize, 3, 4, 8, 16, 33] {
+            for (start, end) in [(0u32, n as u32), (1, n as u32), (0, (n as u32).min(1))] {
+                if end > n as u32 {
+                    continue;
+                }
+                let mut seed = 0x1357 ^ (n as u64) ^ ((start as u64) << 20) ^ ((end as u64) << 40);
+                let total = 2 * n; // off=0, up to index 2*(end-1)
+                let src: Vec<V8> = (0..total)
+                    .map(|_| {
+                        let mut f = [0f32; NB_ELTS_V8];
+                        for x in &mut f {
+                            *x = lcg_f(&mut seed);
+                        }
+                        V8 { f }
+                    })
+                    .collect();
+                let c = lcg_f(&mut seed);
+                let mut a = src.clone();
+                let mut b = src.clone();
+                opj_v8dwt_decode_step1_scalar(&mut a, 0, start, end, c);
+                unsafe {
+                    x86_simd::v8dwt_decode_step1_sse(&mut b, 0, start, end, c);
+                }
+                assert_eq!(bits(&a), bits(&b), "step1 n={n} start={start} end={end}");
+            }
+        }
+    }
+
+    #[test]
+    fn v8dwt_decode_step2_simd_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        // Cover: start==0 and start>0; m>=end (no tail) and m<end (doubling tail).
+        for n in [3usize, 4, 5, 8, 16] {
+            let cases: &[(usize, usize, u32, u32, u32)] = &[
+                // (l_off, w_off, start, end, m)
+                (0, 2, 0, n as u32, n as u32),
+                (0, 2, 0, n as u32, (n as u32).saturating_sub(1)),
+                (0, 2, 1, n as u32, n as u32),
+                (1, 1, 0, (n as u32).saturating_sub(1), n as u32),
+                (1, 3, 2, n as u32, n as u32),
+            ];
+            for &(l_off, w_off, start, end, m) in cases {
+                // Buffer must cover the largest V8 index touched:
+                // fw reaches w_off + 2*end (writes fw-1). Size generously.
+                let total = w_off + 2 * end as usize + 4;
+                let mut seed =
+                    0x2468 ^ (n as u64) ^ ((w_off as u64) << 8) ^ ((start as u64) << 24)
+                        ^ ((end as u64) << 36) ^ ((m as u64) << 48);
+                let src: Vec<V8> = (0..total)
+                    .map(|_| {
+                        let mut f = [0f32; NB_ELTS_V8];
+                        for x in &mut f {
+                            *x = lcg_f(&mut seed);
+                        }
+                        V8 { f }
+                    })
+                    .collect();
+                let c = lcg_f(&mut seed);
+                let mut a = src.clone();
+                let mut b = src.clone();
+                opj_v8dwt_decode_step2_scalar(&mut a, l_off, w_off, start, end, m, c);
+                unsafe {
+                    x86_simd::v8dwt_decode_step2_sse(&mut b, l_off, w_off, start, end, m, c);
+                }
+                assert_eq!(
+                    bits(&a),
+                    bits(&b),
+                    "step2 n={n} l={l_off} w={w_off} start={start} end={end} m={m}"
+                );
+            }
+        }
     }
 }
