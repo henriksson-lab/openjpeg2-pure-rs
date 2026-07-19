@@ -155,11 +155,23 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       `copy_default_tcp_and_create_tcd` was verified to genuinely need its block (kept).
     - **j2k progress:** unsafe fns 134 → ~110 via the patterns above (size/compare
       helpers, `get_num_tp`, poc/coc/qcc/eoc writer pairs, `read_coc`, and the spurious
-      sweep). **Crate-wide `unsafe fn` count 435 → 245 (~44%), and the spurious sweep is at a fixpoint.** Remaining j2k unsafe is
-      the harder tier: raw C-string fields (`m_cp.comment` in `write_com`), thinly
-      gate-covered marker writers (tlm/rgn/mct-mcc-mco/cbd records), the `read_*`
-      markers that alias `default_tcp`, and the structural lifetime cases (borrowed
-      `image`/stream). jp2 unsafe fns also reduced (find_handler pair + box readers).
+      sweep). **Crate-wide `unsafe fn` count 435 → 209 (~52%), spurious sweep at a
+      fixpoint.** Remaining j2k unsafe is the harder tier: raw C-string fields
+      (`m_cp.comment` in `write_com`), thinly gate-covered marker writers
+      (tlm/rgn/mct-mcc-mco/cbd records), the `read_*` markers that alias `default_tcp`,
+      and the structural lifetime cases (borrowed `image`/stream).
+    - **jp2 module essentially done: 50 → 3.** Box readers (ihdr/ftyp/colr/bpcc/pclr/
+      cmap/cdef, check_color, apply_cdef) via storage-index + drop the c2rust
+      `jp2 as *mut` artifact; the procedure-execution chain (`exec` + read_header/
+      end_decompress/end_compress/start_compress) via `mem::replace` to break the
+      list-borrow self-alias; the box-reading dispatch (read_jp2h/read_header_procedure)
+      by retyping the handler fn-pointer from `unsafe fn` to safe `fn` (all handlers
+      are now safe); the thin j2k-forwarding wrappers (decode/decode_tile/encode/…) by
+      localizing the still-unsafe j2k call; `create`/`default_validation`/color-post.
+      Verified byte-exact on the `.jph` decode path (probed to confirm the fixtures
+      exercise the jp2 boxes). Remaining 3: `apply_pclr` + `setup_encoder` (JP2
+      palette/encode — NOT in the fixture set, so unverifiable without new fixtures)
+      and `jpip_write_iptr` (raw-pointer *argument* → correctly stays `unsafe fn`).
 - [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
   and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
   and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
