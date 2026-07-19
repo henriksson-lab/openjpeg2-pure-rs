@@ -213,9 +213,27 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     / `TcdError` (e.g. `write_coc/qcc_in_memory`, tcd tile ops) rather than bare bool.
   - [ ] apply the same `&mut dyn` / `Result` treatment comprehensively across
     j2k/jp2/tcd (bulk still uses bool/Option + the EventReporter mutex plumbing).
-- [ ] **P4 — Replace C-isms.** Procedure/validation function-pointer lists → direct
+- [~] **P4 — Replace C-isms.** Procedure/validation function-pointer lists → direct
   typed calls; `CodecStream` → `std::io::{Read,Seek}`-based; drop defensive checks
   that only existed to mirror C control flow.
+  - [x] dropped the dead `p_cstr_index` parameter from the whole t2 **decode**
+    chain (`opj_t2_decode_packets`/`opj_tcd_t2_decode`/`opj_tcd_decode_tile` +
+    the j2k caller). It was a pure c2rust dead-C-ism: the caller type-punned
+    `opj_codestream_index` → `*mut opj_codestream_info_v2`, the tcd layers
+    forwarded it unchanged, and `t2_decode_packets` discarded it (`let _ = …`).
+  - [ ] **THE gating structural blocker for the whole remaining unsafe surface:**
+    `opj_tcd` holds **borrowed** raw pointers `image: *mut opj_image`,
+    `cp: *mut opj_cp`, `tcp: *mut opj_tcp` (views into caller-owned state, **no
+    storage sibling** — unlike `tcd_image`, which has `tcd_image_storage`). Every
+    remaining tcd/t2 function derefs at least one of these, so they cannot go safe
+    until `opj_tcd` either gains a lifetime parameter (`opj_tcd<'a>` with
+    `&'a mut opj_image` / `&'a opj_cp`) or those leaves are passed in as arguments.
+    That single change unblocks: the deep tile-tree walks (`t2` packet
+    read/write/skip, `tcd` `makelayer`/`rateallocate`), the raw-ptr-arg
+    orchestrators, and the `init_tile` family. It is a cross-module signature
+    refactor that needs its own session + full re-verification (the deep walks are
+    only *thinly* covered — decode by parity, encode rate-alloc only by the lossy
+    round-trip within tolerance), so it must not be rushed against the safety net.
 - [ ] **P5 — Types & public API.** Rename `opj_*`/snake_case-C structs to Rust
   conventions; encapsulate fields; expose a small safe API (`Decoder`, `Image`,
   `Codec`); make the CLI a thin client of it.
