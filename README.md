@@ -14,9 +14,12 @@ reference.
   bit-for-bit on the fixture set (the one known deviation is a ±1 rounding
   difference on some 9/7 lossy images — the same cross-platform float-association
   difference OpenJPEG's own CI documents).
-- **Refactor in progress:** crate-wide `unsafe fn` count reduced ~34% from the
-  c2rust baseline; `#![deny(unsafe_op_in_unsafe_fn)]` is enforced. See
-  `REFACTOR_ROADMAP.md` for the phased plan and current state.
+- **Zero `unsafe fn`:** the crate-wide `unsafe fn` count is down from 435
+  (c2rust baseline) to **0** — every entry point is a safe `pub fn`, with only
+  localized, `# Safety`-documented `unsafe` blocks over codec-owned raw buffers.
+  `#![deny(unsafe_op_in_unsafe_fn)]` is enforced. See `REFACTOR_ROADMAP.md`.
+- **Multi-threaded decode/encode** via a portable pure-`std` thread pool
+  (`--threads N` or `OPJ_NUM_THREADS`); byte-exact regardless of thread count.
 
 ## Building and testing
 
@@ -31,9 +34,58 @@ Two safety nets run under `cargo test` and must stay green after every change:
 - **Decode parity** (`tests/parity.rs` + `tools/parity_check.sh`): decodes each
   fixture with the CLI and compares the md5 of the output PGM to a baseline
   captured while byte-exact with C.
-- **Encode round-trip** (`tests/roundtrip.rs`, 9 configs): lossless
+- **Encode round-trip** (`tests/roundtrip.rs`, 10 configs): lossless
   encode→decode must be bit-exact; covers grayscale/RGB, 8/12/16-bit, ±MCT, and
   irreversible paths.
+
+## Benchmarks
+
+Decode speed, peak memory (RSS), and parity vs. the OpenJPEG **C reference**
+(`opj_decompress`), at 1 and 8 threads. Reproduce with:
+
+```sh
+# build the C reference once
+cmake -S openjpeg -B scratchpad/opj_c_build -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_CODEC=ON -DBUILD_THIRDPARTY=ON
+cmake --build scratchpad/opj_c_build -j --target opj_decompress
+# run the benchmark (verifies parity, then times with hyperfine)
+tools/benchmark.sh
+```
+
+**Fairness controls** (enforced by `tools/benchmark.sh`): both are release/-O
+builds; identical input; output to a tmpfs so I/O is equal and not the
+bottleneck; wall time via `hyperfine` (warmup + ≥12 runs, mean ± σ); peak RSS via
+`/usr/bin/time` (min of 3); same thread counts (`-threads N` for C, `--threads N`
+for Rust). **Timing only runs after the decoded raster is verified byte-identical
+between C, Rust-1-thread, and Rust-N-thread** — so every row compares the same
+work.
+
+Machine: Intel Xeon Gold 6138 (40 cores) @ 2.0 GHz, rustc 1.92, gcc -O3.
+
+| Fixture (decoded size) | C 1-thr | C 8-thr | Rust 1-thr | Rust 8-thr | Peak RSS (C / Rust-8) |
+|---|---:|---:|---:|---:|---:|
+| `ojph-ht.jhc` (2717×3701, HTJ2K) | 439 ± 32 ms | 442 ± 13 ms | 553 ± 21 ms | **389 ± 6 ms** | 122 / 124 MB |
+| `oht-ht.jhc` (~10 MP, HTJ2K)      | 412 ± 9 ms  | 440 ± 14 ms | 530 ± 8 ms  | **397 ± 7 ms** | 122 / 124 MB |
+| `Bretagne1_ht.j2k` (640×480)      | 32 ± 7 ms   | 36 ± 3 ms   | 57 ± 4 ms   | **29 ± 2 ms**  | 6.9 / 5.9 MB |
+
+**Parity:** byte-exact — the decoded raster is identical to the C reference for
+all fixtures at every thread count (only the PGM header differs: the C tool emits
+an `#OpenJPEG` comment line, this CLI does not).
+
+**Reading the numbers (honest summary):**
+
+- **Single-threaded, Rust is slower than C** — ~1.3× on the large images, ~1.8× on
+  the small one (fixed startup/allocation overhead is a larger share there). This
+  is the current cost of the safe-Rust port; the hot DWT/T1 loops are not yet
+  tuned.
+- **Rust's threading scales** (1.3–2.0×), so **Rust at 8 threads is the fastest
+  configuration on every fixture**, including beating C at any thread count.
+- **C's `-threads` barely helps these HTJ2K decodes** (flat to slightly slower):
+  its user-time roughly doubles but wall time doesn't drop, i.e. poor parallel
+  efficiency on this workload — whereas the Rust pool converts the extra cores
+  into real speedup.
+- **Peak RSS is on par** (within ~2%); on the small image the Rust decoder
+  actually uses less.
 
 ## Usage
 
