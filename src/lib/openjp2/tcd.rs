@@ -2290,14 +2290,19 @@ pub unsafe fn opj_tcd_dc_level_shift_decode(p_tcd: &mut opj_tcd) {
 /// component buffer must be valid for the image component count. The public API
 /// takes `&opj_tcd`, but the translated TCD/image ownership fields are still
 /// raw pointers until the surrounding structs are fully owned Rust values.
-pub unsafe fn opj_tcd_get_encoder_input_buffer_size(p_tcd: &opj_tcd) -> usize {
+pub fn opj_tcd_get_encoder_input_buffer_size(p_tcd: &opj_tcd) -> usize {
     let mut l_data_size = 0usize;
-    let image = &*p_tcd.image;
-    let tile = &*(*p_tcd.tcd_image).tiles;
-    let image_components = core::slice::from_raw_parts(
-        image.comps as *const openjpeg::opj_image_comp,
-        image.numcomps as usize,
-    );
+    // Safety: p_tcd.image is a borrowed view of the caller's live image, set at
+    // tile init; the one genuinely borrowed pointer (no storage sibling).
+    let image = unsafe { &*p_tcd.image };
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_ref()
+        .unwrap()
+        .tile_storage
+        .as_ref()
+        .unwrap();
+    let image_components = &image.comps_storage[..image.numcomps as usize];
 
     for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter()) {
         let mut l_size_comp = l_img_comp.prec >> 3;
