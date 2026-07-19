@@ -3003,69 +3003,55 @@ pub fn opj_j2k_merge_ppm(cp: &mut opj_cp, p_manager: &mut dyn event::EventReport
 }
 
 /// Original C function: `opj_j2k_read_ppt` (openjpeg/src/lib/openjp2/j2k.c:4132).
-pub unsafe fn opj_j2k_read_ppt(
+pub fn opj_j2k_read_ppt(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
-        if p_header_size < 2 {
-            p_manager.emit(event::EventKind::Error, c"Error reading PPT marker\n");
-            return 0;
-        }
-
-        let l_cp = &mut p_j2k.m_cp;
-        if l_cp.ppm {
-            p_manager.emit(event::EventKind::Error, c"Error reading PPT marker: packet header have been previously found in the main header (PPM marker).\n");
-            return 0;
-        }
-
-        let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-        (*l_tcp).ppt = true;
-
-        let mut offset = 0usize;
-        let l_z_ppt = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-        let marker_payload_size = p_header_size.wrapping_sub(1);
-
-        if (*l_tcp).ppt_markers.is_null() {
-            let l_new_count = l_z_ppt.wrapping_add(1);
-            (*l_tcp)
-                .ppt_markers_storage
-                .resize(l_new_count as usize, opj_ppx_struct::default());
-            (*l_tcp)
-                .ppt_marker_data_storage
-                .resize(l_new_count as usize, Vec::new());
-            (*l_tcp).ppt_markers = (*l_tcp).ppt_markers_storage.as_mut_ptr();
-            (*l_tcp).ppt_markers_count = l_new_count;
-        } else if (*l_tcp).ppt_markers_count <= l_z_ppt {
-            let l_new_count = l_z_ppt.wrapping_add(1);
-            (*l_tcp)
-                .ppt_markers_storage
-                .resize(l_new_count as usize, opj_ppx_struct::default());
-            (*l_tcp)
-                .ppt_marker_data_storage
-                .resize(l_new_count as usize, Vec::new());
-            (*l_tcp).ppt_markers = (*l_tcp).ppt_markers_storage.as_mut_ptr();
-            (*l_tcp).ppt_markers_count = l_new_count;
-        }
-
-        let l_ppt_markers = (*l_tcp).ppt_markers;
-        let l_current_ppt_marker = l_ppt_markers.add(l_z_ppt as usize);
-        if !(*l_current_ppt_marker).m_data.is_null() {
-            p_manager.emit(event::EventKind::Error, c"Zppt already read\n");
-            return 0;
-        }
-
-        (&mut (*l_tcp).ppt_marker_data_storage)[l_z_ppt as usize] =
-            p_header_data[offset..].to_vec();
-        (*l_current_ppt_marker).m_data =
-            (&mut (*l_tcp).ppt_marker_data_storage)[l_z_ppt as usize].as_mut_ptr();
-        (*l_current_ppt_marker).m_data_size = marker_payload_size;
-
-        1
+    let p_header_size = p_header_data.len() as u32;
+    if p_header_size < 2 {
+        p_manager.emit(event::EventKind::Error, c"Error reading PPT marker\n");
+        return 0;
     }
+
+    if p_j2k.m_cp.ppm {
+        p_manager.emit(event::EventKind::Error, c"Error reading PPT marker: packet header have been previously found in the main header (PPM marker).\n");
+        return 0;
+    }
+
+    let tile = p_j2k.m_current_tile_number as usize;
+    let l_tcp = &mut p_j2k.m_cp.tcps_storage[tile];
+    l_tcp.ppt = true;
+
+    let mut offset = 0usize;
+    let l_z_ppt = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    offset += 1;
+    let marker_payload_size = p_header_size.wrapping_sub(1);
+
+    if l_tcp.ppt_markers.is_null() || l_tcp.ppt_markers_count <= l_z_ppt {
+        let l_new_count = l_z_ppt.wrapping_add(1);
+        l_tcp
+            .ppt_markers_storage
+            .resize(l_new_count as usize, opj_ppx_struct::default());
+        l_tcp
+            .ppt_marker_data_storage
+            .resize(l_new_count as usize, Vec::new());
+        l_tcp.ppt_markers = l_tcp.ppt_markers_storage.as_mut_ptr();
+        l_tcp.ppt_markers_count = l_new_count;
+    }
+
+    if !l_tcp.ppt_markers_storage[l_z_ppt as usize].m_data.is_null() {
+        p_manager.emit(event::EventKind::Error, c"Zppt already read\n");
+        return 0;
+    }
+
+    l_tcp.ppt_marker_data_storage[l_z_ppt as usize] = p_header_data[offset..].to_vec();
+    let data_ptr = l_tcp.ppt_marker_data_storage[l_z_ppt as usize].as_mut_ptr();
+    let l_current_ppt_marker = &mut l_tcp.ppt_markers_storage[l_z_ppt as usize];
+    l_current_ppt_marker.m_data = data_ptr;
+    l_current_ppt_marker.m_data_size = marker_payload_size;
+
+    1
 }
 
 /// Original C function: `opj_j2k_merge_ppt` (openjpeg/src/lib/openjp2/j2k.c:4217).
