@@ -1865,58 +1865,64 @@ pub fn opj_j2k_read_com(
 }
 
 /// Original C function: `opj_j2k_write_cod` (openjpeg/src/lib/openjp2/j2k.c:2582).
-pub unsafe fn opj_j2k_write_cod(
+pub fn opj_j2k_write_cod(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_cp = &mut p_j2k.m_cp;
-        let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-        let l_code_size = 9 + opj_j2k_get_sp_cod_sp_coc_size(p_j2k, p_j2k.m_current_tile_number, 0);
-        let mut l_remaining_size = l_code_size;
+    let tile = p_j2k.m_current_tile_number as usize;
+    let l_code_size = 9 + opj_j2k_get_sp_cod_sp_coc_size(p_j2k, p_j2k.m_current_tile_number, 0);
+    let mut l_remaining_size = l_code_size;
 
-        let mut l_header_data = vec![0u8; l_code_size as usize];
-        let mut offset = 0usize;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_COD, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_code_size - 2, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).csty, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).prg as u32, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).numlayers, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).mct, 1);
-        offset += 1;
+    // Copy the tcp scalars before the write_sp_cod_sp_coc call re-borrows p_j2k.
+    let (csty, prg, numlayers, mct) = {
+        let l_tcp = &p_j2k.m_cp.tcps_storage[tile];
+        (l_tcp.csty, l_tcp.prg, l_tcp.numlayers, l_tcp.mct)
+    };
 
-        l_remaining_size -= 9;
-        if !opj_j2k_write_sp_cod_sp_coc(
+    let mut l_header_data = vec![0u8; l_code_size as usize];
+    let mut offset = 0usize;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_COD, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_code_size - 2, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], csty, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], prg as u32, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], numlayers, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], mct, 1);
+    offset += 1;
+
+    l_remaining_size -= 9;
+    // Safety: opj_j2k_write_sp_cod_sp_coc is still an unsafe function.
+    let ok = unsafe {
+        opj_j2k_write_sp_cod_sp_coc(
             p_j2k,
             p_j2k.m_current_tile_number,
             0,
             &mut l_header_data[offset..],
             &mut l_remaining_size,
             p_manager,
-        ) {
-            p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
-            return false;
-        }
-
-        if l_remaining_size != 0 {
-            p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
-            return false;
-        }
-
-        if p_stream.write(&l_header_data[..l_code_size as usize], p_manager)
-            != Ok(l_code_size as usize)
-        {
-            return false;
-        }
-
-        true
+        )
+    };
+    if !ok {
+        p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
+        return false;
     }
+
+    if l_remaining_size != 0 {
+        p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
+        return false;
+    }
+
+    if p_stream.write(&l_header_data[..l_code_size as usize], p_manager) != Ok(l_code_size as usize)
+    {
+        return false;
+    }
+
+    true
 }
 
 /// Original C function: `opj_j2k_read_cod` (openjpeg/src/lib/openjp2/j2k.c:2665).
