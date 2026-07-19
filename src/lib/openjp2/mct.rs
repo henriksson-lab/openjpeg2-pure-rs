@@ -24,22 +24,28 @@ pub fn opj_mct_get_mct_norms_real() -> &'static [f64; 3] {
 }
 
 /// Original C function: `opj_mct_encode` (openjpeg/src/lib/openjp2/mct.c:76).
+///
+/// Dispatches to an SSE2 kernel when available (bit-exact with the scalar path:
+/// pure integer add/sub/arithmetic-shift), matching the C reference which is
+/// itself SSE2 on any x86-64 build.
 pub fn opj_mct_encode(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
     debug_assert_eq!(c0.len(), c1.len());
     debug_assert_eq!(c0.len(), c2.len());
-    let mut i = 0usize;
-    let len = c0.len();
-    while i < len {
-        let r = c0[i];
-        let g = c1[i];
-        let b = c2[i];
-        let y = r.wrapping_add(g.wrapping_mul(2)).wrapping_add(b) >> 2;
-        let u = b.wrapping_sub(g);
-        let v = r.wrapping_sub(g);
-        c0[i] = y;
-        c1[i] = u;
-        c2[i] = v;
-        i += 1;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse2") {
+        // Safety: sse2 confirmed present.
+        unsafe { x86_simd::mct_encode_sse2(c0, c1, c2) };
+        return;
+    }
+    mct_encode_scalar(c0, c1, c2);
+}
+
+fn mct_encode_scalar(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
+    for ((r, g), b) in c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut()) {
+        let (rr, gg, bb) = (*r, *g, *b);
+        *r = rr.wrapping_add(gg.wrapping_mul(2)).wrapping_add(bb) >> 2;
+        *g = bb.wrapping_sub(gg);
+        *b = rr.wrapping_sub(gg);
     }
 }
 
@@ -47,18 +53,22 @@ pub fn opj_mct_encode(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
 pub fn opj_mct_decode(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
     debug_assert_eq!(c0.len(), c1.len());
     debug_assert_eq!(c0.len(), c2.len());
-    let mut i = 0usize;
-    while i < c0.len() {
-        let y = c0[i];
-        let u = c1[i];
-        let v = c2[i];
-        let g = y.wrapping_sub(u.wrapping_add(v) >> 2);
-        let r = v.wrapping_add(g);
-        let b = u.wrapping_add(g);
-        c0[i] = r;
-        c1[i] = g;
-        c2[i] = b;
-        i += 1;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse2") {
+        // Safety: sse2 confirmed present.
+        unsafe { x86_simd::mct_decode_sse2(c0, c1, c2) };
+        return;
+    }
+    mct_decode_scalar(c0, c1, c2);
+}
+
+fn mct_decode_scalar(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
+    for ((y, u), v) in c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut()) {
+        let (yy, uu, vv) = (*y, *u, *v);
+        let g = yy.wrapping_sub(uu.wrapping_add(vv) >> 2);
+        *y = vv.wrapping_add(g);
+        *u = g;
+        *v = uu.wrapping_add(g);
     }
 }
 
@@ -68,21 +78,27 @@ pub fn opj_mct_getnorm(compno: u32) -> f64 {
 }
 
 /// Original C function: `opj_mct_encode_real` (openjpeg/src/lib/openjp2/mct.c:212).
+///
+/// The SSE kernel keeps the exact scalar operation order (`((r*YR)+(g*YG))+(b*YB)`,
+/// no FMA contraction), so it is bit-identical to the scalar path.
 pub fn opj_mct_encode_real(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
     debug_assert_eq!(c0.len(), c1.len());
     debug_assert_eq!(c0.len(), c2.len());
-    let mut i = 0usize;
-    while i < c0.len() {
-        let r = c0[i];
-        let g = c1[i];
-        let b = c2[i];
-        let y = 0.299f32 * r + 0.587f32 * g + 0.114f32 * b;
-        let u = -0.16875f32 * r - 0.331260f32 * g + 0.5f32 * b;
-        let v = 0.5f32 * r - 0.41869f32 * g - 0.08131f32 * b;
-        c0[i] = y;
-        c1[i] = u;
-        c2[i] = v;
-        i += 1;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse") {
+        // Safety: sse confirmed present.
+        unsafe { x86_simd::mct_encode_real_sse(c0, c1, c2) };
+        return;
+    }
+    mct_encode_real_scalar(c0, c1, c2);
+}
+
+fn mct_encode_real_scalar(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
+    for ((r, g), b) in c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut()) {
+        let (rr, gg, bb) = (*r, *g, *b);
+        *r = 0.299f32 * rr + 0.587f32 * gg + 0.114f32 * bb;
+        *g = -0.16875f32 * rr - 0.331260f32 * gg + 0.5f32 * bb;
+        *b = 0.5f32 * rr - 0.41869f32 * gg - 0.08131f32 * bb;
     }
 }
 
@@ -90,18 +106,21 @@ pub fn opj_mct_encode_real(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
 pub fn opj_mct_decode_real(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
     debug_assert_eq!(c0.len(), c1.len());
     debug_assert_eq!(c0.len(), c2.len());
-    let mut i = 0usize;
-    while i < c0.len() {
-        let y = c0[i];
-        let u = c1[i];
-        let v = c2[i];
-        let r = y + (v * 1.402f32);
-        let g = y - (u * 0.34413f32) - (v * 0.71414f32);
-        let b = y + (u * 1.772f32);
-        c0[i] = r;
-        c1[i] = g;
-        c2[i] = b;
-        i += 1;
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse") {
+        // Safety: sse confirmed present.
+        unsafe { x86_simd::mct_decode_real_sse(c0, c1, c2) };
+        return;
+    }
+    mct_decode_real_scalar(c0, c1, c2);
+}
+
+fn mct_decode_real_scalar(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
+    for ((y, u), v) in c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut()) {
+        let (yy, uu, vv) = (*y, *u, *v);
+        *y = yy + (vv * 1.402f32);
+        *u = yy - (uu * 0.34413f32) - (vv * 0.71414f32);
+        *v = yy + (uu * 1.772f32);
     }
 }
 
@@ -312,6 +331,229 @@ mod tests {
                     "irreversible MCT drift at {i},{c}: {got} vs {}",
                     p[c]
                 );
+            }
+        }
+    }
+}
+
+/// x86 SSE/SSE2 kernels for the reversible and irreversible MCT.
+///
+/// Straight translations of the OpenJPEG intrinsic paths (mct.c), using
+/// unaligned load/store since the tile buffers are not 16-byte aligned here. The
+/// scalar tail handles `len % 4`. Integer kernels are bit-exact with scalar by
+/// construction; the float kernels keep the scalar operation order (no FMA), so
+/// they are bit-exact too. Raw-pointer ops sit in explicit `unsafe` blocks
+/// (the crate enforces `deny(unsafe_op_in_unsafe_fn)`).
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod x86_simd {
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::*;
+
+    /// Forward reversible MCT (RCT). Original: `opj_mct_encode` SSE2 path.
+    #[target_feature(enable = "sse2")]
+    pub unsafe fn mct_encode_sse2(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
+        let len = c0.len();
+        let n4 = len & !3;
+        let (p0, p1, p2) = (c0.as_mut_ptr(), c1.as_mut_ptr(), c2.as_mut_ptr());
+        let mut i = 0usize;
+        unsafe {
+            while i < n4 {
+                let r = _mm_loadu_si128(p0.add(i) as *const __m128i);
+                let g = _mm_loadu_si128(p1.add(i) as *const __m128i);
+                let b = _mm_loadu_si128(p2.add(i) as *const __m128i);
+                let mut y = _mm_add_epi32(g, g);
+                y = _mm_add_epi32(y, b);
+                y = _mm_add_epi32(y, r);
+                y = _mm_srai_epi32(y, 2);
+                let u = _mm_sub_epi32(b, g);
+                let v = _mm_sub_epi32(r, g);
+                _mm_storeu_si128(p0.add(i) as *mut __m128i, y);
+                _mm_storeu_si128(p1.add(i) as *mut __m128i, u);
+                _mm_storeu_si128(p2.add(i) as *mut __m128i, v);
+                i += 4;
+            }
+        }
+        while i < len {
+            let (r, g, b) = (c0[i], c1[i], c2[i]);
+            c0[i] = r.wrapping_add(g.wrapping_mul(2)).wrapping_add(b) >> 2;
+            c1[i] = b.wrapping_sub(g);
+            c2[i] = r.wrapping_sub(g);
+            i += 1;
+        }
+    }
+
+    /// Inverse reversible MCT (RCT). Original: `opj_mct_decode` SSE2 path.
+    #[target_feature(enable = "sse2")]
+    pub unsafe fn mct_decode_sse2(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
+        let len = c0.len();
+        let n4 = len & !3;
+        let (p0, p1, p2) = (c0.as_mut_ptr(), c1.as_mut_ptr(), c2.as_mut_ptr());
+        let mut i = 0usize;
+        unsafe {
+            while i < n4 {
+                let y = _mm_loadu_si128(p0.add(i) as *const __m128i);
+                let u = _mm_loadu_si128(p1.add(i) as *const __m128i);
+                let v = _mm_loadu_si128(p2.add(i) as *const __m128i);
+                let g = _mm_sub_epi32(y, _mm_srai_epi32(_mm_add_epi32(u, v), 2));
+                let r = _mm_add_epi32(v, g);
+                let b = _mm_add_epi32(u, g);
+                _mm_storeu_si128(p0.add(i) as *mut __m128i, r);
+                _mm_storeu_si128(p1.add(i) as *mut __m128i, g);
+                _mm_storeu_si128(p2.add(i) as *mut __m128i, b);
+                i += 4;
+            }
+        }
+        while i < len {
+            let (y, u, v) = (c0[i], c1[i], c2[i]);
+            let g = y.wrapping_sub(u.wrapping_add(v) >> 2);
+            c0[i] = v.wrapping_add(g);
+            c1[i] = g;
+            c2[i] = u.wrapping_add(g);
+            i += 1;
+        }
+    }
+
+    /// Forward irreversible MCT (ICT). Original: `opj_mct_encode_real` SSE path.
+    #[target_feature(enable = "sse")]
+    pub unsafe fn mct_encode_real_sse(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
+        let (yr, yg, yb) = (_mm_set1_ps(0.299), _mm_set1_ps(0.587), _mm_set1_ps(0.114));
+        let (ur, ug, ub) = (_mm_set1_ps(-0.16875), _mm_set1_ps(-0.331260), _mm_set1_ps(0.5));
+        let (vr, vg, vb) = (_mm_set1_ps(0.5), _mm_set1_ps(-0.41869), _mm_set1_ps(-0.08131));
+        let len = c0.len();
+        let n4 = len & !3;
+        let (p0, p1, p2) = (c0.as_mut_ptr(), c1.as_mut_ptr(), c2.as_mut_ptr());
+        let mut i = 0usize;
+        unsafe {
+            while i < n4 {
+                let r = _mm_loadu_ps(p0.add(i));
+                let g = _mm_loadu_ps(p1.add(i));
+                let b = _mm_loadu_ps(p2.add(i));
+                let y = _mm_add_ps(_mm_add_ps(_mm_mul_ps(r, yr), _mm_mul_ps(g, yg)), _mm_mul_ps(b, yb));
+                let u = _mm_add_ps(_mm_add_ps(_mm_mul_ps(r, ur), _mm_mul_ps(g, ug)), _mm_mul_ps(b, ub));
+                let v = _mm_add_ps(_mm_add_ps(_mm_mul_ps(r, vr), _mm_mul_ps(g, vg)), _mm_mul_ps(b, vb));
+                _mm_storeu_ps(p0.add(i), y);
+                _mm_storeu_ps(p1.add(i), u);
+                _mm_storeu_ps(p2.add(i), v);
+                i += 4;
+            }
+        }
+        while i < len {
+            let (r, g, b) = (c0[i], c1[i], c2[i]);
+            c0[i] = 0.299 * r + 0.587 * g + 0.114 * b;
+            c1[i] = -0.16875 * r - 0.331260 * g + 0.5 * b;
+            c2[i] = 0.5 * r - 0.41869 * g - 0.08131 * b;
+            i += 1;
+        }
+    }
+
+    /// Inverse irreversible MCT (ICT). Original: `opj_mct_decode_real` SSE path.
+    #[target_feature(enable = "sse")]
+    pub unsafe fn mct_decode_real_sse(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
+        let (vrv, vgu, vgv, vbu) = (
+            _mm_set1_ps(1.402),
+            _mm_set1_ps(0.34413),
+            _mm_set1_ps(0.71414),
+            _mm_set1_ps(1.772),
+        );
+        let len = c0.len();
+        let n4 = len & !3;
+        let (p0, p1, p2) = (c0.as_mut_ptr(), c1.as_mut_ptr(), c2.as_mut_ptr());
+        let mut i = 0usize;
+        unsafe {
+            while i < n4 {
+                let y = _mm_loadu_ps(p0.add(i));
+                let u = _mm_loadu_ps(p1.add(i));
+                let v = _mm_loadu_ps(p2.add(i));
+                let r = _mm_add_ps(y, _mm_mul_ps(v, vrv));
+                let g = _mm_sub_ps(_mm_sub_ps(y, _mm_mul_ps(u, vgu)), _mm_mul_ps(v, vgv));
+                let b = _mm_add_ps(y, _mm_mul_ps(u, vbu));
+                _mm_storeu_ps(p0.add(i), r);
+                _mm_storeu_ps(p1.add(i), g);
+                _mm_storeu_ps(p2.add(i), b);
+                i += 4;
+            }
+        }
+        while i < len {
+            let (y, u, v) = (c0[i], c1[i], c2[i]);
+            c0[i] = y + (v * 1.402);
+            c1[i] = y - (u * 0.34413) - (v * 0.71414);
+            c2[i] = y + (u * 1.772);
+            i += 1;
+        }
+    }
+}
+
+#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64")))]
+mod simd_tests {
+    use super::*;
+
+    // Deterministic pseudo-random i32 stream (LCG); lengths cover the SIMD body
+    // plus every possible scalar-tail remainder (len % 4 in 0..=3).
+    fn lcg(seed: &mut u64) -> i32 {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (*seed >> 33) as i32
+    }
+
+    #[test]
+    fn mct_int_simd_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse2") {
+            return;
+        }
+        for len in [0usize, 1, 2, 3, 4, 5, 7, 8, 15, 33, 257] {
+            let mut s = 0x1234_5678u64;
+            let g0: Vec<i32> = (0..len).map(|_| lcg(&mut s) >> 8).collect();
+            let g1: Vec<i32> = (0..len).map(|_| lcg(&mut s) >> 8).collect();
+            let g2: Vec<i32> = (0..len).map(|_| lcg(&mut s) >> 8).collect();
+            for (name, f_scalar, f_simd) in [
+                (
+                    "encode",
+                    mct_encode_scalar as fn(&mut [i32], &mut [i32], &mut [i32]),
+                    opj_mct_encode as fn(&mut [i32], &mut [i32], &mut [i32]),
+                ),
+                ("decode", mct_decode_scalar, opj_mct_decode),
+            ] {
+                let (mut a0, mut a1, mut a2) = (g0.clone(), g1.clone(), g2.clone());
+                let (mut b0, mut b1, mut b2) = (g0.clone(), g1.clone(), g2.clone());
+                f_scalar(&mut a0, &mut a1, &mut a2);
+                f_simd(&mut b0, &mut b1, &mut b2); // dispatches to SSE2
+                assert_eq!(a0, b0, "{name} c0 len={len}");
+                assert_eq!(a1, b1, "{name} c1 len={len}");
+                assert_eq!(a2, b2, "{name} c2 len={len}");
+            }
+        }
+    }
+
+    #[test]
+    fn mct_real_simd_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        for len in [0usize, 1, 2, 3, 4, 5, 7, 8, 15, 33, 257] {
+            let mut s = 0x9e37_79b9u64;
+            let g0: Vec<f32> = (0..len).map(|_| lcg(&mut s) as f32 / 1024.0).collect();
+            let g1: Vec<f32> = (0..len).map(|_| lcg(&mut s) as f32 / 1024.0).collect();
+            let g2: Vec<f32> = (0..len).map(|_| lcg(&mut s) as f32 / 1024.0).collect();
+            for (name, f_scalar, f_simd) in [
+                (
+                    "encode_real",
+                    mct_encode_real_scalar as fn(&mut [f32], &mut [f32], &mut [f32]),
+                    opj_mct_encode_real as fn(&mut [f32], &mut [f32], &mut [f32]),
+                ),
+                ("decode_real", mct_decode_real_scalar, opj_mct_decode_real),
+            ] {
+                let (mut a0, mut a1, mut a2) = (g0.clone(), g1.clone(), g2.clone());
+                let (mut b0, mut b1, mut b2) = (g0.clone(), g1.clone(), g2.clone());
+                f_scalar(&mut a0, &mut a1, &mut a2);
+                f_simd(&mut b0, &mut b1, &mut b2); // dispatches to SSE
+                // bit-exact: same op order, no FMA
+                assert_eq!(a0.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                           b0.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "{name} c0 len={len}");
+                assert_eq!(a1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                           b1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "{name} c1 len={len}");
+                assert_eq!(a2.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                           b2.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "{name} c2 len={len}");
             }
         }
     }
