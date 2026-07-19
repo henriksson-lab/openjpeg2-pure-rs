@@ -259,37 +259,39 @@ pub fn opj_idwt53_h_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32])
 }
 
 /// Original C function: `opj_idwt53_h` (openjpeg/src/lib/openjp2/dwt.c:671).
-pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) { unsafe {
-    let dwt = &*dwt;
-    let sn = dwt.sn;
-    let len = sn + dwt.dn;
-    if dwt.cas == 0 {
-        if len > 1 {
-            opj_idwt53_h_cas0(
+pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
+    unsafe {
+        let dwt = &*dwt;
+        let sn = dwt.sn;
+        let len = sn + dwt.dn;
+        if dwt.cas == 0 {
+            if len > 1 {
+                opj_idwt53_h_cas0(
+                    core::slice::from_raw_parts_mut(dwt.mem, len as usize),
+                    sn,
+                    len,
+                    core::slice::from_raw_parts_mut(tiledp, len as usize),
+                );
+            }
+        } else if len == 1 {
+            *tiledp /= 2;
+        } else if len == 2 {
+            let out = dwt.mem;
+            let in_even = tiledp.add(sn as usize);
+            let in_odd = tiledp;
+            *out.add(1) = *in_odd - ((*in_even + 1) >> 1);
+            *out = *in_even + *out.add(1);
+            core::ptr::copy_nonoverlapping(dwt.mem, tiledp, len as usize);
+        } else if len > 2 {
+            opj_idwt53_h_cas1(
                 core::slice::from_raw_parts_mut(dwt.mem, len as usize),
                 sn,
                 len,
                 core::slice::from_raw_parts_mut(tiledp, len as usize),
             );
         }
-    } else if len == 1 {
-        *tiledp /= 2;
-    } else if len == 2 {
-        let out = dwt.mem;
-        let in_even = tiledp.add(sn as usize);
-        let in_odd = tiledp;
-        *out.add(1) = *in_odd - ((*in_even + 1) >> 1);
-        *out = *in_even + *out.add(1);
-        core::ptr::copy_nonoverlapping(dwt.mem, tiledp, len as usize);
-    } else if len > 2 {
-        opj_idwt53_h_cas1(
-            core::slice::from_raw_parts_mut(dwt.mem, len as usize),
-            sn,
-            len,
-            core::slice::from_raw_parts_mut(tiledp, len as usize),
-        );
     }
-}}
+}
 
 /// Original C function: `opj_idwt53_v_cas0_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:773).
 pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
@@ -298,17 +300,19 @@ pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
     len: i32,
     tiledp_col: *mut i32,
     stride: usize,
-) { unsafe {
-    for c in 0..PARALLEL_COLS_53 {
-        opj_idwt3_v_cas0(
-            core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
-            sn,
-            len,
-            core::slice::from_raw_parts_mut(tiledp_col.add(c), (len as usize - 1) * stride + 1),
-            stride,
-        );
+) {
+    unsafe {
+        for c in 0..PARALLEL_COLS_53 {
+            opj_idwt3_v_cas0(
+                core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
+                sn,
+                len,
+                core::slice::from_raw_parts_mut(tiledp_col.add(c), (len as usize - 1) * stride + 1),
+                stride,
+            );
+        }
     }
-}}
+}
 
 /// Original C function: `opj_idwt53_v_cas1_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:880).
 pub unsafe fn opj_idwt53_v_cas1_mcols_simd(
@@ -317,17 +321,19 @@ pub unsafe fn opj_idwt53_v_cas1_mcols_simd(
     len: i32,
     tiledp_col: *mut i32,
     stride: usize,
-) { unsafe {
-    for c in 0..PARALLEL_COLS_53 {
-        opj_idwt3_v_cas1(
-            core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
-            sn,
-            len,
-            core::slice::from_raw_parts_mut(tiledp_col.add(c), (len as usize - 1) * stride + 1),
-            stride,
-        );
+) {
+    unsafe {
+        for c in 0..PARALLEL_COLS_53 {
+            opj_idwt3_v_cas1(
+                core::slice::from_raw_parts_mut(tmp.add(c * len as usize), len as usize),
+                sn,
+                len,
+                core::slice::from_raw_parts_mut(tiledp_col.add(c), (len as usize - 1) * stride + 1),
+                stride,
+            );
+        }
     }
-}}
+}
 
 /// Original C function: `opj_idwt3_v_cas0` (openjpeg/src/lib/openjp2/dwt.c:998).
 pub fn opj_idwt3_v_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i32], stride: usize) {
@@ -406,67 +412,75 @@ pub unsafe fn opj_idwt53_v(
     mut tiledp_col: *mut i32,
     stride: usize,
     nb_cols: i32,
-) { unsafe {
-    let dwt = &*dwt;
-    let sn = dwt.sn;
-    let len = sn + dwt.dn;
-    if dwt.cas == 0 {
-        if len > 1 && nb_cols == PARALLEL_COLS_53 as i32 {
-            opj_idwt53_v_cas0_mcols_simd(dwt.mem, sn, len, tiledp_col, stride);
-            return;
-        }
-        if len > 1 {
-            for _ in 0..nb_cols {
-                opj_idwt3_v_cas0(
-                    core::slice::from_raw_parts_mut(dwt.mem, len as usize),
-                    sn,
-                    len,
-                    core::slice::from_raw_parts_mut(tiledp_col, (len as usize - 1) * stride + 1),
-                    stride,
-                );
-                tiledp_col = tiledp_col.add(1);
+) {
+    unsafe {
+        let dwt = &*dwt;
+        let sn = dwt.sn;
+        let len = sn + dwt.dn;
+        if dwt.cas == 0 {
+            if len > 1 && nb_cols == PARALLEL_COLS_53 as i32 {
+                opj_idwt53_v_cas0_mcols_simd(dwt.mem, sn, len, tiledp_col, stride);
+                return;
             }
-        }
-    } else {
-        if len == 1 {
-            for _ in 0..nb_cols {
-                *tiledp_col /= 2;
-                tiledp_col = tiledp_col.add(1);
-            }
-            return;
-        }
-        if len == 2 {
-            let out = dwt.mem;
-            for _ in 0..nb_cols {
-                let in_even = tiledp_col.add(sn as usize * stride);
-                let in_odd = tiledp_col;
-                *out.add(1) = *in_odd - ((*in_even + 1) >> 1);
-                *out = *in_even + *out.add(1);
-                for i in 0..len {
-                    *tiledp_col.add(i as usize * stride) = *out.add(i as usize);
+            if len > 1 {
+                for _ in 0..nb_cols {
+                    opj_idwt3_v_cas0(
+                        core::slice::from_raw_parts_mut(dwt.mem, len as usize),
+                        sn,
+                        len,
+                        core::slice::from_raw_parts_mut(
+                            tiledp_col,
+                            (len as usize - 1) * stride + 1,
+                        ),
+                        stride,
+                    );
+                    tiledp_col = tiledp_col.add(1);
                 }
-                tiledp_col = tiledp_col.add(1);
             }
-            return;
-        }
-        if len > 2 && nb_cols == PARALLEL_COLS_53 as i32 {
-            opj_idwt53_v_cas1_mcols_simd(dwt.mem, sn, len, tiledp_col, stride);
-            return;
-        }
-        if len > 2 {
-            for _ in 0..nb_cols {
-                opj_idwt3_v_cas1(
-                    core::slice::from_raw_parts_mut(dwt.mem, len as usize),
-                    sn,
-                    len,
-                    core::slice::from_raw_parts_mut(tiledp_col, (len as usize - 1) * stride + 1),
-                    stride,
-                );
-                tiledp_col = tiledp_col.add(1);
+        } else {
+            if len == 1 {
+                for _ in 0..nb_cols {
+                    *tiledp_col /= 2;
+                    tiledp_col = tiledp_col.add(1);
+                }
+                return;
+            }
+            if len == 2 {
+                let out = dwt.mem;
+                for _ in 0..nb_cols {
+                    let in_even = tiledp_col.add(sn as usize * stride);
+                    let in_odd = tiledp_col;
+                    *out.add(1) = *in_odd - ((*in_even + 1) >> 1);
+                    *out = *in_even + *out.add(1);
+                    for i in 0..len {
+                        *tiledp_col.add(i as usize * stride) = *out.add(i as usize);
+                    }
+                    tiledp_col = tiledp_col.add(1);
+                }
+                return;
+            }
+            if len > 2 && nb_cols == PARALLEL_COLS_53 as i32 {
+                opj_idwt53_v_cas1_mcols_simd(dwt.mem, sn, len, tiledp_col, stride);
+                return;
+            }
+            if len > 2 {
+                for _ in 0..nb_cols {
+                    opj_idwt3_v_cas1(
+                        core::slice::from_raw_parts_mut(dwt.mem, len as usize),
+                        sn,
+                        len,
+                        core::slice::from_raw_parts_mut(
+                            tiledp_col,
+                            (len as usize - 1) * stride + 1,
+                        ),
+                        stride,
+                    );
+                    tiledp_col = tiledp_col.add(1);
+                }
             }
         }
     }
-}}
+}
 
 /// Original C function: `opj_dwt_encode_step1` (openjpeg/src/lib/openjp2/dwt.c:1183).
 pub fn opj_dwt_encode_step1(w: &mut [f32], mut fw: usize, end: u32, c: f32) {
@@ -606,64 +620,72 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row(
     tmp: *mut i32,
     width: u32,
     even: bool,
-) { unsafe {
-    let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
-    let dn = (width - sn as u32) as i32;
+) {
+    unsafe {
+        let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
+        let dn = (width - sn as u32) as i32;
 
-    if even {
-        if width > 1 {
-            let mut i = 0;
-            while i < sn - 1 {
-                *tmp.add((sn + i) as usize) = *row.add((2 * i + 1) as usize)
-                    - ((*row.add((2 * i) as usize) + *row.add((2 * (i + 1)) as usize)) >> 1);
-                i += 1;
+        if even {
+            if width > 1 {
+                let mut i = 0;
+                while i < sn - 1 {
+                    *tmp.add((sn + i) as usize) = *row.add((2 * i + 1) as usize)
+                        - ((*row.add((2 * i) as usize) + *row.add((2 * (i + 1)) as usize)) >> 1);
+                    i += 1;
+                }
+                if width.is_multiple_of(2) {
+                    *tmp.add((sn + i) as usize) =
+                        *row.add((2 * i + 1) as usize) - *row.add((2 * i) as usize);
+                }
+                *row.add(0) += (*tmp.add(sn as usize) + *tmp.add(sn as usize) + 2) >> 2;
+                i = 1;
+                while i < dn {
+                    *row.add(i as usize) = *row.add((2 * i) as usize)
+                        + ((*tmp.add((sn + i - 1) as usize) + *tmp.add((sn + i) as usize) + 2)
+                            >> 2);
+                    i += 1;
+                }
+                if (width % 2) == 1 {
+                    *row.add(i as usize) = *row.add((2 * i) as usize)
+                        + ((*tmp.add((sn + i - 1) as usize) + *tmp.add((sn + i - 1) as usize) + 2)
+                            >> 2);
+                }
+                core::ptr::copy_nonoverlapping(
+                    tmp.add(sn as usize),
+                    row.add(sn as usize),
+                    dn as usize,
+                );
             }
-            if width.is_multiple_of(2) {
-                *tmp.add((sn + i) as usize) =
-                    *row.add((2 * i + 1) as usize) - *row.add((2 * i) as usize);
-            }
-            *row.add(0) += (*tmp.add(sn as usize) + *tmp.add(sn as usize) + 2) >> 2;
-            i = 1;
-            while i < dn {
-                *row.add(i as usize) = *row.add((2 * i) as usize)
-                    + ((*tmp.add((sn + i - 1) as usize) + *tmp.add((sn + i) as usize) + 2) >> 2);
+        } else if width == 1 {
+            *row *= 2;
+        } else {
+            let mut i = 1;
+            *tmp.add(sn as usize) = *row - *row.add(1);
+            while i < sn {
+                *tmp.add((sn + i) as usize) = *row.add((2 * i) as usize)
+                    - ((*row.add((2 * i + 1) as usize) + *row.add((2 * (i - 1) + 1) as usize))
+                        >> 1);
                 i += 1;
             }
             if (width % 2) == 1 {
-                *row.add(i as usize) = *row.add((2 * i) as usize)
-                    + ((*tmp.add((sn + i - 1) as usize) + *tmp.add((sn + i - 1) as usize) + 2)
-                        >> 2);
+                *tmp.add((sn + i) as usize) =
+                    *row.add((2 * i) as usize) - *row.add((2 * (i - 1) + 1) as usize);
+            }
+
+            i = 0;
+            while i < dn - 1 {
+                *row.add(i as usize) = *row.add((2 * i + 1) as usize)
+                    + ((*tmp.add((sn + i) as usize) + *tmp.add((sn + i + 1) as usize) + 2) >> 2);
+                i += 1;
+            }
+            if width.is_multiple_of(2) {
+                *row.add(i as usize) = *row.add((2 * i + 1) as usize)
+                    + ((*tmp.add((sn + i) as usize) + *tmp.add((sn + i) as usize) + 2) >> 2);
             }
             core::ptr::copy_nonoverlapping(tmp.add(sn as usize), row.add(sn as usize), dn as usize);
         }
-    } else if width == 1 {
-        *row *= 2;
-    } else {
-        let mut i = 1;
-        *tmp.add(sn as usize) = *row - *row.add(1);
-        while i < sn {
-            *tmp.add((sn + i) as usize) = *row.add((2 * i) as usize)
-                - ((*row.add((2 * i + 1) as usize) + *row.add((2 * (i - 1) + 1) as usize)) >> 1);
-            i += 1;
-        }
-        if (width % 2) == 1 {
-            *tmp.add((sn + i) as usize) =
-                *row.add((2 * i) as usize) - *row.add((2 * (i - 1) + 1) as usize);
-        }
-
-        i = 0;
-        while i < dn - 1 {
-            *row.add(i as usize) = *row.add((2 * i + 1) as usize)
-                + ((*tmp.add((sn + i) as usize) + *tmp.add((sn + i + 1) as usize) + 2) >> 2);
-            i += 1;
-        }
-        if width.is_multiple_of(2) {
-            *row.add(i as usize) = *row.add((2 * i + 1) as usize)
-                + ((*tmp.add((sn + i) as usize) + *tmp.add((sn + i) as usize) + 2) >> 2);
-        }
-        core::ptr::copy_nonoverlapping(tmp.add(sn as usize), row.add(sn as usize), dn as usize);
     }
-}}
+}
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_h_one_row_real` (openjpeg/src/lib/openjp2/dwt.c:1386).
 pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
@@ -671,75 +693,81 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
     tmp_in: *mut i32,
     width: u32,
     even: bool,
-) { unsafe {
-    let row = row_in as *mut f32;
-    let tmp = tmp_in as *mut f32;
-    let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
-    let dn = (width - sn as u32) as i32;
-    if width == 1 {
-        return;
+) {
+    unsafe {
+        let row = row_in as *mut f32;
+        let tmp = tmp_in as *mut f32;
+        let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
+        let dn = (width - sn as u32) as i32;
+        if width == 1 {
+            return;
+        }
+        core::ptr::copy_nonoverlapping(row, tmp, width as usize);
+        opj_dwt_encode_1_real(
+            core::slice::from_raw_parts_mut(tmp, width as usize),
+            dn,
+            sn,
+            if even { 0 } else { 1 },
+        );
+        opj_dwt_deinterleave_h(
+            core::slice::from_raw_parts(tmp_in, width as usize),
+            core::slice::from_raw_parts_mut(row_in, width as usize),
+            dn,
+            sn,
+            if even { 0 } else { 1 },
+        );
     }
-    core::ptr::copy_nonoverlapping(row, tmp, width as usize);
-    opj_dwt_encode_1_real(
-        core::slice::from_raw_parts_mut(tmp, width as usize),
-        dn,
-        sn,
-        if even { 0 } else { 1 },
-    );
-    opj_dwt_deinterleave_h(
-        core::slice::from_raw_parts(tmp_in, width as usize),
-        core::slice::from_raw_parts_mut(row_in, width as usize),
-        dn,
-        sn,
-        if even { 0 } else { 1 },
-    );
-}}
+}
 
 /// Original C function: `opj_dwt_encode_h_func` (openjpeg/src/lib/openjp2/dwt.c:1416).
-pub unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) { unsafe {
-    let _ = tls;
-    let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
-        panic!("unexpected thread job payload for opj_dwt_encode_h_func");
-    };
-    job.h.mem = job.h.mem_storage.as_mut_ptr();
-    let mut j = job.min_j;
-    while j < job.max_j {
-        let aj = job.tiledp.add(j as usize * job.w as usize);
-        (job.p_function)(aj, job.h.mem, job.rw, job.h.cas == 0);
-        j += 1;
+pub unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+    unsafe {
+        let _ = tls;
+        let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
+            panic!("unexpected thread job payload for opj_dwt_encode_h_func");
+        };
+        job.h.mem = job.h.mem_storage.as_mut_ptr();
+        let mut j = job.min_j;
+        while j < job.max_j {
+            let aj = job.tiledp.add(j as usize * job.w as usize);
+            (job.p_function)(aj, job.h.mem, job.rw, job.h.cas == 0);
+            j += 1;
+        }
     }
-}}
+}
 
 /// Original C function: `opj_dwt_encode_v_func` (openjpeg/src/lib/openjp2/dwt.c:1443).
-pub unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) { unsafe {
-    let _ = tls;
-    let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
-        panic!("unexpected thread job payload for opj_dwt_encode_v_func");
-    };
-    job.v.mem = job.v.mem_storage.as_mut_ptr();
-    let mut j = job.min_j;
-    while j + NB_ELTS_V8 as u32 - 1 < job.max_j {
-        (job.p_encode_and_deinterleave_v)(
-            job.tiledp.add(j as usize),
-            job.v.mem,
-            job.rh,
-            job.v.cas == 0,
-            job.w,
-            NB_ELTS_V8 as u32,
-        );
-        j += NB_ELTS_V8 as u32;
+pub unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+    unsafe {
+        let _ = tls;
+        let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
+            panic!("unexpected thread job payload for opj_dwt_encode_v_func");
+        };
+        job.v.mem = job.v.mem_storage.as_mut_ptr();
+        let mut j = job.min_j;
+        while j + NB_ELTS_V8 as u32 - 1 < job.max_j {
+            (job.p_encode_and_deinterleave_v)(
+                job.tiledp.add(j as usize),
+                job.v.mem,
+                job.rh,
+                job.v.cas == 0,
+                job.w,
+                NB_ELTS_V8 as u32,
+            );
+            j += NB_ELTS_V8 as u32;
+        }
+        if j < job.max_j {
+            (job.p_encode_and_deinterleave_v)(
+                job.tiledp.add(j as usize),
+                job.v.mem,
+                job.rh,
+                job.v.cas == 0,
+                job.w,
+                job.max_j - j,
+            );
+        }
     }
-    if j < job.max_j {
-        (job.p_encode_and_deinterleave_v)(
-            job.tiledp.add(j as usize),
-            job.v.mem,
-            job.rh,
-            job.v.cas == 0,
-            job.w,
-            job.max_j - j,
-        );
-    }
-}}
+}
 
 /// Original C function: `opj_dwt_fetch_cols_vertical_pass` (openjpeg/src/lib/openjp2/dwt.c:1473).
 pub fn opj_dwt_fetch_cols_vertical_pass(
@@ -808,123 +836,125 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v(
     even: bool,
     stride_width: u32,
     cols: u32,
-) { unsafe {
-    let sn = (height + if even { 1 } else { 0 }) >> 1;
-    let dn = height - sn;
+) {
+    unsafe {
+        let sn = (height + if even { 1 } else { 0 }) >> 1;
+        let dn = height - sn;
 
-    opj_dwt_fetch_cols_vertical_pass(
-        core::slice::from_raw_parts(
-            array,
-            (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
-        ),
-        core::slice::from_raw_parts_mut(tmp, height as usize * NB_ELTS_V8),
-        height,
-        stride_width,
-        cols,
-    );
+        opj_dwt_fetch_cols_vertical_pass(
+            core::slice::from_raw_parts(
+                array,
+                (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
+            ),
+            core::slice::from_raw_parts_mut(tmp, height as usize * NB_ELTS_V8),
+            height,
+            stride_width,
+            cols,
+        );
 
-    if even {
-        if height > 1 {
-            let mut i = 0;
-            while i + 1 < sn {
-                for c in 0..NB_ELTS_V8 {
-                    let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
-                    *d -= (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
-                        + *tmp.add((((i + 1) * 2) as usize) * NB_ELTS_V8 + c))
-                        >> 1;
+        if even {
+            if height > 1 {
+                let mut i = 0;
+                while i + 1 < sn {
+                    for c in 0..NB_ELTS_V8 {
+                        let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
+                        *d -= (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
+                            + *tmp.add((((i + 1) * 2) as usize) * NB_ELTS_V8 + c))
+                            >> 1;
+                    }
+                    i += 1;
                 }
-                i += 1;
-            }
-            if height.is_multiple_of(2) {
+                if height.is_multiple_of(2) {
+                    for c in 0..NB_ELTS_V8 {
+                        let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
+                        *d -= *tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
+                    }
+                }
                 for c in 0..NB_ELTS_V8 {
-                    let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
-                    *d -= *tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
+                    let s = tmp.add(c);
+                    *s += (*tmp.add(NB_ELTS_V8 + c) + *tmp.add(NB_ELTS_V8 + c) + 2) >> 2;
+                }
+                i = 1;
+                while i < dn {
+                    for c in 0..NB_ELTS_V8 {
+                        let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
+                        *s += (*tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
+                            + *tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c)
+                            + 2)
+                            >> 2;
+                    }
+                    i += 1;
+                }
+                if (height % 2) == 1 {
+                    for c in 0..NB_ELTS_V8 {
+                        let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
+                        *s += (*tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
+                            + *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
+                            + 2)
+                            >> 2;
+                    }
                 }
             }
+        } else if height == 1 {
             for c in 0..NB_ELTS_V8 {
-                let s = tmp.add(c);
-                *s += (*tmp.add(NB_ELTS_V8 + c) + *tmp.add(NB_ELTS_V8 + c) + 2) >> 2;
+                *tmp.add(c) *= 2;
             }
-            i = 1;
-            while i < dn {
+        } else {
+            for c in 0..NB_ELTS_V8 {
+                *tmp.add(c) -= *tmp.add(NB_ELTS_V8 + c);
+            }
+            let mut i = 1;
+            while i < sn {
                 for c in 0..NB_ELTS_V8 {
                     let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                    *s += (*tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
-                        + *tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c)
-                        + 2)
-                        >> 2;
+                    *s -= (*tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c)
+                        + *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c))
+                        >> 1;
                 }
                 i += 1;
             }
             if (height % 2) == 1 {
                 for c in 0..NB_ELTS_V8 {
                     let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                    *s += (*tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
-                        + *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
+                    *s -= *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c);
+                }
+            }
+            i = 0;
+            while i + 1 < dn {
+                for c in 0..NB_ELTS_V8 {
+                    let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
+                    *d += (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
+                        + *tmp.add((((i + 1) * 2) as usize) * NB_ELTS_V8 + c)
+                        + 2)
+                        >> 2;
+                }
+                i += 1;
+            }
+            if height.is_multiple_of(2) {
+                for c in 0..NB_ELTS_V8 {
+                    let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
+                    *d += (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
+                        + *tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
                         + 2)
                         >> 2;
                 }
             }
         }
-    } else if height == 1 {
-        for c in 0..NB_ELTS_V8 {
-            *tmp.add(c) *= 2;
-        }
-    } else {
-        for c in 0..NB_ELTS_V8 {
-            *tmp.add(c) -= *tmp.add(NB_ELTS_V8 + c);
-        }
-        let mut i = 1;
-        while i < sn {
-            for c in 0..NB_ELTS_V8 {
-                let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                *s -= (*tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c)
-                    + *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c))
-                    >> 1;
-            }
-            i += 1;
-        }
-        if (height % 2) == 1 {
-            for c in 0..NB_ELTS_V8 {
-                let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                *s -= *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c);
-            }
-        }
-        i = 0;
-        while i + 1 < dn {
-            for c in 0..NB_ELTS_V8 {
-                let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
-                *d += (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
-                    + *tmp.add((((i + 1) * 2) as usize) * NB_ELTS_V8 + c)
-                    + 2)
-                    >> 2;
-            }
-            i += 1;
-        }
-        if height.is_multiple_of(2) {
-            for c in 0..NB_ELTS_V8 {
-                let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
-                *d += (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
-                    + *tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
-                    + 2)
-                    >> 2;
-            }
-        }
-    }
 
-    opj_dwt_deinterleave_v_cols(
-        core::slice::from_raw_parts(tmp, height as usize * NB_ELTS_V8),
-        core::slice::from_raw_parts_mut(
-            array,
-            (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
-        ),
-        dn as i32,
-        sn as i32,
-        stride_width,
-        if even { 0 } else { 1 },
-        cols,
-    );
-}}
+        opj_dwt_deinterleave_v_cols(
+            core::slice::from_raw_parts(tmp, height as usize * NB_ELTS_V8),
+            core::slice::from_raw_parts_mut(
+                array,
+                (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
+            ),
+            dn as i32,
+            sn as i32,
+            stride_width,
+            if even { 0 } else { 1 },
+            cols,
+        );
+    }
+}
 
 /// Original C function: `opj_v8dwt_encode_step1` (openjpeg/src/lib/openjp2/dwt.c:1793).
 pub fn opj_v8dwt_encode_step1(w: &mut [f32], fw: usize, end: u32, cst: f32) {
@@ -969,80 +999,82 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
     even: bool,
     stride_width: u32,
     cols: u32,
-) { unsafe {
-    let array = array_in as *mut f32;
-    let tmp = tmp_in as *mut f32;
-    let sn = ((height + if even { 1 } else { 0 }) >> 1) as i32;
-    let dn = (height - sn as u32) as i32;
-    if height == 1 {
-        return;
+) {
+    unsafe {
+        let array = array_in as *mut f32;
+        let tmp = tmp_in as *mut f32;
+        let sn = ((height + if even { 1 } else { 0 }) >> 1) as i32;
+        let dn = (height - sn as u32) as i32;
+        if height == 1 {
+            return;
+        }
+
+        opj_dwt_fetch_cols_vertical_pass(
+            core::slice::from_raw_parts(
+                array_in,
+                (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
+            ),
+            core::slice::from_raw_parts_mut(tmp_in, height as usize * NB_ELTS_V8),
+            height,
+            stride_width,
+            cols,
+        );
+
+        let (a, b) = if even {
+            (0usize, 1usize)
+        } else {
+            (1usize, 0usize)
+        };
+        let tmpw = core::slice::from_raw_parts_mut(tmp, height as usize * NB_ELTS_V8);
+        opj_v8dwt_encode_step2(
+            tmpw,
+            a * NB_ELTS_V8,
+            (b + 1) * NB_ELTS_V8,
+            dn as u32,
+            dn.min(sn - b as i32) as u32,
+            OPJ_DWT_ALPHA,
+        );
+        opj_v8dwt_encode_step2(
+            tmpw,
+            b * NB_ELTS_V8,
+            (a + 1) * NB_ELTS_V8,
+            sn as u32,
+            sn.min(dn - a as i32) as u32,
+            OPJ_DWT_BETA,
+        );
+        opj_v8dwt_encode_step2(
+            tmpw,
+            a * NB_ELTS_V8,
+            (b + 1) * NB_ELTS_V8,
+            dn as u32,
+            dn.min(sn - b as i32) as u32,
+            OPJ_DWT_GAMMA,
+        );
+        opj_v8dwt_encode_step2(
+            tmpw,
+            b * NB_ELTS_V8,
+            (a + 1) * NB_ELTS_V8,
+            sn as u32,
+            sn.min(dn - a as i32) as u32,
+            OPJ_DWT_DELTA,
+        );
+        opj_v8dwt_encode_step1(tmpw, b * NB_ELTS_V8, dn as u32, OPJ_K);
+        opj_v8dwt_encode_step1(tmpw, a * NB_ELTS_V8, sn as u32, OPJ_INVK);
+
+        opj_dwt_deinterleave_v_cols(
+            core::slice::from_raw_parts(tmp as *const i32, height as usize * NB_ELTS_V8),
+            core::slice::from_raw_parts_mut(
+                array as *mut i32,
+                (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
+            ),
+            dn,
+            sn,
+            stride_width,
+            if even { 0 } else { 1 },
+            cols,
+        );
     }
-
-    opj_dwt_fetch_cols_vertical_pass(
-        core::slice::from_raw_parts(
-            array_in,
-            (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
-        ),
-        core::slice::from_raw_parts_mut(tmp_in, height as usize * NB_ELTS_V8),
-        height,
-        stride_width,
-        cols,
-    );
-
-    let (a, b) = if even {
-        (0usize, 1usize)
-    } else {
-        (1usize, 0usize)
-    };
-    let tmpw = core::slice::from_raw_parts_mut(tmp, height as usize * NB_ELTS_V8);
-    opj_v8dwt_encode_step2(
-        tmpw,
-        a * NB_ELTS_V8,
-        (b + 1) * NB_ELTS_V8,
-        dn as u32,
-        dn.min(sn - b as i32) as u32,
-        OPJ_DWT_ALPHA,
-    );
-    opj_v8dwt_encode_step2(
-        tmpw,
-        b * NB_ELTS_V8,
-        (a + 1) * NB_ELTS_V8,
-        sn as u32,
-        sn.min(dn - a as i32) as u32,
-        OPJ_DWT_BETA,
-    );
-    opj_v8dwt_encode_step2(
-        tmpw,
-        a * NB_ELTS_V8,
-        (b + 1) * NB_ELTS_V8,
-        dn as u32,
-        dn.min(sn - b as i32) as u32,
-        OPJ_DWT_GAMMA,
-    );
-    opj_v8dwt_encode_step2(
-        tmpw,
-        b * NB_ELTS_V8,
-        (a + 1) * NB_ELTS_V8,
-        sn as u32,
-        sn.min(dn - a as i32) as u32,
-        OPJ_DWT_DELTA,
-    );
-    opj_v8dwt_encode_step1(tmpw, b * NB_ELTS_V8, dn as u32, OPJ_K);
-    opj_v8dwt_encode_step1(tmpw, a * NB_ELTS_V8, sn as u32, OPJ_INVK);
-
-    opj_dwt_deinterleave_v_cols(
-        core::slice::from_raw_parts(tmp as *const i32, height as usize * NB_ELTS_V8),
-        core::slice::from_raw_parts_mut(
-            array as *mut i32,
-            (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
-        ),
-        dn,
-        sn,
-        stride_width,
-        if even { 0 } else { 1 },
-        cols,
-    );
-}}
+}
 
 /// Original C function: `opj_dwt_encode_procedure` (openjpeg/src/lib/openjp2/dwt.c:1943).
 pub unsafe fn opj_dwt_encode_procedure(
@@ -1050,177 +1082,183 @@ pub unsafe fn opj_dwt_encode_procedure(
     tilec: *mut tcd::opj_tcd_tilecomp,
     p_encode_and_deinterleave_v: opj_encode_and_deinterleave_v_fnptr_type,
     p_encode_and_deinterleave_h_one_row: opj_encode_and_deinterleave_h_one_row_fnptr_type,
-) -> Result<(), DwtError> { unsafe {
-    let w = ((*tilec).x1 - (*tilec).x0) as u32;
-    let mut l = (*tilec).numresolutions as i32 - 1;
-    let mut l_cur_res = (*tilec).resolutions.add(l as usize);
-    let mut l_last_res = l_cur_res.sub(1);
-    let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
-    let tiledp = (*tilec).data;
+) -> Result<(), DwtError> {
+    unsafe {
+        let w = ((*tilec).x1 - (*tilec).x0) as u32;
+        let mut l = (*tilec).numresolutions as i32 - 1;
+        let mut l_cur_res = (*tilec).resolutions.add(l as usize);
+        let mut l_last_res = l_cur_res.sub(1);
+        let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
+        let tiledp = (*tilec).data;
 
-    let resolutions =
-        core::slice::from_raw_parts((*tilec).resolutions, (*tilec).numresolutions as usize);
-    let l_data_size = (opj_dwt_max_resolution(resolutions) as usize)
-        .checked_mul(NB_ELTS_V8)
-        .ok_or(DwtError::BufferSizeOverflow)?;
-    let mut bj_storage = vec![0; l_data_size];
-    let bj = bj_storage.as_mut_ptr();
+        let resolutions =
+            core::slice::from_raw_parts((*tilec).resolutions, (*tilec).numresolutions as usize);
+        let l_data_size = (opj_dwt_max_resolution(resolutions) as usize)
+            .checked_mul(NB_ELTS_V8)
+            .ok_or(DwtError::BufferSizeOverflow)?;
+        let mut bj_storage = vec![0; l_data_size];
+        let bj = bj_storage.as_mut_ptr();
 
-    while {
-        let old = l;
-        l -= 1;
-        old != 0
-    } {
-        let rw = ((*l_cur_res).x1 - (*l_cur_res).x0) as u32;
-        let rh = ((*l_cur_res).y1 - (*l_cur_res).y0) as u32;
-        let rw1 = ((*l_last_res).x1 - (*l_last_res).x0) as u32;
-        let rh1 = ((*l_last_res).y1 - (*l_last_res).y0) as u32;
-        let cas_row = (*l_cur_res).x0 & 1;
-        let cas_col = (*l_cur_res).y0 & 1;
+        while {
+            let old = l;
+            l -= 1;
+            old != 0
+        } {
+            let rw = ((*l_cur_res).x1 - (*l_cur_res).x0) as u32;
+            let rh = ((*l_cur_res).y1 - (*l_cur_res).y0) as u32;
+            let rw1 = ((*l_last_res).x1 - (*l_last_res).x0) as u32;
+            let rh1 = ((*l_last_res).y1 - (*l_last_res).y0) as u32;
+            let cas_row = (*l_cur_res).x0 & 1;
+            let cas_col = (*l_cur_res).y0 & 1;
 
-        let mut sn = rh1 as i32;
-        let mut dn = (rh - rh1) as i32;
-        if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
-            let mut j = 0;
-            while j + NB_ELTS_V8 as u32 - 1 < rw {
-                p_encode_and_deinterleave_v(
-                    tiledp.add(j as usize),
-                    bj,
-                    rh,
-                    cas_col == 0,
-                    w,
-                    NB_ELTS_V8 as u32,
-                );
-                j += NB_ELTS_V8 as u32;
-            }
-            if j < rw {
-                p_encode_and_deinterleave_v(
-                    tiledp.add(j as usize),
-                    bj,
-                    rh,
-                    cas_col == 0,
-                    w,
-                    rw - j,
-                );
-            }
-        } else {
-            let mut num_jobs = num_threads as u32;
-            if rw < num_jobs {
-                num_jobs = rw;
-            }
-            let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
-            let mut j = 0;
-            while j < num_jobs {
-                let max_j = if j + 1 == num_jobs {
-                    rw
-                } else {
-                    (j + 1) * step_j
-                };
-                let mut job = Box::new(DwtEncodeVJob {
-                    v: DwtLocal {
-                        mem: core::ptr::null_mut(),
-                        mem_storage: vec![0; l_data_size / size_of::<i32>()],
-                        dn,
-                        sn,
-                        cas: cas_col,
-                    },
-                    rh,
-                    w,
-                    tiledp,
-                    min_j: j * step_j,
-                    max_j,
-                    p_encode_and_deinterleave_v,
-                });
-                job.v.mem = job.v.mem_storage.as_mut_ptr();
-                let _ = thread::opj_thread_pool_submit_job(
-                    tp.map(|mut tp| tp.as_mut()),
-                    opj_dwt_encode_v_func,
-                    thread::ThreadJobPayload::DwtEncodeV(job),
-                );
-                j += 1;
-            }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
-        }
-
-        sn = rw1 as i32;
-        dn = (rw - rw1) as i32;
-        if num_threads <= 1 || rh <= 1 {
-            let mut j = 0;
-            while j < rh {
-                let aj = tiledp.add(j as usize * w as usize);
-                p_encode_and_deinterleave_h_one_row(aj, bj, rw, cas_row == 0);
-                j += 1;
-            }
-        } else {
-            let mut num_jobs = num_threads as u32;
-            if rh < num_jobs {
-                num_jobs = rh;
-            }
-            let step_j = rh / num_jobs;
-            let mut j = 0;
-            while j < num_jobs {
-                let mut max_j = (j + 1) * step_j;
-                if j == num_jobs - 1 {
-                    max_j = rh;
+            let mut sn = rh1 as i32;
+            let mut dn = (rh - rh1) as i32;
+            if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
+                let mut j = 0;
+                while j + NB_ELTS_V8 as u32 - 1 < rw {
+                    p_encode_and_deinterleave_v(
+                        tiledp.add(j as usize),
+                        bj,
+                        rh,
+                        cas_col == 0,
+                        w,
+                        NB_ELTS_V8 as u32,
+                    );
+                    j += NB_ELTS_V8 as u32;
                 }
-                let mut job = Box::new(DwtEncodeHJob {
-                    h: DwtLocal {
-                        mem: core::ptr::null_mut(),
-                        mem_storage: vec![0; l_data_size / size_of::<i32>()],
-                        dn,
-                        sn,
-                        cas: cas_row,
-                    },
-                    rw,
-                    w,
-                    tiledp,
-                    min_j: j * step_j,
-                    max_j,
-                    p_function: p_encode_and_deinterleave_h_one_row,
-                });
-                job.h.mem = job.h.mem_storage.as_mut_ptr();
-                let _ = thread::opj_thread_pool_submit_job(
-                    tp.map(|mut tp| tp.as_mut()),
-                    opj_dwt_encode_h_func,
-                    thread::ThreadJobPayload::DwtEncodeH(job),
-                );
-                j += 1;
+                if j < rw {
+                    p_encode_and_deinterleave_v(
+                        tiledp.add(j as usize),
+                        bj,
+                        rh,
+                        cas_col == 0,
+                        w,
+                        rw - j,
+                    );
+                }
+            } else {
+                let mut num_jobs = num_threads as u32;
+                if rw < num_jobs {
+                    num_jobs = rw;
+                }
+                let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+                let mut j = 0;
+                while j < num_jobs {
+                    let max_j = if j + 1 == num_jobs {
+                        rw
+                    } else {
+                        (j + 1) * step_j
+                    };
+                    let mut job = Box::new(DwtEncodeVJob {
+                        v: DwtLocal {
+                            mem: core::ptr::null_mut(),
+                            mem_storage: vec![0; l_data_size / size_of::<i32>()],
+                            dn,
+                            sn,
+                            cas: cas_col,
+                        },
+                        rh,
+                        w,
+                        tiledp,
+                        min_j: j * step_j,
+                        max_j,
+                        p_encode_and_deinterleave_v,
+                    });
+                    job.v.mem = job.v.mem_storage.as_mut_ptr();
+                    let _ = thread::opj_thread_pool_submit_job(
+                        tp.map(|mut tp| tp.as_mut()),
+                        opj_dwt_encode_v_func,
+                        thread::ThreadJobPayload::DwtEncodeV(job),
+                    );
+                    j += 1;
+                }
+                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
             }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+
+            sn = rw1 as i32;
+            dn = (rw - rw1) as i32;
+            if num_threads <= 1 || rh <= 1 {
+                let mut j = 0;
+                while j < rh {
+                    let aj = tiledp.add(j as usize * w as usize);
+                    p_encode_and_deinterleave_h_one_row(aj, bj, rw, cas_row == 0);
+                    j += 1;
+                }
+            } else {
+                let mut num_jobs = num_threads as u32;
+                if rh < num_jobs {
+                    num_jobs = rh;
+                }
+                let step_j = rh / num_jobs;
+                let mut j = 0;
+                while j < num_jobs {
+                    let mut max_j = (j + 1) * step_j;
+                    if j == num_jobs - 1 {
+                        max_j = rh;
+                    }
+                    let mut job = Box::new(DwtEncodeHJob {
+                        h: DwtLocal {
+                            mem: core::ptr::null_mut(),
+                            mem_storage: vec![0; l_data_size / size_of::<i32>()],
+                            dn,
+                            sn,
+                            cas: cas_row,
+                        },
+                        rw,
+                        w,
+                        tiledp,
+                        min_j: j * step_j,
+                        max_j,
+                        p_function: p_encode_and_deinterleave_h_one_row,
+                    });
+                    job.h.mem = job.h.mem_storage.as_mut_ptr();
+                    let _ = thread::opj_thread_pool_submit_job(
+                        tp.map(|mut tp| tp.as_mut()),
+                        opj_dwt_encode_h_func,
+                        thread::ThreadJobPayload::DwtEncodeH(job),
+                    );
+                    j += 1;
+                }
+                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+            }
+
+            l_cur_res = l_last_res;
+            l_last_res = l_last_res.sub(1);
         }
 
-        l_cur_res = l_last_res;
-        l_last_res = l_last_res.sub(1);
+        Ok(())
     }
-
-    Ok(())
-}}
+}
 
 /// Original C function: `opj_dwt_encode` (openjpeg/src/lib/openjp2/dwt.c:2125).
 pub unsafe fn opj_dwt_encode(
     p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
-) -> Result<(), DwtError> { unsafe {
-    opj_dwt_encode_procedure(
-        p_tcd.thread_pool,
-        tilec,
-        opj_dwt_encode_and_deinterleave_v,
-        opj_dwt_encode_and_deinterleave_h_one_row,
-    )
-}}
+) -> Result<(), DwtError> {
+    unsafe {
+        opj_dwt_encode_procedure(
+            p_tcd.thread_pool,
+            tilec,
+            opj_dwt_encode_and_deinterleave_v,
+            opj_dwt_encode_and_deinterleave_h_one_row,
+        )
+    }
+}
 
 /// Original C function: `opj_dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:2136).
 pub unsafe fn opj_dwt_decode(
     p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Result<(), DwtError> { unsafe {
-    if p_tcd.whole_tile_decoding {
-        opj_dwt_decode_tile(p_tcd.thread_pool, tilec, numres)
-    } else {
-        opj_dwt_decode_partial_tile(tilec, numres)
+) -> Result<(), DwtError> {
+    unsafe {
+        if p_tcd.whole_tile_decoding {
+            opj_dwt_decode_tile(p_tcd.thread_pool, tilec, numres)
+        } else {
+            opj_dwt_decode_partial_tile(tilec, numres)
+        }
     }
-}}
+}
 
 /// Original C function: `opj_dwt_getnorm` (openjpeg/src/lib/openjp2/dwt.c:2149).
 pub fn opj_dwt_getnorm(mut level: u32, orient: u32) -> f64 {
@@ -1237,14 +1275,16 @@ pub fn opj_dwt_getnorm(mut level: u32, orient: u32) -> f64 {
 pub unsafe fn opj_dwt_encode_real(
     p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
-) -> Result<(), DwtError> { unsafe {
-    opj_dwt_encode_procedure(
-        p_tcd.thread_pool,
-        tilec,
-        opj_dwt_encode_and_deinterleave_v_real,
-        opj_dwt_encode_and_deinterleave_h_one_row_real,
-    )
-}}
+) -> Result<(), DwtError> {
+    unsafe {
+        opj_dwt_encode_procedure(
+            p_tcd.thread_pool,
+            tilec,
+            opj_dwt_encode_and_deinterleave_v_real,
+            opj_dwt_encode_and_deinterleave_h_one_row_real,
+        )
+    }
+}
 
 /// Original C function: `opj_dwt_getnorm_real` (openjpeg/src/lib/openjp2/dwt.c:2176).
 pub fn opj_dwt_getnorm_real(mut level: u32, orient: u32) -> f64 {
@@ -1315,188 +1355,194 @@ pub fn opj_dwt_max_resolution(resolutions: &[tcd::opj_tcd_resolution]) -> u32 {
 }
 
 /// Original C function: `opj_dwt_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:2242).
-pub unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) { unsafe {
-    let _ = tls;
-    let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
-        panic!("unexpected thread job payload for opj_dwt_decode_h_func");
-    };
-    job.h.mem = job.h.mem_storage.as_mut_ptr();
-    let mut j = job.min_j;
-    while j < job.max_j {
-        opj_idwt53_h(&job.h, job.tiledp.add(j as usize * job.w as usize));
-        j += 1;
+pub unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+    unsafe {
+        let _ = tls;
+        let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
+            panic!("unexpected thread job payload for opj_dwt_decode_h_func");
+        };
+        job.h.mem = job.h.mem_storage.as_mut_ptr();
+        let mut j = job.min_j;
+        while j < job.max_j {
+            opj_idwt53_h(&job.h, job.tiledp.add(j as usize * job.w as usize));
+            j += 1;
+        }
     }
-}}
+}
 
 /// Original C function: `opj_dwt_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:2266).
-pub unsafe fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) { unsafe {
-    let _ = tls;
-    let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
-        panic!("unexpected thread job payload for opj_dwt_decode_v_func");
-    };
-    job.v.mem = job.v.mem_storage.as_mut_ptr();
-    let mut j = job.min_j;
-    while j + PARALLEL_COLS_53 as u32 <= job.max_j {
-        opj_idwt53_v(
-            &job.v,
-            job.tiledp.add(j as usize),
-            job.w as usize,
-            PARALLEL_COLS_53 as i32,
-        );
-        j += PARALLEL_COLS_53 as u32;
+pub unsafe fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+    unsafe {
+        let _ = tls;
+        let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
+            panic!("unexpected thread job payload for opj_dwt_decode_v_func");
+        };
+        job.v.mem = job.v.mem_storage.as_mut_ptr();
+        let mut j = job.min_j;
+        while j + PARALLEL_COLS_53 as u32 <= job.max_j {
+            opj_idwt53_v(
+                &job.v,
+                job.tiledp.add(j as usize),
+                job.w as usize,
+                PARALLEL_COLS_53 as i32,
+            );
+            j += PARALLEL_COLS_53 as u32;
+        }
+        if j < job.max_j {
+            opj_idwt53_v(
+                &job.v,
+                job.tiledp.add(j as usize),
+                job.w as usize,
+                (job.max_j - j) as i32,
+            );
+        }
     }
-    if j < job.max_j {
-        opj_idwt53_v(
-            &job.v,
-            job.tiledp.add(j as usize),
-            job.w as usize,
-            (job.max_j - j) as i32,
-        );
-    }
-}}
+}
 
 /// Original C function: `opj_dwt_decode_tile` (openjpeg/src/lib/openjp2/dwt.c:2290).
 pub unsafe fn opj_dwt_decode_tile(
     tp: Option<NonNull<thread::RustThreadPool>>,
     tilec: *mut tcd::opj_tcd_tilecomp,
     mut numres: u32,
-) -> Result<(), DwtError> { unsafe {
-    let mut h = DwtLocal::default();
-    let mut v = DwtLocal::default();
-    let mut tr = (*tilec).resolutions;
-    let mut rw = ((*tr).x1 - (*tr).x0) as u32;
-    let mut rh = ((*tr).y1 - (*tr).y0) as u32;
-    let w = ((*(*tilec)
-        .resolutions
-        .add((*tilec).minimum_num_resolutions as usize - 1))
-    .x1 - (*(*tilec)
-        .resolutions
-        .add((*tilec).minimum_num_resolutions as usize - 1))
-    .x0) as u32;
+) -> Result<(), DwtError> {
+    unsafe {
+        let mut h = DwtLocal::default();
+        let mut v = DwtLocal::default();
+        let mut tr = (*tilec).resolutions;
+        let mut rw = ((*tr).x1 - (*tr).x0) as u32;
+        let mut rh = ((*tr).y1 - (*tr).y0) as u32;
+        let w = ((*(*tilec)
+            .resolutions
+            .add((*tilec).minimum_num_resolutions as usize - 1))
+        .x1 - (*(*tilec)
+            .resolutions
+            .add((*tilec).minimum_num_resolutions as usize - 1))
+        .x0) as u32;
 
-    if numres == 1 || w == 0 {
-        return Ok(());
-    }
-    let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
-    let resolutions = core::slice::from_raw_parts(tr, numres as usize);
-    let h_mem_size = (opj_dwt_max_resolution(resolutions) as usize)
-        .checked_mul(PARALLEL_COLS_53)
-        .ok_or(DwtError::BufferSizeOverflow)?;
-    h.mem_storage = vec![0; h_mem_size];
-    h.mem = h.mem_storage.as_mut_ptr();
-    v.mem = h.mem;
-
-    while {
-        numres -= 1;
-        numres != 0
-    } {
-        let tiledp = (*tilec).data;
-        tr = tr.add(1);
-        h.sn = rw as i32;
-        v.sn = rh as i32;
-        rw = ((*tr).x1 - (*tr).x0) as u32;
-        rh = ((*tr).y1 - (*tr).y0) as u32;
-        h.dn = (rw - h.sn as u32) as i32;
-        h.cas = (*tr).x0 % 2;
-
-        if num_threads <= 1 || rh <= 1 {
-            let mut j = 0;
-            while j < rh {
-                opj_idwt53_h(&h, tiledp.add(j as usize * w as usize));
-                j += 1;
-            }
-        } else {
-            let mut num_jobs = num_threads as u32;
-            if rh < num_jobs {
-                num_jobs = rh;
-            }
-            let step_j = rh / num_jobs;
-            let mut j = 0;
-            while j < num_jobs {
-                let mut max_j = (j + 1) * step_j;
-                if j == num_jobs - 1 {
-                    max_j = rh;
-                }
-                let mut job = Box::new(DwtDecodeHJob {
-                    h: DwtLocal {
-                        mem: core::ptr::null_mut(),
-                        mem_storage: vec![0; h_mem_size / size_of::<i32>()],
-                        dn: h.dn,
-                        sn: h.sn,
-                        cas: h.cas,
-                    },
-                    rw,
-                    w,
-                    tiledp,
-                    min_j: j * step_j,
-                    max_j,
-                });
-                job.h.mem = job.h.mem_storage.as_mut_ptr();
-                let _ = thread::opj_thread_pool_submit_job(
-                    tp.map(|mut tp| tp.as_mut()),
-                    opj_dwt_decode_h_func,
-                    thread::ThreadJobPayload::DwtDecodeH(job),
-                );
-                j += 1;
-            }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+        if numres == 1 || w == 0 {
+            return Ok(());
         }
+        let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
+        let resolutions = core::slice::from_raw_parts(tr, numres as usize);
+        let h_mem_size = (opj_dwt_max_resolution(resolutions) as usize)
+            .checked_mul(PARALLEL_COLS_53)
+            .ok_or(DwtError::BufferSizeOverflow)?;
+        h.mem_storage = vec![0; h_mem_size];
+        h.mem = h.mem_storage.as_mut_ptr();
+        v.mem = h.mem;
 
-        v.dn = (rh - v.sn as u32) as i32;
-        v.cas = (*tr).y0 % 2;
-        if num_threads <= 1 || rw <= 1 {
-            let mut j = 0;
-            while j + PARALLEL_COLS_53 as u32 <= rw {
-                opj_idwt53_v(
-                    &v,
-                    tiledp.add(j as usize),
-                    w as usize,
-                    PARALLEL_COLS_53 as i32,
-                );
-                j += PARALLEL_COLS_53 as u32;
-            }
-            if j < rw {
-                opj_idwt53_v(&v, tiledp.add(j as usize), w as usize, (rw - j) as i32);
-            }
-        } else {
-            let mut num_jobs = num_threads as u32;
-            if rw < num_jobs {
-                num_jobs = rw;
-            }
-            let step_j = rw / num_jobs;
-            let mut j = 0;
-            while j < num_jobs {
-                let mut max_j = (j + 1) * step_j;
-                if j == num_jobs - 1 {
-                    max_j = rw;
+        while {
+            numres -= 1;
+            numres != 0
+        } {
+            let tiledp = (*tilec).data;
+            tr = tr.add(1);
+            h.sn = rw as i32;
+            v.sn = rh as i32;
+            rw = ((*tr).x1 - (*tr).x0) as u32;
+            rh = ((*tr).y1 - (*tr).y0) as u32;
+            h.dn = (rw - h.sn as u32) as i32;
+            h.cas = (*tr).x0 % 2;
+
+            if num_threads <= 1 || rh <= 1 {
+                let mut j = 0;
+                while j < rh {
+                    opj_idwt53_h(&h, tiledp.add(j as usize * w as usize));
+                    j += 1;
                 }
-                let mut job = Box::new(DwtDecodeVJob {
-                    v: DwtLocal {
-                        mem: core::ptr::null_mut(),
-                        mem_storage: vec![0; h_mem_size / size_of::<i32>()],
-                        dn: v.dn,
-                        sn: v.sn,
-                        cas: v.cas,
-                    },
-                    rh,
-                    w,
-                    tiledp,
-                    min_j: j * step_j,
-                    max_j,
-                });
-                job.v.mem = job.v.mem_storage.as_mut_ptr();
-                let _ = thread::opj_thread_pool_submit_job(
-                    tp.map(|mut tp| tp.as_mut()),
-                    opj_dwt_decode_v_func,
-                    thread::ThreadJobPayload::DwtDecodeV(job),
-                );
-                j += 1;
+            } else {
+                let mut num_jobs = num_threads as u32;
+                if rh < num_jobs {
+                    num_jobs = rh;
+                }
+                let step_j = rh / num_jobs;
+                let mut j = 0;
+                while j < num_jobs {
+                    let mut max_j = (j + 1) * step_j;
+                    if j == num_jobs - 1 {
+                        max_j = rh;
+                    }
+                    let mut job = Box::new(DwtDecodeHJob {
+                        h: DwtLocal {
+                            mem: core::ptr::null_mut(),
+                            mem_storage: vec![0; h_mem_size / size_of::<i32>()],
+                            dn: h.dn,
+                            sn: h.sn,
+                            cas: h.cas,
+                        },
+                        rw,
+                        w,
+                        tiledp,
+                        min_j: j * step_j,
+                        max_j,
+                    });
+                    job.h.mem = job.h.mem_storage.as_mut_ptr();
+                    let _ = thread::opj_thread_pool_submit_job(
+                        tp.map(|mut tp| tp.as_mut()),
+                        opj_dwt_decode_h_func,
+                        thread::ThreadJobPayload::DwtDecodeH(job),
+                    );
+                    j += 1;
+                }
+                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
             }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+
+            v.dn = (rh - v.sn as u32) as i32;
+            v.cas = (*tr).y0 % 2;
+            if num_threads <= 1 || rw <= 1 {
+                let mut j = 0;
+                while j + PARALLEL_COLS_53 as u32 <= rw {
+                    opj_idwt53_v(
+                        &v,
+                        tiledp.add(j as usize),
+                        w as usize,
+                        PARALLEL_COLS_53 as i32,
+                    );
+                    j += PARALLEL_COLS_53 as u32;
+                }
+                if j < rw {
+                    opj_idwt53_v(&v, tiledp.add(j as usize), w as usize, (rw - j) as i32);
+                }
+            } else {
+                let mut num_jobs = num_threads as u32;
+                if rw < num_jobs {
+                    num_jobs = rw;
+                }
+                let step_j = rw / num_jobs;
+                let mut j = 0;
+                while j < num_jobs {
+                    let mut max_j = (j + 1) * step_j;
+                    if j == num_jobs - 1 {
+                        max_j = rw;
+                    }
+                    let mut job = Box::new(DwtDecodeVJob {
+                        v: DwtLocal {
+                            mem: core::ptr::null_mut(),
+                            mem_storage: vec![0; h_mem_size / size_of::<i32>()],
+                            dn: v.dn,
+                            sn: v.sn,
+                            cas: v.cas,
+                        },
+                        rh,
+                        w,
+                        tiledp,
+                        min_j: j * step_j,
+                        max_j,
+                    });
+                    job.v.mem = job.v.mem_storage.as_mut_ptr();
+                    let _ = thread::opj_thread_pool_submit_job(
+                        tp.map(|mut tp| tp.as_mut()),
+                        opj_dwt_decode_v_func,
+                        thread::ThreadJobPayload::DwtDecodeV(job),
+                    );
+                    j += 1;
+                }
+                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+            }
         }
+        Ok(())
     }
-    Ok(())
-}}
+}
 
 /// Original C function: `opj_dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:2454).
 pub unsafe fn opj_dwt_interleave_partial_h(
@@ -1509,50 +1555,54 @@ pub unsafe fn opj_dwt_interleave_partial_h(
     win_l_x1: u32,
     win_h_x0: u32,
     win_h_x1: u32,
-) { unsafe {
-    let win_l_width = win_l_x1 - win_l_x0;
-    let win_h_width = win_h_x1 - win_h_x0;
-    let win_l_len = if win_l_width == 0 {
-        0
-    } else {
-        ((win_l_width - 1) * 2 + 1) as usize
-    };
-    let dest_l =
-        core::slice::from_raw_parts_mut(dest.add(cas as usize + 2 * win_l_x0 as usize), win_l_len);
-    let mut ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
-        win_l_x0,
-        sa_line,
-        win_l_x1,
-        sa_line + 1,
-        dest_l,
-        2,
-        0,
-        true,
-    );
-    assert!(ret.is_ok());
-    let win_h_len = if win_h_width == 0 {
-        0
-    } else {
-        ((win_h_width - 1) * 2 + 1) as usize
-    };
-    let dest_h = core::slice::from_raw_parts_mut(
-        dest.add((1 - cas) as usize + 2 * win_h_x0 as usize),
-        win_h_len,
-    );
-    ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
-        sn + win_h_x0,
-        sa_line,
-        sn + win_h_x1,
-        sa_line + 1,
-        dest_h,
-        2,
-        0,
-        true,
-    );
-    assert!(ret.is_ok());
-}}
+) {
+    unsafe {
+        let win_l_width = win_l_x1 - win_l_x0;
+        let win_h_width = win_h_x1 - win_h_x0;
+        let win_l_len = if win_l_width == 0 {
+            0
+        } else {
+            ((win_l_width - 1) * 2 + 1) as usize
+        };
+        let dest_l = core::slice::from_raw_parts_mut(
+            dest.add(cas as usize + 2 * win_l_x0 as usize),
+            win_l_len,
+        );
+        let mut ret = sparse_array::opj_sparse_array_int32_read(
+            sa,
+            win_l_x0,
+            sa_line,
+            win_l_x1,
+            sa_line + 1,
+            dest_l,
+            2,
+            0,
+            true,
+        );
+        assert!(ret.is_ok());
+        let win_h_len = if win_h_width == 0 {
+            0
+        } else {
+            ((win_h_width - 1) * 2 + 1) as usize
+        };
+        let dest_h = core::slice::from_raw_parts_mut(
+            dest.add((1 - cas) as usize + 2 * win_h_x0 as usize),
+            win_h_len,
+        );
+        ret = sparse_array::opj_sparse_array_int32_read(
+            sa,
+            sn + win_h_x0,
+            sa_line,
+            sn + win_h_x1,
+            sa_line + 1,
+            dest_h,
+            2,
+            0,
+            true,
+        );
+        assert!(ret.is_ok());
+    }
+}
 
 /// Original C function: `opj_dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:2481).
 pub unsafe fn opj_dwt_interleave_partial_v(
@@ -1566,52 +1616,54 @@ pub unsafe fn opj_dwt_interleave_partial_v(
     win_l_y1: u32,
     win_h_y0: u32,
     win_h_y1: u32,
-) { unsafe {
-    let win_l_height = win_l_y1 - win_l_y0;
-    let win_h_height = win_h_y1 - win_h_y0;
-    let win_l_len = if win_l_height == 0 || nb_cols == 0 {
-        0
-    } else {
-        ((win_l_height - 1) * 8 + nb_cols) as usize
-    };
-    let dest_l = core::slice::from_raw_parts_mut(
-        dest.add(cas as usize * 4 + 2 * 4 * win_l_y0 as usize),
-        win_l_len,
-    );
-    let mut ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
-        sa_col,
-        win_l_y0,
-        sa_col + nb_cols,
-        win_l_y1,
-        dest_l,
-        1,
-        2 * 4,
-        true,
-    );
-    assert!(ret.is_ok());
-    let win_h_len = if win_h_height == 0 || nb_cols == 0 {
-        0
-    } else {
-        ((win_h_height - 1) * 8 + nb_cols) as usize
-    };
-    let dest_h = core::slice::from_raw_parts_mut(
-        dest.add((1 - cas) as usize * 4 + 2 * 4 * win_h_y0 as usize),
-        win_h_len,
-    );
-    ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
-        sa_col,
-        sn + win_h_y0,
-        sa_col + nb_cols,
-        sn + win_h_y1,
-        dest_h,
-        1,
-        2 * 4,
-        true,
-    );
-    assert!(ret.is_ok());
-}}
+) {
+    unsafe {
+        let win_l_height = win_l_y1 - win_l_y0;
+        let win_h_height = win_h_y1 - win_h_y0;
+        let win_l_len = if win_l_height == 0 || nb_cols == 0 {
+            0
+        } else {
+            ((win_l_height - 1) * 8 + nb_cols) as usize
+        };
+        let dest_l = core::slice::from_raw_parts_mut(
+            dest.add(cas as usize * 4 + 2 * 4 * win_l_y0 as usize),
+            win_l_len,
+        );
+        let mut ret = sparse_array::opj_sparse_array_int32_read(
+            sa,
+            sa_col,
+            win_l_y0,
+            sa_col + nb_cols,
+            win_l_y1,
+            dest_l,
+            1,
+            2 * 4,
+            true,
+        );
+        assert!(ret.is_ok());
+        let win_h_len = if win_h_height == 0 || nb_cols == 0 {
+            0
+        } else {
+            ((win_h_height - 1) * 8 + nb_cols) as usize
+        };
+        let dest_h = core::slice::from_raw_parts_mut(
+            dest.add((1 - cas) as usize * 4 + 2 * 4 * win_h_y0 as usize),
+            win_h_len,
+        );
+        ret = sparse_array::opj_sparse_array_int32_read(
+            sa,
+            sa_col,
+            sn + win_h_y0,
+            sa_col + nb_cols,
+            sn + win_h_y1,
+            dest_h,
+            1,
+            2 * 4,
+            true,
+        );
+        assert!(ret.is_ok());
+    }
+}
 
 /// Original C function: `opj_dwt_decode_partial_1` (openjpeg/src/lib/openjp2/dwt.c:2508).
 pub unsafe fn opj_dwt_decode_partial_1(
@@ -1623,113 +1675,115 @@ pub unsafe fn opj_dwt_decode_partial_1(
     win_l_x1: i32,
     win_h_x0: i32,
     win_h_x1: i32,
-) { unsafe {
-    macro_rules! s {
-        ($i:expr) => {
-            *a.add(($i as usize) * 2)
-        };
-    }
-    macro_rules! d {
-        ($i:expr) => {
-            *a.add((1 + ($i as usize) * 2) as usize)
-        };
-    }
-    macro_rules! s_ {
-        ($i:expr) => {
-            if $i < 0 {
-                *a
-            } else if $i >= sn {
-                *a.add(((sn - 1) as usize) * 2)
-            } else {
+) {
+    unsafe {
+        macro_rules! s {
+            ($i:expr) => {
                 *a.add(($i as usize) * 2)
-            }
-        };
-    }
-    macro_rules! d_ {
-        ($i:expr) => {
-            if $i < 0 {
-                *a.add(1)
-            } else if $i >= dn {
-                *a.add(1 + ((dn - 1) as usize) * 2)
-            } else {
-                *a.add(1 + ($i as usize) * 2)
-            }
-        };
-    }
-    macro_rules! ss_ {
-        ($i:expr) => {
-            if $i < 0 {
-                *a
-            } else if $i >= dn {
-                *a.add(((dn - 1) as usize) * 2)
-            } else {
-                *a.add(($i as usize) * 2)
-            }
-        };
-    }
-    macro_rules! dd_ {
-        ($i:expr) => {
-            if $i < 0 {
-                *a.add(1)
-            } else if $i >= sn {
-                *a.add(1 + ((sn - 1) as usize) * 2)
-            } else {
-                *a.add(1 + ($i as usize) * 2)
-            }
-        };
-    }
+            };
+        }
+        macro_rules! d {
+            ($i:expr) => {
+                *a.add((1 + ($i as usize) * 2) as usize)
+            };
+        }
+        macro_rules! s_ {
+            ($i:expr) => {
+                if $i < 0 {
+                    *a
+                } else if $i >= sn {
+                    *a.add(((sn - 1) as usize) * 2)
+                } else {
+                    *a.add(($i as usize) * 2)
+                }
+            };
+        }
+        macro_rules! d_ {
+            ($i:expr) => {
+                if $i < 0 {
+                    *a.add(1)
+                } else if $i >= dn {
+                    *a.add(1 + ((dn - 1) as usize) * 2)
+                } else {
+                    *a.add(1 + ($i as usize) * 2)
+                }
+            };
+        }
+        macro_rules! ss_ {
+            ($i:expr) => {
+                if $i < 0 {
+                    *a
+                } else if $i >= dn {
+                    *a.add(((dn - 1) as usize) * 2)
+                } else {
+                    *a.add(($i as usize) * 2)
+                }
+            };
+        }
+        macro_rules! dd_ {
+            ($i:expr) => {
+                if $i < 0 {
+                    *a.add(1)
+                } else if $i >= sn {
+                    *a.add(1 + ((sn - 1) as usize) * 2)
+                } else {
+                    *a.add(1 + ($i as usize) * 2)
+                }
+            };
+        }
 
-    if cas == 0 {
-        if dn > 0 || sn > 1 {
-            let mut i = win_l_x0;
-            if i < win_l_x1 {
-                s!(i) -= (d_!(i - 1) + d_!(i) + 2) >> 2;
-                i += 1;
-                let mut i_max = win_l_x1;
-                if i_max > dn {
-                    i_max = dn;
-                }
-                while i < i_max {
-                    s!(i) -= (d!(i - 1) + d!(i) + 2) >> 2;
-                    i += 1;
-                }
-                while i < win_l_x1 {
+        if cas == 0 {
+            if dn > 0 || sn > 1 {
+                let mut i = win_l_x0;
+                if i < win_l_x1 {
                     s!(i) -= (d_!(i - 1) + d_!(i) + 2) >> 2;
                     i += 1;
+                    let mut i_max = win_l_x1;
+                    if i_max > dn {
+                        i_max = dn;
+                    }
+                    while i < i_max {
+                        s!(i) -= (d!(i - 1) + d!(i) + 2) >> 2;
+                        i += 1;
+                    }
+                    while i < win_l_x1 {
+                        s!(i) -= (d_!(i - 1) + d_!(i) + 2) >> 2;
+                        i += 1;
+                    }
                 }
-            }
 
-            i = win_h_x0;
-            if i < win_h_x1 {
-                let mut i_max = win_h_x1;
-                if i_max >= sn {
-                    i_max = sn - 1;
-                }
-                while i < i_max {
-                    d!(i) += (s!(i) + s!(i + 1)) >> 1;
-                    i += 1;
-                }
-                while i < win_h_x1 {
-                    d!(i) += (s_!(i) + s_!(i + 1)) >> 1;
-                    i += 1;
+                i = win_h_x0;
+                if i < win_h_x1 {
+                    let mut i_max = win_h_x1;
+                    if i_max >= sn {
+                        i_max = sn - 1;
+                    }
+                    while i < i_max {
+                        d!(i) += (s!(i) + s!(i + 1)) >> 1;
+                        i += 1;
+                    }
+                    while i < win_h_x1 {
+                        d!(i) += (s_!(i) + s_!(i + 1)) >> 1;
+                        i += 1;
+                    }
                 }
             }
-        }
-    } else if sn == 0 && dn == 1 {
-        s!(0) /= 2;
-    } else {
-        let mut i = win_l_x0;
-        while i < win_l_x1 {
-            d!(i) = d!(i).wrapping_sub(ss_!(i).wrapping_add(ss_!(i + 1)).wrapping_add(2) >> 2);
-            i += 1;
-        }
-        i = win_h_x0;
-        while i < win_h_x1 {
-            s!(i) = s!(i).wrapping_add(dd_!(i).wrapping_add(dd_!(i - 1)) >> 1);
-            i += 1;
+        } else if sn == 0 && dn == 1 {
+            s!(0) /= 2;
+        } else {
+            let mut i = win_l_x0;
+            while i < win_l_x1 {
+                d!(i) = d!(i).wrapping_sub(ss_!(i).wrapping_add(ss_!(i + 1)).wrapping_add(2) >> 2);
+                i += 1;
+            }
+            i = win_h_x0;
+            while i < win_h_x1 {
+                s!(i) = s!(i).wrapping_add(dd_!(i).wrapping_add(dd_!(i - 1)) >> 1);
+                i += 1;
+            }
         }
     }
-}}
+}
 
 /// Original C function: `opj_dwt_decode_partial_1_parallel` (openjpeg/src/lib/openjp2/dwt.c:2593).
 pub unsafe fn opj_dwt_decode_partial_1_parallel(
@@ -1742,136 +1796,138 @@ pub unsafe fn opj_dwt_decode_partial_1_parallel(
     win_l_x1: i32,
     win_h_x0: i32,
     win_h_x1: i32,
-) { unsafe {
-    let _ = nb_cols;
-    macro_rules! s_off {
-        ($i:expr, $off:expr) => {
-            *a.add(($i as usize) * 2 * 4 + $off as usize)
-        };
-    }
-    macro_rules! d_off {
-        ($i:expr, $off:expr) => {
-            *a.add((1 + ($i as usize) * 2) * 4 + $off as usize)
-        };
-    }
-    macro_rules! s__off {
-        ($i:expr, $off:expr) => {
-            if $i < 0 {
-                *a.add($off as usize)
-            } else if $i >= sn {
-                *a.add(((sn - 1) as usize) * 2 * 4 + $off as usize)
-            } else {
+) {
+    unsafe {
+        let _ = nb_cols;
+        macro_rules! s_off {
+            ($i:expr, $off:expr) => {
                 *a.add(($i as usize) * 2 * 4 + $off as usize)
-            }
-        };
-    }
-    macro_rules! d__off {
-        ($i:expr, $off:expr) => {
-            if $i < 0 {
-                *a.add(4 + $off as usize)
-            } else if $i >= dn {
-                *a.add((1 + ((dn - 1) as usize) * 2) * 4 + $off as usize)
-            } else {
+            };
+        }
+        macro_rules! d_off {
+            ($i:expr, $off:expr) => {
                 *a.add((1 + ($i as usize) * 2) * 4 + $off as usize)
-            }
-        };
-    }
-    macro_rules! ss__off {
-        ($i:expr, $off:expr) => {
-            if $i < 0 {
-                *a.add($off as usize)
-            } else if $i >= dn {
-                *a.add(((dn - 1) as usize) * 2 * 4 + $off as usize)
-            } else {
-                *a.add(($i as usize) * 2 * 4 + $off as usize)
-            }
-        };
-    }
-    macro_rules! dd__off {
-        ($i:expr, $off:expr) => {
-            if $i < 0 {
-                *a.add(4 + $off as usize)
-            } else if $i >= sn {
-                *a.add((1 + ((sn - 1) as usize) * 2) * 4 + $off as usize)
-            } else {
-                *a.add((1 + ($i as usize) * 2) * 4 + $off as usize)
-            }
-        };
-    }
+            };
+        }
+        macro_rules! s__off {
+            ($i:expr, $off:expr) => {
+                if $i < 0 {
+                    *a.add($off as usize)
+                } else if $i >= sn {
+                    *a.add(((sn - 1) as usize) * 2 * 4 + $off as usize)
+                } else {
+                    *a.add(($i as usize) * 2 * 4 + $off as usize)
+                }
+            };
+        }
+        macro_rules! d__off {
+            ($i:expr, $off:expr) => {
+                if $i < 0 {
+                    *a.add(4 + $off as usize)
+                } else if $i >= dn {
+                    *a.add((1 + ((dn - 1) as usize) * 2) * 4 + $off as usize)
+                } else {
+                    *a.add((1 + ($i as usize) * 2) * 4 + $off as usize)
+                }
+            };
+        }
+        macro_rules! ss__off {
+            ($i:expr, $off:expr) => {
+                if $i < 0 {
+                    *a.add($off as usize)
+                } else if $i >= dn {
+                    *a.add(((dn - 1) as usize) * 2 * 4 + $off as usize)
+                } else {
+                    *a.add(($i as usize) * 2 * 4 + $off as usize)
+                }
+            };
+        }
+        macro_rules! dd__off {
+            ($i:expr, $off:expr) => {
+                if $i < 0 {
+                    *a.add(4 + $off as usize)
+                } else if $i >= sn {
+                    *a.add((1 + ((sn - 1) as usize) * 2) * 4 + $off as usize)
+                } else {
+                    *a.add((1 + ($i as usize) * 2) * 4 + $off as usize)
+                }
+            };
+        }
 
-    if cas == 0 {
-        if dn > 0 || sn > 1 {
-            let mut i = win_l_x0;
-            if i < win_l_x1 {
-                for off in 0..4 {
-                    s_off!(i, off) -= (d__off!(i - 1, off) + d__off!(i, off) + 2) >> 2;
-                }
-                i += 1;
-                let mut i_max = win_l_x1;
-                if i_max > dn {
-                    i_max = dn;
-                }
-                while i < i_max {
-                    for off in 0..4 {
-                        s_off!(i, off) -= (d_off!(i - 1, off) + d_off!(i, off) + 2) >> 2;
-                    }
-                    i += 1;
-                }
-                while i < win_l_x1 {
+        if cas == 0 {
+            if dn > 0 || sn > 1 {
+                let mut i = win_l_x0;
+                if i < win_l_x1 {
                     for off in 0..4 {
                         s_off!(i, off) -= (d__off!(i - 1, off) + d__off!(i, off) + 2) >> 2;
                     }
                     i += 1;
+                    let mut i_max = win_l_x1;
+                    if i_max > dn {
+                        i_max = dn;
+                    }
+                    while i < i_max {
+                        for off in 0..4 {
+                            s_off!(i, off) -= (d_off!(i - 1, off) + d_off!(i, off) + 2) >> 2;
+                        }
+                        i += 1;
+                    }
+                    while i < win_l_x1 {
+                        for off in 0..4 {
+                            s_off!(i, off) -= (d__off!(i - 1, off) + d__off!(i, off) + 2) >> 2;
+                        }
+                        i += 1;
+                    }
                 }
-            }
 
+                i = win_h_x0;
+                if i < win_h_x1 {
+                    let mut i_max = win_h_x1;
+                    if i_max >= sn {
+                        i_max = sn - 1;
+                    }
+                    while i < i_max {
+                        for off in 0..4 {
+                            d_off!(i, off) += (s_off!(i, off) + s_off!(i + 1, off)) >> 1;
+                        }
+                        i += 1;
+                    }
+                    while i < win_h_x1 {
+                        for off in 0..4 {
+                            d_off!(i, off) += (s__off!(i, off) + s__off!(i + 1, off)) >> 1;
+                        }
+                        i += 1;
+                    }
+                }
+            }
+        } else if sn == 0 && dn == 1 {
+            for off in 0..4 {
+                s_off!(0, off) /= 2;
+            }
+        } else {
+            let mut i = win_l_x0;
+            while i < win_l_x1 {
+                for off in 0..4 {
+                    d_off!(i, off) = d_off!(i, off).wrapping_sub(
+                        ss__off!(i, off)
+                            .wrapping_add(ss__off!(i + 1, off))
+                            .wrapping_add(2)
+                            >> 2,
+                    );
+                }
+                i += 1;
+            }
             i = win_h_x0;
-            if i < win_h_x1 {
-                let mut i_max = win_h_x1;
-                if i_max >= sn {
-                    i_max = sn - 1;
+            while i < win_h_x1 {
+                for off in 0..4 {
+                    s_off!(i, off) = s_off!(i, off)
+                        .wrapping_add(dd__off!(i, off).wrapping_add(dd__off!(i - 1, off)) >> 1);
                 }
-                while i < i_max {
-                    for off in 0..4 {
-                        d_off!(i, off) += (s_off!(i, off) + s_off!(i + 1, off)) >> 1;
-                    }
-                    i += 1;
-                }
-                while i < win_h_x1 {
-                    for off in 0..4 {
-                        d_off!(i, off) += (s__off!(i, off) + s__off!(i + 1, off)) >> 1;
-                    }
-                    i += 1;
-                }
+                i += 1;
             }
-        }
-    } else if sn == 0 && dn == 1 {
-        for off in 0..4 {
-            s_off!(0, off) /= 2;
-        }
-    } else {
-        let mut i = win_l_x0;
-        while i < win_l_x1 {
-            for off in 0..4 {
-                d_off!(i, off) = d_off!(i, off).wrapping_sub(
-                    ss__off!(i, off)
-                        .wrapping_add(ss__off!(i + 1, off))
-                        .wrapping_add(2)
-                        >> 2,
-                );
-            }
-            i += 1;
-        }
-        i = win_h_x0;
-        while i < win_h_x1 {
-            for off in 0..4 {
-                s_off!(i, off) = s_off!(i, off)
-                    .wrapping_add(dd__off!(i, off).wrapping_add(dd__off!(i - 1, off)) >> 1);
-            }
-            i += 1;
         }
     }
-}}
+}
 
 /// Original C function: `opj_dwt_get_band_coordinates` (openjpeg/src/lib/openjp2/dwt.c:2735).
 pub fn opj_dwt_get_band_coordinates(
@@ -1928,102 +1984,343 @@ pub fn opj_dwt_segment_grow(filter_width: u32, max_size: u32, start: &mut u32, e
 pub unsafe fn opj_dwt_init_sparse_array(
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Option<Box<sparse_array::SparseArrayInt32>> { unsafe {
-    let tr_max = (*tilec).resolutions.add(numres as usize - 1);
-    let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
-    let h = ((*tr_max).y1 - (*tr_max).y0) as u32;
-    let sa = sparse_array::opj_sparse_array_int32_create(w, h, w.min(64), h.min(64));
-    let Ok(mut sa) = sa else {
-        return None;
-    };
+) -> Option<Box<sparse_array::SparseArrayInt32>> {
+    unsafe {
+        let tr_max = (*tilec).resolutions.add(numres as usize - 1);
+        let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
+        let h = ((*tr_max).y1 - (*tr_max).y0) as u32;
+        let sa = sparse_array::opj_sparse_array_int32_create(w, h, w.min(64), h.min(64));
+        let Ok(mut sa) = sa else {
+            return None;
+        };
 
-    let mut resno = 0;
-    while resno < numres {
-        let res = (*tilec).resolutions.add(resno as usize);
-        let mut bandno = 0;
-        while bandno < (*res).numbands {
-            let band = (*res).bands.as_mut_ptr().add(bandno as usize);
-            let mut precno = 0;
-            while precno < (*res).pw * (*res).ph {
-                let precinct = (*band).precincts.add(precno as usize);
-                let mut cblkno = 0;
-                while cblkno < (*precinct).cw * (*precinct).ch {
-                    let cblk = match (*precinct).cblks {
-                        tcd::TcdCblks::Dec(cblks) => cblks.add(cblkno as usize),
-                        _ => core::ptr::null_mut(),
-                    };
-                    if !(*cblk).decoded_data.is_null() {
-                        let mut x = ((*cblk).x0 - (*band).x0) as u32;
-                        let mut y = ((*cblk).y0 - (*band).y0) as u32;
-                        let cblk_w = ((*cblk).x1 - (*cblk).x0) as u32;
-                        let cblk_h = ((*cblk).y1 - (*cblk).y0) as u32;
-                        if ((*band).bandno & 1) != 0 {
-                            let pres = (*tilec).resolutions.add(resno as usize - 1);
-                            x += ((*pres).x1 - (*pres).x0) as u32;
+        let mut resno = 0;
+        while resno < numres {
+            let res = (*tilec).resolutions.add(resno as usize);
+            let mut bandno = 0;
+            while bandno < (*res).numbands {
+                let band = (*res).bands.as_mut_ptr().add(bandno as usize);
+                let mut precno = 0;
+                while precno < (*res).pw * (*res).ph {
+                    let precinct = (*band).precincts.add(precno as usize);
+                    let mut cblkno = 0;
+                    while cblkno < (*precinct).cw * (*precinct).ch {
+                        let cblk = match (*precinct).cblks {
+                            tcd::TcdCblks::Dec(cblks) => cblks.add(cblkno as usize),
+                            _ => core::ptr::null_mut(),
+                        };
+                        if !(*cblk).decoded_data.is_null() {
+                            let mut x = ((*cblk).x0 - (*band).x0) as u32;
+                            let mut y = ((*cblk).y0 - (*band).y0) as u32;
+                            let cblk_w = ((*cblk).x1 - (*cblk).x0) as u32;
+                            let cblk_h = ((*cblk).y1 - (*cblk).y0) as u32;
+                            if ((*band).bandno & 1) != 0 {
+                                let pres = (*tilec).resolutions.add(resno as usize - 1);
+                                x += ((*pres).x1 - (*pres).x0) as u32;
+                            }
+                            if ((*band).bandno & 2) != 0 {
+                                let pres = (*tilec).resolutions.add(resno as usize - 1);
+                                y += ((*pres).y1 - (*pres).y0) as u32;
+                            }
+                            let decoded_data = core::slice::from_raw_parts(
+                                (*cblk).decoded_data,
+                                (cblk_w * cblk_h) as usize,
+                            );
+                            if sparse_array::opj_sparse_array_int32_write(
+                                &mut sa,
+                                x,
+                                y,
+                                x + cblk_w,
+                                y + cblk_h,
+                                decoded_data,
+                                1,
+                                cblk_w,
+                                true,
+                            )
+                            .is_err()
+                            {
+                                return None;
+                            }
                         }
-                        if ((*band).bandno & 2) != 0 {
-                            let pres = (*tilec).resolutions.add(resno as usize - 1);
-                            y += ((*pres).y1 - (*pres).y0) as u32;
-                        }
-                        let decoded_data = core::slice::from_raw_parts(
-                            (*cblk).decoded_data,
-                            (cblk_w * cblk_h) as usize,
-                        );
-                        if sparse_array::opj_sparse_array_int32_write(
-                            &mut sa,
-                            x,
-                            y,
-                            x + cblk_w,
-                            y + cblk_h,
-                            decoded_data,
-                            1,
-                            cblk_w,
-                            true,
-                        )
-                        .is_err()
-                        {
-                            return None;
-                        }
+                        cblkno += 1;
                     }
-                    cblkno += 1;
+                    precno += 1;
                 }
-                precno += 1;
+                bandno += 1;
             }
-            bandno += 1;
+            resno += 1;
         }
-        resno += 1;
-    }
 
-    Some(sa)
-}}
+        Some(sa)
+    }
+}
 
 /// Original C function: `opj_dwt_decode_partial_tile` (openjpeg/src/lib/openjp2/dwt.c:2844).
 pub unsafe fn opj_dwt_decode_partial_tile(
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Result<(), DwtError> { unsafe {
-    let mut h = DwtLocal::default();
-    let mut v = DwtLocal::default();
-    let filter_width = 2u32;
-    let mut tr = (*tilec).resolutions;
-    let tr_max = (*tilec).resolutions.add(numres as usize - 1);
-    let mut rw = ((*tr).x1 - (*tr).x0) as u32;
-    let mut rh = ((*tr).y1 - (*tr).y0) as u32;
-    let win_tcx0 = (*tilec).win_x0;
-    let win_tcy0 = (*tilec).win_y0;
-    let win_tcx1 = (*tilec).win_x1;
-    let win_tcy1 = (*tilec).win_y1;
+) -> Result<(), DwtError> {
+    unsafe {
+        let mut h = DwtLocal::default();
+        let mut v = DwtLocal::default();
+        let filter_width = 2u32;
+        let mut tr = (*tilec).resolutions;
+        let tr_max = (*tilec).resolutions.add(numres as usize - 1);
+        let mut rw = ((*tr).x1 - (*tr).x0) as u32;
+        let mut rh = ((*tr).y1 - (*tr).y0) as u32;
+        let win_tcx0 = (*tilec).win_x0;
+        let win_tcy0 = (*tilec).win_y0;
+        let win_tcx1 = (*tilec).win_x1;
+        let win_tcy1 = (*tilec).win_y1;
 
-    if (*tr_max).x0 == (*tr_max).x1 || (*tr_max).y0 == (*tr_max).y1 {
-        return Ok(());
-    }
+        if (*tr_max).x0 == (*tr_max).x1 || (*tr_max).y0 == (*tr_max).y1 {
+            return Ok(());
+        }
 
-    let sa = opj_dwt_init_sparse_array(tilec, numres);
-    let Some(mut sa) = sa else {
-        return Err(DwtError::SparseArray);
-    };
+        let sa = opj_dwt_init_sparse_array(tilec, numres);
+        let Some(mut sa) = sa else {
+            return Err(DwtError::SparseArray);
+        };
 
-    if numres == 1 {
+        if numres == 1 {
+            let data_win = core::slice::from_raw_parts_mut(
+                (*tilec).data_win,
+                (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
+                    as usize,
+            );
+            sparse_array::opj_sparse_array_int32_read(
+                &mut sa,
+                (*tr_max).win_x0 - (*tr_max).x0 as u32,
+                (*tr_max).win_y0 - (*tr_max).y0 as u32,
+                (*tr_max).win_x1 - (*tr_max).x0 as u32,
+                (*tr_max).win_y1 - (*tr_max).y0 as u32,
+                data_win,
+                1,
+                (*tr_max).win_x1 - (*tr_max).win_x0,
+                true,
+            )
+            .map_err(|_| DwtError::SparseArray)?;
+            return Ok(());
+        }
+
+        let resolutions = core::slice::from_raw_parts(tr, numres as usize);
+        let h_mem_size = (opj_dwt_max_resolution(resolutions) as usize)
+            .checked_mul(4)
+            .ok_or(DwtError::BufferSizeOverflow)?;
+        h.mem_storage = vec![0; h_mem_size];
+        h.mem = h.mem_storage.as_mut_ptr();
+        v.mem = h.mem;
+
+        let mut resno = 1;
+        while resno < numres {
+            let mut win_ll_x0 = 0;
+            let mut win_ll_y0 = 0;
+            let mut win_ll_x1 = 0;
+            let mut win_ll_y1 = 0;
+            let mut win_hl_x0 = 0;
+            let mut win_hl_x1 = 0;
+            let mut win_lh_y0 = 0;
+            let mut win_lh_y1 = 0;
+
+            tr = tr.add(1);
+            h.sn = rw as i32;
+            v.sn = rh as i32;
+
+            rw = ((*tr).x1 - (*tr).x0) as u32;
+            rh = ((*tr).y1 - (*tr).y0) as u32;
+
+            h.dn = (rw - h.sn as u32) as i32;
+            h.cas = (*tr).x0 % 2;
+            v.dn = (rh - v.sn as u32) as i32;
+            v.cas = (*tr).y0 % 2;
+
+            opj_dwt_get_band_coordinates(
+                &*tilec,
+                resno,
+                0,
+                win_tcx0,
+                win_tcy0,
+                win_tcx1,
+                win_tcy1,
+                Some(&mut win_ll_x0),
+                Some(&mut win_ll_y0),
+                Some(&mut win_ll_x1),
+                Some(&mut win_ll_y1),
+            );
+            opj_dwt_get_band_coordinates(
+                &*tilec,
+                resno,
+                1,
+                win_tcx0,
+                win_tcy0,
+                win_tcx1,
+                win_tcy1,
+                Some(&mut win_hl_x0),
+                None,
+                Some(&mut win_hl_x1),
+                None,
+            );
+            opj_dwt_get_band_coordinates(
+                &*tilec,
+                resno,
+                2,
+                win_tcx0,
+                win_tcy0,
+                win_tcx1,
+                win_tcy1,
+                None,
+                Some(&mut win_lh_y0),
+                None,
+                Some(&mut win_lh_y1),
+            );
+
+            let tr_ll_x0 = (*tr).bands[1].x0 as u32;
+            let tr_ll_y0 = (*tr).bands[0].y0 as u32;
+            let tr_hl_x0 = (*tr).bands[0].x0 as u32;
+            let tr_lh_y0 = (*tr).bands[1].y0 as u32;
+
+            win_ll_x0 = win_ll_x0.saturating_sub(tr_ll_x0);
+            win_ll_y0 = win_ll_y0.saturating_sub(tr_ll_y0);
+            win_ll_x1 = win_ll_x1.saturating_sub(tr_ll_x0);
+            win_ll_y1 = win_ll_y1.saturating_sub(tr_ll_y0);
+            win_hl_x0 = win_hl_x0.saturating_sub(tr_hl_x0);
+            win_hl_x1 = win_hl_x1.saturating_sub(tr_hl_x0);
+            win_lh_y0 = win_lh_y0.saturating_sub(tr_lh_y0);
+            win_lh_y1 = win_lh_y1.saturating_sub(tr_lh_y0);
+
+            opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
+            opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
+            opj_dwt_segment_grow(filter_width, v.sn as u32, &mut win_ll_y0, &mut win_ll_y1);
+            opj_dwt_segment_grow(filter_width, v.dn as u32, &mut win_lh_y0, &mut win_lh_y1);
+
+            let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
+                (
+                    2 * win_ll_x0.min(2 * win_hl_x0 + 1),
+                    (2 * win_ll_x1.max(2 * win_hl_x1 + 1)).min(rw),
+                )
+            } else {
+                (
+                    2 * win_hl_x0.min(2 * win_ll_x0 + 1),
+                    (2 * win_hl_x1.max(2 * win_ll_x1 + 1)).min(rw),
+                )
+            };
+            let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
+                (
+                    2 * win_ll_y0.min(2 * win_lh_y0 + 1),
+                    (2 * win_ll_y1.max(2 * win_lh_y1 + 1)).min(rh),
+                )
+            } else {
+                (
+                    2 * win_lh_y0.min(2 * win_ll_y0 + 1),
+                    (2 * win_lh_y1.max(2 * win_ll_y1 + 1)).min(rh),
+                )
+            };
+
+            let mut j = 0;
+            while j < rh {
+                if (j >= win_ll_y0 && j < win_ll_y1)
+                    || (j >= win_lh_y0 + v.sn as u32 && j < win_lh_y1 + v.sn as u32)
+                {
+                    if win_tr_x1 >= 1 && win_tr_x1 < rw {
+                        *h.mem.add((win_tr_x1 - 1) as usize) = 0;
+                    }
+                    if win_tr_x1 < rw {
+                        *h.mem.add(win_tr_x1 as usize) = 0;
+                    }
+                    opj_dwt_interleave_partial_h(
+                        h.mem,
+                        h.cas,
+                        &mut sa,
+                        j,
+                        h.sn as u32,
+                        win_ll_x0,
+                        win_ll_x1,
+                        win_hl_x0,
+                        win_hl_x1,
+                    );
+                    opj_dwt_decode_partial_1(
+                        h.mem,
+                        h.dn,
+                        h.sn,
+                        h.cas,
+                        win_ll_x0 as i32,
+                        win_ll_x1 as i32,
+                        win_hl_x0 as i32,
+                        win_hl_x1 as i32,
+                    );
+                    let h_row_len = win_tr_x1 - win_tr_x0;
+                    let h_row = core::slice::from_raw_parts(
+                        h.mem.add(win_tr_x0 as usize),
+                        h_row_len as usize,
+                    );
+                    sparse_array::opj_sparse_array_int32_write(
+                        &mut sa,
+                        win_tr_x0,
+                        j,
+                        win_tr_x1,
+                        j + 1,
+                        h_row,
+                        1,
+                        0,
+                        true,
+                    )
+                    .map_err(|_| DwtError::SparseArray)?;
+                }
+                j += 1;
+            }
+
+            let mut i = win_tr_x0;
+            while i < win_tr_x1 {
+                let nb_cols = 4.min(win_tr_x1 - i);
+                opj_dwt_interleave_partial_v(
+                    v.mem,
+                    v.cas,
+                    &mut sa,
+                    i,
+                    nb_cols,
+                    v.sn as u32,
+                    win_ll_y0,
+                    win_ll_y1,
+                    win_lh_y0,
+                    win_lh_y1,
+                );
+                opj_dwt_decode_partial_1_parallel(
+                    v.mem,
+                    nb_cols,
+                    v.dn,
+                    v.sn,
+                    v.cas,
+                    win_ll_y0 as i32,
+                    win_ll_y1 as i32,
+                    win_lh_y0 as i32,
+                    win_lh_y1 as i32,
+                );
+                let v_cols_height = win_tr_y1 - win_tr_y0;
+                let v_cols_len = if v_cols_height == 0 || nb_cols == 0 {
+                    0
+                } else {
+                    ((v_cols_height - 1) * 4 + nb_cols) as usize
+                };
+                let v_cols =
+                    core::slice::from_raw_parts(v.mem.add((4 * win_tr_y0) as usize), v_cols_len);
+                sparse_array::opj_sparse_array_int32_write(
+                    &mut sa,
+                    i,
+                    win_tr_y0,
+                    i + nb_cols,
+                    win_tr_y1,
+                    v_cols,
+                    1,
+                    4,
+                    true,
+                )
+                .map_err(|_| DwtError::SparseArray)?;
+                i += nb_cols;
+            }
+
+            resno += 1;
+        }
+
         let data_win = core::slice::from_raw_parts_mut(
             (*tilec).data_win,
             (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
@@ -2041,243 +2338,9 @@ pub unsafe fn opj_dwt_decode_partial_tile(
             true,
         )
         .map_err(|_| DwtError::SparseArray)?;
-        return Ok(());
+        Ok(())
     }
-
-    let resolutions = core::slice::from_raw_parts(tr, numres as usize);
-    let h_mem_size = (opj_dwt_max_resolution(resolutions) as usize)
-        .checked_mul(4)
-        .ok_or(DwtError::BufferSizeOverflow)?;
-    h.mem_storage = vec![0; h_mem_size];
-    h.mem = h.mem_storage.as_mut_ptr();
-    v.mem = h.mem;
-
-    let mut resno = 1;
-    while resno < numres {
-        let mut win_ll_x0 = 0;
-        let mut win_ll_y0 = 0;
-        let mut win_ll_x1 = 0;
-        let mut win_ll_y1 = 0;
-        let mut win_hl_x0 = 0;
-        let mut win_hl_x1 = 0;
-        let mut win_lh_y0 = 0;
-        let mut win_lh_y1 = 0;
-
-        tr = tr.add(1);
-        h.sn = rw as i32;
-        v.sn = rh as i32;
-
-        rw = ((*tr).x1 - (*tr).x0) as u32;
-        rh = ((*tr).y1 - (*tr).y0) as u32;
-
-        h.dn = (rw - h.sn as u32) as i32;
-        h.cas = (*tr).x0 % 2;
-        v.dn = (rh - v.sn as u32) as i32;
-        v.cas = (*tr).y0 % 2;
-
-        opj_dwt_get_band_coordinates(
-            &*tilec,
-            resno,
-            0,
-            win_tcx0,
-            win_tcy0,
-            win_tcx1,
-            win_tcy1,
-            Some(&mut win_ll_x0),
-            Some(&mut win_ll_y0),
-            Some(&mut win_ll_x1),
-            Some(&mut win_ll_y1),
-        );
-        opj_dwt_get_band_coordinates(
-            &*tilec,
-            resno,
-            1,
-            win_tcx0,
-            win_tcy0,
-            win_tcx1,
-            win_tcy1,
-            Some(&mut win_hl_x0),
-            None,
-            Some(&mut win_hl_x1),
-            None,
-        );
-        opj_dwt_get_band_coordinates(
-            &*tilec,
-            resno,
-            2,
-            win_tcx0,
-            win_tcy0,
-            win_tcx1,
-            win_tcy1,
-            None,
-            Some(&mut win_lh_y0),
-            None,
-            Some(&mut win_lh_y1),
-        );
-
-        let tr_ll_x0 = (*tr).bands[1].x0 as u32;
-        let tr_ll_y0 = (*tr).bands[0].y0 as u32;
-        let tr_hl_x0 = (*tr).bands[0].x0 as u32;
-        let tr_lh_y0 = (*tr).bands[1].y0 as u32;
-
-        win_ll_x0 = win_ll_x0.saturating_sub(tr_ll_x0);
-        win_ll_y0 = win_ll_y0.saturating_sub(tr_ll_y0);
-        win_ll_x1 = win_ll_x1.saturating_sub(tr_ll_x0);
-        win_ll_y1 = win_ll_y1.saturating_sub(tr_ll_y0);
-        win_hl_x0 = win_hl_x0.saturating_sub(tr_hl_x0);
-        win_hl_x1 = win_hl_x1.saturating_sub(tr_hl_x0);
-        win_lh_y0 = win_lh_y0.saturating_sub(tr_lh_y0);
-        win_lh_y1 = win_lh_y1.saturating_sub(tr_lh_y0);
-
-        opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
-        opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
-        opj_dwt_segment_grow(filter_width, v.sn as u32, &mut win_ll_y0, &mut win_ll_y1);
-        opj_dwt_segment_grow(filter_width, v.dn as u32, &mut win_lh_y0, &mut win_lh_y1);
-
-        let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
-            (
-                2 * win_ll_x0.min(2 * win_hl_x0 + 1),
-                (2 * win_ll_x1.max(2 * win_hl_x1 + 1)).min(rw),
-            )
-        } else {
-            (
-                2 * win_hl_x0.min(2 * win_ll_x0 + 1),
-                (2 * win_hl_x1.max(2 * win_ll_x1 + 1)).min(rw),
-            )
-        };
-        let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
-            (
-                2 * win_ll_y0.min(2 * win_lh_y0 + 1),
-                (2 * win_ll_y1.max(2 * win_lh_y1 + 1)).min(rh),
-            )
-        } else {
-            (
-                2 * win_lh_y0.min(2 * win_ll_y0 + 1),
-                (2 * win_lh_y1.max(2 * win_ll_y1 + 1)).min(rh),
-            )
-        };
-
-        let mut j = 0;
-        while j < rh {
-            if (j >= win_ll_y0 && j < win_ll_y1)
-                || (j >= win_lh_y0 + v.sn as u32 && j < win_lh_y1 + v.sn as u32)
-            {
-                if win_tr_x1 >= 1 && win_tr_x1 < rw {
-                    *h.mem.add((win_tr_x1 - 1) as usize) = 0;
-                }
-                if win_tr_x1 < rw {
-                    *h.mem.add(win_tr_x1 as usize) = 0;
-                }
-                opj_dwt_interleave_partial_h(
-                    h.mem,
-                    h.cas,
-                    &mut sa,
-                    j,
-                    h.sn as u32,
-                    win_ll_x0,
-                    win_ll_x1,
-                    win_hl_x0,
-                    win_hl_x1,
-                );
-                opj_dwt_decode_partial_1(
-                    h.mem,
-                    h.dn,
-                    h.sn,
-                    h.cas,
-                    win_ll_x0 as i32,
-                    win_ll_x1 as i32,
-                    win_hl_x0 as i32,
-                    win_hl_x1 as i32,
-                );
-                let h_row_len = win_tr_x1 - win_tr_x0;
-                let h_row =
-                    core::slice::from_raw_parts(h.mem.add(win_tr_x0 as usize), h_row_len as usize);
-                sparse_array::opj_sparse_array_int32_write(
-                    &mut sa,
-                    win_tr_x0,
-                    j,
-                    win_tr_x1,
-                    j + 1,
-                    h_row,
-                    1,
-                    0,
-                    true,
-                )
-                .map_err(|_| DwtError::SparseArray)?;
-            }
-            j += 1;
-        }
-
-        let mut i = win_tr_x0;
-        while i < win_tr_x1 {
-            let nb_cols = 4.min(win_tr_x1 - i);
-            opj_dwt_interleave_partial_v(
-                v.mem,
-                v.cas,
-                &mut sa,
-                i,
-                nb_cols,
-                v.sn as u32,
-                win_ll_y0,
-                win_ll_y1,
-                win_lh_y0,
-                win_lh_y1,
-            );
-            opj_dwt_decode_partial_1_parallel(
-                v.mem,
-                nb_cols,
-                v.dn,
-                v.sn,
-                v.cas,
-                win_ll_y0 as i32,
-                win_ll_y1 as i32,
-                win_lh_y0 as i32,
-                win_lh_y1 as i32,
-            );
-            let v_cols_height = win_tr_y1 - win_tr_y0;
-            let v_cols_len = if v_cols_height == 0 || nb_cols == 0 {
-                0
-            } else {
-                ((v_cols_height - 1) * 4 + nb_cols) as usize
-            };
-            let v_cols =
-                core::slice::from_raw_parts(v.mem.add((4 * win_tr_y0) as usize), v_cols_len);
-            sparse_array::opj_sparse_array_int32_write(
-                &mut sa,
-                i,
-                win_tr_y0,
-                i + nb_cols,
-                win_tr_y1,
-                v_cols,
-                1,
-                4,
-                true,
-            )
-            .map_err(|_| DwtError::SparseArray)?;
-            i += nb_cols;
-        }
-
-        resno += 1;
-    }
-
-    let data_win = core::slice::from_raw_parts_mut(
-        (*tilec).data_win,
-        (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0)) as usize,
-    );
-    sparse_array::opj_sparse_array_int32_read(
-        &mut sa,
-        (*tr_max).win_x0 - (*tr_max).x0 as u32,
-        (*tr_max).win_y0 - (*tr_max).y0 as u32,
-        (*tr_max).win_x1 - (*tr_max).x0 as u32,
-        (*tr_max).win_y1 - (*tr_max).y0 as u32,
-        data_win,
-        1,
-        (*tr_max).win_x1 - (*tr_max).win_x0,
-        true,
-    )
-    .map_err(|_| DwtError::SparseArray)?;
-    Ok(())
-}}
+}
 
 /// Original C function: `opj_v8dwt_interleave_h` (openjpeg/src/lib/openjp2/dwt.c:3090).
 pub unsafe fn opj_v8dwt_interleave_h(
@@ -2285,30 +2348,32 @@ pub unsafe fn opj_v8dwt_interleave_h(
     mut a: *mut f32,
     width: u32,
     remaining_height: u32,
-) { unsafe {
-    let mut bi = (*dwt).wavelet.add((*dwt).cas as usize) as *mut f32;
-    let mut x0 = (*dwt).win_l_x0;
-    let mut x1 = (*dwt).win_l_x1;
+) {
+    unsafe {
+        let mut bi = (*dwt).wavelet.add((*dwt).cas as usize) as *mut f32;
+        let mut x0 = (*dwt).win_l_x0;
+        let mut x1 = (*dwt).win_l_x1;
 
-    for _ in 0..2 {
-        let mut i = x0;
-        while i < x1 {
-            let mut j = i;
-            let dst = bi.add(i as usize * 2 * NB_ELTS_V8);
-            let mut k = 0;
-            while k < remaining_height {
-                *dst.add(k as usize) = *a.add(j as usize);
-                j += width;
-                k += 1;
+        for _ in 0..2 {
+            let mut i = x0;
+            while i < x1 {
+                let mut j = i;
+                let dst = bi.add(i as usize * 2 * NB_ELTS_V8);
+                let mut k = 0;
+                while k < remaining_height {
+                    *dst.add(k as usize) = *a.add(j as usize);
+                    j += width;
+                    k += 1;
+                }
+                i += 1;
             }
-            i += 1;
+            bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize) as *mut f32;
+            a = a.add((*dwt).sn as usize);
+            x0 = (*dwt).win_h_x0;
+            x1 = (*dwt).win_h_x1;
         }
-        bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize) as *mut f32;
-        a = a.add((*dwt).sn as usize);
-        x0 = (*dwt).win_h_x0;
-        x1 = (*dwt).win_h_x1;
     }
-}}
+}
 
 /// Original C function: `opj_v8dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:3174).
 pub unsafe fn opj_v8dwt_interleave_partial_h(
@@ -2316,63 +2381,66 @@ pub unsafe fn opj_v8dwt_interleave_partial_h(
     sa: &mut sparse_array::SparseArrayInt32,
     sa_line: u32,
     remaining_height: u32,
-) { unsafe {
-    let mut i = 0;
-    while i < remaining_height {
-        let win_l_width = (*dwt).win_l_x1 - (*dwt).win_l_x0;
-        let win_h_width = (*dwt).win_h_x1 - (*dwt).win_h_x0;
-        let dest_l_len = if win_l_width == 0 {
-            0
-        } else {
-            ((win_l_width - 1) * 2 * NB_ELTS_V8 as u32 + 1) as usize
-        };
-        let dest_l = core::slice::from_raw_parts_mut(
-            ((*dwt)
-                .wavelet
-                .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize) as *mut i32)
-                .add(i as usize),
-            dest_l_len,
-        );
-        let mut ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
-            (*dwt).win_l_x0,
-            sa_line + i,
-            (*dwt).win_l_x1,
-            sa_line + i + 1,
-            dest_l,
-            2 * NB_ELTS_V8 as u32,
-            0,
-            true,
-        );
-        assert!(ret.is_ok());
-        let dest_h_len = if win_h_width == 0 {
-            0
-        } else {
-            ((win_h_width - 1) * 2 * NB_ELTS_V8 as u32 + 1) as usize
-        };
-        let dest_h = core::slice::from_raw_parts_mut(
-            ((*dwt)
-                .wavelet
-                .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize)
-                as *mut i32)
-                .add(i as usize),
-            dest_h_len,
-        );
-        ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
-            (*dwt).sn as u32 + (*dwt).win_h_x0,
-            sa_line + i,
-            (*dwt).sn as u32 + (*dwt).win_h_x1,
-            sa_line + i + 1,
-            dest_h,
-            2 * NB_ELTS_V8 as u32,
-            0,
-            true,
-        );
-        assert!(ret.is_ok());
-        i += 1;
+) {
+    unsafe {
+        let mut i = 0;
+        while i < remaining_height {
+            let win_l_width = (*dwt).win_l_x1 - (*dwt).win_l_x0;
+            let win_h_width = (*dwt).win_h_x1 - (*dwt).win_h_x0;
+            let dest_l_len = if win_l_width == 0 {
+                0
+            } else {
+                ((win_l_width - 1) * 2 * NB_ELTS_V8 as u32 + 1) as usize
+            };
+            let dest_l = core::slice::from_raw_parts_mut(
+                ((*dwt)
+                    .wavelet
+                    .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize)
+                    as *mut i32)
+                    .add(i as usize),
+                dest_l_len,
+            );
+            let mut ret = sparse_array::opj_sparse_array_int32_read(
+                sa,
+                (*dwt).win_l_x0,
+                sa_line + i,
+                (*dwt).win_l_x1,
+                sa_line + i + 1,
+                dest_l,
+                2 * NB_ELTS_V8 as u32,
+                0,
+                true,
+            );
+            assert!(ret.is_ok());
+            let dest_h_len = if win_h_width == 0 {
+                0
+            } else {
+                ((win_h_width - 1) * 2 * NB_ELTS_V8 as u32 + 1) as usize
+            };
+            let dest_h = core::slice::from_raw_parts_mut(
+                ((*dwt)
+                    .wavelet
+                    .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize)
+                    as *mut i32)
+                    .add(i as usize),
+                dest_h_len,
+            );
+            ret = sparse_array::opj_sparse_array_int32_read(
+                sa,
+                (*dwt).sn as u32 + (*dwt).win_h_x0,
+                sa_line + i,
+                (*dwt).sn as u32 + (*dwt).win_h_x1,
+                sa_line + i + 1,
+                dest_h,
+                2 * NB_ELTS_V8 as u32,
+                0,
+                true,
+            );
+            assert!(ret.is_ok());
+            i += 1;
+        }
     }
-}}
+}
 
 /// Original C function: `opj_v8dwt_interleave_v` (openjpeg/src/lib/openjp2/dwt.c:3200).
 pub unsafe fn opj_v8dwt_interleave_v(
@@ -2380,29 +2448,31 @@ pub unsafe fn opj_v8dwt_interleave_v(
     mut a: *mut f32,
     width: u32,
     nb_elts_read: u32,
-) { unsafe {
-    let mut bi = (*dwt).wavelet.add((*dwt).cas as usize);
-    let mut i = (*dwt).win_l_x0;
-    while i < (*dwt).win_l_x1 {
-        core::ptr::copy_nonoverlapping(
-            a.add(i as usize * width as usize),
-            (*bi.add(i as usize * 2)).f.as_mut_ptr(),
-            nb_elts_read as usize,
-        );
-        i += 1;
+) {
+    unsafe {
+        let mut bi = (*dwt).wavelet.add((*dwt).cas as usize);
+        let mut i = (*dwt).win_l_x0;
+        while i < (*dwt).win_l_x1 {
+            core::ptr::copy_nonoverlapping(
+                a.add(i as usize * width as usize),
+                (*bi.add(i as usize * 2)).f.as_mut_ptr(),
+                nb_elts_read as usize,
+            );
+            i += 1;
+        }
+        a = a.add((*dwt).sn as usize * width as usize);
+        bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize);
+        i = (*dwt).win_h_x0;
+        while i < (*dwt).win_h_x1 {
+            core::ptr::copy_nonoverlapping(
+                a.add(i as usize * width as usize),
+                (*bi.add(i as usize * 2)).f.as_mut_ptr(),
+                nb_elts_read as usize,
+            );
+            i += 1;
+        }
     }
-    a = a.add((*dwt).sn as usize * width as usize);
-    bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize);
-    i = (*dwt).win_h_x0;
-    while i < (*dwt).win_h_x1 {
-        core::ptr::copy_nonoverlapping(
-            a.add(i as usize * width as usize),
-            (*bi.add(i as usize * 2)).f.as_mut_ptr(),
-            nb_elts_read as usize,
-        );
-        i += 1;
-    }
-}}
+}
 
 /// Original C function: `opj_v8dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:3222).
 pub unsafe fn opj_v8dwt_interleave_partial_v(
@@ -2410,56 +2480,59 @@ pub unsafe fn opj_v8dwt_interleave_partial_v(
     sa: &mut sparse_array::SparseArrayInt32,
     sa_col: u32,
     nb_elts_read: u32,
-) { unsafe {
-    let win_l_height = (*dwt).win_l_x1 - (*dwt).win_l_x0;
-    let win_h_height = (*dwt).win_h_x1 - (*dwt).win_h_x0;
-    let dest_l_len = if win_l_height == 0 || nb_elts_read == 0 {
-        0
-    } else {
-        ((win_l_height - 1) * 2 * NB_ELTS_V8 as u32 + nb_elts_read) as usize
-    };
-    let dest_l = core::slice::from_raw_parts_mut(
-        (*dwt)
-            .wavelet
-            .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize) as *mut i32,
-        dest_l_len,
-    );
-    let mut ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
-        sa_col,
-        (*dwt).win_l_x0,
-        sa_col + nb_elts_read,
-        (*dwt).win_l_x1,
-        dest_l,
-        1,
-        2 * NB_ELTS_V8 as u32,
-        true,
-    );
-    assert!(ret.is_ok());
-    let dest_h_len = if win_h_height == 0 || nb_elts_read == 0 {
-        0
-    } else {
-        ((win_h_height - 1) * 2 * NB_ELTS_V8 as u32 + nb_elts_read) as usize
-    };
-    let dest_h = core::slice::from_raw_parts_mut(
-        (*dwt)
-            .wavelet
-            .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize) as *mut i32,
-        dest_h_len,
-    );
-    ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
-        sa_col,
-        (*dwt).sn as u32 + (*dwt).win_h_x0,
-        sa_col + nb_elts_read,
-        (*dwt).sn as u32 + (*dwt).win_h_x1,
-        dest_h,
-        1,
-        2 * NB_ELTS_V8 as u32,
-        true,
-    );
-    assert!(ret.is_ok());
-}}
+) {
+    unsafe {
+        let win_l_height = (*dwt).win_l_x1 - (*dwt).win_l_x0;
+        let win_h_height = (*dwt).win_h_x1 - (*dwt).win_h_x0;
+        let dest_l_len = if win_l_height == 0 || nb_elts_read == 0 {
+            0
+        } else {
+            ((win_l_height - 1) * 2 * NB_ELTS_V8 as u32 + nb_elts_read) as usize
+        };
+        let dest_l = core::slice::from_raw_parts_mut(
+            (*dwt)
+                .wavelet
+                .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize) as *mut i32,
+            dest_l_len,
+        );
+        let mut ret = sparse_array::opj_sparse_array_int32_read(
+            sa,
+            sa_col,
+            (*dwt).win_l_x0,
+            sa_col + nb_elts_read,
+            (*dwt).win_l_x1,
+            dest_l,
+            1,
+            2 * NB_ELTS_V8 as u32,
+            true,
+        );
+        assert!(ret.is_ok());
+        let dest_h_len = if win_h_height == 0 || nb_elts_read == 0 {
+            0
+        } else {
+            ((win_h_height - 1) * 2 * NB_ELTS_V8 as u32 + nb_elts_read) as usize
+        };
+        let dest_h = core::slice::from_raw_parts_mut(
+            (*dwt)
+                .wavelet
+                .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize)
+                as *mut i32,
+            dest_h_len,
+        );
+        ret = sparse_array::opj_sparse_array_int32_read(
+            sa,
+            sa_col,
+            (*dwt).sn as u32 + (*dwt).win_h_x0,
+            sa_col + nb_elts_read,
+            (*dwt).sn as u32 + (*dwt).win_h_x1,
+            dest_h,
+            1,
+            2 * NB_ELTS_V8 as u32,
+            true,
+        );
+        assert!(ret.is_ok());
+    }
+}
 
 // The C SSE/NEON `opj_v8dwt_decode_step{1,2}_{sse,neon}` variants were unused
 // scalar-delegating stubs in this translation and have been removed.
@@ -2514,290 +2587,356 @@ pub fn opj_v8dwt_decode_step2(
 }
 
 /// Original C function: `opj_v8dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:3432).
-pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) { unsafe {
-    let two_inv_k = 1.625_732_4_f32;
-    let (dn, sn, cas) = ((*dwt).dn, (*dwt).sn, (*dwt).cas);
-    let (win_l_x0, win_l_x1) = ((*dwt).win_l_x0, (*dwt).win_l_x1);
-    let (win_h_x0, win_h_x1) = ((*dwt).win_h_x0, (*dwt).win_h_x1);
-    let (a, b): (usize, usize) = if cas == 0 {
-        if !(dn > 0 || sn > 1) {
-            return;
-        }
-        (0, 1)
-    } else {
-        if !(sn > 0 || dn > 1) {
-            return;
-        }
-        (1, 0)
-    };
+pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
+    unsafe {
+        let two_inv_k = 1.625_732_4_f32;
+        let (dn, sn, cas) = ((*dwt).dn, (*dwt).sn, (*dwt).cas);
+        let (win_l_x0, win_l_x1) = ((*dwt).win_l_x0, (*dwt).win_l_x1);
+        let (win_h_x0, win_h_x1) = ((*dwt).win_h_x0, (*dwt).win_h_x1);
+        let (a, b): (usize, usize) = if cas == 0 {
+            if !(dn > 0 || sn > 1) {
+                return;
+            }
+            (0, 1)
+        } else {
+            if !(sn > 0 || dn > 1) {
+                return;
+            }
+            (1, 0)
+        };
 
-    // `wavelet` may alias another local's buffer (e.g. the vertical pass reuses
-    // the horizontal buffer), so slice the pointer directly. The interleaved
-    // 1-D transform touches indices 0..(dn+sn).
-    let w = core::slice::from_raw_parts_mut((*dwt).wavelet, (dn + sn) as usize);
-    opj_v8dwt_decode_step1(w, a, win_l_x0, win_l_x1, OPJ_K);
-    opj_v8dwt_decode_step1(w, b, win_h_x0, win_h_x1, two_inv_k);
-    opj_v8dwt_decode_step2(
-        w,
-        b,
-        a + 1,
-        win_l_x0,
-        win_l_x1,
-        sn.min(dn - a as i32) as u32,
-        -OPJ_DWT_DELTA,
-    );
-    opj_v8dwt_decode_step2(
-        w,
-        a,
-        b + 1,
-        win_h_x0,
-        win_h_x1,
-        dn.min(sn - b as i32) as u32,
-        -OPJ_DWT_GAMMA,
-    );
-    opj_v8dwt_decode_step2(
-        w,
-        b,
-        a + 1,
-        win_l_x0,
-        win_l_x1,
-        sn.min(dn - a as i32) as u32,
-        -OPJ_DWT_BETA,
-    );
-    opj_v8dwt_decode_step2(
-        w,
-        a,
-        b + 1,
-        win_h_x0,
-        win_h_x1,
-        dn.min(sn - b as i32) as u32,
-        -OPJ_DWT_ALPHA,
-    );
-}}
+        // `wavelet` may alias another local's buffer (e.g. the vertical pass reuses
+        // the horizontal buffer), so slice the pointer directly. The interleaved
+        // 1-D transform touches indices 0..(dn+sn).
+        let w = core::slice::from_raw_parts_mut((*dwt).wavelet, (dn + sn) as usize);
+        opj_v8dwt_decode_step1(w, a, win_l_x0, win_l_x1, OPJ_K);
+        opj_v8dwt_decode_step1(w, b, win_h_x0, win_h_x1, two_inv_k);
+        opj_v8dwt_decode_step2(
+            w,
+            b,
+            a + 1,
+            win_l_x0,
+            win_l_x1,
+            sn.min(dn - a as i32) as u32,
+            -OPJ_DWT_DELTA,
+        );
+        opj_v8dwt_decode_step2(
+            w,
+            a,
+            b + 1,
+            win_h_x0,
+            win_h_x1,
+            dn.min(sn - b as i32) as u32,
+            -OPJ_DWT_GAMMA,
+        );
+        opj_v8dwt_decode_step2(
+            w,
+            b,
+            a + 1,
+            win_l_x0,
+            win_l_x1,
+            sn.min(dn - a as i32) as u32,
+            -OPJ_DWT_BETA,
+        );
+        opj_v8dwt_decode_step2(
+            w,
+            a,
+            b + 1,
+            win_h_x0,
+            win_h_x1,
+            dn.min(sn - b as i32) as u32,
+            -OPJ_DWT_ALPHA,
+        );
+    }
+}
 
 /// Original C function: `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:3530).
 pub unsafe fn opj_dwt97_decode_h_func(
     payload: thread::ThreadJobPayload,
     tls: &mut thread::RustTls,
-) { unsafe {
-    let _ = tls;
-    let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
-        panic!("unexpected thread job payload for opj_dwt97_decode_h_func");
-    };
-    job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
-    let w = job.w;
-    assert!((job.nb_rows % NB_ELTS_V8 as u32) == 0);
+) {
+    unsafe {
+        let _ = tls;
+        let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
+            panic!("unexpected thread job payload for opj_dwt97_decode_h_func");
+        };
+        job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
+        let w = job.w;
+        assert!((job.nb_rows % NB_ELTS_V8 as u32) == 0);
 
-    let mut aj = job.aj;
-    let mut j = 0;
-    while j + NB_ELTS_V8 as u32 <= job.nb_rows {
-        opj_v8dwt_interleave_h(&mut job.h, aj, job.w, NB_ELTS_V8 as u32);
-        opj_v8dwt_decode(&mut job.h);
+        let mut aj = job.aj;
+        let mut j = 0;
+        while j + NB_ELTS_V8 as u32 <= job.nb_rows {
+            opj_v8dwt_interleave_h(&mut job.h, aj, job.w, NB_ELTS_V8 as u32);
+            opj_v8dwt_decode(&mut job.h);
 
-        let mut k = 0;
-        while k < job.rw {
-            *aj.add(k as usize) = (*job.h.wavelet.add(k as usize)).f[0];
-            *aj.add(k as usize + w as usize) = (*job.h.wavelet.add(k as usize)).f[1];
-            *aj.add(k as usize + w as usize * 2) = (*job.h.wavelet.add(k as usize)).f[2];
-            *aj.add(k as usize + w as usize * 3) = (*job.h.wavelet.add(k as usize)).f[3];
-            k += 1;
+            let mut k = 0;
+            while k < job.rw {
+                *aj.add(k as usize) = (*job.h.wavelet.add(k as usize)).f[0];
+                *aj.add(k as usize + w as usize) = (*job.h.wavelet.add(k as usize)).f[1];
+                *aj.add(k as usize + w as usize * 2) = (*job.h.wavelet.add(k as usize)).f[2];
+                *aj.add(k as usize + w as usize * 3) = (*job.h.wavelet.add(k as usize)).f[3];
+                k += 1;
+            }
+            k = 0;
+            while k < job.rw {
+                *aj.add(k as usize + w as usize * 4) = (*job.h.wavelet.add(k as usize)).f[4];
+                *aj.add(k as usize + w as usize * 5) = (*job.h.wavelet.add(k as usize)).f[5];
+                *aj.add(k as usize + w as usize * 6) = (*job.h.wavelet.add(k as usize)).f[6];
+                *aj.add(k as usize + w as usize * 7) = (*job.h.wavelet.add(k as usize)).f[7];
+                k += 1;
+            }
+
+            aj = aj.add(w as usize * NB_ELTS_V8);
+            j += NB_ELTS_V8 as u32;
         }
-        k = 0;
-        while k < job.rw {
-            *aj.add(k as usize + w as usize * 4) = (*job.h.wavelet.add(k as usize)).f[4];
-            *aj.add(k as usize + w as usize * 5) = (*job.h.wavelet.add(k as usize)).f[5];
-            *aj.add(k as usize + w as usize * 6) = (*job.h.wavelet.add(k as usize)).f[6];
-            *aj.add(k as usize + w as usize * 7) = (*job.h.wavelet.add(k as usize)).f[7];
-            k += 1;
-        }
-
-        aj = aj.add(w as usize * NB_ELTS_V8);
-        j += NB_ELTS_V8 as u32;
     }
-}}
+}
 
 /// Original C function: `opj_dwt97_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:3579).
 pub unsafe fn opj_dwt97_decode_v_func(
     payload: thread::ThreadJobPayload,
     tls: &mut thread::RustTls,
-) { unsafe {
-    let _ = tls;
-    let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
-        panic!("unexpected thread job payload for opj_dwt97_decode_v_func");
-    };
-    job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
-    assert!((job.nb_columns % NB_ELTS_V8 as u32) == 0);
+) {
+    unsafe {
+        let _ = tls;
+        let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
+            panic!("unexpected thread job payload for opj_dwt97_decode_v_func");
+        };
+        job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
+        assert!((job.nb_columns % NB_ELTS_V8 as u32) == 0);
 
-    let mut aj = job.aj;
-    let mut j = 0;
-    while j + NB_ELTS_V8 as u32 <= job.nb_columns {
-        opj_v8dwt_interleave_v(&mut job.v, aj, job.w, NB_ELTS_V8 as u32);
-        opj_v8dwt_decode(&mut job.v);
+        let mut aj = job.aj;
+        let mut j = 0;
+        while j + NB_ELTS_V8 as u32 <= job.nb_columns {
+            opj_v8dwt_interleave_v(&mut job.v, aj, job.w, NB_ELTS_V8 as u32);
+            opj_v8dwt_decode(&mut job.v);
 
-        let mut k = 0;
-        while k < job.rh {
-            core::ptr::copy_nonoverlapping(
-                job.v.wavelet.add(k as usize) as *const f32,
-                aj.add(k as usize * job.w as usize),
-                NB_ELTS_V8,
-            );
-            k += 1;
+            let mut k = 0;
+            while k < job.rh {
+                core::ptr::copy_nonoverlapping(
+                    job.v.wavelet.add(k as usize) as *const f32,
+                    aj.add(k as usize * job.w as usize),
+                    NB_ELTS_V8,
+                );
+                k += 1;
+            }
+            aj = aj.add(NB_ELTS_V8);
+            j += NB_ELTS_V8 as u32;
         }
-        aj = aj.add(NB_ELTS_V8);
-        j += NB_ELTS_V8 as u32;
     }
-}}
+}
 
 /// Original C function: `opj_dwt_decode_tile_97` (openjpeg/src/lib/openjp2/dwt.c:3612).
 pub unsafe fn opj_dwt_decode_tile_97(
     tp: Option<NonNull<thread::RustThreadPool>>,
     tilec: *mut tcd::opj_tcd_tilecomp,
     mut numres: u32,
-) -> Result<(), DwtError> { unsafe {
-    let mut h = V8DwtLocal::default();
-    let mut v = V8DwtLocal::default();
-    let mut res = (*tilec).resolutions;
-    let mut rw = ((*res).x1 - (*res).x0) as u32;
-    let mut rh = ((*res).y1 - (*res).y0) as u32;
-    let w = ((*(*tilec)
-        .resolutions
-        .add((*tilec).minimum_num_resolutions as usize - 1))
-    .x1 - (*(*tilec)
-        .resolutions
-        .add((*tilec).minimum_num_resolutions as usize - 1))
-    .x0) as u32;
-    let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
+) -> Result<(), DwtError> {
+    unsafe {
+        let mut h = V8DwtLocal::default();
+        let mut v = V8DwtLocal::default();
+        let mut res = (*tilec).resolutions;
+        let mut rw = ((*res).x1 - (*res).x0) as u32;
+        let mut rh = ((*res).y1 - (*res).y0) as u32;
+        let w = ((*(*tilec)
+            .resolutions
+            .add((*tilec).minimum_num_resolutions as usize - 1))
+        .x1 - (*(*tilec)
+            .resolutions
+            .add((*tilec).minimum_num_resolutions as usize - 1))
+        .x0) as u32;
+        let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
 
-    if numres == 1 {
-        return Ok(());
-    }
+        if numres == 1 {
+            return Ok(());
+        }
 
-    let resolutions = core::slice::from_raw_parts(res, numres as usize);
-    let l_data_size = opj_dwt_max_resolution(resolutions) as usize;
-    if l_data_size > usize::MAX / size_of::<V8>() {
-        return Err(DwtError::BufferSizeOverflow);
-    }
-    h.wavelet_storage = vec![V8::default(); l_data_size];
-    h.wavelet = h.wavelet_storage.as_mut_ptr();
-    v.wavelet = h.wavelet;
+        let resolutions = core::slice::from_raw_parts(res, numres as usize);
+        let l_data_size = opj_dwt_max_resolution(resolutions) as usize;
+        if l_data_size > usize::MAX / size_of::<V8>() {
+            return Err(DwtError::BufferSizeOverflow);
+        }
+        h.wavelet_storage = vec![V8::default(); l_data_size];
+        h.wavelet = h.wavelet_storage.as_mut_ptr();
+        v.wavelet = h.wavelet;
 
-    while {
-        numres -= 1;
-        numres != 0
-    } {
-        let mut aj = (*tilec).data as *mut f32;
-        let mut j;
+        while {
+            numres -= 1;
+            numres != 0
+        } {
+            let mut aj = (*tilec).data as *mut f32;
+            let mut j;
 
-        h.sn = rw as i32;
-        v.sn = rh as i32;
-        res = res.add(1);
+            h.sn = rw as i32;
+            v.sn = rh as i32;
+            res = res.add(1);
 
-        rw = ((*res).x1 - (*res).x0) as u32;
-        rh = ((*res).y1 - (*res).y0) as u32;
+            rw = ((*res).x1 - (*res).x0) as u32;
+            rh = ((*res).y1 - (*res).y0) as u32;
 
-        h.dn = (rw - h.sn as u32) as i32;
-        h.cas = (*res).x0 % 2;
-        h.win_l_x0 = 0;
-        h.win_l_x1 = h.sn as u32;
-        h.win_h_x0 = 0;
-        h.win_h_x1 = h.dn as u32;
+            h.dn = (rw - h.sn as u32) as i32;
+            h.cas = (*res).x0 % 2;
+            h.win_l_x0 = 0;
+            h.win_l_x1 = h.sn as u32;
+            h.win_h_x0 = 0;
+            h.win_h_x1 = h.dn as u32;
 
-        if num_threads <= 1 || rh < 2 * NB_ELTS_V8 as u32 {
-            j = 0;
-            while j + (NB_ELTS_V8 as u32 - 1) < rh {
-                opj_v8dwt_interleave_h(&mut h, aj, w, NB_ELTS_V8 as u32);
+            if num_threads <= 1 || rh < 2 * NB_ELTS_V8 as u32 {
+                j = 0;
+                while j + (NB_ELTS_V8 as u32 - 1) < rh {
+                    opj_v8dwt_interleave_h(&mut h, aj, w, NB_ELTS_V8 as u32);
+                    opj_v8dwt_decode(&mut h);
+
+                    let mut k = 0;
+                    while k < rw {
+                        *aj.add(k as usize) = (*h.wavelet.add(k as usize)).f[0];
+                        *aj.add(k as usize + w as usize) = (*h.wavelet.add(k as usize)).f[1];
+                        *aj.add(k as usize + w as usize * 2) = (*h.wavelet.add(k as usize)).f[2];
+                        *aj.add(k as usize + w as usize * 3) = (*h.wavelet.add(k as usize)).f[3];
+                        k += 1;
+                    }
+                    k = 0;
+                    while k < rw {
+                        *aj.add(k as usize + w as usize * 4) = (*h.wavelet.add(k as usize)).f[4];
+                        *aj.add(k as usize + w as usize * 5) = (*h.wavelet.add(k as usize)).f[5];
+                        *aj.add(k as usize + w as usize * 6) = (*h.wavelet.add(k as usize)).f[6];
+                        *aj.add(k as usize + w as usize * 7) = (*h.wavelet.add(k as usize)).f[7];
+                        k += 1;
+                    }
+
+                    aj = aj.add(w as usize * NB_ELTS_V8);
+                    j += NB_ELTS_V8 as u32;
+                }
+            } else {
+                let mut num_jobs = num_threads as u32;
+                if (rh / NB_ELTS_V8 as u32) < num_jobs {
+                    num_jobs = rh / NB_ELTS_V8 as u32;
+                }
+                let step_j = ((rh / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+                j = 0;
+                while j < num_jobs {
+                    let nb_rows = if j + 1 == num_jobs {
+                        (rh & !(NB_ELTS_V8 as u32 - 1)) - j * step_j
+                    } else {
+                        step_j
+                    };
+                    let mut job = Box::new(Dwt97DecodeHJob {
+                        h: V8DwtLocal {
+                            wavelet: core::ptr::null_mut(),
+                            wavelet_storage: vec![V8::default(); l_data_size],
+                            dn: h.dn,
+                            sn: h.sn,
+                            cas: h.cas,
+                            win_l_x0: h.win_l_x0,
+                            win_l_x1: h.win_l_x1,
+                            win_h_x0: h.win_h_x0,
+                            win_h_x1: h.win_h_x1,
+                        },
+                        rw,
+                        w,
+                        aj,
+                        nb_rows,
+                    });
+                    job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
+                    aj = aj.add(w as usize * nb_rows as usize);
+                    let _ = thread::opj_thread_pool_submit_job(
+                        tp.map(|mut tp| tp.as_mut()),
+                        opj_dwt97_decode_h_func,
+                        thread::ThreadJobPayload::Dwt97DecodeH(job),
+                    );
+                    j += 1;
+                }
+                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+                j = rh & !(NB_ELTS_V8 as u32 - 1);
+            }
+
+            if j < rh {
+                opj_v8dwt_interleave_h(&mut h, aj, w, rh - j);
                 opj_v8dwt_decode(&mut h);
-
                 let mut k = 0;
                 while k < rw {
-                    *aj.add(k as usize) = (*h.wavelet.add(k as usize)).f[0];
-                    *aj.add(k as usize + w as usize) = (*h.wavelet.add(k as usize)).f[1];
-                    *aj.add(k as usize + w as usize * 2) = (*h.wavelet.add(k as usize)).f[2];
-                    *aj.add(k as usize + w as usize * 3) = (*h.wavelet.add(k as usize)).f[3];
+                    let mut l = 0;
+                    while l < rh - j {
+                        *aj.add(k as usize + w as usize * l as usize) =
+                            (*h.wavelet.add(k as usize)).f[l as usize];
+                        l += 1;
+                    }
                     k += 1;
                 }
-                k = 0;
-                while k < rw {
-                    *aj.add(k as usize + w as usize * 4) = (*h.wavelet.add(k as usize)).f[4];
-                    *aj.add(k as usize + w as usize * 5) = (*h.wavelet.add(k as usize)).f[5];
-                    *aj.add(k as usize + w as usize * 6) = (*h.wavelet.add(k as usize)).f[6];
-                    *aj.add(k as usize + w as usize * 7) = (*h.wavelet.add(k as usize)).f[7];
-                    k += 1;
+            }
+
+            v.dn = (rh - v.sn as u32) as i32;
+            v.cas = (*res).y0 % 2;
+            v.win_l_x0 = 0;
+            v.win_l_x1 = v.sn as u32;
+            v.win_h_x0 = 0;
+            v.win_h_x1 = v.dn as u32;
+
+            aj = (*tilec).data as *mut f32;
+            if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
+                j = rw;
+                while j > NB_ELTS_V8 as u32 - 1 {
+                    opj_v8dwt_interleave_v(&mut v, aj, w, NB_ELTS_V8 as u32);
+                    opj_v8dwt_decode(&mut v);
+
+                    let mut k = 0;
+                    while k < rh {
+                        core::ptr::copy_nonoverlapping(
+                            v.wavelet.add(k as usize) as *const f32,
+                            aj.add(k as usize * w as usize),
+                            NB_ELTS_V8,
+                        );
+                        k += 1;
+                    }
+                    aj = aj.add(NB_ELTS_V8);
+                    j -= NB_ELTS_V8 as u32;
                 }
-
-                aj = aj.add(w as usize * NB_ELTS_V8);
-                j += NB_ELTS_V8 as u32;
-            }
-        } else {
-            let mut num_jobs = num_threads as u32;
-            if (rh / NB_ELTS_V8 as u32) < num_jobs {
-                num_jobs = rh / NB_ELTS_V8 as u32;
-            }
-            let step_j = ((rh / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
-            j = 0;
-            while j < num_jobs {
-                let nb_rows = if j + 1 == num_jobs {
-                    (rh & !(NB_ELTS_V8 as u32 - 1)) - j * step_j
-                } else {
-                    step_j
-                };
-                let mut job = Box::new(Dwt97DecodeHJob {
-                    h: V8DwtLocal {
-                        wavelet: core::ptr::null_mut(),
-                        wavelet_storage: vec![V8::default(); l_data_size],
-                        dn: h.dn,
-                        sn: h.sn,
-                        cas: h.cas,
-                        win_l_x0: h.win_l_x0,
-                        win_l_x1: h.win_l_x1,
-                        win_h_x0: h.win_h_x0,
-                        win_h_x1: h.win_h_x1,
-                    },
-                    rw,
-                    w,
-                    aj,
-                    nb_rows,
-                });
-                job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
-                aj = aj.add(w as usize * nb_rows as usize);
-                let _ = thread::opj_thread_pool_submit_job(
-                    tp.map(|mut tp| tp.as_mut()),
-                    opj_dwt97_decode_h_func,
-                    thread::ThreadJobPayload::Dwt97DecodeH(job),
-                );
-                j += 1;
-            }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
-            j = rh & !(NB_ELTS_V8 as u32 - 1);
-        }
-
-        if j < rh {
-            opj_v8dwt_interleave_h(&mut h, aj, w, rh - j);
-            opj_v8dwt_decode(&mut h);
-            let mut k = 0;
-            while k < rw {
-                let mut l = 0;
-                while l < rh - j {
-                    *aj.add(k as usize + w as usize * l as usize) =
-                        (*h.wavelet.add(k as usize)).f[l as usize];
-                    l += 1;
+            } else {
+                let mut num_jobs = (num_threads as u32) / 2;
+                if (rw / NB_ELTS_V8 as u32) < num_jobs {
+                    num_jobs = rw / NB_ELTS_V8 as u32;
                 }
-                k += 1;
+                let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+                j = 0;
+                while j < num_jobs {
+                    let nb_columns = if j + 1 == num_jobs {
+                        (rw & !(NB_ELTS_V8 as u32 - 1)) - j * step_j
+                    } else {
+                        step_j
+                    };
+                    let mut job = Box::new(Dwt97DecodeVJob {
+                        v: V8DwtLocal {
+                            wavelet: core::ptr::null_mut(),
+                            wavelet_storage: vec![V8::default(); l_data_size],
+                            dn: v.dn,
+                            sn: v.sn,
+                            cas: v.cas,
+                            win_l_x0: v.win_l_x0,
+                            win_l_x1: v.win_l_x1,
+                            win_h_x0: v.win_h_x0,
+                            win_h_x1: v.win_h_x1,
+                        },
+                        rh,
+                        w,
+                        aj,
+                        nb_columns,
+                    });
+                    job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
+                    aj = aj.add(nb_columns as usize);
+                    let _ = thread::opj_thread_pool_submit_job(
+                        tp.map(|mut tp| tp.as_mut()),
+                        opj_dwt97_decode_v_func,
+                        thread::ThreadJobPayload::Dwt97DecodeV(job),
+                    );
+                    j += 1;
+                }
+                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
             }
-        }
 
-        v.dn = (rh - v.sn as u32) as i32;
-        v.cas = (*res).y0 % 2;
-        v.win_l_x0 = 0;
-        v.win_l_x1 = v.sn as u32;
-        v.win_h_x0 = 0;
-        v.win_h_x1 = v.dn as u32;
-
-        aj = (*tilec).data as *mut f32;
-        if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
-            j = rw;
-            while j > NB_ELTS_V8 as u32 - 1 {
-                opj_v8dwt_interleave_v(&mut v, aj, w, NB_ELTS_V8 as u32);
+            if (rw & (NB_ELTS_V8 as u32 - 1)) != 0 {
+                let j = rw & (NB_ELTS_V8 as u32 - 1);
+                opj_v8dwt_interleave_v(&mut v, aj, w, j);
                 opj_v8dwt_decode(&mut v);
 
                 let mut k = 0;
@@ -2805,102 +2944,296 @@ pub unsafe fn opj_dwt_decode_tile_97(
                     core::ptr::copy_nonoverlapping(
                         v.wavelet.add(k as usize) as *const f32,
                         aj.add(k as usize * w as usize),
-                        NB_ELTS_V8,
+                        j as usize,
                     );
                     k += 1;
                 }
-                aj = aj.add(NB_ELTS_V8);
-                j -= NB_ELTS_V8 as u32;
-            }
-        } else {
-            let mut num_jobs = (num_threads as u32) / 2;
-            if (rw / NB_ELTS_V8 as u32) < num_jobs {
-                num_jobs = rw / NB_ELTS_V8 as u32;
-            }
-            let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
-            j = 0;
-            while j < num_jobs {
-                let nb_columns = if j + 1 == num_jobs {
-                    (rw & !(NB_ELTS_V8 as u32 - 1)) - j * step_j
-                } else {
-                    step_j
-                };
-                let mut job = Box::new(Dwt97DecodeVJob {
-                    v: V8DwtLocal {
-                        wavelet: core::ptr::null_mut(),
-                        wavelet_storage: vec![V8::default(); l_data_size],
-                        dn: v.dn,
-                        sn: v.sn,
-                        cas: v.cas,
-                        win_l_x0: v.win_l_x0,
-                        win_l_x1: v.win_l_x1,
-                        win_h_x0: v.win_h_x0,
-                        win_h_x1: v.win_h_x1,
-                    },
-                    rh,
-                    w,
-                    aj,
-                    nb_columns,
-                });
-                job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
-                aj = aj.add(nb_columns as usize);
-                let _ = thread::opj_thread_pool_submit_job(
-                    tp.map(|mut tp| tp.as_mut()),
-                    opj_dwt97_decode_v_func,
-                    thread::ThreadJobPayload::Dwt97DecodeV(job),
-                );
-                j += 1;
-            }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
-        }
-
-        if (rw & (NB_ELTS_V8 as u32 - 1)) != 0 {
-            let j = rw & (NB_ELTS_V8 as u32 - 1);
-            opj_v8dwt_interleave_v(&mut v, aj, w, j);
-            opj_v8dwt_decode(&mut v);
-
-            let mut k = 0;
-            while k < rh {
-                core::ptr::copy_nonoverlapping(
-                    v.wavelet.add(k as usize) as *const f32,
-                    aj.add(k as usize * w as usize),
-                    j as usize,
-                );
-                k += 1;
             }
         }
+
+        Ok(())
     }
-
-    Ok(())
-}}
+}
 
 /// Original C function: `opj_dwt_decode_partial_97` (openjpeg/src/lib/openjp2/dwt.c:3835).
 pub unsafe fn opj_dwt_decode_partial_97(
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Result<(), DwtError> { unsafe {
-    let mut h = V8DwtLocal::default();
-    let mut v = V8DwtLocal::default();
-    let filter_width = 4u32;
-    let mut tr = (*tilec).resolutions;
-    let tr_max = (*tilec).resolutions.add(numres as usize - 1);
-    let mut rw = ((*tr).x1 - (*tr).x0) as u32;
-    let mut rh = ((*tr).y1 - (*tr).y0) as u32;
-    let win_tcx0 = (*tilec).win_x0;
-    let win_tcy0 = (*tilec).win_y0;
-    let win_tcx1 = (*tilec).win_x1;
-    let win_tcy1 = (*tilec).win_y1;
+) -> Result<(), DwtError> {
+    unsafe {
+        let mut h = V8DwtLocal::default();
+        let mut v = V8DwtLocal::default();
+        let filter_width = 4u32;
+        let mut tr = (*tilec).resolutions;
+        let tr_max = (*tilec).resolutions.add(numres as usize - 1);
+        let mut rw = ((*tr).x1 - (*tr).x0) as u32;
+        let mut rh = ((*tr).y1 - (*tr).y0) as u32;
+        let win_tcx0 = (*tilec).win_x0;
+        let win_tcy0 = (*tilec).win_y0;
+        let win_tcx1 = (*tilec).win_x1;
+        let win_tcy1 = (*tilec).win_y1;
 
-    if (*tr_max).x0 == (*tr_max).x1 || (*tr_max).y0 == (*tr_max).y1 {
-        return Ok(());
-    }
+        if (*tr_max).x0 == (*tr_max).x1 || (*tr_max).y0 == (*tr_max).y1 {
+            return Ok(());
+        }
 
-    let sa = opj_dwt_init_sparse_array(tilec, numres);
-    let Some(mut sa) = sa else {
-        return Err(DwtError::SparseArray);
-    };
+        let sa = opj_dwt_init_sparse_array(tilec, numres);
+        let Some(mut sa) = sa else {
+            return Err(DwtError::SparseArray);
+        };
 
-    if numres == 1 {
+        if numres == 1 {
+            let data_win = core::slice::from_raw_parts_mut(
+                (*tilec).data_win,
+                (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
+                    as usize,
+            );
+            sparse_array::opj_sparse_array_int32_read(
+                &mut sa,
+                (*tr_max).win_x0 - (*tr_max).x0 as u32,
+                (*tr_max).win_y0 - (*tr_max).y0 as u32,
+                (*tr_max).win_x1 - (*tr_max).x0 as u32,
+                (*tr_max).win_y1 - (*tr_max).y0 as u32,
+                data_win,
+                1,
+                (*tr_max).win_x1 - (*tr_max).win_x0,
+                true,
+            )
+            .map_err(|_| DwtError::SparseArray)?;
+            return Ok(());
+        }
+
+        let resolutions = core::slice::from_raw_parts(tr, numres as usize);
+        let l_data_size = opj_dwt_max_resolution(resolutions) as usize;
+        if l_data_size > usize::MAX / size_of::<V8>() {
+            return Err(DwtError::BufferSizeOverflow);
+        }
+        h.wavelet_storage = vec![V8::default(); l_data_size];
+        h.wavelet = h.wavelet_storage.as_mut_ptr();
+        v.wavelet = h.wavelet;
+
+        let mut resno = 1;
+        while resno < numres {
+            let mut win_ll_x0 = 0;
+            let mut win_ll_y0 = 0;
+            let mut win_ll_x1 = 0;
+            let mut win_ll_y1 = 0;
+            let mut win_hl_x0 = 0;
+            let mut win_hl_x1 = 0;
+            let mut win_lh_y0 = 0;
+            let mut win_lh_y1 = 0;
+
+            tr = tr.add(1);
+            h.sn = rw as i32;
+            v.sn = rh as i32;
+
+            rw = ((*tr).x1 - (*tr).x0) as u32;
+            rh = ((*tr).y1 - (*tr).y0) as u32;
+
+            h.dn = (rw - h.sn as u32) as i32;
+            h.cas = (*tr).x0 % 2;
+            v.dn = (rh - v.sn as u32) as i32;
+            v.cas = (*tr).y0 % 2;
+
+            opj_dwt_get_band_coordinates(
+                &*tilec,
+                resno,
+                0,
+                win_tcx0,
+                win_tcy0,
+                win_tcx1,
+                win_tcy1,
+                Some(&mut win_ll_x0),
+                Some(&mut win_ll_y0),
+                Some(&mut win_ll_x1),
+                Some(&mut win_ll_y1),
+            );
+            opj_dwt_get_band_coordinates(
+                &*tilec,
+                resno,
+                1,
+                win_tcx0,
+                win_tcy0,
+                win_tcx1,
+                win_tcy1,
+                Some(&mut win_hl_x0),
+                None,
+                Some(&mut win_hl_x1),
+                None,
+            );
+            opj_dwt_get_band_coordinates(
+                &*tilec,
+                resno,
+                2,
+                win_tcx0,
+                win_tcy0,
+                win_tcx1,
+                win_tcy1,
+                None,
+                Some(&mut win_lh_y0),
+                None,
+                Some(&mut win_lh_y1),
+            );
+
+            let tr_ll_x0 = (*tr).bands[1].x0 as u32;
+            let tr_ll_y0 = (*tr).bands[0].y0 as u32;
+            let tr_hl_x0 = (*tr).bands[0].x0 as u32;
+            let tr_lh_y0 = (*tr).bands[1].y0 as u32;
+
+            win_ll_x0 = win_ll_x0.saturating_sub(tr_ll_x0);
+            win_ll_y0 = win_ll_y0.saturating_sub(tr_ll_y0);
+            win_ll_x1 = win_ll_x1.saturating_sub(tr_ll_x0);
+            win_ll_y1 = win_ll_y1.saturating_sub(tr_ll_y0);
+            win_hl_x0 = win_hl_x0.saturating_sub(tr_hl_x0);
+            win_hl_x1 = win_hl_x1.saturating_sub(tr_hl_x0);
+            win_lh_y0 = win_lh_y0.saturating_sub(tr_lh_y0);
+            win_lh_y1 = win_lh_y1.saturating_sub(tr_lh_y0);
+
+            opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
+            opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
+            opj_dwt_segment_grow(filter_width, v.sn as u32, &mut win_ll_y0, &mut win_ll_y1);
+            opj_dwt_segment_grow(filter_width, v.dn as u32, &mut win_lh_y0, &mut win_lh_y1);
+
+            let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
+                (
+                    2 * win_ll_x0.min(2 * win_hl_x0 + 1),
+                    (2 * win_ll_x1.max(2 * win_hl_x1 + 1)).min(rw),
+                )
+            } else {
+                (
+                    2 * win_hl_x0.min(2 * win_ll_x0 + 1),
+                    (2 * win_hl_x1.max(2 * win_ll_x1 + 1)).min(rw),
+                )
+            };
+            let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
+                (
+                    2 * win_ll_y0.min(2 * win_lh_y0 + 1),
+                    (2 * win_ll_y1.max(2 * win_lh_y1 + 1)).min(rh),
+                )
+            } else {
+                (
+                    2 * win_lh_y0.min(2 * win_ll_y0 + 1),
+                    (2 * win_lh_y1.max(2 * win_ll_y1 + 1)).min(rh),
+                )
+            };
+
+            h.win_l_x0 = win_ll_x0;
+            h.win_l_x1 = win_ll_x1;
+            h.win_h_x0 = win_hl_x0;
+            h.win_h_x1 = win_hl_x1;
+
+            let mut j = 0;
+            while j + (NB_ELTS_V8 as u32 - 1) < rh {
+                if (j + (NB_ELTS_V8 as u32 - 1) >= win_ll_y0 && j < win_ll_y1)
+                    || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
+                        && j < win_lh_y1 + v.sn as u32)
+                {
+                    opj_v8dwt_interleave_partial_h(
+                        &mut h,
+                        &mut sa,
+                        j,
+                        (NB_ELTS_V8 as u32).min(rh - j),
+                    );
+                    opj_v8dwt_decode(&mut h);
+                    let h_wavelet_width = win_tr_x1 - win_tr_x0;
+                    let h_wavelet_height = NB_ELTS_V8 as u32;
+                    let h_wavelet_len = if h_wavelet_width == 0 || h_wavelet_height == 0 {
+                        0
+                    } else {
+                        ((h_wavelet_height - 1) + (h_wavelet_width - 1) * NB_ELTS_V8 as u32 + 1)
+                            as usize
+                    };
+                    let h_wavelet = core::slice::from_raw_parts(
+                        (*h.wavelet.add(win_tr_x0 as usize)).f.as_ptr() as *const i32,
+                        h_wavelet_len,
+                    );
+                    sparse_array::opj_sparse_array_int32_write(
+                        &mut sa,
+                        win_tr_x0,
+                        j,
+                        win_tr_x1,
+                        j + NB_ELTS_V8 as u32,
+                        h_wavelet,
+                        NB_ELTS_V8 as u32,
+                        1,
+                        true,
+                    )
+                    .map_err(|_| DwtError::SparseArray)?;
+                }
+                j += NB_ELTS_V8 as u32;
+            }
+
+            if j < rh
+                && ((j + (NB_ELTS_V8 as u32 - 1) >= win_ll_y0 && j < win_ll_y1)
+                    || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
+                        && j < win_lh_y1 + v.sn as u32))
+            {
+                opj_v8dwt_interleave_partial_h(&mut h, &mut sa, j, rh - j);
+                opj_v8dwt_decode(&mut h);
+                let remaining = rh - j;
+                let h_wavelet_width = win_tr_x1 - win_tr_x0;
+                let h_wavelet_len = if h_wavelet_width == 0 || remaining == 0 {
+                    0
+                } else {
+                    ((remaining - 1) + (h_wavelet_width - 1) * NB_ELTS_V8 as u32 + 1) as usize
+                };
+                let h_wavelet = core::slice::from_raw_parts(
+                    (*h.wavelet.add(win_tr_x0 as usize)).f.as_ptr() as *const i32,
+                    h_wavelet_len,
+                );
+                sparse_array::opj_sparse_array_int32_write(
+                    &mut sa,
+                    win_tr_x0,
+                    j,
+                    win_tr_x1,
+                    rh,
+                    h_wavelet,
+                    NB_ELTS_V8 as u32,
+                    1,
+                    true,
+                )
+                .map_err(|_| DwtError::SparseArray)?;
+            }
+
+            v.win_l_x0 = win_ll_y0;
+            v.win_l_x1 = win_ll_y1;
+            v.win_h_x0 = win_lh_y0;
+            v.win_h_x1 = win_lh_y1;
+
+            j = win_tr_x0;
+            while j < win_tr_x1 {
+                let nb_elts = (NB_ELTS_V8 as u32).min(win_tr_x1 - j);
+                opj_v8dwt_interleave_partial_v(&mut v, &mut sa, j, nb_elts);
+                opj_v8dwt_decode(&mut v);
+
+                let v_wavelet_height = win_tr_y1 - win_tr_y0;
+                let v_wavelet_len = if v_wavelet_height == 0 || nb_elts == 0 {
+                    0
+                } else {
+                    ((v_wavelet_height - 1) * NB_ELTS_V8 as u32 + nb_elts) as usize
+                };
+                let v_wavelet = core::slice::from_raw_parts(
+                    (*h.wavelet.add(win_tr_y0 as usize)).f.as_ptr() as *const i32,
+                    v_wavelet_len,
+                );
+                sparse_array::opj_sparse_array_int32_write(
+                    &mut sa,
+                    j,
+                    win_tr_y0,
+                    j + nb_elts,
+                    win_tr_y1,
+                    v_wavelet,
+                    1,
+                    NB_ELTS_V8 as u32,
+                    true,
+                )
+                .map_err(|_| DwtError::SparseArray)?;
+                j += NB_ELTS_V8 as u32;
+            }
+
+            resno += 1;
+        }
+
         let data_win = core::slice::from_raw_parts_mut(
             (*tilec).data_win,
             (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
@@ -2918,263 +3251,21 @@ pub unsafe fn opj_dwt_decode_partial_97(
             true,
         )
         .map_err(|_| DwtError::SparseArray)?;
-        return Ok(());
+        Ok(())
     }
-
-    let resolutions = core::slice::from_raw_parts(tr, numres as usize);
-    let l_data_size = opj_dwt_max_resolution(resolutions) as usize;
-    if l_data_size > usize::MAX / size_of::<V8>() {
-        return Err(DwtError::BufferSizeOverflow);
-    }
-    h.wavelet_storage = vec![V8::default(); l_data_size];
-    h.wavelet = h.wavelet_storage.as_mut_ptr();
-    v.wavelet = h.wavelet;
-
-    let mut resno = 1;
-    while resno < numres {
-        let mut win_ll_x0 = 0;
-        let mut win_ll_y0 = 0;
-        let mut win_ll_x1 = 0;
-        let mut win_ll_y1 = 0;
-        let mut win_hl_x0 = 0;
-        let mut win_hl_x1 = 0;
-        let mut win_lh_y0 = 0;
-        let mut win_lh_y1 = 0;
-
-        tr = tr.add(1);
-        h.sn = rw as i32;
-        v.sn = rh as i32;
-
-        rw = ((*tr).x1 - (*tr).x0) as u32;
-        rh = ((*tr).y1 - (*tr).y0) as u32;
-
-        h.dn = (rw - h.sn as u32) as i32;
-        h.cas = (*tr).x0 % 2;
-        v.dn = (rh - v.sn as u32) as i32;
-        v.cas = (*tr).y0 % 2;
-
-        opj_dwt_get_band_coordinates(
-            &*tilec,
-            resno,
-            0,
-            win_tcx0,
-            win_tcy0,
-            win_tcx1,
-            win_tcy1,
-            Some(&mut win_ll_x0),
-            Some(&mut win_ll_y0),
-            Some(&mut win_ll_x1),
-            Some(&mut win_ll_y1),
-        );
-        opj_dwt_get_band_coordinates(
-            &*tilec,
-            resno,
-            1,
-            win_tcx0,
-            win_tcy0,
-            win_tcx1,
-            win_tcy1,
-            Some(&mut win_hl_x0),
-            None,
-            Some(&mut win_hl_x1),
-            None,
-        );
-        opj_dwt_get_band_coordinates(
-            &*tilec,
-            resno,
-            2,
-            win_tcx0,
-            win_tcy0,
-            win_tcx1,
-            win_tcy1,
-            None,
-            Some(&mut win_lh_y0),
-            None,
-            Some(&mut win_lh_y1),
-        );
-
-        let tr_ll_x0 = (*tr).bands[1].x0 as u32;
-        let tr_ll_y0 = (*tr).bands[0].y0 as u32;
-        let tr_hl_x0 = (*tr).bands[0].x0 as u32;
-        let tr_lh_y0 = (*tr).bands[1].y0 as u32;
-
-        win_ll_x0 = win_ll_x0.saturating_sub(tr_ll_x0);
-        win_ll_y0 = win_ll_y0.saturating_sub(tr_ll_y0);
-        win_ll_x1 = win_ll_x1.saturating_sub(tr_ll_x0);
-        win_ll_y1 = win_ll_y1.saturating_sub(tr_ll_y0);
-        win_hl_x0 = win_hl_x0.saturating_sub(tr_hl_x0);
-        win_hl_x1 = win_hl_x1.saturating_sub(tr_hl_x0);
-        win_lh_y0 = win_lh_y0.saturating_sub(tr_lh_y0);
-        win_lh_y1 = win_lh_y1.saturating_sub(tr_lh_y0);
-
-        opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
-        opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
-        opj_dwt_segment_grow(filter_width, v.sn as u32, &mut win_ll_y0, &mut win_ll_y1);
-        opj_dwt_segment_grow(filter_width, v.dn as u32, &mut win_lh_y0, &mut win_lh_y1);
-
-        let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
-            (
-                2 * win_ll_x0.min(2 * win_hl_x0 + 1),
-                (2 * win_ll_x1.max(2 * win_hl_x1 + 1)).min(rw),
-            )
-        } else {
-            (
-                2 * win_hl_x0.min(2 * win_ll_x0 + 1),
-                (2 * win_hl_x1.max(2 * win_ll_x1 + 1)).min(rw),
-            )
-        };
-        let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
-            (
-                2 * win_ll_y0.min(2 * win_lh_y0 + 1),
-                (2 * win_ll_y1.max(2 * win_lh_y1 + 1)).min(rh),
-            )
-        } else {
-            (
-                2 * win_lh_y0.min(2 * win_ll_y0 + 1),
-                (2 * win_lh_y1.max(2 * win_ll_y1 + 1)).min(rh),
-            )
-        };
-
-        h.win_l_x0 = win_ll_x0;
-        h.win_l_x1 = win_ll_x1;
-        h.win_h_x0 = win_hl_x0;
-        h.win_h_x1 = win_hl_x1;
-
-        let mut j = 0;
-        while j + (NB_ELTS_V8 as u32 - 1) < rh {
-            if (j + (NB_ELTS_V8 as u32 - 1) >= win_ll_y0 && j < win_ll_y1)
-                || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
-                    && j < win_lh_y1 + v.sn as u32)
-            {
-                opj_v8dwt_interleave_partial_h(&mut h, &mut sa, j, (NB_ELTS_V8 as u32).min(rh - j));
-                opj_v8dwt_decode(&mut h);
-                let h_wavelet_width = win_tr_x1 - win_tr_x0;
-                let h_wavelet_height = NB_ELTS_V8 as u32;
-                let h_wavelet_len = if h_wavelet_width == 0 || h_wavelet_height == 0 {
-                    0
-                } else {
-                    ((h_wavelet_height - 1) + (h_wavelet_width - 1) * NB_ELTS_V8 as u32 + 1)
-                        as usize
-                };
-                let h_wavelet = core::slice::from_raw_parts(
-                    (*h.wavelet.add(win_tr_x0 as usize)).f.as_ptr() as *const i32,
-                    h_wavelet_len,
-                );
-                sparse_array::opj_sparse_array_int32_write(
-                    &mut sa,
-                    win_tr_x0,
-                    j,
-                    win_tr_x1,
-                    j + NB_ELTS_V8 as u32,
-                    h_wavelet,
-                    NB_ELTS_V8 as u32,
-                    1,
-                    true,
-                )
-                .map_err(|_| DwtError::SparseArray)?;
-            }
-            j += NB_ELTS_V8 as u32;
-        }
-
-        if j < rh
-            && ((j + (NB_ELTS_V8 as u32 - 1) >= win_ll_y0 && j < win_ll_y1)
-                || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
-                    && j < win_lh_y1 + v.sn as u32))
-        {
-            opj_v8dwt_interleave_partial_h(&mut h, &mut sa, j, rh - j);
-            opj_v8dwt_decode(&mut h);
-            let remaining = rh - j;
-            let h_wavelet_width = win_tr_x1 - win_tr_x0;
-            let h_wavelet_len = if h_wavelet_width == 0 || remaining == 0 {
-                0
-            } else {
-                ((remaining - 1) + (h_wavelet_width - 1) * NB_ELTS_V8 as u32 + 1) as usize
-            };
-            let h_wavelet = core::slice::from_raw_parts(
-                (*h.wavelet.add(win_tr_x0 as usize)).f.as_ptr() as *const i32,
-                h_wavelet_len,
-            );
-            sparse_array::opj_sparse_array_int32_write(
-                &mut sa,
-                win_tr_x0,
-                j,
-                win_tr_x1,
-                rh,
-                h_wavelet,
-                NB_ELTS_V8 as u32,
-                1,
-                true,
-            )
-            .map_err(|_| DwtError::SparseArray)?;
-        }
-
-        v.win_l_x0 = win_ll_y0;
-        v.win_l_x1 = win_ll_y1;
-        v.win_h_x0 = win_lh_y0;
-        v.win_h_x1 = win_lh_y1;
-
-        j = win_tr_x0;
-        while j < win_tr_x1 {
-            let nb_elts = (NB_ELTS_V8 as u32).min(win_tr_x1 - j);
-            opj_v8dwt_interleave_partial_v(&mut v, &mut sa, j, nb_elts);
-            opj_v8dwt_decode(&mut v);
-
-            let v_wavelet_height = win_tr_y1 - win_tr_y0;
-            let v_wavelet_len = if v_wavelet_height == 0 || nb_elts == 0 {
-                0
-            } else {
-                ((v_wavelet_height - 1) * NB_ELTS_V8 as u32 + nb_elts) as usize
-            };
-            let v_wavelet = core::slice::from_raw_parts(
-                (*h.wavelet.add(win_tr_y0 as usize)).f.as_ptr() as *const i32,
-                v_wavelet_len,
-            );
-            sparse_array::opj_sparse_array_int32_write(
-                &mut sa,
-                j,
-                win_tr_y0,
-                j + nb_elts,
-                win_tr_y1,
-                v_wavelet,
-                1,
-                NB_ELTS_V8 as u32,
-                true,
-            )
-            .map_err(|_| DwtError::SparseArray)?;
-            j += NB_ELTS_V8 as u32;
-        }
-
-        resno += 1;
-    }
-
-    let data_win = core::slice::from_raw_parts_mut(
-        (*tilec).data_win,
-        (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0)) as usize,
-    );
-    sparse_array::opj_sparse_array_int32_read(
-        &mut sa,
-        (*tr_max).win_x0 - (*tr_max).x0 as u32,
-        (*tr_max).win_y0 - (*tr_max).y0 as u32,
-        (*tr_max).win_x1 - (*tr_max).x0 as u32,
-        (*tr_max).win_y1 - (*tr_max).y0 as u32,
-        data_win,
-        1,
-        (*tr_max).win_x1 - (*tr_max).win_x0,
-        true,
-    )
-    .map_err(|_| DwtError::SparseArray)?;
-    Ok(())
-}}
+}
 
 /// Original C function: `opj_dwt_decode_real` (openjpeg/src/lib/openjp2/dwt.c:4070).
 pub unsafe fn opj_dwt_decode_real(
     p_tcd: &tcd::opj_tcd,
     tilec: *mut tcd::opj_tcd_tilecomp,
     numres: u32,
-) -> Result<(), DwtError> { unsafe {
-    if p_tcd.whole_tile_decoding {
-        opj_dwt_decode_tile_97(p_tcd.thread_pool, tilec, numres)
-    } else {
-        opj_dwt_decode_partial_97(tilec, numres)
+) -> Result<(), DwtError> {
+    unsafe {
+        if p_tcd.whole_tile_decoding {
+            opj_dwt_decode_tile_97(p_tcd.thread_pool, tilec, numres)
+        } else {
+            opj_dwt_decode_partial_97(tilec, numres)
+        }
     }
-}}
+}

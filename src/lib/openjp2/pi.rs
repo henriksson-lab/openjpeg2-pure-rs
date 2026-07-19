@@ -798,60 +798,62 @@ pub unsafe fn opj_pi_create<'a>(
     cp: &j2k::opj_cp,
     tileno: u32,
     manager: &'a mut dyn event::EventReporter,
-) -> Box<[PiIterator<'a>]> { unsafe {
-    let manager = NonNull::from(manager);
-    let tcp = cp.tcps.add(tileno as usize);
-    let l_poc_bound = (*tcp).numpocs + 1;
-    let mut l_pi_storage: Vec<PiIterator<'a>> = (0..l_poc_bound)
-        .map(|_| PiIterator {
-            tp_on: 0,
-            include: ptr::null_mut(),
-            include_storage: Vec::new(),
-            include_size: 0,
-            step_l: 0,
-            step_r: 0,
-            step_c: 0,
-            step_p: 0,
-            compno: 0,
-            resno: 0,
-            precno: 0,
-            layno: 0,
-            first: false,
-            poc: openjpeg::opj_poc::default(),
-            numcomps: 0,
-            comps: ptr::null_mut(),
-            comps_storage: Vec::new(),
-            tx0: 0,
-            ty0: 0,
-            tx1: 0,
-            ty1: 0,
-            x: 0,
-            y: 0,
-            dx: 0,
-            dy: 0,
-            manager,
-        })
-        .collect();
-    let mut pino = 0;
-    while pino < l_poc_bound {
-        let l_current_pi = l_pi_storage.as_mut_ptr().add(pino as usize);
-        (*l_current_pi).comps_storage = vec![PiComp::default(); image.numcomps as usize];
-        (*l_current_pi).comps = (*l_current_pi).comps_storage.as_mut_ptr();
-        (*l_current_pi).numcomps = image.numcomps;
-        let mut compno = 0;
-        while compno < image.numcomps {
-            let comp = (*l_current_pi).comps.add(compno as usize);
-            let tccp = ((*tcp).tccps as *const j2k::opj_tccp).add(compno as usize);
-            (*comp).resolutions_storage =
-                vec![PiResolution::default(); (*tccp).numresolutions as usize];
-            (*comp).resolutions = (*comp).resolutions_storage.as_mut_ptr();
-            (*comp).numresolutions = (*tccp).numresolutions;
-            compno += 1;
+) -> Box<[PiIterator<'a>]> {
+    unsafe {
+        let manager = NonNull::from(manager);
+        let tcp = cp.tcps.add(tileno as usize);
+        let l_poc_bound = (*tcp).numpocs + 1;
+        let mut l_pi_storage: Vec<PiIterator<'a>> = (0..l_poc_bound)
+            .map(|_| PiIterator {
+                tp_on: 0,
+                include: ptr::null_mut(),
+                include_storage: Vec::new(),
+                include_size: 0,
+                step_l: 0,
+                step_r: 0,
+                step_c: 0,
+                step_p: 0,
+                compno: 0,
+                resno: 0,
+                precno: 0,
+                layno: 0,
+                first: false,
+                poc: openjpeg::opj_poc::default(),
+                numcomps: 0,
+                comps: ptr::null_mut(),
+                comps_storage: Vec::new(),
+                tx0: 0,
+                ty0: 0,
+                tx1: 0,
+                ty1: 0,
+                x: 0,
+                y: 0,
+                dx: 0,
+                dy: 0,
+                manager,
+            })
+            .collect();
+        let mut pino = 0;
+        while pino < l_poc_bound {
+            let l_current_pi = l_pi_storage.as_mut_ptr().add(pino as usize);
+            (*l_current_pi).comps_storage = vec![PiComp::default(); image.numcomps as usize];
+            (*l_current_pi).comps = (*l_current_pi).comps_storage.as_mut_ptr();
+            (*l_current_pi).numcomps = image.numcomps;
+            let mut compno = 0;
+            while compno < image.numcomps {
+                let comp = (*l_current_pi).comps.add(compno as usize);
+                let tccp = ((*tcp).tccps as *const j2k::opj_tccp).add(compno as usize);
+                (*comp).resolutions_storage =
+                    vec![PiResolution::default(); (*tccp).numresolutions as usize];
+                (*comp).resolutions = (*comp).resolutions_storage.as_mut_ptr();
+                (*comp).numresolutions = (*tccp).numresolutions;
+                compno += 1;
+            }
+            pino += 1;
         }
-        pino += 1;
+        l_pi_storage.into_boxed_slice()
     }
-    l_pi_storage.into_boxed_slice()
-}}
+}
 
 /// Original C function: `opj_pi_update_encode_poc_and_final` (openjpeg/src/lib/openjp2/pi.c:1081).
 pub fn opj_pi_update_encode_poc_and_final(
@@ -896,11 +898,7 @@ pub fn opj_pi_update_encode_poc_and_final(
         poc.lay_e = poc.layno1;
         poc.prg = poc.prg1;
         poc.prc_s = 0;
-        poc.lay_s = if poc.lay_e > prev_lay_e {
-            poc.lay_e
-        } else {
-            0
-        };
+        poc.lay_s = if poc.lay_e > prev_lay_e { poc.lay_e } else { 0 };
         poc.prc_e = p_max_prec;
         poc.tx_s = p_tx0;
         poc.tx_e = p_tx1;
@@ -1058,91 +1056,97 @@ pub unsafe fn opj_pi_create_decode<'a>(
     p_cp: &j2k::opj_cp,
     p_tile_no: u32,
     manager: &'a mut dyn event::EventReporter,
-) -> Option<Box<[PiIterator<'a>]>> { unsafe {
-    let numcomps = p_image.numcomps;
-    let l_tcp = p_cp.tcps.add(p_tile_no as usize);
-    let l_bound = (*l_tcp).numpocs + 1;
-    let l_data_stride = 4 * OPJ_J2K_MAXRLVLS;
-    let mut l_tmp_data = vec![0u32; (l_data_stride * numcomps) as usize];
-    let mut l_pi = opj_pi_create(p_image, p_cp, p_tile_no, manager);
-    let l_pi_ptr = l_pi.as_mut_ptr();
-    let mut l_tmp_ptr: Vec<&mut [u32]> = l_tmp_data
-        .chunks_exact_mut(l_data_stride as usize)
-        .take(numcomps as usize)
-        .collect();
-    let encoding =
-        opj_get_all_encoding_parameters(p_image, p_cp, p_tile_no, Some(l_tmp_ptr.as_mut_slice()));
-    let l_step_p = 1;
-    let l_step_c = encoding.max_prec * l_step_p;
-    let l_step_r = numcomps * l_step_c;
-    let l_step_l = encoding.max_res * l_step_r;
-    let l_current_pi = l_pi_ptr;
-    (*l_current_pi).include = ptr::null_mut();
-    if l_step_l <= u32::MAX / ((*l_tcp).numlayers + 1) {
-        (*l_current_pi).include_size = ((*l_tcp).numlayers + 1) * l_step_l;
-        if (*l_current_pi).include_size != 0 {
-            (*l_current_pi).include_storage = vec![0; (*l_current_pi).include_size as usize];
-            (*l_current_pi).include = (*l_current_pi).include_storage.as_mut_ptr();
-        }
-    }
-    if (*l_current_pi).include.is_null() {
-        return None;
-    }
-    let mut pino = 0;
-    while pino < l_bound {
-        let l_current_pi = l_pi_ptr.add(pino as usize);
-        (*l_current_pi).tx0 = encoding.tx0;
-        (*l_current_pi).ty0 = encoding.ty0;
-        (*l_current_pi).tx1 = encoding.tx1;
-        (*l_current_pi).ty1 = encoding.ty1;
-        (*l_current_pi).step_p = l_step_p;
-        (*l_current_pi).step_c = l_step_c;
-        (*l_current_pi).step_r = l_step_r;
-        (*l_current_pi).step_l = l_step_l;
-        let mut l_current_comp = (*l_current_pi).comps;
-        let mut image_comps = p_image.comps_storage.iter();
-        let mut compno = 0;
-        while compno < numcomps {
-            let l_img_comp = image_comps.next().unwrap();
-            let mut l_res = (*l_current_comp).resolutions;
-            let mut l_encoding_values = l_tmp_ptr[compno as usize].iter();
-            (*l_current_comp).dx = l_img_comp.dx;
-            (*l_current_comp).dy = l_img_comp.dy;
-            let mut resno = 0;
-            while resno < (*l_current_comp).numresolutions {
-                (*l_res).pdx = *l_encoding_values.next().unwrap();
-                (*l_res).pdy = *l_encoding_values.next().unwrap();
-                (*l_res).pw = *l_encoding_values.next().unwrap();
-                (*l_res).ph = *l_encoding_values.next().unwrap();
-                l_res = l_res.add(1);
-                resno += 1;
+) -> Option<Box<[PiIterator<'a>]>> {
+    unsafe {
+        let numcomps = p_image.numcomps;
+        let l_tcp = p_cp.tcps.add(p_tile_no as usize);
+        let l_bound = (*l_tcp).numpocs + 1;
+        let l_data_stride = 4 * OPJ_J2K_MAXRLVLS;
+        let mut l_tmp_data = vec![0u32; (l_data_stride * numcomps) as usize];
+        let mut l_pi = opj_pi_create(p_image, p_cp, p_tile_no, manager);
+        let l_pi_ptr = l_pi.as_mut_ptr();
+        let mut l_tmp_ptr: Vec<&mut [u32]> = l_tmp_data
+            .chunks_exact_mut(l_data_stride as usize)
+            .take(numcomps as usize)
+            .collect();
+        let encoding = opj_get_all_encoding_parameters(
+            p_image,
+            p_cp,
+            p_tile_no,
+            Some(l_tmp_ptr.as_mut_slice()),
+        );
+        let l_step_p = 1;
+        let l_step_c = encoding.max_prec * l_step_p;
+        let l_step_r = numcomps * l_step_c;
+        let l_step_l = encoding.max_res * l_step_r;
+        let l_current_pi = l_pi_ptr;
+        (*l_current_pi).include = ptr::null_mut();
+        if l_step_l <= u32::MAX / ((*l_tcp).numlayers + 1) {
+            (*l_current_pi).include_size = ((*l_tcp).numlayers + 1) * l_step_l;
+            if (*l_current_pi).include_size != 0 {
+                (*l_current_pi).include_storage = vec![0; (*l_current_pi).include_size as usize];
+                (*l_current_pi).include = (*l_current_pi).include_storage.as_mut_ptr();
             }
-            l_current_comp = l_current_comp.add(1);
-            compno += 1;
         }
-        if pino != 0 {
-            (*l_current_pi).include = (*l_current_pi.sub(1)).include;
-            (*l_current_pi).include_size = (*l_current_pi.sub(1)).include_size;
+        if (*l_current_pi).include.is_null() {
+            return None;
         }
-        pino += 1;
+        let mut pino = 0;
+        while pino < l_bound {
+            let l_current_pi = l_pi_ptr.add(pino as usize);
+            (*l_current_pi).tx0 = encoding.tx0;
+            (*l_current_pi).ty0 = encoding.ty0;
+            (*l_current_pi).tx1 = encoding.tx1;
+            (*l_current_pi).ty1 = encoding.ty1;
+            (*l_current_pi).step_p = l_step_p;
+            (*l_current_pi).step_c = l_step_c;
+            (*l_current_pi).step_r = l_step_r;
+            (*l_current_pi).step_l = l_step_l;
+            let mut l_current_comp = (*l_current_pi).comps;
+            let mut image_comps = p_image.comps_storage.iter();
+            let mut compno = 0;
+            while compno < numcomps {
+                let l_img_comp = image_comps.next().unwrap();
+                let mut l_res = (*l_current_comp).resolutions;
+                let mut l_encoding_values = l_tmp_ptr[compno as usize].iter();
+                (*l_current_comp).dx = l_img_comp.dx;
+                (*l_current_comp).dy = l_img_comp.dy;
+                let mut resno = 0;
+                while resno < (*l_current_comp).numresolutions {
+                    (*l_res).pdx = *l_encoding_values.next().unwrap();
+                    (*l_res).pdy = *l_encoding_values.next().unwrap();
+                    (*l_res).pw = *l_encoding_values.next().unwrap();
+                    (*l_res).ph = *l_encoding_values.next().unwrap();
+                    l_res = l_res.add(1);
+                    resno += 1;
+                }
+                l_current_comp = l_current_comp.add(1);
+                compno += 1;
+            }
+            if pino != 0 {
+                (*l_current_pi).include = (*l_current_pi.sub(1)).include;
+                (*l_current_pi).include_size = (*l_current_pi.sub(1)).include_size;
+            }
+            pino += 1;
+        }
+        if (*l_tcp).poc {
+            opj_pi_update_decode_poc(
+                &mut l_pi,
+                &p_cp.tcps_storage[p_tile_no as usize],
+                encoding.max_prec,
+                encoding.max_res,
+            );
+        } else {
+            opj_pi_update_decode_not_poc(
+                &mut l_pi,
+                &p_cp.tcps_storage[p_tile_no as usize],
+                encoding.max_prec,
+                encoding.max_res,
+            );
+        }
+        Some(l_pi)
     }
-    if (*l_tcp).poc {
-        opj_pi_update_decode_poc(
-            &mut l_pi,
-            &p_cp.tcps_storage[p_tile_no as usize],
-            encoding.max_prec,
-            encoding.max_res,
-        );
-    } else {
-        opj_pi_update_decode_not_poc(
-            &mut l_pi,
-            &p_cp.tcps_storage[p_tile_no as usize],
-            encoding.max_prec,
-            encoding.max_res,
-        );
-    }
-    Some(l_pi)
-}}
+}
 
 /// Original C function: `opj_get_encoding_packet_count` (openjpeg/src/lib/openjp2/pi.c:1582).
 pub fn opj_get_encoding_packet_count(
@@ -1162,107 +1166,113 @@ pub unsafe fn opj_pi_initialise_encode<'a>(
     p_tile_no: u32,
     p_t2_mode: t2::T2Mode,
     manager: &'a mut dyn event::EventReporter,
-) -> Option<Box<[PiIterator<'a>]>> { unsafe {
-    let numcomps = p_image.numcomps;
-    let l_tcp = p_cp.tcps.add(p_tile_no as usize);
-    let l_bound = (*l_tcp).numpocs + 1;
-    let l_data_stride = 4 * OPJ_J2K_MAXRLVLS;
-    let mut l_tmp_data = vec![0u32; (l_data_stride * numcomps) as usize];
-    let mut l_pi = opj_pi_create(p_image, p_cp, p_tile_no, manager);
-    let l_pi_ptr = l_pi.as_mut_ptr();
-    let mut l_tmp_ptr: Vec<&mut [u32]> = l_tmp_data
-        .chunks_exact_mut(l_data_stride as usize)
-        .take(numcomps as usize)
-        .collect();
-    let encoding =
-        opj_get_all_encoding_parameters(p_image, p_cp, p_tile_no, Some(l_tmp_ptr.as_mut_slice()));
-    let l_step_p = 1;
-    let l_step_c = encoding.max_prec * l_step_p;
-    let l_step_r = numcomps * l_step_c;
-    let l_step_l = encoding.max_res * l_step_r;
-    (*l_pi_ptr).tp_on = p_cp.m_specific_param.m_enc.m_tp_on as u8;
-    (*l_pi_ptr).include = ptr::null_mut();
-    if (*l_tcp).numlayers != 0 && l_step_l <= u32::MAX / (*l_tcp).numlayers {
-        (*l_pi_ptr).include_size = (*l_tcp).numlayers * l_step_l;
-        if (*l_pi_ptr).include_size != 0 {
-            (*l_pi_ptr).include_storage = vec![0; (*l_pi_ptr).include_size as usize];
-            (*l_pi_ptr).include = (*l_pi_ptr).include_storage.as_mut_ptr();
-        }
-    }
-    if (*l_pi_ptr).include.is_null() {
-        return None;
-    }
-
-    let mut pino = 0;
-    while pino < l_bound {
-        let l_current_pi = l_pi_ptr.add(pino as usize);
-        (*l_current_pi).tx0 = encoding.tx0;
-        (*l_current_pi).ty0 = encoding.ty0;
-        (*l_current_pi).tx1 = encoding.tx1;
-        (*l_current_pi).ty1 = encoding.ty1;
-        (*l_current_pi).dx = encoding.dx_min;
-        (*l_current_pi).dy = encoding.dy_min;
-        (*l_current_pi).step_p = l_step_p;
-        (*l_current_pi).step_c = l_step_c;
-        (*l_current_pi).step_r = l_step_r;
-        (*l_current_pi).step_l = l_step_l;
-        if pino != 0 {
-            (*l_current_pi).include = (*l_current_pi.sub(1)).include;
-            (*l_current_pi).include_size = (*l_current_pi.sub(1)).include_size;
-        }
-        let mut l_current_comp = (*l_current_pi).comps;
-        let mut image_comps = p_image.comps_storage.iter();
-        let mut compno = 0;
-        while compno < numcomps {
-            let l_img_comp = image_comps.next().unwrap();
-            let mut l_res = (*l_current_comp).resolutions;
-            let mut l_encoding_values = l_tmp_ptr[compno as usize].iter();
-            (*l_current_comp).dx = l_img_comp.dx;
-            (*l_current_comp).dy = l_img_comp.dy;
-            let mut resno = 0;
-            while resno < (*l_current_comp).numresolutions {
-                (*l_res).pdx = *l_encoding_values.next().unwrap();
-                (*l_res).pdy = *l_encoding_values.next().unwrap();
-                (*l_res).pw = *l_encoding_values.next().unwrap();
-                (*l_res).ph = *l_encoding_values.next().unwrap();
-                l_res = l_res.add(1);
-                resno += 1;
+) -> Option<Box<[PiIterator<'a>]>> {
+    unsafe {
+        let numcomps = p_image.numcomps;
+        let l_tcp = p_cp.tcps.add(p_tile_no as usize);
+        let l_bound = (*l_tcp).numpocs + 1;
+        let l_data_stride = 4 * OPJ_J2K_MAXRLVLS;
+        let mut l_tmp_data = vec![0u32; (l_data_stride * numcomps) as usize];
+        let mut l_pi = opj_pi_create(p_image, p_cp, p_tile_no, manager);
+        let l_pi_ptr = l_pi.as_mut_ptr();
+        let mut l_tmp_ptr: Vec<&mut [u32]> = l_tmp_data
+            .chunks_exact_mut(l_data_stride as usize)
+            .take(numcomps as usize)
+            .collect();
+        let encoding = opj_get_all_encoding_parameters(
+            p_image,
+            p_cp,
+            p_tile_no,
+            Some(l_tmp_ptr.as_mut_slice()),
+        );
+        let l_step_p = 1;
+        let l_step_c = encoding.max_prec * l_step_p;
+        let l_step_r = numcomps * l_step_c;
+        let l_step_l = encoding.max_res * l_step_r;
+        (*l_pi_ptr).tp_on = p_cp.m_specific_param.m_enc.m_tp_on as u8;
+        (*l_pi_ptr).include = ptr::null_mut();
+        if (*l_tcp).numlayers != 0 && l_step_l <= u32::MAX / (*l_tcp).numlayers {
+            (*l_pi_ptr).include_size = (*l_tcp).numlayers * l_step_l;
+            if (*l_pi_ptr).include_size != 0 {
+                (*l_pi_ptr).include_storage = vec![0; (*l_pi_ptr).include_size as usize];
+                (*l_pi_ptr).include = (*l_pi_ptr).include_storage.as_mut_ptr();
             }
-            l_current_comp = l_current_comp.add(1);
-            compno += 1;
         }
-        pino += 1;
+        if (*l_pi_ptr).include.is_null() {
+            return None;
+        }
+
+        let mut pino = 0;
+        while pino < l_bound {
+            let l_current_pi = l_pi_ptr.add(pino as usize);
+            (*l_current_pi).tx0 = encoding.tx0;
+            (*l_current_pi).ty0 = encoding.ty0;
+            (*l_current_pi).tx1 = encoding.tx1;
+            (*l_current_pi).ty1 = encoding.ty1;
+            (*l_current_pi).dx = encoding.dx_min;
+            (*l_current_pi).dy = encoding.dy_min;
+            (*l_current_pi).step_p = l_step_p;
+            (*l_current_pi).step_c = l_step_c;
+            (*l_current_pi).step_r = l_step_r;
+            (*l_current_pi).step_l = l_step_l;
+            if pino != 0 {
+                (*l_current_pi).include = (*l_current_pi.sub(1)).include;
+                (*l_current_pi).include_size = (*l_current_pi.sub(1)).include_size;
+            }
+            let mut l_current_comp = (*l_current_pi).comps;
+            let mut image_comps = p_image.comps_storage.iter();
+            let mut compno = 0;
+            while compno < numcomps {
+                let l_img_comp = image_comps.next().unwrap();
+                let mut l_res = (*l_current_comp).resolutions;
+                let mut l_encoding_values = l_tmp_ptr[compno as usize].iter();
+                (*l_current_comp).dx = l_img_comp.dx;
+                (*l_current_comp).dy = l_img_comp.dy;
+                let mut resno = 0;
+                while resno < (*l_current_comp).numresolutions {
+                    (*l_res).pdx = *l_encoding_values.next().unwrap();
+                    (*l_res).pdy = *l_encoding_values.next().unwrap();
+                    (*l_res).pw = *l_encoding_values.next().unwrap();
+                    (*l_res).ph = *l_encoding_values.next().unwrap();
+                    l_res = l_res.add(1);
+                    resno += 1;
+                }
+                l_current_comp = l_current_comp.add(1);
+                compno += 1;
+            }
+            pino += 1;
+        }
+        if (*l_tcp).poc && p_t2_mode == t2::T2Mode::FinalPass {
+            opj_pi_update_encode_poc_and_final(
+                p_cp,
+                p_tile_no,
+                encoding.tx0,
+                encoding.tx1,
+                encoding.ty0,
+                encoding.ty1,
+                encoding.max_prec,
+                encoding.max_res,
+                encoding.dx_min,
+                encoding.dy_min,
+            );
+        } else {
+            opj_pi_update_encode_not_poc(
+                p_cp,
+                numcomps,
+                p_tile_no,
+                encoding.tx0,
+                encoding.tx1,
+                encoding.ty0,
+                encoding.ty1,
+                encoding.max_prec,
+                encoding.max_res,
+                encoding.dx_min,
+                encoding.dy_min,
+            );
+        }
+        Some(l_pi)
     }
-    if (*l_tcp).poc && p_t2_mode == t2::T2Mode::FinalPass {
-        opj_pi_update_encode_poc_and_final(
-            p_cp,
-            p_tile_no,
-            encoding.tx0,
-            encoding.tx1,
-            encoding.ty0,
-            encoding.ty1,
-            encoding.max_prec,
-            encoding.max_res,
-            encoding.dx_min,
-            encoding.dy_min,
-        );
-    } else {
-        opj_pi_update_encode_not_poc(
-            p_cp,
-            numcomps,
-            p_tile_no,
-            encoding.tx0,
-            encoding.tx1,
-            encoding.ty0,
-            encoding.ty1,
-            encoding.max_prec,
-            encoding.max_res,
-            encoding.dx_min,
-            encoding.dy_min,
-        );
-    }
-    Some(l_pi)
-}}
+}
 
 /// Original C function: `opj_pi_create_encode` (openjpeg/src/lib/openjp2/pi.c:1796).
 pub unsafe fn opj_pi_create_encode(
@@ -1273,267 +1283,277 @@ pub unsafe fn opj_pi_create_encode(
     tpnum: u32,
     tppos: i32,
     t2_mode: t2::T2Mode,
-) { unsafe {
-    let tcps = cp.tcps.add(tileno as usize);
-    let tcp = (*tcps).pocs.as_mut_ptr().add(pino as usize);
-    let current_pi = pi.add(pino as usize);
-    let prog_cstr = j2k::opj_j2k_convert_progression_order((*tcp).prg);
-    let prog = prog_cstr.to_bytes();
-    let mut incr_top = 1;
-    let mut reset_x: u32;
-    (*current_pi).first = true;
-    (*current_pi).poc.prg = (*tcp).prg;
+) {
+    unsafe {
+        let tcps = cp.tcps.add(tileno as usize);
+        let tcp = (*tcps).pocs.as_mut_ptr().add(pino as usize);
+        let current_pi = pi.add(pino as usize);
+        let prog_cstr = j2k::opj_j2k_convert_progression_order((*tcp).prg);
+        let prog = prog_cstr.to_bytes();
+        let mut incr_top = 1;
+        let mut reset_x: u32;
+        (*current_pi).first = true;
+        (*current_pi).poc.prg = (*tcp).prg;
 
-    let is_cinema = cp.rsiz >= OPJ_PROFILE_CINEMA_2K && cp.rsiz <= OPJ_PROFILE_CINEMA_S4K;
-    let is_imf = cp.rsiz >= OPJ_PROFILE_IMF_2K && cp.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b);
-    if !(cp.m_specific_param.m_enc.m_tp_on
-        && (((!is_cinema && !is_imf) && t2_mode == t2::T2Mode::FinalPass) || is_cinema || is_imf))
-    {
-        (*current_pi).poc.resno0 = (*tcp).res_s;
-        (*current_pi).poc.resno1 = (*tcp).res_e;
-        (*current_pi).poc.compno0 = (*tcp).comp_s;
-        (*current_pi).poc.compno1 = (*tcp).comp_e;
-        (*current_pi).poc.layno0 = (*tcp).lay_s;
-        (*current_pi).poc.layno1 = (*tcp).lay_e;
-        (*current_pi).poc.precno0 = (*tcp).prc_s;
-        (*current_pi).poc.precno1 = (*tcp).prc_e;
-        (*current_pi).poc.tx0 = (*tcp).tx_s;
-        (*current_pi).poc.ty0 = (*tcp).ty_s;
-        (*current_pi).poc.tx1 = (*tcp).tx_e;
-        (*current_pi).poc.ty1 = (*tcp).ty_e;
-    } else {
-        let mut i = tppos + 1;
-        while i < 4 {
-            match prog[i as usize] {
-                b'R' => {
-                    (*current_pi).poc.resno0 = (*tcp).res_s;
-                    (*current_pi).poc.resno1 = (*tcp).res_e;
-                }
-                b'C' => {
-                    (*current_pi).poc.compno0 = (*tcp).comp_s;
-                    (*current_pi).poc.compno1 = (*tcp).comp_e;
-                }
-                b'L' => {
-                    (*current_pi).poc.layno0 = (*tcp).lay_s;
-                    (*current_pi).poc.layno1 = (*tcp).lay_e;
-                }
-                b'P' => match (*tcp).prg {
-                    Lrcp | Rlcp => {
-                        (*current_pi).poc.precno0 = (*tcp).prc_s;
-                        (*current_pi).poc.precno1 = (*tcp).prc_e;
-                    }
-                    _ => {
-                        (*current_pi).poc.tx0 = (*tcp).tx_s;
-                        (*current_pi).poc.ty0 = (*tcp).ty_s;
-                        (*current_pi).poc.tx1 = (*tcp).tx_e;
-                        (*current_pi).poc.ty1 = (*tcp).ty_e;
-                    }
-                },
-                _ => {}
-            }
-            i += 1;
-        }
-
-        if tpnum == 0 {
-            let mut i = tppos;
-            while i >= 0 {
-                match prog[i as usize] {
-                    b'C' => {
-                        (*tcp).comp_t = (*tcp).comp_s;
-                        (*current_pi).poc.compno0 = (*tcp).comp_t;
-                        (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
-                        (*tcp).comp_t += 1;
-                    }
-                    b'R' => {
-                        (*tcp).res_t = (*tcp).res_s;
-                        (*current_pi).poc.resno0 = (*tcp).res_t;
-                        (*current_pi).poc.resno1 = (*tcp).res_t + 1;
-                        (*tcp).res_t += 1;
-                    }
-                    b'L' => {
-                        (*tcp).lay_t = (*tcp).lay_s;
-                        (*current_pi).poc.layno0 = (*tcp).lay_t;
-                        (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
-                        (*tcp).lay_t += 1;
-                    }
-                    b'P' => match (*tcp).prg {
-                        Lrcp | Rlcp => {
-                            (*tcp).prc_t = (*tcp).prc_s;
-                            (*current_pi).poc.precno0 = (*tcp).prc_t;
-                            (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
-                            (*tcp).prc_t += 1;
-                        }
-                        _ => {
-                            (*tcp).tx0_t = (*tcp).tx_s;
-                            (*tcp).ty0_t = (*tcp).ty_s;
-                            (*current_pi).poc.tx0 = (*tcp).tx0_t;
-                            (*current_pi).poc.tx1 =
-                                (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                            (*current_pi).poc.ty0 = (*tcp).ty0_t;
-                            (*current_pi).poc.ty1 =
-                                (*tcp).ty0_t + (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
-                            (*tcp).tx0_t = (*current_pi).poc.tx1;
-                            (*tcp).ty0_t = (*current_pi).poc.ty1;
-                        }
-                    },
-                    _ => {}
-                }
-                i -= 1;
-            }
+        let is_cinema = cp.rsiz >= OPJ_PROFILE_CINEMA_2K && cp.rsiz <= OPJ_PROFILE_CINEMA_S4K;
+        let is_imf = cp.rsiz >= OPJ_PROFILE_IMF_2K && cp.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b);
+        if !(cp.m_specific_param.m_enc.m_tp_on
+            && (((!is_cinema && !is_imf) && t2_mode == t2::T2Mode::FinalPass)
+                || is_cinema
+                || is_imf))
+        {
+            (*current_pi).poc.resno0 = (*tcp).res_s;
+            (*current_pi).poc.resno1 = (*tcp).res_e;
+            (*current_pi).poc.compno0 = (*tcp).comp_s;
+            (*current_pi).poc.compno1 = (*tcp).comp_e;
+            (*current_pi).poc.layno0 = (*tcp).lay_s;
+            (*current_pi).poc.layno1 = (*tcp).lay_e;
+            (*current_pi).poc.precno0 = (*tcp).prc_s;
+            (*current_pi).poc.precno1 = (*tcp).prc_e;
+            (*current_pi).poc.tx0 = (*tcp).tx_s;
+            (*current_pi).poc.ty0 = (*tcp).ty_s;
+            (*current_pi).poc.tx1 = (*tcp).tx_e;
+            (*current_pi).poc.ty1 = (*tcp).ty_e;
         } else {
-            let mut i = tppos;
-            while i >= 0 {
+            let mut i = tppos + 1;
+            while i < 4 {
                 match prog[i as usize] {
-                    b'C' => {
-                        (*current_pi).poc.compno0 = (*tcp).comp_t - 1;
-                        (*current_pi).poc.compno1 = (*tcp).comp_t;
-                    }
                     b'R' => {
-                        (*current_pi).poc.resno0 = (*tcp).res_t - 1;
-                        (*current_pi).poc.resno1 = (*tcp).res_t;
+                        (*current_pi).poc.resno0 = (*tcp).res_s;
+                        (*current_pi).poc.resno1 = (*tcp).res_e;
+                    }
+                    b'C' => {
+                        (*current_pi).poc.compno0 = (*tcp).comp_s;
+                        (*current_pi).poc.compno1 = (*tcp).comp_e;
                     }
                     b'L' => {
-                        (*current_pi).poc.layno0 = (*tcp).lay_t - 1;
-                        (*current_pi).poc.layno1 = (*tcp).lay_t;
+                        (*current_pi).poc.layno0 = (*tcp).lay_s;
+                        (*current_pi).poc.layno1 = (*tcp).lay_e;
                     }
                     b'P' => match (*tcp).prg {
                         Lrcp | Rlcp => {
-                            (*current_pi).poc.precno0 = (*tcp).prc_t - 1;
-                            (*current_pi).poc.precno1 = (*tcp).prc_t;
+                            (*current_pi).poc.precno0 = (*tcp).prc_s;
+                            (*current_pi).poc.precno1 = (*tcp).prc_e;
                         }
                         _ => {
-                            (*current_pi).poc.tx0 =
-                                (*tcp).tx0_t - (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                            (*current_pi).poc.tx1 = (*tcp).tx0_t;
-                            (*current_pi).poc.ty0 =
-                                (*tcp).ty0_t - (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
-                            (*current_pi).poc.ty1 = (*tcp).ty0_t;
+                            (*current_pi).poc.tx0 = (*tcp).tx_s;
+                            (*current_pi).poc.ty0 = (*tcp).ty_s;
+                            (*current_pi).poc.tx1 = (*tcp).tx_e;
+                            (*current_pi).poc.ty1 = (*tcp).ty_e;
                         }
                     },
                     _ => {}
                 }
-                if incr_top == 1 {
+                i += 1;
+            }
+
+            if tpnum == 0 {
+                let mut i = tppos;
+                while i >= 0 {
                     match prog[i as usize] {
-                        b'R' => {
-                            if (*tcp).res_t == (*tcp).res_e {
-                                if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                    (*tcp).res_t = (*tcp).res_s;
-                                    (*current_pi).poc.resno0 = (*tcp).res_t;
-                                    (*current_pi).poc.resno1 = (*tcp).res_t + 1;
-                                    (*tcp).res_t += 1;
-                                    incr_top = 1;
-                                } else {
-                                    incr_top = 0;
-                                }
-                            } else {
-                                (*current_pi).poc.resno0 = (*tcp).res_t;
-                                (*current_pi).poc.resno1 = (*tcp).res_t + 1;
-                                (*tcp).res_t += 1;
-                                incr_top = 0;
-                            }
-                        }
                         b'C' => {
-                            if (*tcp).comp_t == (*tcp).comp_e {
-                                if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                    (*tcp).comp_t = (*tcp).comp_s;
-                                    (*current_pi).poc.compno0 = (*tcp).comp_t;
-                                    (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
-                                    (*tcp).comp_t += 1;
-                                    incr_top = 1;
-                                } else {
-                                    incr_top = 0;
-                                }
-                            } else {
-                                (*current_pi).poc.compno0 = (*tcp).comp_t;
-                                (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
-                                (*tcp).comp_t += 1;
-                                incr_top = 0;
-                            }
+                            (*tcp).comp_t = (*tcp).comp_s;
+                            (*current_pi).poc.compno0 = (*tcp).comp_t;
+                            (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
+                            (*tcp).comp_t += 1;
+                        }
+                        b'R' => {
+                            (*tcp).res_t = (*tcp).res_s;
+                            (*current_pi).poc.resno0 = (*tcp).res_t;
+                            (*current_pi).poc.resno1 = (*tcp).res_t + 1;
+                            (*tcp).res_t += 1;
                         }
                         b'L' => {
-                            if (*tcp).lay_t == (*tcp).lay_e {
-                                if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                    (*tcp).lay_t = (*tcp).lay_s;
-                                    (*current_pi).poc.layno0 = (*tcp).lay_t;
-                                    (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
-                                    (*tcp).lay_t += 1;
-                                    incr_top = 1;
-                                } else {
-                                    incr_top = 0;
-                                }
-                            } else {
-                                (*current_pi).poc.layno0 = (*tcp).lay_t;
-                                (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
-                                (*tcp).lay_t += 1;
-                                incr_top = 0;
-                            }
+                            (*tcp).lay_t = (*tcp).lay_s;
+                            (*current_pi).poc.layno0 = (*tcp).lay_t;
+                            (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
+                            (*tcp).lay_t += 1;
                         }
                         b'P' => match (*tcp).prg {
                             Lrcp | Rlcp => {
-                                if (*tcp).prc_t == (*tcp).prc_e {
+                                (*tcp).prc_t = (*tcp).prc_s;
+                                (*current_pi).poc.precno0 = (*tcp).prc_t;
+                                (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
+                                (*tcp).prc_t += 1;
+                            }
+                            _ => {
+                                (*tcp).tx0_t = (*tcp).tx_s;
+                                (*tcp).ty0_t = (*tcp).ty_s;
+                                (*current_pi).poc.tx0 = (*tcp).tx0_t;
+                                (*current_pi).poc.tx1 =
+                                    (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
+                                (*current_pi).poc.ty0 = (*tcp).ty0_t;
+                                (*current_pi).poc.ty1 =
+                                    (*tcp).ty0_t + (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
+                                (*tcp).tx0_t = (*current_pi).poc.tx1;
+                                (*tcp).ty0_t = (*current_pi).poc.ty1;
+                            }
+                        },
+                        _ => {}
+                    }
+                    i -= 1;
+                }
+            } else {
+                let mut i = tppos;
+                while i >= 0 {
+                    match prog[i as usize] {
+                        b'C' => {
+                            (*current_pi).poc.compno0 = (*tcp).comp_t - 1;
+                            (*current_pi).poc.compno1 = (*tcp).comp_t;
+                        }
+                        b'R' => {
+                            (*current_pi).poc.resno0 = (*tcp).res_t - 1;
+                            (*current_pi).poc.resno1 = (*tcp).res_t;
+                        }
+                        b'L' => {
+                            (*current_pi).poc.layno0 = (*tcp).lay_t - 1;
+                            (*current_pi).poc.layno1 = (*tcp).lay_t;
+                        }
+                        b'P' => match (*tcp).prg {
+                            Lrcp | Rlcp => {
+                                (*current_pi).poc.precno0 = (*tcp).prc_t - 1;
+                                (*current_pi).poc.precno1 = (*tcp).prc_t;
+                            }
+                            _ => {
+                                (*current_pi).poc.tx0 =
+                                    (*tcp).tx0_t - (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
+                                (*current_pi).poc.tx1 = (*tcp).tx0_t;
+                                (*current_pi).poc.ty0 =
+                                    (*tcp).ty0_t - (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
+                                (*current_pi).poc.ty1 = (*tcp).ty0_t;
+                            }
+                        },
+                        _ => {}
+                    }
+                    if incr_top == 1 {
+                        match prog[i as usize] {
+                            b'R' => {
+                                if (*tcp).res_t == (*tcp).res_e {
                                     if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                        (*tcp).prc_t = (*tcp).prc_s;
-                                        (*current_pi).poc.precno0 = (*tcp).prc_t;
-                                        (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
-                                        (*tcp).prc_t += 1;
+                                        (*tcp).res_t = (*tcp).res_s;
+                                        (*current_pi).poc.resno0 = (*tcp).res_t;
+                                        (*current_pi).poc.resno1 = (*tcp).res_t + 1;
+                                        (*tcp).res_t += 1;
                                         incr_top = 1;
                                     } else {
                                         incr_top = 0;
                                     }
                                 } else {
-                                    (*current_pi).poc.precno0 = (*tcp).prc_t;
-                                    (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
-                                    (*tcp).prc_t += 1;
+                                    (*current_pi).poc.resno0 = (*tcp).res_t;
+                                    (*current_pi).poc.resno1 = (*tcp).res_t + 1;
+                                    (*tcp).res_t += 1;
                                     incr_top = 0;
                                 }
                             }
-                            _ => {
-                                if (*tcp).tx0_t >= (*tcp).tx_e {
-                                    if (*tcp).ty0_t >= (*tcp).ty_e {
+                            b'C' => {
+                                if (*tcp).comp_t == (*tcp).comp_e {
+                                    if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
+                                        (*tcp).comp_t = (*tcp).comp_s;
+                                        (*current_pi).poc.compno0 = (*tcp).comp_t;
+                                        (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
+                                        (*tcp).comp_t += 1;
+                                        incr_top = 1;
+                                    } else {
+                                        incr_top = 0;
+                                    }
+                                } else {
+                                    (*current_pi).poc.compno0 = (*tcp).comp_t;
+                                    (*current_pi).poc.compno1 = (*tcp).comp_t + 1;
+                                    (*tcp).comp_t += 1;
+                                    incr_top = 0;
+                                }
+                            }
+                            b'L' => {
+                                if (*tcp).lay_t == (*tcp).lay_e {
+                                    if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
+                                        (*tcp).lay_t = (*tcp).lay_s;
+                                        (*current_pi).poc.layno0 = (*tcp).lay_t;
+                                        (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
+                                        (*tcp).lay_t += 1;
+                                        incr_top = 1;
+                                    } else {
+                                        incr_top = 0;
+                                    }
+                                } else {
+                                    (*current_pi).poc.layno0 = (*tcp).lay_t;
+                                    (*current_pi).poc.layno1 = (*tcp).lay_t + 1;
+                                    (*tcp).lay_t += 1;
+                                    incr_top = 0;
+                                }
+                            }
+                            b'P' => match (*tcp).prg {
+                                Lrcp | Rlcp => {
+                                    if (*tcp).prc_t == (*tcp).prc_e {
                                         if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                            (*tcp).ty0_t = (*tcp).ty_s;
+                                            (*tcp).prc_t = (*tcp).prc_s;
+                                            (*current_pi).poc.precno0 = (*tcp).prc_t;
+                                            (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
+                                            (*tcp).prc_t += 1;
+                                            incr_top = 1;
+                                        } else {
+                                            incr_top = 0;
+                                        }
+                                    } else {
+                                        (*current_pi).poc.precno0 = (*tcp).prc_t;
+                                        (*current_pi).poc.precno1 = (*tcp).prc_t + 1;
+                                        (*tcp).prc_t += 1;
+                                        incr_top = 0;
+                                    }
+                                }
+                                _ => {
+                                    if (*tcp).tx0_t >= (*tcp).tx_e {
+                                        if (*tcp).ty0_t >= (*tcp).ty_e {
+                                            if opj_pi_check_next_level(
+                                                i - 1,
+                                                cp,
+                                                tileno,
+                                                pino,
+                                                prog,
+                                            ) {
+                                                (*tcp).ty0_t = (*tcp).ty_s;
+                                                (*current_pi).poc.ty0 = (*tcp).ty0_t;
+                                                (*current_pi).poc.ty1 = (*tcp).ty0_t + (*tcp).dy
+                                                    - ((*tcp).ty0_t % (*tcp).dy);
+                                                (*tcp).ty0_t = (*current_pi).poc.ty1;
+                                                incr_top = 1;
+                                                reset_x = 1;
+                                            } else {
+                                                incr_top = 0;
+                                                reset_x = 0;
+                                            }
+                                        } else {
                                             (*current_pi).poc.ty0 = (*tcp).ty0_t;
                                             (*current_pi).poc.ty1 = (*tcp).ty0_t + (*tcp).dy
                                                 - ((*tcp).ty0_t % (*tcp).dy);
                                             (*tcp).ty0_t = (*current_pi).poc.ty1;
-                                            incr_top = 1;
-                                            reset_x = 1;
-                                        } else {
                                             incr_top = 0;
-                                            reset_x = 0;
+                                            reset_x = 1;
+                                        }
+                                        if reset_x == 1 {
+                                            (*tcp).tx0_t = (*tcp).tx_s;
+                                            (*current_pi).poc.tx0 = (*tcp).tx0_t;
+                                            (*current_pi).poc.tx1 = (*tcp).tx0_t + (*tcp).dx
+                                                - ((*tcp).tx0_t % (*tcp).dx);
+                                            (*tcp).tx0_t = (*current_pi).poc.tx1;
                                         }
                                     } else {
-                                        (*current_pi).poc.ty0 = (*tcp).ty0_t;
-                                        (*current_pi).poc.ty1 =
-                                            (*tcp).ty0_t + (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
-                                        (*tcp).ty0_t = (*current_pi).poc.ty1;
-                                        incr_top = 0;
-                                        reset_x = 1;
-                                    }
-                                    if reset_x == 1 {
-                                        (*tcp).tx0_t = (*tcp).tx_s;
                                         (*current_pi).poc.tx0 = (*tcp).tx0_t;
                                         (*current_pi).poc.tx1 =
                                             (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
                                         (*tcp).tx0_t = (*current_pi).poc.tx1;
+                                        incr_top = 0;
                                     }
-                                } else {
-                                    (*current_pi).poc.tx0 = (*tcp).tx0_t;
-                                    (*current_pi).poc.tx1 =
-                                        (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                                    (*tcp).tx0_t = (*current_pi).poc.tx1;
-                                    incr_top = 0;
                                 }
-                            }
-                        },
-                        _ => {}
+                            },
+                            _ => {}
+                        }
                     }
+                    i -= 1;
                 }
-                i -= 1;
             }
         }
     }
-}}
+}
 
 /// Original C function: `opj_pi_update_encoding_parameters` (openjpeg/src/lib/openjp2/pi.c:2091).
 pub fn opj_pi_update_encoding_parameters(

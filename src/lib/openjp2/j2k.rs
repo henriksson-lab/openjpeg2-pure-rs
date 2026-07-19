@@ -1112,29 +1112,31 @@ impl function_list::Procedure<opj_j2k> for J2kUpdateRates {
 }
 
 /// Original C function: `opj_j2k_update_tlm` (openjpeg/src/lib/openjp2/j2k.c:911).
-pub unsafe fn opj_j2k_update_tlm(p_j2k: &mut opj_j2k, p_tile_part_size: u32) { unsafe {
-    let encoder = &mut p_j2k.m_specific_param.m_encoder;
-    let tile_index_bytes = if encoder.m_ttlmi_is_byte { 1 } else { 2 };
-    let mut offset = encoder
-        .m_tlm_sot_offsets_current
-        .offset_from(encoder.m_tlm_sot_offsets_buffer) as usize;
+pub unsafe fn opj_j2k_update_tlm(p_j2k: &mut opj_j2k, p_tile_part_size: u32) {
+    unsafe {
+        let encoder = &mut p_j2k.m_specific_param.m_encoder;
+        let tile_index_bytes = if encoder.m_ttlmi_is_byte { 1 } else { 2 };
+        let mut offset = encoder
+            .m_tlm_sot_offsets_current
+            .offset_from(encoder.m_tlm_sot_offsets_buffer) as usize;
 
-    cio::opj_write_bytes_be_buf(
-        &mut encoder.m_tlm_sot_offsets_storage[offset..],
-        p_j2k.m_current_tile_number,
-        tile_index_bytes,
-    );
-    offset += tile_index_bytes as usize;
+        cio::opj_write_bytes_be_buf(
+            &mut encoder.m_tlm_sot_offsets_storage[offset..],
+            p_j2k.m_current_tile_number,
+            tile_index_bytes,
+        );
+        offset += tile_index_bytes as usize;
 
-    cio::opj_write_bytes_be_buf(
-        &mut encoder.m_tlm_sot_offsets_storage[offset..],
-        p_tile_part_size,
-        4,
-    );
-    offset += 4;
+        cio::opj_write_bytes_be_buf(
+            &mut encoder.m_tlm_sot_offsets_storage[offset..],
+            p_tile_part_size,
+            4,
+        );
+        offset += 4;
 
-    encoder.m_tlm_sot_offsets_current = encoder.m_tlm_sot_offsets_buffer.add(offset);
-}}
+        encoder.m_tlm_sot_offsets_current = encoder.m_tlm_sot_offsets_buffer.add(offset);
+    }
+}
 
 /// Original C function: `opj_j2k_read_int16_to_float` (openjpeg/src/lib/openjp2/j2k.c:1447).
 pub fn opj_j2k_read_int16_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
@@ -1289,60 +1291,62 @@ pub unsafe fn opj_j2k_check_poc_val(
     p_num_comps: u32,
     p_num_layers: u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    debug_assert!(p_nb_pocs > 0);
+) -> bool {
+    unsafe {
+        debug_assert!(p_nb_pocs > 0);
 
-    let step_c = 1u32;
-    let step_r = p_num_comps * step_c;
-    let step_l = p_nb_resolutions * step_r;
-    let packet_array_size = (step_l as usize).saturating_mul(p_num_layers as usize);
-    let mut packet_array_storage = vec![0u32; packet_array_size];
-    let packet_array = packet_array_storage.as_mut_ptr();
+        let step_c = 1u32;
+        let step_r = p_num_comps * step_c;
+        let step_l = p_nb_resolutions * step_r;
+        let packet_array_size = (step_l as usize).saturating_mul(p_num_layers as usize);
+        let mut packet_array_storage = vec![0u32; packet_array_size];
+        let packet_array = packet_array_storage.as_mut_ptr();
 
-    for i in 0..p_nb_pocs {
-        let poc = p_pocs.add(i as usize);
-        if tileno + 1 == (*poc).tile {
-            let mut index = step_r * (*poc).resno0;
-            let res_end = (*poc).resno1.min(p_nb_resolutions);
-            let comp_end = (*poc).compno1.min(p_num_comps);
-            let lay_end = (*poc).layno1.min(p_num_layers);
+        for i in 0..p_nb_pocs {
+            let poc = p_pocs.add(i as usize);
+            if tileno + 1 == (*poc).tile {
+                let mut index = step_r * (*poc).resno0;
+                let res_end = (*poc).resno1.min(p_nb_resolutions);
+                let comp_end = (*poc).compno1.min(p_num_comps);
+                let lay_end = (*poc).layno1.min(p_num_layers);
 
-            for _resno in (*poc).resno0..res_end {
-                let mut res_index = index + (*poc).compno0 * step_c;
-                for _compno in (*poc).compno0..comp_end {
-                    let layno0 = 0u32;
-                    let mut comp_index = res_index + layno0 * step_l;
-                    for _layno in layno0..lay_end {
-                        *packet_array.add(comp_index as usize) = 1;
-                        comp_index += step_l;
+                for _resno in (*poc).resno0..res_end {
+                    let mut res_index = index + (*poc).compno0 * step_c;
+                    for _compno in (*poc).compno0..comp_end {
+                        let layno0 = 0u32;
+                        let mut comp_index = res_index + layno0 * step_l;
+                        for _layno in layno0..lay_end {
+                            *packet_array.add(comp_index as usize) = 1;
+                            comp_index += step_l;
+                        }
+                        res_index += step_c;
                     }
-                    res_index += step_c;
+                    index += step_r;
                 }
-                index += step_r;
             }
         }
-    }
 
-    let mut index = 0u32;
-    let mut loss = false;
-    for _layno in 0..p_num_layers {
-        for _resno in 0..p_nb_resolutions {
-            for _compno in 0..p_num_comps {
-                loss |= *packet_array.add(index as usize) != 1;
-                index += step_c;
+        let mut index = 0u32;
+        let mut loss = false;
+        for _layno in 0..p_num_layers {
+            for _resno in 0..p_nb_resolutions {
+                for _compno in 0..p_num_comps {
+                    loss |= *packet_array.add(index as usize) != 1;
+                    index += step_c;
+                }
             }
         }
-    }
 
-    if loss {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Missing packets possible loss of data\n",
-        );
-    }
+        if loss {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Missing packets possible loss of data\n",
+            );
+        }
 
-    !loss
-}}
+        !loss
+    }
+}
 
 /// Original C function: `opj_j2k_get_num_tp` (openjpeg/src/lib/openjp2/j2k.c:1749).
 pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
@@ -1387,393 +1391,367 @@ pub unsafe fn opj_j2k_calculate_tp(
     cp: &mut opj_cp,
     p_nb_tiles: &mut u32,
     image: &openjpeg::opj_image,
-) -> bool { unsafe {
-    let l_nb_tiles = cp.tw * cp.th;
-    let mut tcp = cp.tcps;
+) -> bool {
+    unsafe {
+        let l_nb_tiles = cp.tw * cp.th;
+        let mut tcp = cp.tcps;
 
-    *p_nb_tiles = 0;
+        *p_nb_tiles = 0;
 
-    let mut tileno = 0;
-    while tileno < l_nb_tiles {
-        let mut cur_totnum_tp = 0u32;
+        let mut tileno = 0;
+        while tileno < l_nb_tiles {
+            let mut cur_totnum_tp = 0u32;
 
-        pi::opj_pi_update_encoding_parameters(image, cp, tileno);
+            pi::opj_pi_update_encoding_parameters(image, cp, tileno);
 
-        let mut pino = 0;
-        while pino <= (*tcp).numpocs {
-            let tp_num = opj_j2k_get_num_tp(cp, pino, tileno);
-            *p_nb_tiles = (*p_nb_tiles).wrapping_add(tp_num);
-            cur_totnum_tp = cur_totnum_tp.wrapping_add(tp_num);
-            pino += 1;
+            let mut pino = 0;
+            while pino <= (*tcp).numpocs {
+                let tp_num = opj_j2k_get_num_tp(cp, pino, tileno);
+                *p_nb_tiles = (*p_nb_tiles).wrapping_add(tp_num);
+                cur_totnum_tp = cur_totnum_tp.wrapping_add(tp_num);
+                pino += 1;
+            }
+            (*tcp).m_nb_tile_parts = cur_totnum_tp;
+
+            tcp = tcp.add(1);
+            tileno += 1;
         }
-        (*tcp).m_nb_tile_parts = cur_totnum_tp;
 
-        tcp = tcp.add(1);
-        tileno += 1;
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_write_soc` (openjpeg/src/lib/openjp2/j2k.c:1887).
 pub unsafe fn opj_j2k_write_soc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_start_stream = p_j2k.m_specific_param.m_encoder.m_header_tile_data;
+) -> bool {
+    unsafe {
+        let l_start_stream = p_j2k.m_specific_param.m_encoder.m_header_tile_data;
 
-    cio::opj_write_bytes_be_buf(
-        core::slice::from_raw_parts_mut(l_start_stream, 2),
-        J2K_MS_SOC,
-        2,
-    );
+        cio::opj_write_bytes_be_buf(
+            core::slice::from_raw_parts_mut(l_start_stream, 2),
+            J2K_MS_SOC,
+            2,
+        );
 
-    if p_stream.write(core::slice::from_raw_parts(l_start_stream, 2), p_manager) != Ok(2) {
-        return false;
+        if p_stream.write(core::slice::from_raw_parts(l_start_stream, 2), p_manager) != Ok(2) {
+            return false;
+        }
+
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_soc` (openjpeg/src/lib/openjp2/j2k.c:1927).
 pub unsafe fn opj_j2k_read_soc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let mut l_data = [0u8; 2];
-    let cstr_index = p_j2k.cstr_index;
+) -> bool {
+    unsafe {
+        let mut l_data = [0u8; 2];
+        let cstr_index = p_j2k.cstr_index;
 
-    if p_stream.read(&mut l_data[..2], &mut *p_manager) != Ok(2) {
-        return false;
+        if p_stream.read(&mut l_data[..2], &mut *p_manager) != Ok(2) {
+            return false;
+        }
+
+        let l_marker = cio::opj_read_bytes_be_buf(&l_data, 2);
+        if l_marker != J2K_MS_SOC {
+            return false;
+        }
+
+        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSIZ;
+        (*cstr_index).main_head_start = p_stream.tell() - 2;
+
+        p_manager.emit(event::EventKind::Info, c"Start to read j2k main header.\n");
+
+        opj_j2k_add_mhmarker(cstr_index, J2K_MS_SOC, (*cstr_index).main_head_start, 2);
+
+        true
     }
-
-    let l_marker = cio::opj_read_bytes_be_buf(&l_data, 2);
-    if l_marker != J2K_MS_SOC {
-        return false;
-    }
-
-    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSIZ;
-    (*cstr_index).main_head_start = p_stream.tell() - 2;
-
-    p_manager.emit(event::EventKind::Info, c"Start to read j2k main header.\n");
-
-    opj_j2k_add_mhmarker(cstr_index, J2K_MS_SOC, (*cstr_index).main_head_start, 2);
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_write_siz` (openjpeg/src/lib/openjp2/j2k.c:1968).
 pub unsafe fn opj_j2k_write_siz(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-    let cp = &mut p_j2k.m_cp as *mut opj_cp;
-    let l_size_len = 40u32 + 3u32.wrapping_mul((*l_image).numcomps);
-    let mut l_img_comp = (*l_image).comps;
+) -> bool {
+    unsafe {
+        let l_image =
+            p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
+        let cp = &mut p_j2k.m_cp as *mut opj_cp;
+        let l_size_len = 40u32 + 3u32.wrapping_mul((*l_image).numcomps);
+        let mut l_img_comp = (*l_image).comps;
 
-    let mut l_header_data = vec![0u8; l_size_len as usize];
-    let mut offset = 0usize;
+        let mut l_header_data = vec![0u8; l_size_len as usize];
+        let mut offset = 0usize;
 
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_SIZ, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_size_len - 2, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).rsiz as u32, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).x1, 4);
-    offset += 4;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).y1, 4);
-    offset += 4;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).x0, 4);
-    offset += 4;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).y0, 4);
-    offset += 4;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tdx, 4);
-    offset += 4;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tdy, 4);
-    offset += 4;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tx0, 4);
-    offset += 4;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).ty0, 4);
-    offset += 4;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).numcomps, 2);
-    offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_SIZ, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_size_len - 2, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).rsiz as u32, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).x1, 4);
+        offset += 4;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).y1, 4);
+        offset += 4;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).x0, 4);
+        offset += 4;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).y0, 4);
+        offset += 4;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tdx, 4);
+        offset += 4;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tdy, 4);
+        offset += 4;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tx0, 4);
+        offset += 4;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).ty0, 4);
+        offset += 4;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).numcomps, 2);
+        offset += 2;
 
-    let mut i = 0;
-    while i < (*l_image).numcomps {
-        cio::opj_write_bytes_be_buf(
-            &mut l_header_data[offset..],
-            (*l_img_comp).prec - 1 + ((*l_img_comp).sgnd << 7),
-            1,
-        );
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_img_comp).dx, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_img_comp).dy, 1);
-        offset += 1;
-        l_img_comp = l_img_comp.add(1);
-        i += 1;
+        let mut i = 0;
+        while i < (*l_image).numcomps {
+            cio::opj_write_bytes_be_buf(
+                &mut l_header_data[offset..],
+                (*l_img_comp).prec - 1 + ((*l_img_comp).sgnd << 7),
+                1,
+            );
+            offset += 1;
+            cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_img_comp).dx, 1);
+            offset += 1;
+            cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_img_comp).dy, 1);
+            offset += 1;
+            l_img_comp = l_img_comp.add(1);
+            i += 1;
+        }
+
+        if p_stream.write(&l_header_data[..l_size_len as usize], p_manager)
+            != Ok(l_size_len as usize)
+        {
+            return false;
+        }
+
+        true
     }
-
-    if p_stream.write(&l_header_data[..l_size_len as usize], p_manager) != Ok(l_size_len as usize) {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_siz` (openjpeg/src/lib/openjp2/j2k.c:2074).
 pub unsafe fn opj_j2k_read_siz(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
-    let l_cp = &mut p_j2k.m_cp;
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
+        let l_cp = &mut p_j2k.m_cp;
 
-    if p_header_size < 36 {
-        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
-        return 0;
-    }
+        if p_header_size < 36 {
+            p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
+            return 0;
+        }
 
-    let l_remaining_size = p_header_size - 36;
-    let l_nb_comp = l_remaining_size / 3;
-    let l_nb_comp_remain = l_remaining_size % 3;
-    if l_nb_comp_remain != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
-        return 0;
-    }
+        let l_remaining_size = p_header_size - 36;
+        let l_nb_comp = l_remaining_size / 3;
+        let l_nb_comp_remain = l_remaining_size % 3;
+        if l_nb_comp_remain != 0 {
+            p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
+            return 0;
+        }
 
-    let mut offset = 0usize;
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-    l_cp.rsiz = l_tmp as u16;
-    l_image.x1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-    offset += 4;
-    l_image.y1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-    offset += 4;
-    l_image.x0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-    offset += 4;
-    l_image.y0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-    offset += 4;
-    l_cp.tdx = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-    offset += 4;
-    l_cp.tdy = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-    offset += 4;
-    l_cp.tx0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-    offset += 4;
-    l_cp.ty0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
-    offset += 4;
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
+        let mut offset = 0usize;
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+        l_cp.rsiz = l_tmp as u16;
+        l_image.x1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+        l_image.y1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+        l_image.x0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+        l_image.y0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+        l_cp.tdx = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+        l_cp.tdy = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+        l_cp.tx0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+        l_cp.ty0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 4);
+        offset += 4;
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
 
-    if l_tmp < 16385 {
-        l_image.numcomps = l_tmp;
-    } else {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error with SIZ marker: number of component is illegal\n",
-        );
-        return 0;
-    }
-
-    if l_image.numcomps != l_nb_comp {
-        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker: number of component is not compatible with the remaining number of parameters\n");
-        return 0;
-    }
-
-    if l_image.x0 >= l_image.x1 || l_image.y0 >= l_image.y1 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error with SIZ marker: negative or zero image size\n",
-        );
-        return 0;
-    }
-
-    if l_cp.tdx == 0 || l_cp.tdy == 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error with SIZ marker: invalid tile size\n",
-        );
-        return 0;
-    }
-
-    let l_tx1 = l_cp.tx0.saturating_add(l_cp.tdx);
-    let l_ty1 = l_cp.ty0.saturating_add(l_cp.tdy);
-    if l_cp.tx0 > l_image.x0 || l_cp.ty0 > l_image.y0 || l_tx1 <= l_image.x0 || l_ty1 <= l_image.y0
-    {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error with SIZ marker: illegal tile offset\n",
-        );
-        return 0;
-    }
-
-    if p_j2k.dump_state == 0 {
-        let siz_w = l_image.x1 - l_image.x0;
-        let siz_h = l_image.y1 - l_image.y0;
-        if p_j2k.ihdr_w > 0 && p_j2k.ihdr_h > 0 && (p_j2k.ihdr_w != siz_w || p_j2k.ihdr_h != siz_h)
-        {
+        if l_tmp < 16385 {
+            l_image.numcomps = l_tmp;
+        } else {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error with SIZ marker: IHDR dimensions do not match SIZ dimensions\n",
+                c"Error with SIZ marker: number of component is illegal\n",
             );
             return 0;
         }
-    }
 
-    l_image.comps_storage = vec![openjpeg::opj_image_comp::default(); l_image.numcomps as usize];
-    l_image.comps = l_image.comps_storage.as_mut_ptr();
+        if l_image.numcomps != l_nb_comp {
+            p_manager.emit(event::EventKind::Error, c"Error with SIZ marker: number of component is not compatible with the remaining number of parameters\n");
+            return 0;
+        }
 
-    let mut l_img_comp = l_image.comps;
-    let mut l_prec0 = 0u32;
-    let mut l_sgnd0 = 0u32;
-    let mut i = 0u32;
-    while i < l_image.numcomps {
-        let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-        (*l_img_comp).prec = (tmp & 0x7f) + 1;
-        (*l_img_comp).sgnd = tmp >> 7;
+        if l_image.x0 >= l_image.x1 || l_image.y0 >= l_image.y1 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error with SIZ marker: negative or zero image size\n",
+            );
+            return 0;
+        }
+
+        if l_cp.tdx == 0 || l_cp.tdy == 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error with SIZ marker: invalid tile size\n",
+            );
+            return 0;
+        }
+
+        let l_tx1 = l_cp.tx0.saturating_add(l_cp.tdx);
+        let l_ty1 = l_cp.ty0.saturating_add(l_cp.tdy);
+        if l_cp.tx0 > l_image.x0
+            || l_cp.ty0 > l_image.y0
+            || l_tx1 <= l_image.x0
+            || l_ty1 <= l_image.y0
+        {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error with SIZ marker: illegal tile offset\n",
+            );
+            return 0;
+        }
 
         if p_j2k.dump_state == 0 {
-            if i == 0 {
-                l_prec0 = (*l_img_comp).prec;
-                l_sgnd0 = (*l_img_comp).sgnd;
-            } else if !l_cp.allow_different_bit_depth_sign
-                && ((*l_img_comp).prec != l_prec0 || (*l_img_comp).sgnd != l_sgnd0)
+            let siz_w = l_image.x1 - l_image.x0;
+            let siz_h = l_image.y1 - l_image.y0;
+            if p_j2k.ihdr_w > 0
+                && p_j2k.ihdr_h > 0
+                && (p_j2k.ihdr_w != siz_w || p_j2k.ihdr_h != siz_h)
             {
-                p_manager.emit(event::EventKind::Warning, c"Despite JP2 BPC!=255, precision and/or sgnd values differ between components\n");
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Error with SIZ marker: IHDR dimensions do not match SIZ dimensions\n",
+                );
+                return 0;
             }
         }
 
-        let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-        (*l_img_comp).dx = tmp;
-        let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-        (*l_img_comp).dy = tmp;
+        l_image.comps_storage =
+            vec![openjpeg::opj_image_comp::default(); l_image.numcomps as usize];
+        l_image.comps = l_image.comps_storage.as_mut_ptr();
 
-        if (*l_img_comp).dx < 1
-            || (*l_img_comp).dx > 255
-            || (*l_img_comp).dy < 1
-            || (*l_img_comp).dy > 255
-        {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid component dx/dy values in SIZ marker\n",
-            );
+        let mut l_img_comp = l_image.comps;
+        let mut l_prec0 = 0u32;
+        let mut l_sgnd0 = 0u32;
+        let mut i = 0u32;
+        while i < l_image.numcomps {
+            let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+            (*l_img_comp).prec = (tmp & 0x7f) + 1;
+            (*l_img_comp).sgnd = tmp >> 7;
+
+            if p_j2k.dump_state == 0 {
+                if i == 0 {
+                    l_prec0 = (*l_img_comp).prec;
+                    l_sgnd0 = (*l_img_comp).sgnd;
+                } else if !l_cp.allow_different_bit_depth_sign
+                    && ((*l_img_comp).prec != l_prec0 || (*l_img_comp).sgnd != l_sgnd0)
+                {
+                    p_manager.emit(event::EventKind::Warning, c"Despite JP2 BPC!=255, precision and/or sgnd values differ between components\n");
+                }
+            }
+
+            let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+            (*l_img_comp).dx = tmp;
+            let tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+            (*l_img_comp).dy = tmp;
+
+            if (*l_img_comp).dx < 1
+                || (*l_img_comp).dx > 255
+                || (*l_img_comp).dy < 1
+                || (*l_img_comp).dy > 255
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Invalid component dx/dy values in SIZ marker\n",
+                );
+                return 0;
+            }
+
+            if (*l_img_comp).prec > 31 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Invalid component precision in SIZ marker\n",
+                );
+                return 0;
+            }
+
+            (*l_img_comp).resno_decoded = 0;
+            (*l_img_comp).factor = l_cp.m_specific_param.m_dec.m_reduce;
+            l_img_comp = l_img_comp.add(1);
+            i += 1;
+        }
+
+        if l_cp.tdx == 0 || l_cp.tdy == 0 {
             return 0;
         }
 
-        if (*l_img_comp).prec > 31 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid component precision in SIZ marker\n",
-            );
+        l_cp.tw = (l_image.x1 - l_cp.tx0).div_ceil(l_cp.tdx);
+        l_cp.th = (l_image.y1 - l_cp.ty0).div_ceil(l_cp.tdy);
+
+        if l_cp.tw == 0 || l_cp.th == 0 || l_cp.tw > 65535 / l_cp.th {
+            p_manager.emit(event::EventKind::Error, c"Invalid number of tiles\n");
             return 0;
         }
+        let l_nb_tiles = l_cp.tw.wrapping_mul(l_cp.th);
 
-        (*l_img_comp).resno_decoded = 0;
-        (*l_img_comp).factor = l_cp.m_specific_param.m_dec.m_reduce;
-        l_img_comp = l_img_comp.add(1);
-        i += 1;
-    }
-
-    if l_cp.tdx == 0 || l_cp.tdy == 0 {
-        return 0;
-    }
-
-    l_cp.tw = (l_image.x1 - l_cp.tx0).div_ceil(l_cp.tdx);
-    l_cp.th = (l_image.y1 - l_cp.ty0).div_ceil(l_cp.tdy);
-
-    if l_cp.tw == 0 || l_cp.th == 0 || l_cp.tw > 65535 / l_cp.th {
-        p_manager.emit(event::EventKind::Error, c"Invalid number of tiles\n");
-        return 0;
-    }
-    let l_nb_tiles = l_cp.tw.wrapping_mul(l_cp.th);
-
-    if p_j2k.m_specific_param.m_decoder.m_discard_tiles {
-        p_j2k.m_specific_param.m_decoder.m_start_tile_x =
-            (p_j2k.m_specific_param.m_decoder.m_start_tile_x - l_cp.tx0) / l_cp.tdx;
-        p_j2k.m_specific_param.m_decoder.m_start_tile_y =
-            (p_j2k.m_specific_param.m_decoder.m_start_tile_y - l_cp.ty0) / l_cp.tdy;
-        p_j2k.m_specific_param.m_decoder.m_end_tile_x =
-            (p_j2k.m_specific_param.m_decoder.m_end_tile_x - l_cp.tx0).div_ceil(l_cp.tdx);
-        p_j2k.m_specific_param.m_decoder.m_end_tile_y =
-            (p_j2k.m_specific_param.m_decoder.m_end_tile_y - l_cp.ty0).div_ceil(l_cp.tdy);
-    } else {
-        p_j2k.m_specific_param.m_decoder.m_start_tile_x = 0;
-        p_j2k.m_specific_param.m_decoder.m_start_tile_y = 0;
-        p_j2k.m_specific_param.m_decoder.m_end_tile_x = l_cp.tw;
-        p_j2k.m_specific_param.m_decoder.m_end_tile_y = l_cp.th;
-    }
-
-    l_cp.tcps_storage
-        .resize(l_nb_tiles as usize, opj_tcp::default());
-    l_cp.tcps = l_cp.tcps_storage.as_mut_ptr();
-
-    let l_default_tcp = p_j2k
-        .m_specific_param
-        .m_decoder
-        .m_default_tcp_storage
-        .as_deref_mut()
-        .unwrap() as *mut opj_tcp;
-    (*l_default_tcp)
-        .tccps_storage
-        .resize(l_image.numcomps as usize, opj_tccp::default());
-    (*l_default_tcp).tccps = (*l_default_tcp).tccps_storage.as_mut_ptr();
-    i = 0;
-    while i < l_image.numcomps {
-        let tccp = (*l_default_tcp).tccps.add(i as usize);
-        (*tccp)
-            .stepsizes_storage
-            .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
-        (*tccp).stepsizes = (*tccp).stepsizes_storage.as_mut_ptr();
-        (*tccp).prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-        (*tccp).prcw = (*tccp).prcw_storage.as_mut_ptr();
-        (*tccp).prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-        (*tccp).prch = (*tccp).prch_storage.as_mut_ptr();
-        i += 1;
-    }
-
-    (*l_default_tcp).m_mct_records_storage.resize(
-        OPJ_J2K_MCT_DEFAULT_NB_RECORDS as usize,
-        opj_mct_data::default(),
-    );
-    (*l_default_tcp).m_mct_records = (*l_default_tcp).m_mct_records_storage.as_mut_ptr();
-    (*l_default_tcp).m_nb_max_mct_records = OPJ_J2K_MCT_DEFAULT_NB_RECORDS;
-
-    (*l_default_tcp).m_mcc_records_storage.resize(
-        OPJ_J2K_MCC_DEFAULT_NB_RECORDS as usize,
-        opj_simple_mcc_decorrelation_data::default(),
-    );
-    (*l_default_tcp).m_mcc_records = (*l_default_tcp).m_mcc_records_storage.as_mut_ptr();
-    (*l_default_tcp).m_nb_max_mcc_records = OPJ_J2K_MCC_DEFAULT_NB_RECORDS;
-
-    i = 0;
-    while i < l_image.numcomps {
-        let comp = l_image.comps.add(i as usize);
-        if (*comp).sgnd == 0 {
-            (*(*l_default_tcp).tccps.add(i as usize)).m_dc_level_shift = 1i32 << ((*comp).prec - 1);
+        if p_j2k.m_specific_param.m_decoder.m_discard_tiles {
+            p_j2k.m_specific_param.m_decoder.m_start_tile_x =
+                (p_j2k.m_specific_param.m_decoder.m_start_tile_x - l_cp.tx0) / l_cp.tdx;
+            p_j2k.m_specific_param.m_decoder.m_start_tile_y =
+                (p_j2k.m_specific_param.m_decoder.m_start_tile_y - l_cp.ty0) / l_cp.tdy;
+            p_j2k.m_specific_param.m_decoder.m_end_tile_x =
+                (p_j2k.m_specific_param.m_decoder.m_end_tile_x - l_cp.tx0).div_ceil(l_cp.tdx);
+            p_j2k.m_specific_param.m_decoder.m_end_tile_y =
+                (p_j2k.m_specific_param.m_decoder.m_end_tile_y - l_cp.ty0).div_ceil(l_cp.tdy);
+        } else {
+            p_j2k.m_specific_param.m_decoder.m_start_tile_x = 0;
+            p_j2k.m_specific_param.m_decoder.m_start_tile_y = 0;
+            p_j2k.m_specific_param.m_decoder.m_end_tile_x = l_cp.tw;
+            p_j2k.m_specific_param.m_decoder.m_end_tile_y = l_cp.th;
         }
-        i += 1;
-    }
 
-    let mut l_current_tile_param = l_cp.tcps;
-    i = 0;
-    while i < l_nb_tiles {
-        (*l_current_tile_param)
+        l_cp.tcps_storage
+            .resize(l_nb_tiles as usize, opj_tcp::default());
+        l_cp.tcps = l_cp.tcps_storage.as_mut_ptr();
+
+        let l_default_tcp = p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref_mut()
+            .unwrap() as *mut opj_tcp;
+        (*l_default_tcp)
             .tccps_storage
             .resize(l_image.numcomps as usize, opj_tccp::default());
-        (*l_current_tile_param).tccps = (*l_current_tile_param).tccps_storage.as_mut_ptr();
-        let mut j = 0;
-        while j < l_image.numcomps {
-            let tccp = (*l_current_tile_param).tccps.add(j as usize);
+        (*l_default_tcp).tccps = (*l_default_tcp).tccps_storage.as_mut_ptr();
+        i = 0;
+        while i < l_image.numcomps {
+            let tccp = (*l_default_tcp).tccps.add(i as usize);
             (*tccp)
                 .stepsizes_storage
                 .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
@@ -1782,61 +1760,109 @@ pub unsafe fn opj_j2k_read_siz(
             (*tccp).prcw = (*tccp).prcw_storage.as_mut_ptr();
             (*tccp).prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
             (*tccp).prch = (*tccp).prch_storage.as_mut_ptr();
-            j += 1;
+            i += 1;
         }
 
-        l_current_tile_param = l_current_tile_param.add(1);
-        i += 1;
+        (*l_default_tcp).m_mct_records_storage.resize(
+            OPJ_J2K_MCT_DEFAULT_NB_RECORDS as usize,
+            opj_mct_data::default(),
+        );
+        (*l_default_tcp).m_mct_records = (*l_default_tcp).m_mct_records_storage.as_mut_ptr();
+        (*l_default_tcp).m_nb_max_mct_records = OPJ_J2K_MCT_DEFAULT_NB_RECORDS;
+
+        (*l_default_tcp).m_mcc_records_storage.resize(
+            OPJ_J2K_MCC_DEFAULT_NB_RECORDS as usize,
+            opj_simple_mcc_decorrelation_data::default(),
+        );
+        (*l_default_tcp).m_mcc_records = (*l_default_tcp).m_mcc_records_storage.as_mut_ptr();
+        (*l_default_tcp).m_nb_max_mcc_records = OPJ_J2K_MCC_DEFAULT_NB_RECORDS;
+
+        i = 0;
+        while i < l_image.numcomps {
+            let comp = l_image.comps.add(i as usize);
+            if (*comp).sgnd == 0 {
+                (*(*l_default_tcp).tccps.add(i as usize)).m_dc_level_shift =
+                    1i32 << ((*comp).prec - 1);
+            }
+            i += 1;
+        }
+
+        let mut l_current_tile_param = l_cp.tcps;
+        i = 0;
+        while i < l_nb_tiles {
+            (*l_current_tile_param)
+                .tccps_storage
+                .resize(l_image.numcomps as usize, opj_tccp::default());
+            (*l_current_tile_param).tccps = (*l_current_tile_param).tccps_storage.as_mut_ptr();
+            let mut j = 0;
+            while j < l_image.numcomps {
+                let tccp = (*l_current_tile_param).tccps.add(j as usize);
+                (*tccp)
+                    .stepsizes_storage
+                    .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
+                (*tccp).stepsizes = (*tccp).stepsizes_storage.as_mut_ptr();
+                (*tccp).prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
+                (*tccp).prcw = (*tccp).prcw_storage.as_mut_ptr();
+                (*tccp).prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
+                (*tccp).prch = (*tccp).prch_storage.as_mut_ptr();
+                j += 1;
+            }
+
+            l_current_tile_param = l_current_tile_param.add(1);
+            i += 1;
+        }
+
+        image::opj_image_comp_header_update(l_image, l_cp);
+        opj_j2k_allocate_tile_element_cstr_index(p_j2k);
+
+        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MH;
+
+        1
     }
-
-    image::opj_image_comp_header_update(l_image, l_cp);
-    opj_j2k_allocate_tile_element_cstr_index(p_j2k);
-
-    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MH;
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_write_com` (openjpeg/src/lib/openjp2/j2k.c:2498).
 pub unsafe fn opj_j2k_write_com(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_comment = p_j2k.m_cp.comment as *const i8;
-    let l_comment_size = std::ffi::CStr::from_ptr(l_comment).to_bytes().len() as u32;
-    let l_total_com_size = l_comment_size + 6;
-    let encoder = &mut p_j2k.m_specific_param.m_encoder;
+) -> bool {
+    unsafe {
+        let l_comment = p_j2k.m_cp.comment as *const i8;
+        let l_comment_size = std::ffi::CStr::from_ptr(l_comment).to_bytes().len() as u32;
+        let l_total_com_size = l_comment_size + 6;
+        let encoder = &mut p_j2k.m_specific_param.m_encoder;
 
-    if l_total_com_size > encoder.m_header_tile_data_size {
-        encoder
-            .m_header_tile_data_storage
-            .resize(l_total_com_size as usize, 0);
-        encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
-        encoder.m_header_tile_data_size = l_total_com_size;
+        if l_total_com_size > encoder.m_header_tile_data_size {
+            encoder
+                .m_header_tile_data_storage
+                .resize(l_total_com_size as usize, 0);
+            encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
+            encoder.m_header_tile_data_size = l_total_com_size;
+        }
+
+        let l_header_data =
+            core::slice::from_raw_parts_mut(encoder.m_header_tile_data, l_total_com_size as usize);
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_COM, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_total_com_size - 2, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 1, 2);
+        offset += 2;
+        l_header_data[offset..offset + l_comment_size as usize].copy_from_slice(
+            core::slice::from_raw_parts(l_comment as *const u8, l_comment_size as usize),
+        );
+
+        if p_stream.write(&l_header_data[..l_total_com_size as usize], p_manager)
+            != Ok(l_total_com_size as usize)
+        {
+            return false;
+        }
+
+        true
     }
-
-    let l_header_data =
-        core::slice::from_raw_parts_mut(encoder.m_header_tile_data, l_total_com_size as usize);
-    let mut offset = 0usize;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_COM, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_total_com_size - 2, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 1, 2);
-    offset += 2;
-    l_header_data[offset..offset + l_comment_size as usize].copy_from_slice(
-        core::slice::from_raw_parts(l_comment as *const u8, l_comment_size as usize),
-    );
-
-    if p_stream.write(&l_header_data[..l_total_com_size as usize], p_manager)
-        != Ok(l_total_com_size as usize)
-    {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_com` (openjpeg/src/lib/openjp2/j2k.c:2563).
 pub unsafe fn opj_j2k_read_com(
@@ -1852,162 +1878,167 @@ pub unsafe fn opj_j2k_write_cod(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_cp = &mut p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    let l_code_size = 9 + opj_j2k_get_sp_cod_sp_coc_size(p_j2k, p_j2k.m_current_tile_number, 0);
-    let mut l_remaining_size = l_code_size;
+) -> bool {
+    unsafe {
+        let l_cp = &mut p_j2k.m_cp;
+        let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        let l_code_size = 9 + opj_j2k_get_sp_cod_sp_coc_size(p_j2k, p_j2k.m_current_tile_number, 0);
+        let mut l_remaining_size = l_code_size;
 
-    let mut l_header_data = vec![0u8; l_code_size as usize];
-    let mut offset = 0usize;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_COD, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_code_size - 2, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).csty, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).prg as u32, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).numlayers, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).mct, 1);
-    offset += 1;
+        let mut l_header_data = vec![0u8; l_code_size as usize];
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_COD, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_code_size - 2, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).csty, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).prg as u32, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).numlayers, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tcp).mct, 1);
+        offset += 1;
 
-    l_remaining_size -= 9;
-    if !opj_j2k_write_sp_cod_sp_coc(
-        p_j2k,
-        p_j2k.m_current_tile_number,
-        0,
-        &mut l_header_data[offset..],
-        &mut l_remaining_size,
-        p_manager,
-    ) {
-        p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
-        return false;
+        l_remaining_size -= 9;
+        if !opj_j2k_write_sp_cod_sp_coc(
+            p_j2k,
+            p_j2k.m_current_tile_number,
+            0,
+            &mut l_header_data[offset..],
+            &mut l_remaining_size,
+            p_manager,
+        ) {
+            p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
+            return false;
+        }
+
+        if l_remaining_size != 0 {
+            p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
+            return false;
+        }
+
+        if p_stream.write(&l_header_data[..l_code_size as usize], p_manager)
+            != Ok(l_code_size as usize)
+        {
+            return false;
+        }
+
+        true
     }
-
-    if l_remaining_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
-        return false;
-    }
-
-    if p_stream.write(&l_header_data[..l_code_size as usize], p_manager) != Ok(l_code_size as usize)
-    {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_cod` (openjpeg/src/lib/openjp2/j2k.c:2665).
 pub unsafe fn opj_j2k_read_cod(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-    let l_cp = &mut p_j2k.m_cp;
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
-    let mut p_header_size = p_header_size;
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+        let l_cp = &mut p_j2k.m_cp;
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap() as *mut opj_tcp
+        };
+        let mut p_header_size = p_header_size;
 
-    (*l_tcp).cod = true;
+        (*l_tcp).cod = true;
 
-    if p_header_size < 5 {
-        p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
-        return 0;
+        if p_header_size < 5 {
+            p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
+            return 0;
+        }
+
+        let mut offset = 0usize;
+        (*l_tcp).csty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        if ((*l_tcp).csty & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH)) != 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Unknown Scod value in COD marker\n",
+            );
+            return 0;
+        }
+
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        (*l_tcp).prg = match l_tmp {
+            0 => Lrcp,
+            1 => Rlcp,
+            2 => Rpcl,
+            3 => Pcrl,
+            4 => Cprl,
+            _ => Unknown,
+        };
+        if (*l_tcp).prg == Unknown {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Unknown progression order in COD marker\n",
+            );
+            (*l_tcp).prg = Unknown;
+        }
+
+        (*l_tcp).numlayers = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+        if (*l_tcp).numlayers < 1 || (*l_tcp).numlayers > 65535 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Invalid number of layers in COD marker\n",
+            );
+            return 0;
+        }
+
+        if l_cp.m_specific_param.m_dec.m_layer != 0 {
+            (*l_tcp).num_layers_to_decode = l_cp.m_specific_param.m_dec.m_layer;
+        } else {
+            (*l_tcp).num_layers_to_decode = (*l_tcp).numlayers;
+        }
+
+        (*l_tcp).mct = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        if (*l_tcp).mct > 1 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Invalid multiple component transformation\n",
+            );
+            return 0;
+        }
+
+        p_header_size -= 5;
+        let l_tccps = (*l_tcp).tccps;
+        for i in 0..l_nb_comp {
+            (*l_tccps.add(i as usize)).csty = (*l_tcp).csty & J2K_CCP_CSTY_PRT;
+        }
+
+        if opj_j2k_read_sp_cod_sp_coc(
+            p_j2k,
+            0,
+            &p_header_data[offset..],
+            &mut p_header_size,
+            p_manager,
+        ) == 0
+        {
+            p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
+            return 0;
+        }
+
+        if p_header_size != 0 {
+            p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
+            return 0;
+        }
+
+        opj_j2k_copy_tile_component_parameters(&mut *p_j2k);
+        1
     }
-
-    let mut offset = 0usize;
-    (*l_tcp).csty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-    if ((*l_tcp).csty & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH)) != 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Unknown Scod value in COD marker\n",
-        );
-        return 0;
-    }
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-    (*l_tcp).prg = match l_tmp {
-        0 => Lrcp,
-        1 => Rlcp,
-        2 => Rpcl,
-        3 => Pcrl,
-        4 => Cprl,
-        _ => Unknown,
-    };
-    if (*l_tcp).prg == Unknown {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Unknown progression order in COD marker\n",
-        );
-        (*l_tcp).prg = Unknown;
-    }
-
-    (*l_tcp).numlayers = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-    if (*l_tcp).numlayers < 1 || (*l_tcp).numlayers > 65535 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Invalid number of layers in COD marker\n",
-        );
-        return 0;
-    }
-
-    if l_cp.m_specific_param.m_dec.m_layer != 0 {
-        (*l_tcp).num_layers_to_decode = l_cp.m_specific_param.m_dec.m_layer;
-    } else {
-        (*l_tcp).num_layers_to_decode = (*l_tcp).numlayers;
-    }
-
-    (*l_tcp).mct = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-    if (*l_tcp).mct > 1 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Invalid multiple component transformation\n",
-        );
-        return 0;
-    }
-
-    p_header_size -= 5;
-    let l_tccps = (*l_tcp).tccps;
-    for i in 0..l_nb_comp {
-        (*l_tccps.add(i as usize)).csty = (*l_tcp).csty & J2K_CCP_CSTY_PRT;
-    }
-
-    if opj_j2k_read_sp_cod_sp_coc(
-        p_j2k,
-        0,
-        &p_header_data[offset..],
-        &mut p_header_size,
-        p_manager,
-    ) == 0
-    {
-        p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
-        return 0;
-    }
-
-    if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
-        return 0;
-    }
-
-    opj_j2k_copy_tile_component_parameters(&mut *p_j2k);
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_write_coc` (openjpeg/src/lib/openjp2/j2k.c:2792).
 pub fn opj_j2k_write_coc(
@@ -2038,12 +2069,8 @@ pub fn opj_j2k_write_coc(
     // Move the header scratch out so write_coc_in_memory can take &mut p_j2k
     // without aliasing it; restored after streaming (heap buffer preserved).
     let mut buf = core::mem::take(&mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage);
-    let result = opj_j2k_write_coc_in_memory(
-        p_j2k,
-        p_comp_no,
-        &mut buf[..l_coc_size as usize],
-        p_manager,
-    );
+    let result =
+        opj_j2k_write_coc_in_memory(p_j2k, p_comp_no, &mut buf[..l_coc_size as usize], p_manager);
     let ok = match result {
         Ok(l_written_size) => {
             p_stream.write(&buf[..l_written_size as usize], p_manager)
@@ -2214,62 +2241,66 @@ pub unsafe fn opj_j2k_write_qcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_qcd_size = 4 + opj_j2k_get_s_qcd_s_qcc_size(p_j2k, p_j2k.m_current_tile_number, 0);
-    let mut l_remaining_size = l_qcd_size;
+) -> bool {
+    unsafe {
+        let l_qcd_size = 4 + opj_j2k_get_s_qcd_s_qcc_size(p_j2k, p_j2k.m_current_tile_number, 0);
+        let mut l_remaining_size = l_qcd_size;
 
-    let mut l_header_data = vec![0u8; l_qcd_size as usize];
-    let mut offset = 0usize;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_QCD, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_qcd_size - 2, 2);
-    offset += 2;
-    l_remaining_size -= 4;
+        let mut l_header_data = vec![0u8; l_qcd_size as usize];
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_QCD, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_qcd_size - 2, 2);
+        offset += 2;
+        l_remaining_size -= 4;
 
-    if !opj_j2k_write_s_qcd_s_qcc(
-        p_j2k,
-        p_j2k.m_current_tile_number,
-        0,
-        &mut l_header_data[offset..],
-        &mut l_remaining_size,
-        p_manager,
-    ) {
-        p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
-        return false;
+        if !opj_j2k_write_s_qcd_s_qcc(
+            p_j2k,
+            p_j2k.m_current_tile_number,
+            0,
+            &mut l_header_data[offset..],
+            &mut l_remaining_size,
+            p_manager,
+        ) {
+            p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
+            return false;
+        }
+
+        if l_remaining_size != 0 {
+            p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
+            return false;
+        }
+
+        if p_stream.write(&l_header_data, p_manager) != Ok(l_qcd_size as usize) {
+            return false;
+        }
+
+        true
     }
-
-    if l_remaining_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
-        return false;
-    }
-
-    if p_stream.write(&l_header_data, p_manager) != Ok(l_qcd_size as usize) {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_qcd` (openjpeg/src/lib/openjp2/j2k.c:3069).
 pub unsafe fn opj_j2k_read_qcd(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let mut p_header_size = p_header_data.len() as u32;
-    if opj_j2k_read_s_qcd_s_qcc(p_j2k, 0, p_header_data, &mut p_header_size, p_manager) == 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
-        return 0;
-    }
+) -> i32 {
+    unsafe {
+        let mut p_header_size = p_header_data.len() as u32;
+        if opj_j2k_read_s_qcd_s_qcc(p_j2k, 0, p_header_data, &mut p_header_size, p_manager) == 0 {
+            p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
+            return 0;
+        }
 
-    if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
-        return 0;
-    }
+        if p_header_size != 0 {
+            p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
+            return 0;
+        }
 
-    opj_j2k_copy_tile_quantization_parameters(p_j2k);
-    1
-}}
+        opj_j2k_copy_tile_quantization_parameters(p_j2k);
+        1
+    }
+}
 
 /// Original C function: `opj_j2k_write_qcc` (openjpeg/src/lib/openjp2/j2k.c:3097).
 pub fn opj_j2k_write_qcc(
@@ -2299,12 +2330,8 @@ pub fn opj_j2k_write_qcc(
     // Move the header scratch out so write_qcc_in_memory can take &mut p_j2k
     // without aliasing it; restored after streaming (heap buffer preserved).
     let mut buf = core::mem::take(&mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage);
-    let result = opj_j2k_write_qcc_in_memory(
-        p_j2k,
-        p_comp_no,
-        &mut buf[..l_qcc_size as usize],
-        p_manager,
-    );
+    let result =
+        opj_j2k_write_qcc_in_memory(p_j2k, p_comp_no, &mut buf[..l_qcc_size as usize], p_manager);
     let ok = match result {
         Ok(l_written_size) => {
             p_stream.write(&buf[..l_written_size as usize], p_manager)
@@ -2318,11 +2345,7 @@ pub fn opj_j2k_write_qcc(
 }
 
 /// Original C function: `opj_j2k_compare_qcc` (openjpeg/src/lib/openjp2/j2k.c:3142).
-pub fn opj_j2k_compare_qcc(
-    p_j2k: &opj_j2k,
-    p_first_comp_no: u32,
-    p_second_comp_no: u32,
-) -> bool {
+pub fn opj_j2k_compare_qcc(p_j2k: &opj_j2k, p_first_comp_no: u32, p_second_comp_no: u32) -> bool {
     opj_j2k_compare_s_qcd_s_qcc(
         p_j2k,
         p_j2k.m_current_tile_number,
@@ -2394,47 +2417,49 @@ pub unsafe fn opj_j2k_read_qcc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
-    let l_num_comp = l_image.numcomps;
-    let mut p_header_size = p_header_data.len() as u32;
-    let mut offset = 0usize;
-    let comp_room = if l_num_comp <= 256 { 1 } else { 2 };
+) -> i32 {
+    unsafe {
+        let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
+        let l_num_comp = l_image.numcomps;
+        let mut p_header_size = p_header_data.len() as u32;
+        let mut offset = 0usize;
+        let comp_room = if l_num_comp <= 256 { 1 } else { 2 };
 
-    if p_header_size < comp_room {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
-        return 0;
-    }
-    let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], comp_room);
-    offset += comp_room as usize;
-    p_header_size -= comp_room;
-    if l_comp_no >= l_image.numcomps {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Invalid component number regarding the number of components\n",
-        );
-        return 0;
-    }
+        if p_header_size < comp_room {
+            p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+            return 0;
+        }
+        let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], comp_room);
+        offset += comp_room as usize;
+        p_header_size -= comp_room;
+        if l_comp_no >= l_image.numcomps {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Invalid component number regarding the number of components\n",
+            );
+            return 0;
+        }
 
-    if opj_j2k_read_s_qcd_s_qcc(
-        p_j2k,
-        l_comp_no,
-        &p_header_data[offset..],
-        &mut p_header_size,
-        p_manager,
-    ) == 0
-    {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
-        return 0;
-    }
+        if opj_j2k_read_s_qcd_s_qcc(
+            p_j2k,
+            l_comp_no,
+            &p_header_data[offset..],
+            &mut p_header_size,
+            p_manager,
+        ) == 0
+        {
+            p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+            return 0;
+        }
 
-    if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
-        return 0;
-    }
+        if p_header_size != 0 {
+            p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+            return 0;
+        }
 
-    1
-}}
+        1
+    }
+}
 
 /// Original C function: `opj_j2k_write_poc` (openjpeg/src/lib/openjp2/j2k.c:3291).
 pub fn opj_j2k_write_poc(
@@ -2605,76 +2630,78 @@ pub unsafe fn opj_j2k_read_poc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-    let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
-    let l_chunk_size = 5u32.wrapping_add(2u32.wrapping_mul(l_comp_room));
-    let mut l_current_poc_nb = p_header_size / l_chunk_size;
-    let l_current_poc_remaining = p_header_size % l_chunk_size;
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+        let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
+        let l_chunk_size = 5u32.wrapping_add(2u32.wrapping_mul(l_comp_room));
+        let mut l_current_poc_nb = p_header_size / l_chunk_size;
+        let l_current_poc_remaining = p_header_size % l_chunk_size;
 
-    if l_current_poc_nb == 0 || l_current_poc_remaining != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading POC marker\n");
-        return 0;
-    }
+        if l_current_poc_nb == 0 || l_current_poc_remaining != 0 {
+            p_manager.emit(event::EventKind::Error, c"Error reading POC marker\n");
+            return 0;
+        }
 
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
-    let l_old_poc_nb = if (*l_tcp).poc {
-        (*l_tcp).numpocs.wrapping_add(1)
-    } else {
-        0
-    };
-    l_current_poc_nb = l_current_poc_nb.wrapping_add(l_old_poc_nb);
-
-    if l_current_poc_nb >= J2K_MAX_POCS {
-        p_manager.emit(event::EventKind::Error, c"Too many POCs\n");
-        return 0;
-    }
-
-    (*l_tcp).poc = true;
-
-    let mut l_current_poc = (*l_tcp).pocs.as_mut_ptr().add(l_old_poc_nb as usize);
-    let mut offset = 0usize;
-    for _ in l_old_poc_nb..l_current_poc_nb {
-        (*l_current_poc).resno0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-        (*l_current_poc).compno0 =
-            cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
-        offset += l_comp_room as usize;
-        (*l_current_poc).layno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        (*l_current_poc).layno1 = (*l_current_poc).layno1.min((*l_tcp).numlayers);
-        offset += 2;
-        (*l_current_poc).resno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-        (*l_current_poc).compno1 =
-            cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
-        offset += l_comp_room as usize;
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-        (*l_current_poc).prg = match l_tmp {
-            0 => Lrcp,
-            1 => Rlcp,
-            2 => Rpcl,
-            3 => Pcrl,
-            4 => Cprl,
-            _ => Unknown,
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap() as *mut opj_tcp
         };
-        (*l_current_poc).compno1 = (*l_current_poc).compno1.min(l_nb_comp);
-        l_current_poc = l_current_poc.add(1);
-    }
+        let l_old_poc_nb = if (*l_tcp).poc {
+            (*l_tcp).numpocs.wrapping_add(1)
+        } else {
+            0
+        };
+        l_current_poc_nb = l_current_poc_nb.wrapping_add(l_old_poc_nb);
 
-    (*l_tcp).numpocs = l_current_poc_nb.wrapping_sub(1);
-    1
-}}
+        if l_current_poc_nb >= J2K_MAX_POCS {
+            p_manager.emit(event::EventKind::Error, c"Too many POCs\n");
+            return 0;
+        }
+
+        (*l_tcp).poc = true;
+
+        let mut l_current_poc = (*l_tcp).pocs.as_mut_ptr().add(l_old_poc_nb as usize);
+        let mut offset = 0usize;
+        for _ in l_old_poc_nb..l_current_poc_nb {
+            (*l_current_poc).resno0 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+            (*l_current_poc).compno0 =
+                cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
+            offset += l_comp_room as usize;
+            (*l_current_poc).layno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+            (*l_current_poc).layno1 = (*l_current_poc).layno1.min((*l_tcp).numlayers);
+            offset += 2;
+            (*l_current_poc).resno1 = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+            (*l_current_poc).compno1 =
+                cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
+            offset += l_comp_room as usize;
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+            (*l_current_poc).prg = match l_tmp {
+                0 => Lrcp,
+                1 => Rlcp,
+                2 => Rpcl,
+                3 => Pcrl,
+                4 => Cprl,
+                _ => Unknown,
+            };
+            (*l_current_poc).compno1 = (*l_current_poc).compno1.min(l_nb_comp);
+            l_current_poc = l_current_poc.add(1);
+        }
+
+        (*l_tcp).numpocs = l_current_poc_nb.wrapping_sub(1);
+        1
+    }
+}
 
 /// Original C function: `opj_j2k_read_crg` (openjpeg/src/lib/openjp2/j2k.c:3617).
 pub unsafe fn opj_j2k_read_crg(
@@ -2852,52 +2879,55 @@ pub unsafe fn opj_j2k_read_ppm(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    if p_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, c"Error reading PPM marker\n");
-        return 0;
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        if p_header_size < 2 {
+            p_manager.emit(event::EventKind::Error, c"Error reading PPM marker\n");
+            return 0;
+        }
+
+        let l_cp = &mut p_j2k.m_cp;
+        l_cp.ppm = true;
+
+        let mut offset = 0usize;
+        let l_z_ppm = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        let marker_payload_size = p_header_size.wrapping_sub(1);
+
+        if l_cp.ppm_markers.is_null() {
+            let l_new_count = l_z_ppm.wrapping_add(1);
+            l_cp.ppm_markers_storage
+                .resize(l_new_count as usize, opj_ppx_struct::default());
+            l_cp.ppm_marker_data_storage
+                .resize(l_new_count as usize, Vec::new());
+            l_cp.ppm_markers = l_cp.ppm_markers_storage.as_mut_ptr();
+            l_cp.ppm_markers_count = l_new_count;
+        } else if l_cp.ppm_markers_count <= l_z_ppm {
+            let l_new_count = l_z_ppm.wrapping_add(1);
+            l_cp.ppm_markers_storage
+                .resize(l_new_count as usize, opj_ppx_struct::default());
+            l_cp.ppm_marker_data_storage
+                .resize(l_new_count as usize, Vec::new());
+            l_cp.ppm_markers = l_cp.ppm_markers_storage.as_mut_ptr();
+            l_cp.ppm_markers_count = l_new_count;
+        }
+
+        let l_ppm_markers = l_cp.ppm_markers;
+        let l_current_ppm_marker = l_ppm_markers.add(l_z_ppm as usize);
+        if !(*l_current_ppm_marker).m_data.is_null() {
+            p_manager.emit(event::EventKind::Error, c"Zppm already read\n");
+            return 0;
+        }
+
+        l_cp.ppm_marker_data_storage[l_z_ppm as usize] = p_header_data[offset..].to_vec();
+        (*l_current_ppm_marker).m_data =
+            l_cp.ppm_marker_data_storage[l_z_ppm as usize].as_mut_ptr();
+        (*l_current_ppm_marker).m_data_size = marker_payload_size;
+
+        1
     }
-
-    let l_cp = &mut p_j2k.m_cp;
-    l_cp.ppm = true;
-
-    let mut offset = 0usize;
-    let l_z_ppm = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-    let marker_payload_size = p_header_size.wrapping_sub(1);
-
-    if l_cp.ppm_markers.is_null() {
-        let l_new_count = l_z_ppm.wrapping_add(1);
-        l_cp.ppm_markers_storage
-            .resize(l_new_count as usize, opj_ppx_struct::default());
-        l_cp.ppm_marker_data_storage
-            .resize(l_new_count as usize, Vec::new());
-        l_cp.ppm_markers = l_cp.ppm_markers_storage.as_mut_ptr();
-        l_cp.ppm_markers_count = l_new_count;
-    } else if l_cp.ppm_markers_count <= l_z_ppm {
-        let l_new_count = l_z_ppm.wrapping_add(1);
-        l_cp.ppm_markers_storage
-            .resize(l_new_count as usize, opj_ppx_struct::default());
-        l_cp.ppm_marker_data_storage
-            .resize(l_new_count as usize, Vec::new());
-        l_cp.ppm_markers = l_cp.ppm_markers_storage.as_mut_ptr();
-        l_cp.ppm_markers_count = l_new_count;
-    }
-
-    let l_ppm_markers = l_cp.ppm_markers;
-    let l_current_ppm_marker = l_ppm_markers.add(l_z_ppm as usize);
-    if !(*l_current_ppm_marker).m_data.is_null() {
-        p_manager.emit(event::EventKind::Error, c"Zppm already read\n");
-        return 0;
-    }
-
-    l_cp.ppm_marker_data_storage[l_z_ppm as usize] = p_header_data[offset..].to_vec();
-    (*l_current_ppm_marker).m_data = l_cp.ppm_marker_data_storage[l_z_ppm as usize].as_mut_ptr();
-    (*l_current_ppm_marker).m_data_size = marker_payload_size;
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_merge_ppm` (openjpeg/src/lib/openjp2/j2k.c:3989).
 pub fn opj_j2k_merge_ppm(cp: &mut opj_cp, p_manager: &mut dyn event::EventReporter) -> bool {
@@ -2974,63 +3004,66 @@ pub unsafe fn opj_j2k_read_ppt(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    if p_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, c"Error reading PPT marker\n");
-        return 0;
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        if p_header_size < 2 {
+            p_manager.emit(event::EventKind::Error, c"Error reading PPT marker\n");
+            return 0;
+        }
+
+        let l_cp = &mut p_j2k.m_cp;
+        if l_cp.ppm {
+            p_manager.emit(event::EventKind::Error, c"Error reading PPT marker: packet header have been previously found in the main header (PPM marker).\n");
+            return 0;
+        }
+
+        let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        (*l_tcp).ppt = true;
+
+        let mut offset = 0usize;
+        let l_z_ppt = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        let marker_payload_size = p_header_size.wrapping_sub(1);
+
+        if (*l_tcp).ppt_markers.is_null() {
+            let l_new_count = l_z_ppt.wrapping_add(1);
+            (*l_tcp)
+                .ppt_markers_storage
+                .resize(l_new_count as usize, opj_ppx_struct::default());
+            (*l_tcp)
+                .ppt_marker_data_storage
+                .resize(l_new_count as usize, Vec::new());
+            (*l_tcp).ppt_markers = (*l_tcp).ppt_markers_storage.as_mut_ptr();
+            (*l_tcp).ppt_markers_count = l_new_count;
+        } else if (*l_tcp).ppt_markers_count <= l_z_ppt {
+            let l_new_count = l_z_ppt.wrapping_add(1);
+            (*l_tcp)
+                .ppt_markers_storage
+                .resize(l_new_count as usize, opj_ppx_struct::default());
+            (*l_tcp)
+                .ppt_marker_data_storage
+                .resize(l_new_count as usize, Vec::new());
+            (*l_tcp).ppt_markers = (*l_tcp).ppt_markers_storage.as_mut_ptr();
+            (*l_tcp).ppt_markers_count = l_new_count;
+        }
+
+        let l_ppt_markers = (*l_tcp).ppt_markers;
+        let l_current_ppt_marker = l_ppt_markers.add(l_z_ppt as usize);
+        if !(*l_current_ppt_marker).m_data.is_null() {
+            p_manager.emit(event::EventKind::Error, c"Zppt already read\n");
+            return 0;
+        }
+
+        (&mut (*l_tcp).ppt_marker_data_storage)[l_z_ppt as usize] =
+            p_header_data[offset..].to_vec();
+        (*l_current_ppt_marker).m_data =
+            (&mut (*l_tcp).ppt_marker_data_storage)[l_z_ppt as usize].as_mut_ptr();
+        (*l_current_ppt_marker).m_data_size = marker_payload_size;
+
+        1
     }
-
-    let l_cp = &mut p_j2k.m_cp;
-    if l_cp.ppm {
-        p_manager.emit(event::EventKind::Error, c"Error reading PPT marker: packet header have been previously found in the main header (PPM marker).\n");
-        return 0;
-    }
-
-    let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    (*l_tcp).ppt = true;
-
-    let mut offset = 0usize;
-    let l_z_ppt = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-    let marker_payload_size = p_header_size.wrapping_sub(1);
-
-    if (*l_tcp).ppt_markers.is_null() {
-        let l_new_count = l_z_ppt.wrapping_add(1);
-        (*l_tcp)
-            .ppt_markers_storage
-            .resize(l_new_count as usize, opj_ppx_struct::default());
-        (*l_tcp)
-            .ppt_marker_data_storage
-            .resize(l_new_count as usize, Vec::new());
-        (*l_tcp).ppt_markers = (*l_tcp).ppt_markers_storage.as_mut_ptr();
-        (*l_tcp).ppt_markers_count = l_new_count;
-    } else if (*l_tcp).ppt_markers_count <= l_z_ppt {
-        let l_new_count = l_z_ppt.wrapping_add(1);
-        (*l_tcp)
-            .ppt_markers_storage
-            .resize(l_new_count as usize, opj_ppx_struct::default());
-        (*l_tcp)
-            .ppt_marker_data_storage
-            .resize(l_new_count as usize, Vec::new());
-        (*l_tcp).ppt_markers = (*l_tcp).ppt_markers_storage.as_mut_ptr();
-        (*l_tcp).ppt_markers_count = l_new_count;
-    }
-
-    let l_ppt_markers = (*l_tcp).ppt_markers;
-    let l_current_ppt_marker = l_ppt_markers.add(l_z_ppt as usize);
-    if !(*l_current_ppt_marker).m_data.is_null() {
-        p_manager.emit(event::EventKind::Error, c"Zppt already read\n");
-        return 0;
-    }
-
-    (&mut (*l_tcp).ppt_marker_data_storage)[l_z_ppt as usize] = p_header_data[offset..].to_vec();
-    (*l_current_ppt_marker).m_data =
-        (&mut (*l_tcp).ppt_marker_data_storage)[l_z_ppt as usize].as_mut_ptr();
-    (*l_current_ppt_marker).m_data_size = marker_payload_size;
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_merge_ppt` (openjpeg/src/lib/openjp2/j2k.c:4217).
 pub fn opj_j2k_merge_ppt(tcp: &mut opj_tcp, p_manager: &mut dyn event::EventReporter) -> bool {
@@ -3074,62 +3107,66 @@ pub unsafe fn opj_j2k_write_tlm(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let size_per_tile_part;
-    let encoder = &mut p_j2k.m_specific_param.m_encoder;
+) -> bool {
+    unsafe {
+        let size_per_tile_part;
+        let encoder = &mut p_j2k.m_specific_param.m_encoder;
 
-    if encoder.m_total_tile_parts > 10921 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"A maximum of 10921 tile-parts are supported currently when writing TLM marker\n",
+        if encoder.m_total_tile_parts > 10921 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"A maximum of 10921 tile-parts are supported currently when writing TLM marker\n",
+            );
+            return false;
+        }
+
+        if encoder.m_total_tile_parts <= 255 {
+            size_per_tile_part = 5u32;
+            encoder.m_ttlmi_is_byte = true;
+        } else {
+            size_per_tile_part = 6u32;
+            encoder.m_ttlmi_is_byte = false;
+        }
+
+        let l_tlm_size = 2u32
+            .wrapping_add(4)
+            .wrapping_add(size_per_tile_part.wrapping_mul(encoder.m_total_tile_parts));
+
+        if l_tlm_size > encoder.m_header_tile_data_size {
+            encoder
+                .m_header_tile_data_storage
+                .resize(l_tlm_size as usize, 0);
+            encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
+            encoder.m_header_tile_data_size = l_tlm_size;
+        }
+
+        let l_header_data =
+            core::slice::from_raw_parts_mut(encoder.m_header_tile_data, l_tlm_size as usize);
+        l_header_data.fill(0);
+        let mut offset = 0usize;
+        encoder.m_tlm_start = p_stream.tell();
+
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_TLM, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_tlm_size.wrapping_sub(2), 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 0, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(
+            &mut l_header_data[offset..],
+            if size_per_tile_part == 5 { 0x50 } else { 0x60 },
+            1,
         );
-        return false;
+
+        if p_stream.write(&l_header_data[..l_tlm_size as usize], p_manager)
+            != Ok(l_tlm_size as usize)
+        {
+            return false;
+        }
+
+        true
     }
-
-    if encoder.m_total_tile_parts <= 255 {
-        size_per_tile_part = 5u32;
-        encoder.m_ttlmi_is_byte = true;
-    } else {
-        size_per_tile_part = 6u32;
-        encoder.m_ttlmi_is_byte = false;
-    }
-
-    let l_tlm_size = 2u32
-        .wrapping_add(4)
-        .wrapping_add(size_per_tile_part.wrapping_mul(encoder.m_total_tile_parts));
-
-    if l_tlm_size > encoder.m_header_tile_data_size {
-        encoder
-            .m_header_tile_data_storage
-            .resize(l_tlm_size as usize, 0);
-        encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
-        encoder.m_header_tile_data_size = l_tlm_size;
-    }
-
-    let l_header_data =
-        core::slice::from_raw_parts_mut(encoder.m_header_tile_data, l_tlm_size as usize);
-    l_header_data.fill(0);
-    let mut offset = 0usize;
-    encoder.m_tlm_start = p_stream.tell();
-
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_TLM, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_tlm_size.wrapping_sub(2), 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 0, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(
-        &mut l_header_data[offset..],
-        if size_per_tile_part == 5 { 0x50 } else { 0x60 },
-        1,
-    );
-
-    if p_stream.write(&l_header_data[..l_tlm_size as usize], p_manager) != Ok(l_tlm_size as usize) {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_write_sot` (openjpeg/src/lib/openjp2/j2k.c:4355).
 pub unsafe fn opj_j2k_write_sot(
@@ -3138,38 +3175,40 @@ pub unsafe fn opj_j2k_write_sot(
     p_data_written: &mut u32,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let _ = p_stream;
+) -> bool {
+    unsafe {
+        let _ = p_stream;
 
-    if p_data.len() < 12 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Not enough bytes in output buffer to write SOT marker\n",
+        if p_data.len() < 12 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Not enough bytes in output buffer to write SOT marker\n",
+            );
+            return false;
+        }
+
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], J2K_MS_SOT, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], 10, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], p_j2k.m_current_tile_number, 2);
+        offset += 2;
+        offset += 4;
+        cio::opj_write_bytes_be_buf(
+            &mut p_data[offset..],
+            p_j2k.m_specific_param.m_encoder.m_current_tile_part_number,
+            1,
         );
-        return false;
+        offset += 1;
+
+        let tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*tcp).m_nb_tile_parts, 1);
+
+        *p_data_written = 12;
+        true
     }
-
-    let mut offset = 0usize;
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], J2K_MS_SOT, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], 10, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], p_j2k.m_current_tile_number, 2);
-    offset += 2;
-    offset += 4;
-    cio::opj_write_bytes_be_buf(
-        &mut p_data[offset..],
-        p_j2k.m_specific_param.m_encoder.m_current_tile_part_number,
-        1,
-    );
-    offset += 1;
-
-    let tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*tcp).m_nb_tile_parts, 1);
-
-    *p_data_written = 12;
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_get_sot_values` (openjpeg/src/lib/openjp2/j2k.c:4415).
 pub unsafe fn opj_j2k_get_sot_values(
@@ -3197,152 +3236,157 @@ pub unsafe fn opj_j2k_read_sot(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let Some((current_tile_number, l_tot_len, l_current_part, mut l_num_parts)) =
-        opj_j2k_get_sot_values(p_header_data, &mut *p_manager)
-    else {
-        p_manager.emit(event::EventKind::Error, c"Error reading SOT marker\n");
-        return 0;
-    };
-    p_j2k.m_current_tile_number = current_tile_number;
+) -> i32 {
+    unsafe {
+        let Some((current_tile_number, l_tot_len, l_current_part, mut l_num_parts)) =
+            opj_j2k_get_sot_values(p_header_data, &mut *p_manager)
+        else {
+            p_manager.emit(event::EventKind::Error, c"Error reading SOT marker\n");
+            return 0;
+        };
+        p_j2k.m_current_tile_number = current_tile_number;
 
-    let l_cp = &mut p_j2k.m_cp;
-    if p_j2k.m_current_tile_number >= l_cp.tw.wrapping_mul(l_cp.th) {
-        p_manager.emit(event::EventKind::Error, c"Invalid tile number\n");
-        return 0;
-    }
-
-    let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    let l_tile_x = p_j2k.m_current_tile_number % l_cp.tw;
-    let l_tile_y = p_j2k.m_current_tile_number / l_cp.tw;
-
-    if p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec < 0
-        || p_j2k.m_current_tile_number == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32
-    {
-        if (*l_tcp).m_current_tile_part_number + 1 != l_current_part as i32 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid tile part index for tile number\n",
-            );
+        let l_cp = &mut p_j2k.m_cp;
+        if p_j2k.m_current_tile_number >= l_cp.tw.wrapping_mul(l_cp.th) {
+            p_manager.emit(event::EventKind::Error, c"Invalid tile number\n");
             return 0;
         }
-    }
 
-    (*l_tcp).m_current_tile_part_number = l_current_part as i32;
+        let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        let l_tile_x = p_j2k.m_current_tile_number % l_cp.tw;
+        let l_tile_y = p_j2k.m_current_tile_number / l_cp.tw;
 
-    if l_tot_len != 0 && l_tot_len < 14 {
-        if l_tot_len == 12 {
+        if p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec < 0
+            || p_j2k.m_current_tile_number
+                == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32
+        {
+            if (*l_tcp).m_current_tile_part_number + 1 != l_current_part as i32 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Invalid tile part index for tile number\n",
+                );
+                return 0;
+            }
+        }
+
+        (*l_tcp).m_current_tile_part_number = l_current_part as i32;
+
+        if l_tot_len != 0 && l_tot_len < 14 {
+            if l_tot_len == 12 {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"Empty SOT marker detected: Psot=12.\n",
+                );
+            } else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Psot value is not correct regards to the JPEG2000 norm.\n",
+                );
+                return 0;
+            }
+        }
+
+        if l_tot_len == 0 {
+            p_manager.emit(event::EventKind::Info, c"Psot value of the current tile-part is equal to zero, we assuming it is the last tile-part of the codestream.\n");
+            p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
+        }
+
+        if (*l_tcp).m_nb_tile_parts != 0 && l_current_part >= (*l_tcp).m_nb_tile_parts {
+            p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the previous number of tile-part, giving up\n");
+            p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
+            return 0;
+        }
+
+        if l_num_parts != 0 {
+            l_num_parts = l_num_parts.wrapping_add(u32::from(
+                p_j2k.m_specific_param.m_decoder.m_nb_tile_parts_correction,
+            ));
+            if (*l_tcp).m_nb_tile_parts != 0 && l_current_part >= (*l_tcp).m_nb_tile_parts {
+                p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part, giving up\n");
+                p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
+                return 0;
+            }
+            if l_current_part >= l_num_parts {
+                p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part (header), giving up\n");
+                p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
+                return 0;
+            }
+            (*l_tcp).m_nb_tile_parts = l_num_parts;
+        }
+
+        if (*l_tcp).m_nb_tile_parts != 0 && (*l_tcp).m_nb_tile_parts == l_current_part + 1 {
+            p_j2k.m_specific_param.m_decoder.m_can_decode = true;
+        }
+
+        if !p_j2k.m_specific_param.m_decoder.m_last_tile_part {
+            p_j2k.m_specific_param.m_decoder.m_sot_length = l_tot_len.wrapping_sub(12);
+        } else {
+            p_j2k.m_specific_param.m_decoder.m_sot_length = 0;
+        }
+
+        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPH;
+
+        if p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec == -1 {
+            p_j2k.m_specific_param.m_decoder.m_skip_data = l_tile_x
+                < p_j2k.m_specific_param.m_decoder.m_start_tile_x
+                || l_tile_x >= p_j2k.m_specific_param.m_decoder.m_end_tile_x
+                || l_tile_y < p_j2k.m_specific_param.m_decoder.m_start_tile_y
+                || l_tile_y >= p_j2k.m_specific_param.m_decoder.m_end_tile_y;
+        } else {
+            debug_assert!(p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec >= 0);
+            p_j2k.m_specific_param.m_decoder.m_skip_data = p_j2k.m_current_tile_number
+                != p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32;
+        }
+
+        let cstr_index = p_j2k.cstr_index;
+        debug_assert!(!(*cstr_index).tile_index.is_null());
+        let tile_index = (*cstr_index)
+            .tile_index
+            .add(p_j2k.m_current_tile_number as usize);
+        (*tile_index).tileno = p_j2k.m_current_tile_number;
+        (*tile_index).current_tpsno = l_current_part;
+
+        if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid
+            && l_num_parts > (*tile_index).nb_tps
+        {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Empty SOT marker detected: Psot=12.\n",
+                c"SOT marker for tile declares more tile-parts than found in TLM marker.",
             );
+            p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid = true;
+        }
+
+        if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid {
+        } else if l_num_parts != 0 {
+            (*tile_index).nb_tps = l_num_parts;
+            (*tile_index).current_nb_tps = l_num_parts;
+            (*tile_index)
+                .tp_index_storage
+                .resize(l_num_parts as usize, openjpeg::opj_tp_index::default());
+            (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
         } else {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Psot value is not correct regards to the JPEG2000 norm.\n",
-            );
-            return 0;
-        }
-    }
+            if (*tile_index).tp_index.is_null() {
+                (*tile_index).current_nb_tps = 10;
+                (*tile_index).tp_index_storage.resize(
+                    (*tile_index).current_nb_tps as usize,
+                    openjpeg::opj_tp_index::default(),
+                );
+                (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
+            }
 
-    if l_tot_len == 0 {
-        p_manager.emit(event::EventKind::Info, c"Psot value of the current tile-part is equal to zero, we assuming it is the last tile-part of the codestream.\n");
-        p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
-    }
-
-    if (*l_tcp).m_nb_tile_parts != 0 && l_current_part >= (*l_tcp).m_nb_tile_parts {
-        p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the previous number of tile-part, giving up\n");
-        p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
-        return 0;
-    }
-
-    if l_num_parts != 0 {
-        l_num_parts = l_num_parts.wrapping_add(u32::from(
-            p_j2k.m_specific_param.m_decoder.m_nb_tile_parts_correction,
-        ));
-        if (*l_tcp).m_nb_tile_parts != 0 && l_current_part >= (*l_tcp).m_nb_tile_parts {
-            p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part, giving up\n");
-            p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
-            return 0;
-        }
-        if l_current_part >= l_num_parts {
-            p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part (header), giving up\n");
-            p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
-            return 0;
-        }
-        (*l_tcp).m_nb_tile_parts = l_num_parts;
-    }
-
-    if (*l_tcp).m_nb_tile_parts != 0 && (*l_tcp).m_nb_tile_parts == l_current_part + 1 {
-        p_j2k.m_specific_param.m_decoder.m_can_decode = true;
-    }
-
-    if !p_j2k.m_specific_param.m_decoder.m_last_tile_part {
-        p_j2k.m_specific_param.m_decoder.m_sot_length = l_tot_len.wrapping_sub(12);
-    } else {
-        p_j2k.m_specific_param.m_decoder.m_sot_length = 0;
-    }
-
-    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPH;
-
-    if p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec == -1 {
-        p_j2k.m_specific_param.m_decoder.m_skip_data = l_tile_x
-            < p_j2k.m_specific_param.m_decoder.m_start_tile_x
-            || l_tile_x >= p_j2k.m_specific_param.m_decoder.m_end_tile_x
-            || l_tile_y < p_j2k.m_specific_param.m_decoder.m_start_tile_y
-            || l_tile_y >= p_j2k.m_specific_param.m_decoder.m_end_tile_y;
-    } else {
-        debug_assert!(p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec >= 0);
-        p_j2k.m_specific_param.m_decoder.m_skip_data = p_j2k.m_current_tile_number
-            != p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32;
-    }
-
-    let cstr_index = p_j2k.cstr_index;
-    debug_assert!(!(*cstr_index).tile_index.is_null());
-    let tile_index = (*cstr_index)
-        .tile_index
-        .add(p_j2k.m_current_tile_number as usize);
-    (*tile_index).tileno = p_j2k.m_current_tile_number;
-    (*tile_index).current_tpsno = l_current_part;
-
-    if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid && l_num_parts > (*tile_index).nb_tps {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"SOT marker for tile declares more tile-parts than found in TLM marker.",
-        );
-        p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid = true;
-    }
-
-    if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid {
-    } else if l_num_parts != 0 {
-        (*tile_index).nb_tps = l_num_parts;
-        (*tile_index).current_nb_tps = l_num_parts;
-        (*tile_index)
-            .tp_index_storage
-            .resize(l_num_parts as usize, openjpeg::opj_tp_index::default());
-        (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
-    } else {
-        if (*tile_index).tp_index.is_null() {
-            (*tile_index).current_nb_tps = 10;
-            (*tile_index).tp_index_storage.resize(
-                (*tile_index).current_nb_tps as usize,
-                openjpeg::opj_tp_index::default(),
-            );
-            (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
+            if l_current_part >= (*tile_index).current_nb_tps {
+                (*tile_index).current_nb_tps = l_current_part + 1;
+                (*tile_index).tp_index_storage.resize(
+                    (*tile_index).current_nb_tps as usize,
+                    openjpeg::opj_tp_index::default(),
+                );
+                (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
+            }
         }
 
-        if l_current_part >= (*tile_index).current_nb_tps {
-            (*tile_index).current_nb_tps = l_current_part + 1;
-            (*tile_index).tp_index_storage.resize(
-                (*tile_index).current_nb_tps as usize,
-                openjpeg::opj_tp_index::default(),
-            );
-            (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
-        }
+        1
     }
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_write_plt_in_memory` (openjpeg/src/lib/openjp2/j2k.c:4751).
 ///
@@ -3427,213 +3471,217 @@ pub unsafe fn opj_j2k_write_sod(
     p_data: &mut [u8],
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, J2kSodError> { unsafe {
-    let _ = p_stream;
-    let l_cstr_info: *mut openjpeg::opj_codestream_info = core::ptr::null_mut();
-    let mut marker_info: Option<Box<tcd::opj_tcd_marker_info>> = None;
+) -> Result<u32, J2kSodError> {
+    unsafe {
+        let _ = p_stream;
+        let l_cstr_info: *mut openjpeg::opj_codestream_info = core::ptr::null_mut();
+        let mut marker_info: Option<Box<tcd::opj_tcd_marker_info>> = None;
 
-    if p_data.len() < 4 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Not enough bytes in output buffer to write SOD marker\n",
-        );
-        return Err(J2kSodError::OutputBufferTooSmall);
-    }
-
-    cio::opj_write_bytes_be_buf(p_data, J2K_MS_SOD, 2);
-
-    let mut l_remaining_data = p_data.len() as u32 - 4;
-    let encoder = &p_j2k.m_specific_param.m_encoder;
-    let current_poc_tile_part_number = encoder.m_current_poc_tile_part_number;
-    let current_tile_part_number = encoder.m_current_tile_part_number;
-    let write_plt = encoder.m_plt;
-    let reserved_bytes_for_plt = encoder.m_reserved_bytes_for_plt;
-
-    p_tile_coder.tp_num = current_poc_tile_part_number;
-    p_tile_coder.cur_tp_num = current_tile_part_number;
-
-    if current_tile_part_number == 0 {
-        (*(*p_tile_coder.tcd_image).tiles).packno = 0;
-    }
-
-    if write_plt {
-        marker_info = Some(tcd::opj_tcd_marker_info_create(write_plt));
-    }
-
-    if l_remaining_data < reserved_bytes_for_plt {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Not enough bytes in output buffer to write SOD marker\n",
-        );
-        return Err(J2kSodError::OutputBufferTooSmall);
-    }
-    l_remaining_data = l_remaining_data.wrapping_sub(reserved_bytes_for_plt);
-
-    let encoded_tile_bytes = match tcd::opj_tcd_encode_tile(
-        p_tile_coder,
-        p_j2k.m_current_tile_number,
-        &mut p_data[2..2 + l_remaining_data as usize],
-        l_cstr_info,
-        marker_info
-            .as_deref_mut()
-            .map_or(core::ptr::null_mut(), |marker_info| marker_info as *mut _),
-        p_manager,
-    ) {
-        Ok(bytes_written) => bytes_written,
-        Err(_) => {
-            p_manager.emit(event::EventKind::Error, c"Cannot encode tile\n");
-            return Err(J2kSodError::TileEncodeFailed);
+        if p_data.len() < 4 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Not enough bytes in output buffer to write SOD marker\n",
+            );
+            return Err(J2kSodError::OutputBufferTooSmall);
         }
-    };
-    let mut data_written = encoded_tile_bytes.wrapping_add(2);
 
-    if write_plt {
-        let mut l_data_written_plt = 0u32;
-        let mut plt_buffer_storage = vec![0u8; reserved_bytes_for_plt as usize];
-        let marker_info = marker_info.as_mut().unwrap();
-        if !opj_j2k_write_plt_in_memory(
-            marker_info,
-            plt_buffer_storage.as_mut_slice(),
-            &mut l_data_written_plt,
+        cio::opj_write_bytes_be_buf(p_data, J2K_MS_SOD, 2);
+
+        let mut l_remaining_data = p_data.len() as u32 - 4;
+        let encoder = &p_j2k.m_specific_param.m_encoder;
+        let current_poc_tile_part_number = encoder.m_current_poc_tile_part_number;
+        let current_tile_part_number = encoder.m_current_tile_part_number;
+        let write_plt = encoder.m_plt;
+        let reserved_bytes_for_plt = encoder.m_reserved_bytes_for_plt;
+
+        p_tile_coder.tp_num = current_poc_tile_part_number;
+        p_tile_coder.cur_tp_num = current_tile_part_number;
+
+        if current_tile_part_number == 0 {
+            (*(*p_tile_coder.tcd_image).tiles).packno = 0;
+        }
+
+        if write_plt {
+            marker_info = Some(tcd::opj_tcd_marker_info_create(write_plt));
+        }
+
+        if l_remaining_data < reserved_bytes_for_plt {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Not enough bytes in output buffer to write SOD marker\n",
+            );
+            return Err(J2kSodError::OutputBufferTooSmall);
+        }
+        l_remaining_data = l_remaining_data.wrapping_sub(reserved_bytes_for_plt);
+
+        let encoded_tile_bytes = match tcd::opj_tcd_encode_tile(
+            p_tile_coder,
+            p_j2k.m_current_tile_number,
+            &mut p_data[2..2 + l_remaining_data as usize],
+            l_cstr_info,
+            marker_info
+                .as_deref_mut()
+                .map_or(core::ptr::null_mut(), |marker_info| marker_info as *mut _),
             p_manager,
         ) {
-            return Err(J2kSodError::PltWriteFailed);
+            Ok(bytes_written) => bytes_written,
+            Err(_) => {
+                p_manager.emit(event::EventKind::Error, c"Cannot encode tile\n");
+                return Err(J2kSodError::TileEncodeFailed);
+            }
+        };
+        let mut data_written = encoded_tile_bytes.wrapping_add(2);
+
+        if write_plt {
+            let mut l_data_written_plt = 0u32;
+            let mut plt_buffer_storage = vec![0u8; reserved_bytes_for_plt as usize];
+            let marker_info = marker_info.as_mut().unwrap();
+            if !opj_j2k_write_plt_in_memory(
+                marker_info,
+                plt_buffer_storage.as_mut_slice(),
+                &mut l_data_written_plt,
+                p_manager,
+            ) {
+                return Err(J2kSodError::PltWriteFailed);
+            }
+
+            debug_assert!(l_data_written_plt <= reserved_bytes_for_plt);
+
+            p_data.copy_within(..data_written as usize, l_data_written_plt as usize);
+            p_data[..l_data_written_plt as usize]
+                .copy_from_slice(&plt_buffer_storage[..l_data_written_plt as usize]);
+            data_written = data_written.wrapping_add(l_data_written_plt);
         }
 
-        debug_assert!(l_data_written_plt <= reserved_bytes_for_plt);
-
-        p_data.copy_within(..data_written as usize, l_data_written_plt as usize);
-        p_data[..l_data_written_plt as usize]
-            .copy_from_slice(&plt_buffer_storage[..l_data_written_plt as usize]);
-        data_written = data_written.wrapping_add(l_data_written_plt);
+        Ok(data_written)
     }
-
-    Ok(data_written)
-}}
+}
 
 /// Original C function: `opj_j2k_read_sod` (openjpeg/src/lib/openjp2/j2k.c:4978).
 pub unsafe fn opj_j2k_read_sod(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let mut l_sot_length_pb_detected = 0;
-    let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+) -> i32 {
+    unsafe {
+        let mut l_sot_length_pb_detected = 0;
+        let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
 
-    if p_j2k.m_specific_param.m_decoder.m_last_tile_part {
-        p_j2k.m_specific_param.m_decoder.m_sot_length = (p_stream.remaining() - 2) as u32;
-    } else if p_j2k.m_specific_param.m_decoder.m_sot_length >= 2 {
-        p_j2k.m_specific_param.m_decoder.m_sot_length = p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_sot_length
-            .wrapping_sub(2);
-    }
+        if p_j2k.m_specific_param.m_decoder.m_last_tile_part {
+            p_j2k.m_specific_param.m_decoder.m_sot_length = (p_stream.remaining() - 2) as u32;
+        } else if p_j2k.m_specific_param.m_decoder.m_sot_length >= 2 {
+            p_j2k.m_specific_param.m_decoder.m_sot_length = p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_sot_length
+                .wrapping_sub(2);
+        }
 
-    let l_tile_len = &mut (*l_tcp).m_data_size as *mut u32;
+        let l_tile_len = &mut (*l_tcp).m_data_size as *mut u32;
 
-    if p_j2k.m_specific_param.m_decoder.m_sot_length != 0 {
-        if p_j2k.m_specific_param.m_decoder.m_sot_length as i64 > p_stream.remaining() {
-            if p_j2k.m_cp.strict {
+        if p_j2k.m_specific_param.m_decoder.m_sot_length != 0 {
+            if p_j2k.m_specific_param.m_decoder.m_sot_length as i64 > p_stream.remaining() {
+                if p_j2k.m_cp.strict {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        c"Tile part length size inconsistent with stream length\n",
+                    );
+                    return 0;
+                } else {
+                    p_manager.emit(
+                        event::EventKind::Warning,
+                        c"Tile part length size inconsistent with stream length\n",
+                    );
+                }
+            }
+
+            if p_j2k.m_specific_param.m_decoder.m_sot_length
+                > u32::MAX.wrapping_sub(OPJ_COMMON_CBLK_DATA_EXTRA)
+            {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Tile part length size inconsistent with stream length\n",
+                    c"m_sot_length > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA",
                 );
                 return 0;
-            } else {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    c"Tile part length size inconsistent with stream length\n",
-                );
             }
-        }
 
-        if p_j2k.m_specific_param.m_decoder.m_sot_length
-            > u32::MAX.wrapping_sub(OPJ_COMMON_CBLK_DATA_EXTRA)
-        {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"m_sot_length > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA",
+            if *l_tile_len
+                > u32::MAX
+                    .wrapping_sub(OPJ_COMMON_CBLK_DATA_EXTRA)
+                    .wrapping_sub(p_j2k.m_specific_param.m_decoder.m_sot_length)
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"*l_tile_len > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA - m_sot_length",
+                );
+                return 0;
+            }
+
+            (*l_tcp).m_data_storage.resize(
+                (*l_tile_len)
+                    .wrapping_add(p_j2k.m_specific_param.m_decoder.m_sot_length)
+                    .wrapping_add(OPJ_COMMON_CBLK_DATA_EXTRA) as usize,
+                0,
             );
-            return 0;
+            (*l_tcp).m_data = (*l_tcp).m_data_storage.as_mut_ptr();
+        } else {
+            l_sot_length_pb_detected = 1;
         }
 
-        if *l_tile_len
-            > u32::MAX
-                .wrapping_sub(OPJ_COMMON_CBLK_DATA_EXTRA)
-                .wrapping_sub(p_j2k.m_specific_param.m_decoder.m_sot_length)
-        {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"*l_tile_len > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA - m_sot_length",
-            );
-            return 0;
+        let l_cstr_index = p_j2k.cstr_index;
+        let l_current_pos = p_stream.tell() - 2;
+        let l_tile_index = (*l_cstr_index)
+            .tile_index
+            .add(p_j2k.m_current_tile_number as usize);
+        let l_current_tile_part = (*l_tile_index).current_tpsno;
+        if !(*l_tile_index).tp_index.is_null() && l_current_tile_part < (*l_tile_index).nb_tps {
+            let l_tp_index = (*l_tile_index).tp_index.add(l_current_tile_part as usize);
+            (*l_tp_index).end_header = l_current_pos;
+            (*l_tp_index).end_pos =
+                l_current_pos + p_j2k.m_specific_param.m_decoder.m_sot_length as i64 + 2;
         }
 
-        (*l_tcp).m_data_storage.resize(
-            (*l_tile_len)
-                .wrapping_add(p_j2k.m_specific_param.m_decoder.m_sot_length)
-                .wrapping_add(OPJ_COMMON_CBLK_DATA_EXTRA) as usize,
-            0,
+        opj_j2k_add_tlmarker(
+            p_j2k.m_current_tile_number,
+            l_cstr_index,
+            J2K_MS_SOD,
+            l_current_pos,
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_sot_length
+                .wrapping_add(2),
         );
-        (*l_tcp).m_data = (*l_tcp).m_data_storage.as_mut_ptr();
-    } else {
-        l_sot_length_pb_detected = 1;
-    }
 
-    let l_cstr_index = p_j2k.cstr_index;
-    let l_current_pos = p_stream.tell() - 2;
-    let l_tile_index = (*l_cstr_index)
-        .tile_index
-        .add(p_j2k.m_current_tile_number as usize);
-    let l_current_tile_part = (*l_tile_index).current_tpsno;
-    if !(*l_tile_index).tp_index.is_null() && l_current_tile_part < (*l_tile_index).nb_tps {
-        let l_tp_index = (*l_tile_index).tp_index.add(l_current_tile_part as usize);
-        (*l_tp_index).end_header = l_current_pos;
-        (*l_tp_index).end_pos =
-            l_current_pos + p_j2k.m_specific_param.m_decoder.m_sot_length as i64 + 2;
-    }
+        let l_current_read_size_result = if l_sot_length_pb_detected == 0 {
+            p_stream.read(
+                core::slice::from_raw_parts_mut(
+                    (*l_tcp).m_data.add(*l_tile_len as usize),
+                    p_j2k.m_specific_param.m_decoder.m_sot_length as usize,
+                ),
+                p_manager,
+            )
+        } else {
+            Ok(0)
+        };
+        let l_current_read_size = match l_current_read_size_result {
+            Ok(size) => size,
+            Err(_) => {
+                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                return 0;
+            }
+        };
 
-    opj_j2k_add_tlmarker(
-        p_j2k.m_current_tile_number,
-        l_cstr_index,
-        J2K_MS_SOD,
-        l_current_pos,
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_sot_length
-            .wrapping_add(2),
-    );
-
-    let l_current_read_size_result = if l_sot_length_pb_detected == 0 {
-        p_stream.read(
-            core::slice::from_raw_parts_mut(
-                (*l_tcp).m_data.add(*l_tile_len as usize),
-                p_j2k.m_specific_param.m_decoder.m_sot_length as usize,
-            ),
-            p_manager,
-        )
-    } else {
-        Ok(0)
-    };
-    let l_current_read_size = match l_current_read_size_result {
-        Ok(size) => size,
-        Err(_) => {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-            return 0;
+        if l_current_read_size != p_j2k.m_specific_param.m_decoder.m_sot_length as usize {
+            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
+        } else {
+            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
         }
-    };
 
-    if l_current_read_size != p_j2k.m_specific_param.m_decoder.m_sot_length as usize {
-        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
-    } else {
-        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
+        *l_tile_len = (*l_tile_len).wrapping_add(l_current_read_size as u32);
+        1
     }
-
-    *l_tile_len = (*l_tile_len).wrapping_add(l_current_read_size as u32);
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_write_rgn` (openjpeg/src/lib/openjp2/j2k.c:5133).
 pub unsafe fn opj_j2k_write_rgn(
@@ -3643,35 +3691,39 @@ pub unsafe fn opj_j2k_write_rgn(
     nb_comps: u32,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
-    let l_tcp = (*l_cp).tcps.add(p_tile_no as usize);
-    let l_tccp = (*l_tcp).tccps.add(p_comp_no as usize);
-    let l_comp_room = if nb_comps <= 256 { 1 } else { 2 };
-    let l_rgn_size = 6u32.wrapping_add(l_comp_room);
+) -> bool {
+    unsafe {
+        let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
+        let l_tcp = (*l_cp).tcps.add(p_tile_no as usize);
+        let l_tccp = (*l_tcp).tccps.add(p_comp_no as usize);
+        let l_comp_room = if nb_comps <= 256 { 1 } else { 2 };
+        let l_rgn_size = 6u32.wrapping_add(l_comp_room);
 
-    let l_header_data = core::slice::from_raw_parts_mut(
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-        l_rgn_size as usize,
-    );
-    let mut offset = 0usize;
+        let l_header_data = core::slice::from_raw_parts_mut(
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
+            l_rgn_size as usize,
+        );
+        let mut offset = 0usize;
 
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_RGN, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_rgn_size.wrapping_sub(2), 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], p_comp_no, l_comp_room);
-    offset += l_comp_room as usize;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 0, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tccp).roishift as u32, 1);
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_RGN, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_rgn_size.wrapping_sub(2), 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], p_comp_no, l_comp_room);
+        offset += l_comp_room as usize;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 0, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_tccp).roishift as u32, 1);
 
-    if p_stream.write(&l_header_data[..l_rgn_size as usize], p_manager) != Ok(l_rgn_size as usize) {
-        return false;
+        if p_stream.write(&l_header_data[..l_rgn_size as usize], p_manager)
+            != Ok(l_rgn_size as usize)
+        {
+            return false;
+        }
+
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_write_eoc` (openjpeg/src/lib/openjp2/j2k.c:5196).
 pub fn opj_j2k_write_eoc(
@@ -3699,44 +3751,46 @@ pub unsafe fn opj_j2k_read_rgn(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-    let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+        let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
 
-    if p_header_size != 2u32.wrapping_add(l_comp_room) {
-        p_manager.emit(event::EventKind::Error, c"Error reading RGN marker\n");
-        return 0;
+        if p_header_size != 2u32.wrapping_add(l_comp_room) {
+            p_manager.emit(event::EventKind::Error, c"Error reading RGN marker\n");
+            return 0;
+        }
+
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap() as *mut opj_tcp
+        };
+
+        let mut offset = 0usize;
+        let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
+        offset += l_comp_room as usize;
+        let _l_roi_sty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+
+        if l_comp_no >= l_nb_comp {
+            p_manager.emit(event::EventKind::Error, c"bad component number in RGN\n");
+            return 0;
+        }
+
+        let l_tccp = (*l_tcp).tccps.add(l_comp_no as usize);
+        let l_roishift = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        (*l_tccp).roishift = l_roishift as i32;
+
+        1
     }
-
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
-
-    let mut offset = 0usize;
-    let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
-    offset += l_comp_room as usize;
-    let _l_roi_sty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-
-    if l_comp_no >= l_nb_comp {
-        p_manager.emit(event::EventKind::Error, c"bad component number in RGN\n");
-        return 0;
-    }
-
-    let l_tccp = (*l_tcp).tccps.add(l_comp_no as usize);
-    let l_roishift = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    (*l_tccp).roishift = l_roishift as i32;
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_get_tp_stride` (openjpeg/src/lib/openjp2/j2k.c:5311).
 pub fn opj_j2k_get_tp_stride(p_tcp: &opj_tcp) -> f32 {
@@ -3753,160 +3807,164 @@ pub fn opj_j2k_get_default_stride(p_tcp: &opj_tcp) -> f32 {
 pub unsafe fn opj_j2k_update_rates(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
-) -> bool { unsafe {
-    let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
-    let l_image = p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
-    let mut l_tcp = (*l_cp).tcps;
-    let l_first_comp = (*l_image).comps;
+) -> bool {
+    unsafe {
+        let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
+        let l_image =
+            p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
+        let mut l_tcp = (*l_cp).tcps;
+        let l_first_comp = (*l_image).comps;
 
-    let l_bits_empty = 8u32
-        .wrapping_mul((*l_first_comp).dx)
-        .wrapping_mul((*l_first_comp).dy);
-    let l_size_pixel = (*l_image).numcomps.wrapping_mul((*l_first_comp).prec);
-    let l_sot_remove = p_stream.tell() as f32 / ((*l_cp).th.wrapping_mul((*l_cp).tw)) as f32;
+        let l_bits_empty = 8u32
+            .wrapping_mul((*l_first_comp).dx)
+            .wrapping_mul((*l_first_comp).dy);
+        let l_size_pixel = (*l_image).numcomps.wrapping_mul((*l_first_comp).prec);
+        let l_sot_remove = p_stream.tell() as f32 / ((*l_cp).th.wrapping_mul((*l_cp).tw)) as f32;
 
-    let l_tp_stride_func: fn(&opj_tcp) -> f32 = if (*l_cp).m_specific_param.m_enc.m_tp_on {
-        opj_j2k_get_tp_stride
-    } else {
-        opj_j2k_get_default_stride
-    };
+        let l_tp_stride_func: fn(&opj_tcp) -> f32 = if (*l_cp).m_specific_param.m_enc.m_tp_on {
+            opj_j2k_get_tp_stride
+        } else {
+            opj_j2k_get_default_stride
+        };
 
-    let mut i = 0;
-    while i < (*l_cp).th {
-        let mut j = 0;
-        while j < (*l_cp).tw {
-            let l_offset = l_tp_stride_func(&*l_tcp) / (*l_tcp).numlayers as f32;
+        let mut i = 0;
+        while i < (*l_cp).th {
+            let mut j = 0;
+            while j < (*l_cp).tw {
+                let l_offset = l_tp_stride_func(&*l_tcp) / (*l_tcp).numlayers as f32;
 
-            let l_x0 = ((*l_cp).tx0.wrapping_add(j.wrapping_mul((*l_cp).tdx)) as i32)
-                .max((*l_image).x0 as i32);
-            let l_y0 = ((*l_cp).ty0.wrapping_add(i.wrapping_mul((*l_cp).tdy)) as i32)
-                .max((*l_image).y0 as i32);
-            let l_x1 = ((*l_cp)
-                .tx0
-                .wrapping_add(j.wrapping_add(1).wrapping_mul((*l_cp).tdx))
-                as i32)
-                .min((*l_image).x1 as i32);
-            let l_y1 = ((*l_cp)
-                .ty0
-                .wrapping_add(i.wrapping_add(1).wrapping_mul((*l_cp).tdy))
-                as i32)
-                .min((*l_image).y1 as i32);
+                let l_x0 = ((*l_cp).tx0.wrapping_add(j.wrapping_mul((*l_cp).tdx)) as i32)
+                    .max((*l_image).x0 as i32);
+                let l_y0 = ((*l_cp).ty0.wrapping_add(i.wrapping_mul((*l_cp).tdy)) as i32)
+                    .max((*l_image).y0 as i32);
+                let l_x1 = ((*l_cp)
+                    .tx0
+                    .wrapping_add(j.wrapping_add(1).wrapping_mul((*l_cp).tdx))
+                    as i32)
+                    .min((*l_image).x1 as i32);
+                let l_y1 = ((*l_cp)
+                    .ty0
+                    .wrapping_add(i.wrapping_add(1).wrapping_mul((*l_cp).tdy))
+                    as i32)
+                    .min((*l_image).y1 as i32);
 
-            let mut k = 0;
-            while k < (*l_tcp).numlayers {
-                let l_rate = &mut (*l_tcp).rates[k as usize] as *mut f32;
-                if *l_rate > 0.0 {
-                    *l_rate = ((l_size_pixel as f64
-                        * (l_x1 - l_x0) as u32 as f64
-                        * (l_y1 - l_y0) as u32 as f64)
-                        / (*l_rate as f64 * l_bits_empty as f64))
-                        as f32
-                        - l_offset;
+                let mut k = 0;
+                while k < (*l_tcp).numlayers {
+                    let l_rate = &mut (*l_tcp).rates[k as usize] as *mut f32;
+                    if *l_rate > 0.0 {
+                        *l_rate = ((l_size_pixel as f64
+                            * (l_x1 - l_x0) as u32 as f64
+                            * (l_y1 - l_y0) as u32 as f64)
+                            / (*l_rate as f64 * l_bits_empty as f64))
+                            as f32
+                            - l_offset;
+                    }
+                    k += 1;
                 }
-                k += 1;
-            }
 
-            l_tcp = l_tcp.add(1);
-            j += 1;
+                l_tcp = l_tcp.add(1);
+                j += 1;
+            }
+            i += 1;
         }
-        i += 1;
-    }
 
-    l_tcp = (*l_cp).tcps;
-    i = 0;
-    while i < (*l_cp).th {
-        let mut j = 0;
-        while j < (*l_cp).tw {
-            let mut k = 0;
-            if (*l_tcp).rates[0] > 0.0 {
-                (*l_tcp).rates[0] -= l_sot_remove;
-                if (*l_tcp).rates[0] < 30.0 {
-                    (*l_tcp).rates[0] = 30.0;
+        l_tcp = (*l_cp).tcps;
+        i = 0;
+        while i < (*l_cp).th {
+            let mut j = 0;
+            while j < (*l_cp).tw {
+                let mut k = 0;
+                if (*l_tcp).rates[0] > 0.0 {
+                    (*l_tcp).rates[0] -= l_sot_remove;
+                    if (*l_tcp).rates[0] < 30.0 {
+                        (*l_tcp).rates[0] = 30.0;
+                    }
                 }
-            }
 
-            let l_last_res = (*l_tcp).numlayers - 1;
-            k += 1;
-            while k < l_last_res {
+                let l_last_res = (*l_tcp).numlayers - 1;
+                k += 1;
+                while k < l_last_res {
+                    if (*l_tcp).rates[k as usize] > 0.0 {
+                        (*l_tcp).rates[k as usize] -= l_sot_remove;
+                        if (*l_tcp).rates[k as usize] < (*l_tcp).rates[(k - 1) as usize] + 10.0 {
+                            (*l_tcp).rates[k as usize] = (*l_tcp).rates[(k - 1) as usize] + 20.0;
+                        }
+                    }
+                    k += 1;
+                }
+
                 if (*l_tcp).rates[k as usize] > 0.0 {
-                    (*l_tcp).rates[k as usize] -= l_sot_remove;
+                    (*l_tcp).rates[k as usize] -= l_sot_remove + 2.0;
                     if (*l_tcp).rates[k as usize] < (*l_tcp).rates[(k - 1) as usize] + 10.0 {
                         (*l_tcp).rates[k as usize] = (*l_tcp).rates[(k - 1) as usize] + 20.0;
                     }
                 }
-                k += 1;
-            }
 
-            if (*l_tcp).rates[k as usize] > 0.0 {
-                (*l_tcp).rates[k as usize] -= l_sot_remove + 2.0;
-                if (*l_tcp).rates[k as usize] < (*l_tcp).rates[(k - 1) as usize] + 10.0 {
-                    (*l_tcp).rates[k as usize] = (*l_tcp).rates[(k - 1) as usize] + 20.0;
-                }
+                l_tcp = l_tcp.add(1);
+                j += 1;
             }
-
-            l_tcp = l_tcp.add(1);
-            j += 1;
+            i += 1;
         }
-        i += 1;
-    }
 
-    let mut l_img_comp = (*l_image).comps;
-    let mut l_tile_size = 0u64;
-    i = 0;
-    while i < (*l_image).numcomps {
-        l_tile_size = l_tile_size.wrapping_add(
-            (*l_cp).tdx.div_ceil((*l_img_comp).dx) as u64
-                * (*l_cp).tdy.div_ceil((*l_img_comp).dy) as u64
-                * (*l_img_comp).prec as u64,
-        );
-        l_img_comp = l_img_comp.add(1);
-        i += 1;
-    }
+        let mut l_img_comp = (*l_image).comps;
+        let mut l_tile_size = 0u64;
+        i = 0;
+        while i < (*l_image).numcomps {
+            l_tile_size = l_tile_size.wrapping_add(
+                (*l_cp).tdx.div_ceil((*l_img_comp).dx) as u64
+                    * (*l_cp).tdy.div_ceil((*l_img_comp).dy) as u64
+                    * (*l_img_comp).prec as u64,
+            );
+            l_img_comp = l_img_comp.add(1);
+            i += 1;
+        }
 
-    l_tile_size = (l_tile_size as f64 * 1.4 / 8.0) as u64;
-    l_tile_size = l_tile_size.wrapping_add(500);
-    l_tile_size = l_tile_size.wrapping_add(opj_j2k_get_specific_header_sizes(p_j2k) as u64);
+        l_tile_size = (l_tile_size as f64 * 1.4 / 8.0) as u64;
+        l_tile_size = l_tile_size.wrapping_add(500);
+        l_tile_size = l_tile_size.wrapping_add(opj_j2k_get_specific_header_sizes(p_j2k) as u64);
 
-    if l_tile_size > u32::MAX as u64 {
-        l_tile_size = u32::MAX as u64;
-    }
+        if l_tile_size > u32::MAX as u64 {
+            l_tile_size = u32::MAX as u64;
+        }
 
-    p_j2k.m_specific_param.m_encoder.m_encoded_tile_size = l_tile_size as u32;
-    p_j2k
-        .m_specific_param
-        .m_encoder
-        .m_encoded_tile_data_storage
-        .resize(
-            p_j2k.m_specific_param.m_encoder.m_encoded_tile_size as usize,
-            0,
-        );
-    p_j2k.m_specific_param.m_encoder.m_encoded_tile_data = p_j2k
-        .m_specific_param
-        .m_encoder
-        .m_encoded_tile_data_storage
-        .as_mut_ptr();
-
-    if p_j2k.m_specific_param.m_encoder.m_tlm {
+        p_j2k.m_specific_param.m_encoder.m_encoded_tile_size = l_tile_size as u32;
         p_j2k
             .m_specific_param
             .m_encoder
-            .m_tlm_sot_offsets_storage
+            .m_encoded_tile_data_storage
             .resize(
-                6usize.wrapping_mul(p_j2k.m_specific_param.m_encoder.m_total_tile_parts as usize),
+                p_j2k.m_specific_param.m_encoder.m_encoded_tile_size as usize,
                 0,
             );
-        p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer = p_j2k
+        p_j2k.m_specific_param.m_encoder.m_encoded_tile_data = p_j2k
             .m_specific_param
             .m_encoder
-            .m_tlm_sot_offsets_storage
+            .m_encoded_tile_data_storage
             .as_mut_ptr();
 
-        p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_current =
-            p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer;
-    }
+        if p_j2k.m_specific_param.m_encoder.m_tlm {
+            p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_tlm_sot_offsets_storage
+                .resize(
+                    6usize
+                        .wrapping_mul(p_j2k.m_specific_param.m_encoder.m_total_tile_parts as usize),
+                    0,
+                );
+            p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer = p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_tlm_sot_offsets_storage
+                .as_mut_ptr();
 
-    true
-}}
+            p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_current =
+                p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer;
+        }
+
+        true
+    }
+}
 
 /// Original C function: `opj_j2k_read_eoc` (openjpeg/src/lib/openjp2/j2k.c:5498).
 pub unsafe fn opj_j2k_read_eoc(
@@ -3921,47 +3979,51 @@ pub unsafe fn opj_j2k_read_eoc(
 pub unsafe fn opj_j2k_get_end_header(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
-) -> bool { unsafe {
-    let l_cstr_index = p_j2k.cstr_index;
-    if !l_cstr_index.is_null() {
-        (*l_cstr_index).main_head_end = p_stream.tell();
+) -> bool {
+    unsafe {
+        let l_cstr_index = p_j2k.cstr_index;
+        if !l_cstr_index.is_null() {
+            (*l_cstr_index).main_head_end = p_stream.tell();
+        }
+        true
     }
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_write_mct_data_group` (openjpeg/src/lib/openjp2/j2k.c:5565).
 pub unsafe fn opj_j2k_write_mct_data_group(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    if !opj_j2k_write_cbd(p_j2k, p_stream, p_manager) {
-        return false;
-    }
-
-    let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    let mut l_mct_record = (*l_tcp).m_mct_records;
-    for _ in 0..(*l_tcp).m_nb_mct_records {
-        if !opj_j2k_write_mct_record(p_j2k, &*l_mct_record, p_stream, p_manager) {
+) -> bool {
+    unsafe {
+        if !opj_j2k_write_cbd(p_j2k, p_stream, p_manager) {
             return false;
         }
-        l_mct_record = l_mct_record.add(1);
-    }
 
-    let mut l_mcc_record = (*l_tcp).m_mcc_records;
-    for _ in 0..(*l_tcp).m_nb_mcc_records {
-        if !opj_j2k_write_mcc_record(p_j2k, &*l_mcc_record, p_stream, p_manager) {
+        let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        let mut l_mct_record = (*l_tcp).m_mct_records;
+        for _ in 0..(*l_tcp).m_nb_mct_records {
+            if !opj_j2k_write_mct_record(p_j2k, &*l_mct_record, p_stream, p_manager) {
+                return false;
+            }
+            l_mct_record = l_mct_record.add(1);
+        }
+
+        let mut l_mcc_record = (*l_tcp).m_mcc_records;
+        for _ in 0..(*l_tcp).m_nb_mcc_records {
+            if !opj_j2k_write_mcc_record(p_j2k, &*l_mcc_record, p_stream, p_manager) {
+                return false;
+            }
+            l_mcc_record = l_mcc_record.add(1);
+        }
+
+        if !opj_j2k_write_mco(p_j2k, p_stream, p_manager) {
             return false;
         }
-        l_mcc_record = l_mcc_record.add(1);
-    }
 
-    if !opj_j2k_write_mco(p_j2k, p_stream, p_manager) {
-        return false;
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_write_all_coc` (openjpeg/src/lib/openjp2/j2k.c:5613).
 pub unsafe fn opj_j2k_write_all_coc(
@@ -4002,88 +4064,94 @@ pub unsafe fn opj_j2k_write_regions(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-    let mut l_tccp = (*p_j2k.m_cp.tcps).tccps;
-    for compno in 0..l_numcomps {
-        if (*l_tccp).roishift != 0
-            && !opj_j2k_write_rgn(p_j2k, 0, compno, l_numcomps, p_stream, p_manager)
-        {
-            return false;
+) -> bool {
+    unsafe {
+        let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+        let mut l_tccp = (*p_j2k.m_cp.tcps).tccps;
+        for compno in 0..l_numcomps {
+            if (*l_tccp).roishift != 0
+                && !opj_j2k_write_rgn(p_j2k, 0, compno, l_numcomps, p_stream, p_manager)
+            {
+                return false;
+            }
+            l_tccp = l_tccp.add(1);
         }
-        l_tccp = l_tccp.add(1);
+        true
     }
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_write_epc` (openjpeg/src/lib/openjp2/j2k.c:5689).
-pub unsafe fn opj_j2k_write_epc(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStream) -> bool { unsafe {
-    let l_cstr_index = p_j2k.cstr_index;
-    if !l_cstr_index.is_null() {
-        (*l_cstr_index).codestream_size = p_stream.tell() as u64;
-        (*l_cstr_index).codestream_size = (*l_cstr_index)
-            .codestream_size
-            .wrapping_sub((*l_cstr_index).main_head_start as u64);
+pub unsafe fn opj_j2k_write_epc(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStream) -> bool {
+    unsafe {
+        let l_cstr_index = p_j2k.cstr_index;
+        if !l_cstr_index.is_null() {
+            (*l_cstr_index).codestream_size = p_stream.tell() as u64;
+            (*l_cstr_index).codestream_size = (*l_cstr_index)
+                .codestream_size
+                .wrapping_sub((*l_cstr_index).main_head_start as u64);
+        }
+        true
     }
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_unk` (openjpeg/src/lib/openjp2/j2k.c:5729).
 unsafe fn opj_j2k_read_unk(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, ()> { unsafe {
-    let mut l_size_unk = 2u32;
+) -> Result<u32, ()> {
+    unsafe {
+        let mut l_size_unk = 2u32;
 
-    p_manager.emit(event::EventKind::Warning, c"Unknown marker\n");
+        p_manager.emit(event::EventKind::Warning, c"Unknown marker\n");
 
-    let mut l_marker_handler: &MarkerHandler;
-    loop {
-        if p_stream.read(
-            core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-            p_manager,
-        ) != Ok(2)
-        {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-            return Err(());
-        }
-
-        let l_unknown_marker = cio::opj_read_bytes_be_buf(
-            core::slice::from_raw_parts(
-                p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
-                2,
-            ),
-            2,
-        );
-
-        if l_unknown_marker >= 0xff00 {
-            l_marker_handler = opj_j2k_get_marker_handler(l_unknown_marker);
-
-            if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Marker is not compliant with its position\n",
-                );
+        let mut l_marker_handler: &MarkerHandler;
+        loop {
+            if p_stream.read(
+                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
+                p_manager,
+            ) != Ok(2)
+            {
+                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
                 return Err(());
-            } else if l_marker_handler.id != J2K_MS_UNK {
-                if l_marker_handler.id != J2K_MS_SOT {
-                    opj_j2k_add_mhmarker(
-                        p_j2k.cstr_index,
-                        J2K_MS_UNK,
-                        (p_stream.tell() as u32).wrapping_sub(l_size_unk) as i64,
-                        l_size_unk,
+            }
+
+            let l_unknown_marker = cio::opj_read_bytes_be_buf(
+                core::slice::from_raw_parts(
+                    p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
+                    2,
+                ),
+                2,
+            );
+
+            if l_unknown_marker >= 0xff00 {
+                l_marker_handler = opj_j2k_get_marker_handler(l_unknown_marker);
+
+                if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        c"Marker is not compliant with its position\n",
                     );
+                    return Err(());
+                } else if l_marker_handler.id != J2K_MS_UNK {
+                    if l_marker_handler.id != J2K_MS_SOT {
+                        opj_j2k_add_mhmarker(
+                            p_j2k.cstr_index,
+                            J2K_MS_UNK,
+                            (p_stream.tell() as u32).wrapping_sub(l_size_unk) as i64,
+                            l_size_unk,
+                        );
+                    }
+                    break;
+                } else {
+                    l_size_unk = l_size_unk.wrapping_add(2);
                 }
-                break;
-            } else {
-                l_size_unk = l_size_unk.wrapping_add(2);
             }
         }
-    }
 
-    Ok(l_marker_handler.id)
-}}
+        Ok(l_marker_handler.id)
+    }
+}
 
 /// Original C function: `opj_j2k_write_mct_record` (openjpeg/src/lib/openjp2/j2k.c:5792).
 pub unsafe fn opj_j2k_write_mct_record(
@@ -4091,173 +4159,179 @@ pub unsafe fn opj_j2k_write_mct_record(
     p_mct_record: &opj_mct_data,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_mct_size = 10u32.wrapping_add(p_mct_record.m_data_size);
+) -> bool {
+    unsafe {
+        let l_mct_size = 10u32.wrapping_add(p_mct_record.m_data_size);
 
-    if l_mct_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
-        p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .resize(l_mct_size as usize, 0);
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .as_mut_ptr();
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mct_size;
+        if l_mct_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
+            p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .resize(l_mct_size as usize, 0);
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .as_mut_ptr();
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mct_size;
+        }
+
+        let l_current_data = core::slice::from_raw_parts_mut(
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
+            l_mct_size as usize,
+        );
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCT, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mct_size.wrapping_sub(2), 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
+        offset += 2;
+
+        let l_tmp = (p_mct_record.m_index & 0xff)
+            | ((p_mct_record.m_array_type as u32) << 8)
+            | ((p_mct_record.m_element_type as u32) << 10);
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmp, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
+        offset += 2;
+
+        let mct_data = if p_mct_record.m_data_size == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(p_mct_record.m_data, p_mct_record.m_data_size as usize)
+        };
+        l_current_data[offset..offset + mct_data.len()].copy_from_slice(mct_data);
+
+        if p_stream.write(&l_current_data[..l_mct_size as usize], p_manager)
+            != Ok(l_mct_size as usize)
+        {
+            return false;
+        }
+
+        true
     }
-
-    let l_current_data = core::slice::from_raw_parts_mut(
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-        l_mct_size as usize,
-    );
-    let mut offset = 0usize;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCT, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mct_size.wrapping_sub(2), 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
-    offset += 2;
-
-    let l_tmp = (p_mct_record.m_index & 0xff)
-        | ((p_mct_record.m_array_type as u32) << 8)
-        | ((p_mct_record.m_element_type as u32) << 10);
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmp, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
-    offset += 2;
-
-    let mct_data = if p_mct_record.m_data_size == 0 {
-        &[]
-    } else {
-        core::slice::from_raw_parts(p_mct_record.m_data, p_mct_record.m_data_size as usize)
-    };
-    l_current_data[offset..offset + mct_data.len()].copy_from_slice(mct_data);
-
-    if p_stream.write(&l_current_data[..l_mct_size as usize], p_manager) != Ok(l_mct_size as usize)
-    {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_mct` (openjpeg/src/lib/openjp2/j2k.c:5866).
 pub unsafe fn opj_j2k_read_mct(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap() as *mut opj_tcp
+        };
 
-    if p_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, c"Error reading MCT marker\n");
-        return 0;
-    }
-
-    let mut offset = 0usize;
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-    if l_tmp != 0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Cannot take in charge mct data within multiple MCT records\n",
-        );
-        return 1;
-    }
-
-    if p_header_size <= 6 {
-        p_manager.emit(event::EventKind::Error, c"Error reading MCT marker\n");
-        return 0;
-    }
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-
-    let l_indix = l_tmp & 0xff;
-    let mut l_mct_data = (*l_tcp).m_mct_records;
-    let mut i = 0u32;
-    while i < (*l_tcp).m_nb_mct_records {
-        if (*l_mct_data).m_index == l_indix {
-            break;
+        if p_header_size < 2 {
+            p_manager.emit(event::EventKind::Error, c"Error reading MCT marker\n");
+            return 0;
         }
-        l_mct_data = l_mct_data.add(1);
-        i = i.wrapping_add(1);
-    }
 
-    if i == (*l_tcp).m_nb_mct_records {
-        if (*l_tcp).m_nb_mct_records == (*l_tcp).m_nb_max_mct_records {
-            let old_mct_records = (*l_tcp).m_mct_records;
-            (*l_tcp).m_nb_max_mct_records = (*l_tcp).m_nb_max_mct_records.wrapping_add(10);
-            (*l_tcp).m_mct_records_storage.resize(
-                (*l_tcp).m_nb_max_mct_records as usize,
-                opj_mct_data::default(),
+        let mut offset = 0usize;
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+        if l_tmp != 0 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"Cannot take in charge mct data within multiple MCT records\n",
             );
-            let new_mct_records = (*l_tcp).m_mct_records_storage.as_mut_ptr();
+            return 1;
+        }
 
-            if new_mct_records != old_mct_records && !old_mct_records.is_null() {
-                let mut j = 0u32;
-                let mut l_mcc_record = (*l_tcp).m_mcc_records;
-                while j < (*l_tcp).m_nb_mcc_records {
-                    if !(*l_mcc_record).m_decorrelation_array.is_null() {
-                        let offset = (*l_mcc_record)
-                            .m_decorrelation_array
-                            .offset_from(old_mct_records);
-                        (*l_mcc_record).m_decorrelation_array = new_mct_records.offset(offset);
+        if p_header_size <= 6 {
+            p_manager.emit(event::EventKind::Error, c"Error reading MCT marker\n");
+            return 0;
+        }
+
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+
+        let l_indix = l_tmp & 0xff;
+        let mut l_mct_data = (*l_tcp).m_mct_records;
+        let mut i = 0u32;
+        while i < (*l_tcp).m_nb_mct_records {
+            if (*l_mct_data).m_index == l_indix {
+                break;
+            }
+            l_mct_data = l_mct_data.add(1);
+            i = i.wrapping_add(1);
+        }
+
+        if i == (*l_tcp).m_nb_mct_records {
+            if (*l_tcp).m_nb_mct_records == (*l_tcp).m_nb_max_mct_records {
+                let old_mct_records = (*l_tcp).m_mct_records;
+                (*l_tcp).m_nb_max_mct_records = (*l_tcp).m_nb_max_mct_records.wrapping_add(10);
+                (*l_tcp).m_mct_records_storage.resize(
+                    (*l_tcp).m_nb_max_mct_records as usize,
+                    opj_mct_data::default(),
+                );
+                let new_mct_records = (*l_tcp).m_mct_records_storage.as_mut_ptr();
+
+                if new_mct_records != old_mct_records && !old_mct_records.is_null() {
+                    let mut j = 0u32;
+                    let mut l_mcc_record = (*l_tcp).m_mcc_records;
+                    while j < (*l_tcp).m_nb_mcc_records {
+                        if !(*l_mcc_record).m_decorrelation_array.is_null() {
+                            let offset = (*l_mcc_record)
+                                .m_decorrelation_array
+                                .offset_from(old_mct_records);
+                            (*l_mcc_record).m_decorrelation_array = new_mct_records.offset(offset);
+                        }
+                        if !(*l_mcc_record).m_offset_array.is_null() {
+                            let offset =
+                                (*l_mcc_record).m_offset_array.offset_from(old_mct_records);
+                            (*l_mcc_record).m_offset_array = new_mct_records.offset(offset);
+                        }
+                        l_mcc_record = l_mcc_record.add(1);
+                        j = j.wrapping_add(1);
                     }
-                    if !(*l_mcc_record).m_offset_array.is_null() {
-                        let offset = (*l_mcc_record).m_offset_array.offset_from(old_mct_records);
-                        (*l_mcc_record).m_offset_array = new_mct_records.offset(offset);
-                    }
-                    l_mcc_record = l_mcc_record.add(1);
-                    j = j.wrapping_add(1);
                 }
+
+                (*l_tcp).m_mct_records = new_mct_records;
             }
 
-            (*l_tcp).m_mct_records = new_mct_records;
+            l_mct_data = (*l_tcp)
+                .m_mct_records
+                .add((*l_tcp).m_nb_mct_records as usize);
+            (*l_tcp).m_nb_mct_records = (*l_tcp).m_nb_mct_records.wrapping_add(1);
         }
 
-        l_mct_data = (*l_tcp)
-            .m_mct_records
-            .add((*l_tcp).m_nb_mct_records as usize);
-        (*l_tcp).m_nb_mct_records = (*l_tcp).m_nb_mct_records.wrapping_add(1);
+        (*l_mct_data).m_data_storage.clear();
+        (*l_mct_data).m_data = core::ptr::null_mut();
+        (*l_mct_data).m_data_size = 0;
+
+        (*l_mct_data).m_index = l_indix;
+        (*l_mct_data).m_array_type = ((l_tmp >> 8) & 3) as u8;
+        (*l_mct_data).m_element_type = ((l_tmp >> 10) & 3) as u8;
+
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+        if l_tmp != 0 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"Cannot take in charge multiple MCT markers\n",
+            );
+            return 1;
+        }
+
+        (*l_mct_data).m_data_storage = p_header_data[offset..].to_vec();
+        (*l_mct_data).m_data = (*l_mct_data).m_data_storage.as_mut_ptr();
+        (*l_mct_data).m_data_size = (*l_mct_data).m_data_storage.len() as u32;
+
+        1
     }
-
-    (*l_mct_data).m_data_storage.clear();
-    (*l_mct_data).m_data = core::ptr::null_mut();
-    (*l_mct_data).m_data_size = 0;
-
-    (*l_mct_data).m_index = l_indix;
-    (*l_mct_data).m_array_type = ((l_tmp >> 8) & 3) as u8;
-    (*l_mct_data).m_element_type = ((l_tmp >> 10) & 3) as u8;
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-    if l_tmp != 0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Cannot take in charge multiple MCT markers\n",
-        );
-        return 1;
-    }
-
-    (*l_mct_data).m_data_storage = p_header_data[offset..].to_vec();
-    (*l_mct_data).m_data = (*l_mct_data).m_data_storage.as_mut_ptr();
-    (*l_mct_data).m_data_size = (*l_mct_data).m_data_storage.len() as u32;
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_write_mcc_record` (openjpeg/src/lib/openjp2/j2k.c:5999).
 pub unsafe fn opj_j2k_write_mcc_record(
@@ -4265,661 +4339,690 @@ pub unsafe fn opj_j2k_write_mcc_record(
     p_mcc_record: &opj_simple_mcc_decorrelation_data,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let (l_nb_bytes_for_comp, l_mask) = if p_mcc_record.m_nb_comps > 255 {
-        (2u32, 0x8000u32)
-    } else {
-        (1u32, 0u32)
-    };
+) -> bool {
+    unsafe {
+        let (l_nb_bytes_for_comp, l_mask) = if p_mcc_record.m_nb_comps > 255 {
+            (2u32, 0x8000u32)
+        } else {
+            (1u32, 0u32)
+        };
 
-    let l_mcc_size = p_mcc_record
-        .m_nb_comps
-        .wrapping_mul(2)
-        .wrapping_mul(l_nb_bytes_for_comp)
-        .wrapping_add(19);
-    if l_mcc_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
-        p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .resize(l_mcc_size as usize, 0);
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .as_mut_ptr();
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mcc_size;
+        let l_mcc_size = p_mcc_record
+            .m_nb_comps
+            .wrapping_mul(2)
+            .wrapping_mul(l_nb_bytes_for_comp)
+            .wrapping_add(19);
+        if l_mcc_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
+            p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .resize(l_mcc_size as usize, 0);
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .as_mut_ptr();
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mcc_size;
+        }
+
+        let l_current_data = core::slice::from_raw_parts_mut(
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
+            l_mcc_size as usize,
+        );
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCC, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mcc_size.wrapping_sub(2), 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], p_mcc_record.m_index, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 1, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0x1, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(
+            &mut l_current_data[offset..],
+            p_mcc_record.m_nb_comps | l_mask,
+            2,
+        );
+        offset += 2;
+
+        for i in 0..p_mcc_record.m_nb_comps {
+            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], i, l_nb_bytes_for_comp);
+            offset += l_nb_bytes_for_comp as usize;
+        }
+
+        cio::opj_write_bytes_be_buf(
+            &mut l_current_data[offset..],
+            p_mcc_record.m_nb_comps | l_mask,
+            2,
+        );
+        offset += 2;
+
+        for i in 0..p_mcc_record.m_nb_comps {
+            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], i, l_nb_bytes_for_comp);
+            offset += l_nb_bytes_for_comp as usize;
+        }
+
+        let mut l_tmcc = ((!p_mcc_record.m_is_irreversible) as u32 & 1) << 16;
+        if !p_mcc_record.m_decorrelation_array.is_null() {
+            l_tmcc |= (*p_mcc_record.m_decorrelation_array).m_index;
+        }
+        if !p_mcc_record.m_offset_array.is_null() {
+            l_tmcc |= (*p_mcc_record.m_offset_array).m_index << 8;
+        }
+
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmcc, 3);
+
+        if p_stream.write(&l_current_data[..l_mcc_size as usize], p_manager)
+            != Ok(l_mcc_size as usize)
+        {
+            return false;
+        }
+
+        true
     }
-
-    let l_current_data = core::slice::from_raw_parts_mut(
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-        l_mcc_size as usize,
-    );
-    let mut offset = 0usize;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCC, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mcc_size.wrapping_sub(2), 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], p_mcc_record.m_index, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 1, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0x1, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(
-        &mut l_current_data[offset..],
-        p_mcc_record.m_nb_comps | l_mask,
-        2,
-    );
-    offset += 2;
-
-    for i in 0..p_mcc_record.m_nb_comps {
-        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], i, l_nb_bytes_for_comp);
-        offset += l_nb_bytes_for_comp as usize;
-    }
-
-    cio::opj_write_bytes_be_buf(
-        &mut l_current_data[offset..],
-        p_mcc_record.m_nb_comps | l_mask,
-        2,
-    );
-    offset += 2;
-
-    for i in 0..p_mcc_record.m_nb_comps {
-        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], i, l_nb_bytes_for_comp);
-        offset += l_nb_bytes_for_comp as usize;
-    }
-
-    let mut l_tmcc = ((!p_mcc_record.m_is_irreversible) as u32 & 1) << 16;
-    if !p_mcc_record.m_decorrelation_array.is_null() {
-        l_tmcc |= (*p_mcc_record.m_decorrelation_array).m_index;
-    }
-    if !p_mcc_record.m_offset_array.is_null() {
-        l_tmcc |= (*p_mcc_record.m_offset_array).m_index << 8;
-    }
-
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmcc, 3);
-
-    if p_stream.write(&l_current_data[..l_mcc_size as usize], p_manager) != Ok(l_mcc_size as usize)
-    {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_mcc` (openjpeg/src/lib/openjp2/j2k.c:6114).
 pub unsafe fn opj_j2k_read_mcc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let mut p_header_size = p_header_data.len() as u32;
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
+) -> i32 {
+    unsafe {
+        let mut p_header_size = p_header_data.len() as u32;
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap() as *mut opj_tcp
+        };
 
-    if p_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
-        return 0;
-    }
-
-    let mut offset = 0usize;
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-    if l_tmp != 0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Cannot take in charge multiple data spanning\n",
-        );
-        return 1;
-    }
-
-    if p_header_size < 7 {
-        p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
-        return 0;
-    }
-
-    let mut l_indix = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-
-    let mut l_mcc_record = (*l_tcp).m_mcc_records;
-    let mut i = 0u32;
-    while i < (*l_tcp).m_nb_mcc_records {
-        if (*l_mcc_record).m_index == l_indix {
-            break;
-        }
-        l_mcc_record = l_mcc_record.add(1);
-        i = i.wrapping_add(1);
-    }
-
-    let mut l_new_mcc = 0;
-    if i == (*l_tcp).m_nb_mcc_records {
-        if (*l_tcp).m_nb_mcc_records == (*l_tcp).m_nb_max_mcc_records {
-            (*l_tcp).m_nb_max_mcc_records = (*l_tcp).m_nb_max_mcc_records.wrapping_add(10);
-            (*l_tcp).m_mcc_records_storage.resize(
-                (*l_tcp).m_nb_max_mcc_records as usize,
-                opj_simple_mcc_decorrelation_data::default(),
-            );
-            let new_mcc_records = (*l_tcp).m_mcc_records_storage.as_mut_ptr();
-            (*l_tcp).m_mcc_records = new_mcc_records;
-        }
-        l_mcc_record = (*l_tcp)
-            .m_mcc_records
-            .add((*l_tcp).m_nb_mcc_records as usize);
-        l_new_mcc = 1;
-    }
-    (*l_mcc_record).m_index = l_indix;
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-    if l_tmp != 0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Cannot take in charge multiple data spanning\n",
-        );
-        return 1;
-    }
-
-    let l_nb_collections = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-
-    if l_nb_collections > 1 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Cannot take in charge multiple collections\n",
-        );
-        return 1;
-    }
-
-    p_header_size = p_header_size.wrapping_sub(7);
-
-    i = 0;
-    while i < l_nb_collections {
-        if p_header_size < 3 {
+        if p_header_size < 2 {
             p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
             return 0;
         }
 
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        let mut offset = 0usize;
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+        if l_tmp != 0 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"Cannot take in charge multiple data spanning\n",
+            );
+            return 1;
+        }
+
+        if p_header_size < 7 {
+            p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+            return 0;
+        }
+
+        let mut l_indix = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
 
-        if l_tmp != 1 {
+        let mut l_mcc_record = (*l_tcp).m_mcc_records;
+        let mut i = 0u32;
+        while i < (*l_tcp).m_nb_mcc_records {
+            if (*l_mcc_record).m_index == l_indix {
+                break;
+            }
+            l_mcc_record = l_mcc_record.add(1);
+            i = i.wrapping_add(1);
+        }
+
+        let mut l_new_mcc = 0;
+        if i == (*l_tcp).m_nb_mcc_records {
+            if (*l_tcp).m_nb_mcc_records == (*l_tcp).m_nb_max_mcc_records {
+                (*l_tcp).m_nb_max_mcc_records = (*l_tcp).m_nb_max_mcc_records.wrapping_add(10);
+                (*l_tcp).m_mcc_records_storage.resize(
+                    (*l_tcp).m_nb_max_mcc_records as usize,
+                    opj_simple_mcc_decorrelation_data::default(),
+                );
+                let new_mcc_records = (*l_tcp).m_mcc_records_storage.as_mut_ptr();
+                (*l_tcp).m_mcc_records = new_mcc_records;
+            }
+            l_mcc_record = (*l_tcp)
+                .m_mcc_records
+                .add((*l_tcp).m_nb_mcc_records as usize);
+            l_new_mcc = 1;
+        }
+        (*l_mcc_record).m_index = l_indix;
+
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+        if l_tmp != 0 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Cannot take in charge collections other than array decorrelation\n",
+                c"Cannot take in charge multiple data spanning\n",
             );
             return 1;
         }
 
-        let mut l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-        p_header_size = p_header_size.wrapping_sub(3);
-
-        let mut l_nb_bytes_by_comp = 1u32.wrapping_add(l_nb_comps >> 15);
-        (*l_mcc_record).m_nb_comps = l_nb_comps & 0x7fff;
-
-        if p_header_size
-            < l_nb_bytes_by_comp
-                .wrapping_mul((*l_mcc_record).m_nb_comps)
-                .wrapping_add(2)
-        {
-            p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
-            return 0;
-        }
-
-        p_header_size = p_header_size.wrapping_sub(
-            l_nb_bytes_by_comp
-                .wrapping_mul((*l_mcc_record).m_nb_comps)
-                .wrapping_add(2),
-        );
-
-        let mut j = 0u32;
-        while j < (*l_mcc_record).m_nb_comps {
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
-            offset += l_nb_bytes_by_comp as usize;
-            if l_tmp != j {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    c"Cannot take in charge collections with indix shuffle\n",
-                );
-                return 1;
-            }
-            j = j.wrapping_add(1);
-        }
-
-        l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        let l_nb_collections = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
         offset += 2;
 
-        l_nb_bytes_by_comp = 1u32.wrapping_add(l_nb_comps >> 15);
-        l_nb_comps &= 0x7fff;
-
-        if l_nb_comps != (*l_mcc_record).m_nb_comps {
+        if l_nb_collections > 1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Cannot take in charge collections without same number of indixes\n",
+                c"Cannot take in charge multiple collections\n",
             );
             return 1;
         }
 
-        if p_header_size
-            < l_nb_bytes_by_comp
-                .wrapping_mul((*l_mcc_record).m_nb_comps)
-                .wrapping_add(3)
-        {
+        p_header_size = p_header_size.wrapping_sub(7);
+
+        i = 0;
+        while i < l_nb_collections {
+            if p_header_size < 3 {
+                p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                return 0;
+            }
+
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+
+            if l_tmp != 1 {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"Cannot take in charge collections other than array decorrelation\n",
+                );
+                return 1;
+            }
+
+            let mut l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+            offset += 2;
+            p_header_size = p_header_size.wrapping_sub(3);
+
+            let mut l_nb_bytes_by_comp = 1u32.wrapping_add(l_nb_comps >> 15);
+            (*l_mcc_record).m_nb_comps = l_nb_comps & 0x7fff;
+
+            if p_header_size
+                < l_nb_bytes_by_comp
+                    .wrapping_mul((*l_mcc_record).m_nb_comps)
+                    .wrapping_add(2)
+            {
+                p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                return 0;
+            }
+
+            p_header_size = p_header_size.wrapping_sub(
+                l_nb_bytes_by_comp
+                    .wrapping_mul((*l_mcc_record).m_nb_comps)
+                    .wrapping_add(2),
+            );
+
+            let mut j = 0u32;
+            while j < (*l_mcc_record).m_nb_comps {
+                let l_tmp =
+                    cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
+                offset += l_nb_bytes_by_comp as usize;
+                if l_tmp != j {
+                    p_manager.emit(
+                        event::EventKind::Warning,
+                        c"Cannot take in charge collections with indix shuffle\n",
+                    );
+                    return 1;
+                }
+                j = j.wrapping_add(1);
+            }
+
+            l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+            offset += 2;
+
+            l_nb_bytes_by_comp = 1u32.wrapping_add(l_nb_comps >> 15);
+            l_nb_comps &= 0x7fff;
+
+            if l_nb_comps != (*l_mcc_record).m_nb_comps {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"Cannot take in charge collections without same number of indixes\n",
+                );
+                return 1;
+            }
+
+            if p_header_size
+                < l_nb_bytes_by_comp
+                    .wrapping_mul((*l_mcc_record).m_nb_comps)
+                    .wrapping_add(3)
+            {
+                p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                return 0;
+            }
+
+            p_header_size = p_header_size.wrapping_sub(
+                l_nb_bytes_by_comp
+                    .wrapping_mul((*l_mcc_record).m_nb_comps)
+                    .wrapping_add(3),
+            );
+
+            j = 0;
+            while j < (*l_mcc_record).m_nb_comps {
+                let l_tmp =
+                    cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
+                offset += l_nb_bytes_by_comp as usize;
+                if l_tmp != j {
+                    p_manager.emit(
+                        event::EventKind::Warning,
+                        c"Cannot take in charge collections with indix shuffle\n",
+                    );
+                    return 1;
+                }
+                j = j.wrapping_add(1);
+            }
+
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 3);
+            offset += 3;
+
+            (*l_mcc_record).m_is_irreversible = ((l_tmp >> 16) & 1) == 0;
+            (*l_mcc_record).m_decorrelation_array = core::ptr::null_mut();
+            (*l_mcc_record).m_offset_array = core::ptr::null_mut();
+
+            l_indix = l_tmp & 0xff;
+            if l_indix != 0 {
+                let mut l_mct_data = (*l_tcp).m_mct_records;
+                j = 0;
+                while j < (*l_tcp).m_nb_mct_records {
+                    if (*l_mct_data).m_index == l_indix {
+                        (*l_mcc_record).m_decorrelation_array = l_mct_data;
+                        break;
+                    }
+                    l_mct_data = l_mct_data.add(1);
+                    j = j.wrapping_add(1);
+                }
+
+                if (*l_mcc_record).m_decorrelation_array.is_null() {
+                    p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                    return 0;
+                }
+            }
+
+            l_indix = (l_tmp >> 8) & 0xff;
+            if l_indix != 0 {
+                let mut l_mct_data = (*l_tcp).m_mct_records;
+                j = 0;
+                while j < (*l_tcp).m_nb_mct_records {
+                    if (*l_mct_data).m_index == l_indix {
+                        (*l_mcc_record).m_offset_array = l_mct_data;
+                        break;
+                    }
+                    l_mct_data = l_mct_data.add(1);
+                    j = j.wrapping_add(1);
+                }
+
+                if (*l_mcc_record).m_offset_array.is_null() {
+                    p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                    return 0;
+                }
+            }
+
+            i = i.wrapping_add(1);
+        }
+
+        if p_header_size != 0 {
             p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
             return 0;
         }
 
-        p_header_size = p_header_size.wrapping_sub(
-            l_nb_bytes_by_comp
-                .wrapping_mul((*l_mcc_record).m_nb_comps)
-                .wrapping_add(3),
-        );
-
-        j = 0;
-        while j < (*l_mcc_record).m_nb_comps {
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
-            offset += l_nb_bytes_by_comp as usize;
-            if l_tmp != j {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    c"Cannot take in charge collections with indix shuffle\n",
-                );
-                return 1;
-            }
-            j = j.wrapping_add(1);
+        if l_new_mcc != 0 {
+            (*l_tcp).m_nb_mcc_records = (*l_tcp).m_nb_mcc_records.wrapping_add(1);
         }
 
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 3);
-        offset += 3;
-
-        (*l_mcc_record).m_is_irreversible = ((l_tmp >> 16) & 1) == 0;
-        (*l_mcc_record).m_decorrelation_array = core::ptr::null_mut();
-        (*l_mcc_record).m_offset_array = core::ptr::null_mut();
-
-        l_indix = l_tmp & 0xff;
-        if l_indix != 0 {
-            let mut l_mct_data = (*l_tcp).m_mct_records;
-            j = 0;
-            while j < (*l_tcp).m_nb_mct_records {
-                if (*l_mct_data).m_index == l_indix {
-                    (*l_mcc_record).m_decorrelation_array = l_mct_data;
-                    break;
-                }
-                l_mct_data = l_mct_data.add(1);
-                j = j.wrapping_add(1);
-            }
-
-            if (*l_mcc_record).m_decorrelation_array.is_null() {
-                p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
-                return 0;
-            }
-        }
-
-        l_indix = (l_tmp >> 8) & 0xff;
-        if l_indix != 0 {
-            let mut l_mct_data = (*l_tcp).m_mct_records;
-            j = 0;
-            while j < (*l_tcp).m_nb_mct_records {
-                if (*l_mct_data).m_index == l_indix {
-                    (*l_mcc_record).m_offset_array = l_mct_data;
-                    break;
-                }
-                l_mct_data = l_mct_data.add(1);
-                j = j.wrapping_add(1);
-            }
-
-            if (*l_mcc_record).m_offset_array.is_null() {
-                p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
-                return 0;
-            }
-        }
-
-        i = i.wrapping_add(1);
+        1
     }
-
-    if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
-        return 0;
-    }
-
-    if l_new_mcc != 0 {
-        (*l_tcp).m_nb_mcc_records = (*l_tcp).m_nb_mcc_records.wrapping_add(1);
-    }
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_write_mco` (openjpeg/src/lib/openjp2/j2k.c:6347).
 pub unsafe fn opj_j2k_write_mco(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    let l_mco_size = 5u32.wrapping_add((*l_tcp).m_nb_mcc_records);
+) -> bool {
+    unsafe {
+        let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        let l_mco_size = 5u32.wrapping_add((*l_tcp).m_nb_mcc_records);
 
-    if l_mco_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
-        p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .resize(l_mco_size as usize, 0);
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .as_mut_ptr();
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mco_size;
-    }
+        if l_mco_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
+            p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .resize(l_mco_size as usize, 0);
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .as_mut_ptr();
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mco_size;
+        }
 
-    let l_current_data = core::slice::from_raw_parts_mut(
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-        l_mco_size as usize,
-    );
-    let mut offset = 0usize;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCO, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mco_size.wrapping_sub(2), 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], (*l_tcp).m_nb_mcc_records, 1);
-    offset += 1;
-
-    let mut l_mcc_record = (*l_tcp).m_mcc_records;
-    for _ in 0..(*l_tcp).m_nb_mcc_records {
-        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], (*l_mcc_record).m_index, 1);
+        let l_current_data = core::slice::from_raw_parts_mut(
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
+            l_mco_size as usize,
+        );
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCO, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mco_size.wrapping_sub(2), 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], (*l_tcp).m_nb_mcc_records, 1);
         offset += 1;
-        l_mcc_record = l_mcc_record.add(1);
-    }
 
-    if p_stream.write(&l_current_data[..l_mco_size as usize], p_manager) != Ok(l_mco_size as usize)
-    {
-        return false;
-    }
+        let mut l_mcc_record = (*l_tcp).m_mcc_records;
+        for _ in 0..(*l_tcp).m_nb_mcc_records {
+            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], (*l_mcc_record).m_index, 1);
+            offset += 1;
+            l_mcc_record = l_mcc_record.add(1);
+        }
 
-    true
-}}
+        if p_stream.write(&l_current_data[..l_mco_size as usize], p_manager)
+            != Ok(l_mco_size as usize)
+        {
+            return false;
+        }
+
+        true
+    }
+}
 
 /// Original C function: `opj_j2k_read_mco` (openjpeg/src/lib/openjp2/j2k.c:6418).
 pub unsafe fn opj_j2k_read_mco(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap() as *mut opj_tcp
+        };
 
-    if p_header_size < 1 {
-        p_manager.emit(event::EventKind::Error, c"Error reading MCO marker\n");
-        return 0;
-    }
-
-    let mut offset = 0usize;
-    let l_nb_stages = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-
-    if l_nb_stages > 1 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Cannot take in charge multiple transformation stages.\n",
-        );
-        return 1;
-    }
-
-    if p_header_size != l_nb_stages.wrapping_add(1) {
-        p_manager.emit(event::EventKind::Warning, c"Error reading MCO marker\n");
-        return 0;
-    }
-
-    let mut l_tccp = (*l_tcp).tccps;
-    for _ in 0..l_image.numcomps {
-        (*l_tccp).m_dc_level_shift = 0;
-        l_tccp = l_tccp.add(1);
-    }
-
-    (*l_tcp).m_mct_decoding_matrix_storage.clear();
-    (*l_tcp).m_mct_decoding_matrix = core::ptr::null_mut();
-
-    for _ in 0..l_nb_stages {
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-
-        if !opj_j2k_add_mct(&mut *l_tcp, l_image, l_tmp) {
+        if p_header_size < 1 {
+            p_manager.emit(event::EventKind::Error, c"Error reading MCO marker\n");
             return 0;
         }
-    }
 
-    1
-}}
+        let mut offset = 0usize;
+        let l_nb_stages = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+
+        if l_nb_stages > 1 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"Cannot take in charge multiple transformation stages.\n",
+            );
+            return 1;
+        }
+
+        if p_header_size != l_nb_stages.wrapping_add(1) {
+            p_manager.emit(event::EventKind::Warning, c"Error reading MCO marker\n");
+            return 0;
+        }
+
+        let mut l_tccp = (*l_tcp).tccps;
+        for _ in 0..l_image.numcomps {
+            (*l_tccp).m_dc_level_shift = 0;
+            l_tccp = l_tccp.add(1);
+        }
+
+        (*l_tcp).m_mct_decoding_matrix_storage.clear();
+        (*l_tcp).m_mct_decoding_matrix = core::ptr::null_mut();
+
+        for _ in 0..l_nb_stages {
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+
+            if !opj_j2k_add_mct(&mut *l_tcp, l_image, l_tmp) {
+                return 0;
+            }
+        }
+
+        1
+    }
+}
 
 /// Original C function: `opj_j2k_add_mct` (openjpeg/src/lib/openjp2/j2k.c:6484).
 pub unsafe fn opj_j2k_add_mct(
     p_tcp: &mut opj_tcp,
     p_image: &openjpeg::opj_image,
     p_index: u32,
-) -> bool { unsafe {
-    let mut i = 0u32;
-    let l_mcc_record = p_tcp.m_mcc_records;
+) -> bool {
+    unsafe {
+        let mut i = 0u32;
+        let l_mcc_record = p_tcp.m_mcc_records;
 
-    while i < p_tcp.m_nb_mcc_records {
-        if (*l_mcc_record).m_index == p_index {
-            break;
+        while i < p_tcp.m_nb_mcc_records {
+            if (*l_mcc_record).m_index == p_index {
+                break;
+            }
+            i = i.wrapping_add(1);
         }
-        i = i.wrapping_add(1);
+
+        if i == p_tcp.m_nb_mcc_records {
+            return true;
+        }
+
+        if (*l_mcc_record).m_nb_comps != p_image.numcomps {
+            return true;
+        }
+
+        let l_deco_array = (*l_mcc_record).m_decorrelation_array;
+        if !l_deco_array.is_null() {
+            let l_element_type = (*l_deco_array).m_element_type as usize;
+            let l_element_size = match l_element_type {
+                0 => 2u32,
+                1 => 4u32,
+                2 => 4u32,
+                3 => 8u32,
+                _ => return false,
+            };
+            let l_data_size = l_element_size
+                .wrapping_mul(p_image.numcomps)
+                .wrapping_mul(p_image.numcomps);
+            if (*l_deco_array).m_data_size != l_data_size {
+                return false;
+            }
+
+            let l_nb_elem = p_image.numcomps.wrapping_mul(p_image.numcomps);
+            let l_mct_size = l_nb_elem.wrapping_mul(core::mem::size_of::<f32>() as u32);
+            let _ = l_mct_size;
+            p_tcp
+                .m_mct_decoding_matrix_storage
+                .resize(l_nb_elem as usize, 0.0);
+            p_tcp.m_mct_decoding_matrix = p_tcp.m_mct_decoding_matrix_storage.as_mut_ptr();
+
+            let l_deco_data = core::slice::from_raw_parts(
+                (*l_deco_array).m_data as *const u8,
+                (*l_deco_array).m_data_size as usize,
+            );
+            let l_mct_decoding_matrix =
+                core::slice::from_raw_parts_mut(p_tcp.m_mct_decoding_matrix, l_nb_elem as usize);
+            match l_element_type {
+                0 => opj_j2k_read_int16_to_float(l_deco_data, l_mct_decoding_matrix),
+                1 => opj_j2k_read_int32_to_float(l_deco_data, l_mct_decoding_matrix),
+                2 => opj_j2k_read_float32_to_float(l_deco_data, l_mct_decoding_matrix),
+                3 => opj_j2k_read_float64_to_float(l_deco_data, l_mct_decoding_matrix),
+                _ => return false,
+            }
+        }
+
+        let l_offset_array = (*l_mcc_record).m_offset_array;
+        if !l_offset_array.is_null() {
+            let l_element_type = (*l_offset_array).m_element_type as usize;
+            let l_element_size = match l_element_type {
+                0 => 2u32,
+                1 => 4u32,
+                2 => 4u32,
+                3 => 8u32,
+                _ => return false,
+            };
+            let l_data_size = l_element_size.wrapping_mul(p_image.numcomps);
+            if (*l_offset_array).m_data_size != l_data_size {
+                return false;
+            }
+
+            let l_nb_elem = p_image.numcomps;
+            let mut l_offset_storage = vec![0i32; l_nb_elem as usize];
+            let l_offset_data = l_offset_storage.as_mut_ptr();
+
+            let l_offset_src_data = core::slice::from_raw_parts(
+                (*l_offset_array).m_data as *const u8,
+                (*l_offset_array).m_data_size as usize,
+            );
+            match l_element_type {
+                0 => {
+                    opj_j2k_read_int16_to_int32(l_offset_src_data, l_offset_storage.as_mut_slice())
+                }
+                1 => {
+                    opj_j2k_read_int32_to_int32(l_offset_src_data, l_offset_storage.as_mut_slice())
+                }
+                2 => opj_j2k_read_float32_to_int32(
+                    l_offset_src_data,
+                    l_offset_storage.as_mut_slice(),
+                ),
+                3 => opj_j2k_read_float64_to_int32(
+                    l_offset_src_data,
+                    l_offset_storage.as_mut_slice(),
+                ),
+                _ => return false,
+            }
+
+            let mut l_tccp = p_tcp.tccps;
+            let mut l_current_offset_data = l_offset_data;
+            for _ in 0..p_image.numcomps {
+                (*l_tccp).m_dc_level_shift = *l_current_offset_data;
+                l_current_offset_data = l_current_offset_data.add(1);
+                l_tccp = l_tccp.add(1);
+            }
+        }
+
+        true
     }
-
-    if i == p_tcp.m_nb_mcc_records {
-        return true;
-    }
-
-    if (*l_mcc_record).m_nb_comps != p_image.numcomps {
-        return true;
-    }
-
-    let l_deco_array = (*l_mcc_record).m_decorrelation_array;
-    if !l_deco_array.is_null() {
-        let l_element_type = (*l_deco_array).m_element_type as usize;
-        let l_element_size = match l_element_type {
-            0 => 2u32,
-            1 => 4u32,
-            2 => 4u32,
-            3 => 8u32,
-            _ => return false,
-        };
-        let l_data_size = l_element_size
-            .wrapping_mul(p_image.numcomps)
-            .wrapping_mul(p_image.numcomps);
-        if (*l_deco_array).m_data_size != l_data_size {
-            return false;
-        }
-
-        let l_nb_elem = p_image.numcomps.wrapping_mul(p_image.numcomps);
-        let l_mct_size = l_nb_elem.wrapping_mul(core::mem::size_of::<f32>() as u32);
-        let _ = l_mct_size;
-        p_tcp
-            .m_mct_decoding_matrix_storage
-            .resize(l_nb_elem as usize, 0.0);
-        p_tcp.m_mct_decoding_matrix = p_tcp.m_mct_decoding_matrix_storage.as_mut_ptr();
-
-        let l_deco_data = core::slice::from_raw_parts(
-            (*l_deco_array).m_data as *const u8,
-            (*l_deco_array).m_data_size as usize,
-        );
-        let l_mct_decoding_matrix =
-            core::slice::from_raw_parts_mut(p_tcp.m_mct_decoding_matrix, l_nb_elem as usize);
-        match l_element_type {
-            0 => opj_j2k_read_int16_to_float(l_deco_data, l_mct_decoding_matrix),
-            1 => opj_j2k_read_int32_to_float(l_deco_data, l_mct_decoding_matrix),
-            2 => opj_j2k_read_float32_to_float(l_deco_data, l_mct_decoding_matrix),
-            3 => opj_j2k_read_float64_to_float(l_deco_data, l_mct_decoding_matrix),
-            _ => return false,
-        }
-    }
-
-    let l_offset_array = (*l_mcc_record).m_offset_array;
-    if !l_offset_array.is_null() {
-        let l_element_type = (*l_offset_array).m_element_type as usize;
-        let l_element_size = match l_element_type {
-            0 => 2u32,
-            1 => 4u32,
-            2 => 4u32,
-            3 => 8u32,
-            _ => return false,
-        };
-        let l_data_size = l_element_size.wrapping_mul(p_image.numcomps);
-        if (*l_offset_array).m_data_size != l_data_size {
-            return false;
-        }
-
-        let l_nb_elem = p_image.numcomps;
-        let mut l_offset_storage = vec![0i32; l_nb_elem as usize];
-        let l_offset_data = l_offset_storage.as_mut_ptr();
-
-        let l_offset_src_data = core::slice::from_raw_parts(
-            (*l_offset_array).m_data as *const u8,
-            (*l_offset_array).m_data_size as usize,
-        );
-        match l_element_type {
-            0 => opj_j2k_read_int16_to_int32(l_offset_src_data, l_offset_storage.as_mut_slice()),
-            1 => opj_j2k_read_int32_to_int32(l_offset_src_data, l_offset_storage.as_mut_slice()),
-            2 => opj_j2k_read_float32_to_int32(l_offset_src_data, l_offset_storage.as_mut_slice()),
-            3 => opj_j2k_read_float64_to_int32(l_offset_src_data, l_offset_storage.as_mut_slice()),
-            _ => return false,
-        }
-
-        let mut l_tccp = p_tcp.tccps;
-        let mut l_current_offset_data = l_offset_data;
-        for _ in 0..p_image.numcomps {
-            (*l_tccp).m_dc_level_shift = *l_current_offset_data;
-            l_current_offset_data = l_current_offset_data.add(1);
-            l_tccp = l_tccp.add(1);
-        }
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_write_cbd` (openjpeg/src/lib/openjp2/j2k.c:6571).
 pub unsafe fn opj_j2k_write_cbd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
-    let l_cbd_size = 6u32.wrapping_add(l_image.numcomps);
+) -> bool {
+    unsafe {
+        let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
+        let l_cbd_size = 6u32.wrapping_add(l_image.numcomps);
 
-    if l_cbd_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
-        p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .resize(l_cbd_size as usize, 0);
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .as_mut_ptr();
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_cbd_size;
-    }
+        if l_cbd_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
+            p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .resize(l_cbd_size as usize, 0);
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .as_mut_ptr();
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_cbd_size;
+        }
 
-    let l_current_data = core::slice::from_raw_parts_mut(
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-        l_cbd_size as usize,
-    );
-    let mut offset = 0usize;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_CBD, 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_cbd_size.wrapping_sub(2), 2);
-    offset += 2;
-    cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_image.numcomps, 2);
-    offset += 2;
-
-    let mut l_comp = l_image.comps;
-    for _ in 0..l_image.numcomps {
-        cio::opj_write_bytes_be_buf(
-            &mut l_current_data[offset..],
-            ((*l_comp).sgnd << 7) | ((*l_comp).prec.wrapping_sub(1)),
-            1,
+        let l_current_data = core::slice::from_raw_parts_mut(
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
+            l_cbd_size as usize,
         );
-        offset += 1;
-        l_comp = l_comp.add(1);
-    }
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_CBD, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_cbd_size.wrapping_sub(2), 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_image.numcomps, 2);
+        offset += 2;
 
-    if p_stream.write(&l_current_data[..l_cbd_size as usize], p_manager) != Ok(l_cbd_size as usize)
-    {
-        return false;
-    }
+        let mut l_comp = l_image.comps;
+        for _ in 0..l_image.numcomps {
+            cio::opj_write_bytes_be_buf(
+                &mut l_current_data[offset..],
+                ((*l_comp).sgnd << 7) | ((*l_comp).prec.wrapping_sub(1)),
+                1,
+            );
+            offset += 1;
+            l_comp = l_comp.add(1);
+        }
 
-    true
-}}
+        if p_stream.write(&l_current_data[..l_cbd_size as usize], p_manager)
+            != Ok(l_cbd_size as usize)
+        {
+            return false;
+        }
+
+        true
+    }
+}
 
 /// Original C function: `opj_j2k_read_cbd` (openjpeg/src/lib/openjp2/j2k.c:6640).
 pub unsafe fn opj_j2k_read_cbd(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let p_header_size = p_header_data.len() as u32;
-    let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
-    let l_num_comp = l_image.numcomps;
+) -> i32 {
+    unsafe {
+        let p_header_size = p_header_data.len() as u32;
+        let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
+        let l_num_comp = l_image.numcomps;
 
-    if p_header_size != l_num_comp.wrapping_add(2) {
-        p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
-        return 0;
-    }
-
-    let mut offset = 0usize;
-    let l_nb_comp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-
-    if l_nb_comp != l_num_comp {
-        p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
-        return 0;
-    }
-
-    let mut l_comp = l_image.comps;
-    for i in 0..l_num_comp {
-        let l_comp_def = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-
-        (*l_comp).sgnd = (l_comp_def >> 7) & 1;
-        (*l_comp).prec = (l_comp_def & 0x7f).wrapping_add(1);
-
-        if (*l_comp).prec > 31 {
-            let _ = i;
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid values for component precision in CBD marker\n",
-            );
+        if p_header_size != l_num_comp.wrapping_add(2) {
+            p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
             return 0;
         }
-        l_comp = l_comp.add(1);
-    }
 
-    1
-}}
+        let mut offset = 0usize;
+        let l_nb_comp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+
+        if l_nb_comp != l_num_comp {
+            p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
+            return 0;
+        }
+
+        let mut l_comp = l_image.comps;
+        for i in 0..l_num_comp {
+            let l_comp_def = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+
+            (*l_comp).sgnd = (l_comp_def >> 7) & 1;
+            (*l_comp).prec = (l_comp_def & 0x7f).wrapping_add(1);
+
+            if (*l_comp).prec > 31 {
+                let _ = i;
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Invalid values for component precision in CBD marker\n",
+                );
+                return 0;
+            }
+            l_comp = l_comp.add(1);
+        }
+
+        1
+    }
+}
 
 /// Original C function: `opj_j2k_read_cap` (openjpeg/src/lib/openjp2/j2k.c:6701).
 pub unsafe fn opj_j2k_read_cap(
@@ -5001,39 +5104,43 @@ pub unsafe fn opj_j2k_get_default_thread_count() -> usize {
 }
 
 /// Original C function: `opj_j2k_create_compress` (openjpeg/src/lib/openjp2/j2k.c:6823).
-pub unsafe fn opj_j2k_create_compress() -> Box<opj_j2k> { unsafe {
-    let mut j2k = Box::new(opj_j2k::default());
-    let l_j2k = j2k.as_mut() as *mut opj_j2k;
+pub unsafe fn opj_j2k_create_compress() -> Box<opj_j2k> {
+    unsafe {
+        let mut j2k = Box::new(opj_j2k::default());
+        let l_j2k = j2k.as_mut() as *mut opj_j2k;
 
-    (*l_j2k).m_is_decoder = false;
-    (*l_j2k).m_cp.m_is_decoder = false;
+        (*l_j2k).m_is_decoder = false;
+        (*l_j2k).m_cp.m_is_decoder = false;
 
-    (*l_j2k)
-        .m_specific_param
-        .m_encoder
-        .m_header_tile_data_storage
-        .resize(OPJ_J2K_DEFAULT_HEADER_SIZE, 0);
-    (*l_j2k).m_specific_param.m_encoder.m_header_tile_data = (*l_j2k)
-        .m_specific_param
-        .m_encoder
-        .m_header_tile_data_storage
-        .as_mut_ptr();
+        (*l_j2k)
+            .m_specific_param
+            .m_encoder
+            .m_header_tile_data_storage
+            .resize(OPJ_J2K_DEFAULT_HEADER_SIZE, 0);
+        (*l_j2k).m_specific_param.m_encoder.m_header_tile_data = (*l_j2k)
+            .m_specific_param
+            .m_encoder
+            .m_header_tile_data_storage
+            .as_mut_ptr();
 
-    (*l_j2k).m_specific_param.m_encoder.m_header_tile_data_size =
-        OPJ_J2K_DEFAULT_HEADER_SIZE as u32;
+        (*l_j2k).m_specific_param.m_encoder.m_header_tile_data_size =
+            OPJ_J2K_DEFAULT_HEADER_SIZE as u32;
 
-    (*l_j2k).m_validation_list = Some(function_list::ProcedureList::default());
-    (*l_j2k).m_procedure_list = Some(function_list::ProcedureList::default());
+        (*l_j2k).m_validation_list = Some(function_list::ProcedureList::default());
+        (*l_j2k).m_procedure_list = Some(function_list::ProcedureList::default());
 
-    (*l_j2k).m_tp = Some(
-        thread::opj_thread_pool_create(opj_j2k_get_default_thread_count()).unwrap_or_else(|_| {
-            thread::opj_thread_pool_create(0)
-                .expect("single-thread fallback pool creation is infallible")
-        }),
-    );
+        (*l_j2k).m_tp = Some(
+            thread::opj_thread_pool_create(opj_j2k_get_default_thread_count()).unwrap_or_else(
+                |_| {
+                    thread::opj_thread_pool_create(0)
+                        .expect("single-thread fallback pool creation is infallible")
+                },
+            ),
+        );
 
-    j2k
-}}
+        j2k
+    }
+}
 
 /// Original C function: `opj_j2k_initialise_4K_poc` (openjpeg/src/lib/openjp2/j2k.c:6870).
 pub fn opj_j2k_initialise_4_k_poc(poc: &mut [openjpeg::opj_poc], numres: i32) -> u32 {
@@ -5299,72 +5406,74 @@ pub unsafe fn opj_j2k_get_imf_max_nl(
 pub unsafe fn opj_j2k_set_imf_parameters(
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
-) { unsafe {
-    let rsiz = parameters.rsiz;
-    let profile = rsiz & 0xff00;
+) {
+    unsafe {
+        let rsiz = parameters.rsiz;
+        let profile = rsiz & 0xff00;
 
-    if parameters.cblockw_init == OPJ_COMP_PARAM_DEFAULT_CBLOCKW
-        && parameters.cblockh_init == OPJ_COMP_PARAM_DEFAULT_CBLOCKH
-    {
-        parameters.cblockw_init = 32;
-        parameters.cblockh_init = 32;
-    }
-
-    parameters.tp_flag = b'C' as i8;
-    parameters.tp_on = 1;
-
-    if parameters.prog_order == Lrcp {
-        parameters.prog_order = Cprl;
-    }
-
-    if profile == OPJ_PROFILE_IMF_2K
-        || profile == OPJ_PROFILE_IMF_4K
-        || profile == OPJ_PROFILE_IMF_8K
-    {
-        parameters.irreversible = true;
-    }
-
-    if parameters.numresolution == OPJ_COMP_PARAM_DEFAULT_NUMRESOLUTION
-        && image.x0 == 0
-        && image.y0 == 0
-    {
-        let max_nl = opj_j2k_get_imf_max_nl(parameters, image);
-        if max_nl >= 0 && parameters.numresolution > max_nl {
-            parameters.numresolution = max_nl + 1;
+        if parameters.cblockw_init == OPJ_COMP_PARAM_DEFAULT_CBLOCKW
+            && parameters.cblockh_init == OPJ_COMP_PARAM_DEFAULT_CBLOCKH
+        {
+            parameters.cblockw_init = 32;
+            parameters.cblockh_init = 32;
         }
 
-        if !parameters.tile_size_on {
-            while parameters.numresolution > 0 {
-                if image.x1 < (1_u32 << (parameters.numresolution as u32 - 1)) {
-                    parameters.numresolution -= 1;
-                    continue;
+        parameters.tp_flag = b'C' as i8;
+        parameters.tp_on = 1;
+
+        if parameters.prog_order == Lrcp {
+            parameters.prog_order = Cprl;
+        }
+
+        if profile == OPJ_PROFILE_IMF_2K
+            || profile == OPJ_PROFILE_IMF_4K
+            || profile == OPJ_PROFILE_IMF_8K
+        {
+            parameters.irreversible = true;
+        }
+
+        if parameters.numresolution == OPJ_COMP_PARAM_DEFAULT_NUMRESOLUTION
+            && image.x0 == 0
+            && image.y0 == 0
+        {
+            let max_nl = opj_j2k_get_imf_max_nl(parameters, image);
+            if max_nl >= 0 && parameters.numresolution > max_nl {
+                parameters.numresolution = max_nl + 1;
+            }
+
+            if !parameters.tile_size_on {
+                while parameters.numresolution > 0 {
+                    if image.x1 < (1_u32 << (parameters.numresolution as u32 - 1)) {
+                        parameters.numresolution -= 1;
+                        continue;
+                    }
+                    if image.y1 < (1_u32 << (parameters.numresolution as u32 - 1)) {
+                        parameters.numresolution -= 1;
+                        continue;
+                    }
+                    break;
                 }
-                if image.y1 < (1_u32 << (parameters.numresolution as u32 - 1)) {
-                    parameters.numresolution -= 1;
-                    continue;
+            }
+        }
+
+        if parameters.csty == 0 {
+            parameters.csty |= J2K_CP_CSTY_PRT as i32;
+            if parameters.numresolution == 1 {
+                parameters.res_spec = 1;
+                parameters.prcw_init[0] = 128;
+                parameters.prch_init[0] = 128;
+            } else {
+                let mut i = 0;
+                parameters.res_spec = parameters.numresolution - 1;
+                while i < parameters.res_spec {
+                    parameters.prcw_init[i as usize] = 256;
+                    parameters.prch_init[i as usize] = 256;
+                    i += 1;
                 }
-                break;
             }
         }
     }
-
-    if parameters.csty == 0 {
-        parameters.csty |= J2K_CP_CSTY_PRT as i32;
-        if parameters.numresolution == 1 {
-            parameters.res_spec = 1;
-            parameters.prcw_init[0] = 128;
-            parameters.prch_init[0] = 128;
-        } else {
-            let mut i = 0;
-            parameters.res_spec = parameters.numresolution - 1;
-            while i < parameters.res_spec {
-                parameters.prcw_init[i as usize] = 256;
-                parameters.prch_init[i as usize] = 256;
-                i += 1;
-            }
-        }
-    }
-}}
+}
 
 /// Original C function: `opj_j2k_is_imf_compliant` (openjpeg/src/lib/openjp2/j2k.c:7240).
 pub unsafe fn opj_j2k_is_imf_compliant(
@@ -5747,628 +5856,635 @@ pub unsafe fn opj_j2k_setup_encoder(
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    if parameters.numresolution <= 0 || parameters.numresolution > OPJ_J2K_MAXRLVLS as i32 {
-        p_manager.emit(event::EventKind::Error, c"Invalid number of resolutions\n");
-        return false;
-    }
-    if parameters.cblockw_init < 4 || parameters.cblockw_init > 1024 {
-        p_manager.emit(event::EventKind::Error, c"Invalid value for cblockw_init\n");
-        return false;
-    }
-    if parameters.cblockh_init < 4 || parameters.cblockh_init > 1024 {
-        p_manager.emit(event::EventKind::Error, c"Invalid value for cblockh_init\n");
-        return false;
-    }
-    if parameters.cblockw_init * parameters.cblockh_init > 4096 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Invalid value for cblockw_init * cblockh_init\n",
-        );
-        return false;
-    }
-
-    let cblkw = parameters.cblockw_init.checked_ilog2().unwrap_or(0);
-    let cblkh = parameters.cblockh_init.checked_ilog2().unwrap_or(0);
-    if parameters.cblockw_init != (1 << cblkw) {
-        p_manager.emit(event::EventKind::Error, c"Invalid value for cblockw_init\n");
-        return false;
-    }
-    if parameters.cblockh_init != (1 << cblkh) {
-        p_manager.emit(event::EventKind::Error, c"Invalid value for cblockh_init\n");
-        return false;
-    }
-
-    if parameters.cp_fixed_alloc {
-        if parameters.cp_matrice.is_null() {
+) -> bool {
+    unsafe {
+        if parameters.numresolution <= 0 || parameters.numresolution > OPJ_J2K_MAXRLVLS as i32 {
+            p_manager.emit(event::EventKind::Error, c"Invalid number of resolutions\n");
+            return false;
+        }
+        if parameters.cblockw_init < 4 || parameters.cblockw_init > 1024 {
+            p_manager.emit(event::EventKind::Error, c"Invalid value for cblockw_init\n");
+            return false;
+        }
+        if parameters.cblockh_init < 4 || parameters.cblockh_init > 1024 {
+            p_manager.emit(event::EventKind::Error, c"Invalid value for cblockh_init\n");
+            return false;
+        }
+        if parameters.cblockw_init * parameters.cblockh_init > 4096 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"cp_fixed_alloc set, but cp_matrice missing\n",
+                c"Invalid value for cblockw_init * cblockh_init\n",
             );
             return false;
         }
-        if parameters.tcp_numlayers > J2K_TCD_MATRIX_MAX_LAYER_COUNT {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"tcp_numlayers is too large for fixed allocation\n",
-            );
+
+        let cblkw = parameters.cblockw_init.checked_ilog2().unwrap_or(0);
+        let cblkh = parameters.cblockh_init.checked_ilog2().unwrap_or(0);
+        if parameters.cblockw_init != (1 << cblkw) {
+            p_manager.emit(event::EventKind::Error, c"Invalid value for cblockw_init\n");
             return false;
         }
-        if parameters.numresolution > J2K_TCD_MATRIX_MAX_RESOLUTION_COUNT {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"numresolution is too large for fixed allocation\n",
-            );
+        if parameters.cblockh_init != (1 << cblkh) {
+            p_manager.emit(event::EventKind::Error, c"Invalid value for cblockh_init\n");
             return false;
         }
-    }
 
-    p_j2k.m_specific_param.m_encoder.m_nb_comps = image.numcomps;
-    let cp = &mut p_j2k.m_cp;
-    cp.tw = 1;
-    cp.th = 1;
-
-    if parameters.rsiz == OPJ_PROFILE_NONE {
-        let mut deprecated_used = 0;
-        match parameters.cp_cinema {
-            OPJ_CINEMA2K_24 => {
-                parameters.rsiz = OPJ_PROFILE_CINEMA_2K;
-                parameters.max_cs_size = OPJ_CINEMA_24_CS;
-                parameters.max_comp_size = OPJ_CINEMA_24_COMP;
-                deprecated_used = 1;
+        if parameters.cp_fixed_alloc {
+            if parameters.cp_matrice.is_null() {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"cp_fixed_alloc set, but cp_matrice missing\n",
+                );
+                return false;
             }
-            OPJ_CINEMA2K_48 => {
-                parameters.rsiz = OPJ_PROFILE_CINEMA_2K;
-                parameters.max_cs_size = OPJ_CINEMA_48_CS;
-                parameters.max_comp_size = OPJ_CINEMA_48_COMP;
-                deprecated_used = 1;
+            if parameters.tcp_numlayers > J2K_TCD_MATRIX_MAX_LAYER_COUNT {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"tcp_numlayers is too large for fixed allocation\n",
+                );
+                return false;
             }
-            OPJ_CINEMA4K_24 => {
-                parameters.rsiz = OPJ_PROFILE_CINEMA_4K;
-                parameters.max_cs_size = OPJ_CINEMA_24_CS;
-                parameters.max_comp_size = OPJ_CINEMA_24_COMP;
-                deprecated_used = 1;
+            if parameters.numresolution > J2K_TCD_MATRIX_MAX_RESOLUTION_COUNT {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"numresolution is too large for fixed allocation\n",
+                );
+                return false;
             }
-            _ => {}
         }
-        match parameters.cp_rsiz {
-            OPJ_CINEMA2K => {
-                parameters.rsiz = OPJ_PROFILE_CINEMA_2K;
-                deprecated_used = 1;
-            }
-            OPJ_CINEMA4K => {
-                parameters.rsiz = OPJ_PROFILE_CINEMA_4K;
-                deprecated_used = 1;
-            }
-            OPJ_MCT => {
-                parameters.rsiz = OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT;
-                deprecated_used = 1;
-            }
-            OPJ_STD_RSIZ => {}
-            _ => {}
-        }
-        if deprecated_used != 0 {
-            p_manager.emit(
-                event::EventKind::Warning,
-                c"Deprecated fields cp_cinema or cp_rsiz are used\n",
-            );
-        }
-    }
 
-    if parameters.tcp_numlayers == 0 {
-        parameters.tcp_numlayers = 1;
-        parameters.cp_disto_alloc = true;
-        parameters.tcp_rates[0] = 0.0;
-    }
+        p_j2k.m_specific_param.m_encoder.m_nb_comps = image.numcomps;
+        let cp = &mut p_j2k.m_cp;
+        cp.tw = 1;
+        cp.th = 1;
 
-    if parameters.cp_disto_alloc {
-        let mut i = 1u32;
-        while i < parameters.tcp_numlayers as u32 {
-            let mut rate_i_corr = parameters.tcp_rates[i as usize];
-            let mut rate_i_m_1_corr = parameters.tcp_rates[i as usize - 1];
-            if rate_i_corr <= 1.0 {
-                rate_i_corr = 1.0;
+        if parameters.rsiz == OPJ_PROFILE_NONE {
+            let mut deprecated_used = 0;
+            match parameters.cp_cinema {
+                OPJ_CINEMA2K_24 => {
+                    parameters.rsiz = OPJ_PROFILE_CINEMA_2K;
+                    parameters.max_cs_size = OPJ_CINEMA_24_CS;
+                    parameters.max_comp_size = OPJ_CINEMA_24_COMP;
+                    deprecated_used = 1;
+                }
+                OPJ_CINEMA2K_48 => {
+                    parameters.rsiz = OPJ_PROFILE_CINEMA_2K;
+                    parameters.max_cs_size = OPJ_CINEMA_48_CS;
+                    parameters.max_comp_size = OPJ_CINEMA_48_COMP;
+                    deprecated_used = 1;
+                }
+                OPJ_CINEMA4K_24 => {
+                    parameters.rsiz = OPJ_PROFILE_CINEMA_4K;
+                    parameters.max_cs_size = OPJ_CINEMA_24_CS;
+                    parameters.max_comp_size = OPJ_CINEMA_24_COMP;
+                    deprecated_used = 1;
+                }
+                _ => {}
             }
-            if rate_i_m_1_corr <= 1.0 {
-                rate_i_m_1_corr = 1.0;
+            match parameters.cp_rsiz {
+                OPJ_CINEMA2K => {
+                    parameters.rsiz = OPJ_PROFILE_CINEMA_2K;
+                    deprecated_used = 1;
+                }
+                OPJ_CINEMA4K => {
+                    parameters.rsiz = OPJ_PROFILE_CINEMA_4K;
+                    deprecated_used = 1;
+                }
+                OPJ_MCT => {
+                    parameters.rsiz = OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT;
+                    deprecated_used = 1;
+                }
+                OPJ_STD_RSIZ => {}
+                _ => {}
             }
-            if rate_i_corr >= rate_i_m_1_corr {
+            if deprecated_used != 0 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"tcp_rates should be strictly decreasing\n",
+                    c"Deprecated fields cp_cinema or cp_rsiz are used\n",
                 );
             }
-            i += 1;
         }
-    } else if parameters.cp_fixed_quality {
-        let mut i = 1u32;
-        while i < parameters.tcp_numlayers as u32 {
-            if parameters.tcp_distoratio[i as usize] < parameters.tcp_distoratio[i as usize - 1]
-                && !(i == parameters.tcp_numlayers as u32 - 1
-                    && parameters.tcp_distoratio[i as usize] == 0.0)
+
+        if parameters.tcp_numlayers == 0 {
+            parameters.tcp_numlayers = 1;
+            parameters.cp_disto_alloc = true;
+            parameters.tcp_rates[0] = 0.0;
+        }
+
+        if parameters.cp_disto_alloc {
+            let mut i = 1u32;
+            while i < parameters.tcp_numlayers as u32 {
+                let mut rate_i_corr = parameters.tcp_rates[i as usize];
+                let mut rate_i_m_1_corr = parameters.tcp_rates[i as usize - 1];
+                if rate_i_corr <= 1.0 {
+                    rate_i_corr = 1.0;
+                }
+                if rate_i_m_1_corr <= 1.0 {
+                    rate_i_m_1_corr = 1.0;
+                }
+                if rate_i_corr >= rate_i_m_1_corr {
+                    p_manager.emit(
+                        event::EventKind::Warning,
+                        c"tcp_rates should be strictly decreasing\n",
+                    );
+                }
+                i += 1;
+            }
+        } else if parameters.cp_fixed_quality {
+            let mut i = 1u32;
+            while i < parameters.tcp_numlayers as u32 {
+                if parameters.tcp_distoratio[i as usize] < parameters.tcp_distoratio[i as usize - 1]
+                    && !(i == parameters.tcp_numlayers as u32 - 1
+                        && parameters.tcp_distoratio[i as usize] == 0.0)
+                {
+                    p_manager.emit(
+                        event::EventKind::Warning,
+                        c"tcp_distoratio should be strictly increasing\n",
+                    );
+                }
+                i += 1;
+            }
+        }
+
+        let image_comps = &image.comps_storage;
+        let Some(first_image_comp) = image_comps.first() else {
+            return false;
+        };
+        if parameters.max_cs_size <= 0 {
+            if parameters.tcp_rates[(parameters.tcp_numlayers - 1) as usize] > 0.0 {
+                let temp_size = (image.numcomps as f64
+                    * first_image_comp.w as f64
+                    * first_image_comp.h as f64
+                    * first_image_comp.prec as f64)
+                    / (parameters.tcp_rates[(parameters.tcp_numlayers - 1) as usize] as f64
+                        * 8.0
+                        * first_image_comp.dx as f64
+                        * first_image_comp.dy as f64);
+                if temp_size > i32::MAX as f64 {
+                    parameters.max_cs_size = i32::MAX;
+                } else {
+                    parameters.max_cs_size = temp_size.floor() as i32;
+                }
+            } else {
+                parameters.max_cs_size = 0;
+            }
+        } else {
+            let is_imf = parameters.rsiz >= OPJ_PROFILE_IMF_2K
+                && parameters.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b);
+            if is_imf
+                && parameters.max_cs_size > 0
+                && parameters.tcp_numlayers == 1
+                && parameters.tcp_rates[0] == 0.0
             {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    c"tcp_distoratio should be strictly increasing\n",
-                );
+                parameters.tcp_rates[0] = (image.numcomps as f32
+                    * first_image_comp.w as f32
+                    * first_image_comp.h as f32
+                    * first_image_comp.prec as f32)
+                    / ((parameters.max_cs_size as u32) as f32
+                        * 8.0
+                        * first_image_comp.dx as f32
+                        * first_image_comp.dy as f32);
             }
-            i += 1;
-        }
-    }
 
-    let image_comps = &image.comps_storage;
-    let Some(first_image_comp) = image_comps.first() else {
-        return false;
-    };
-    if parameters.max_cs_size <= 0 {
-        if parameters.tcp_rates[(parameters.tcp_numlayers - 1) as usize] > 0.0 {
-            let temp_size = (image.numcomps as f64
+            let temp_rate = (image.numcomps as f64
                 * first_image_comp.w as f64
                 * first_image_comp.h as f64
                 * first_image_comp.prec as f64)
-                / (parameters.tcp_rates[(parameters.tcp_numlayers - 1) as usize] as f64
+                / (parameters.max_cs_size as f64
                     * 8.0
                     * first_image_comp.dx as f64
                     * first_image_comp.dy as f64);
-            if temp_size > i32::MAX as f64 {
-                parameters.max_cs_size = i32::MAX;
-            } else {
-                parameters.max_cs_size = temp_size.floor() as i32;
+            let mut cap = 0;
+            let mut i = 0u32;
+            while i < parameters.tcp_numlayers as u32 {
+                if parameters.tcp_rates[i as usize] < temp_rate as f32 {
+                    parameters.tcp_rates[i as usize] = temp_rate as f32;
+                    cap = 1;
+                }
+                i += 1;
             }
-        } else {
-            parameters.max_cs_size = 0;
+            if cap != 0 {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"The desired maximum codestream size has limited at least one quality layer\n",
+                );
+            }
         }
-    } else {
-        let is_imf = parameters.rsiz >= OPJ_PROFILE_IMF_2K
-            && parameters.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b);
-        if is_imf
-            && parameters.max_cs_size > 0
-            && parameters.tcp_numlayers == 1
-            && parameters.tcp_rates[0] == 0.0
+
+        if (parameters.rsiz >= OPJ_PROFILE_CINEMA_2K && parameters.rsiz <= OPJ_PROFILE_CINEMA_S4K)
+            || (parameters.rsiz >= OPJ_PROFILE_IMF_2K
+                && parameters.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b))
         {
-            parameters.tcp_rates[0] = (image.numcomps as f32
-                * first_image_comp.w as f32
-                * first_image_comp.h as f32
-                * first_image_comp.prec as f32)
-                / ((parameters.max_cs_size as u32) as f32
-                    * 8.0
-                    * first_image_comp.dx as f32
-                    * first_image_comp.dy as f32);
+            p_j2k.m_specific_param.m_encoder.m_tlm = true;
         }
 
-        let temp_rate = (image.numcomps as f64
-            * first_image_comp.w as f64
-            * first_image_comp.h as f64
-            * first_image_comp.prec as f64)
-            / (parameters.max_cs_size as f64
-                * 8.0
-                * first_image_comp.dx as f64
-                * first_image_comp.dy as f64);
-        let mut cap = 0;
-        let mut i = 0u32;
-        while i < parameters.tcp_numlayers as u32 {
-            if parameters.tcp_rates[i as usize] < temp_rate as f32 {
-                parameters.tcp_rates[i as usize] = temp_rate as f32;
-                cap = 1;
+        if parameters.rsiz >= OPJ_PROFILE_CINEMA_2K && parameters.rsiz <= OPJ_PROFILE_CINEMA_S4K {
+            if parameters.rsiz == OPJ_PROFILE_CINEMA_S2K
+                || parameters.rsiz == OPJ_PROFILE_CINEMA_S4K
+            {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"JPEG 2000 Scalable Digital Cinema profiles not yet supported\n",
+                );
+                parameters.rsiz = OPJ_PROFILE_NONE;
+            } else {
+                opj_j2k_set_cinema_parameters(parameters, image, p_manager);
+                if !opj_j2k_is_cinema_compliant(image, parameters.rsiz, p_manager) {
+                    parameters.rsiz = OPJ_PROFILE_NONE;
+                }
             }
-            i += 1;
-        }
-        if cap != 0 {
+        } else if parameters.rsiz == OPJ_PROFILE_CINEMA_LTS {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"The desired maximum codestream size has limited at least one quality layer\n",
-            );
-        }
-    }
-
-    if (parameters.rsiz >= OPJ_PROFILE_CINEMA_2K && parameters.rsiz <= OPJ_PROFILE_CINEMA_S4K)
-        || (parameters.rsiz >= OPJ_PROFILE_IMF_2K
-            && parameters.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b))
-    {
-        p_j2k.m_specific_param.m_encoder.m_tlm = true;
-    }
-
-    if parameters.rsiz >= OPJ_PROFILE_CINEMA_2K && parameters.rsiz <= OPJ_PROFILE_CINEMA_S4K {
-        if parameters.rsiz == OPJ_PROFILE_CINEMA_S2K || parameters.rsiz == OPJ_PROFILE_CINEMA_S4K {
-            p_manager.emit(
-                event::EventKind::Warning,
-                c"JPEG 2000 Scalable Digital Cinema profiles not yet supported\n",
+                c"JPEG 2000 Long Term Storage profile not yet supported\n",
             );
             parameters.rsiz = OPJ_PROFILE_NONE;
-        } else {
-            opj_j2k_set_cinema_parameters(parameters, image, p_manager);
-            if !opj_j2k_is_cinema_compliant(image, parameters.rsiz, p_manager) {
+        } else if parameters.rsiz >= OPJ_PROFILE_BC_SINGLE
+            && parameters.rsiz <= (OPJ_PROFILE_BC_MULTI_R | 0x000b)
+        {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"JPEG 2000 Broadcast profiles not yet supported\n",
+            );
+            parameters.rsiz = OPJ_PROFILE_NONE;
+        } else if parameters.rsiz >= OPJ_PROFILE_IMF_2K
+            && parameters.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b)
+        {
+            opj_j2k_set_imf_parameters(parameters, image);
+            if !opj_j2k_is_imf_compliant(parameters, image, p_manager) {
+                parameters.rsiz = OPJ_PROFILE_NONE;
+            }
+        } else if (parameters.rsiz & OPJ_PROFILE_PART2) != 0 {
+            if parameters.rsiz == (OPJ_PROFILE_PART2 | OPJ_EXTENSION_NONE) {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"JPEG 2000 Part-2 profile defined but no Part-2 extension enabled\n",
+                );
+                parameters.rsiz = OPJ_PROFILE_NONE;
+            } else if parameters.rsiz != (OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT) {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"Unsupported Part-2 extension enabled\n",
+                );
                 parameters.rsiz = OPJ_PROFILE_NONE;
             }
         }
-    } else if parameters.rsiz == OPJ_PROFILE_CINEMA_LTS {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"JPEG 2000 Long Term Storage profile not yet supported\n",
-        );
-        parameters.rsiz = OPJ_PROFILE_NONE;
-    } else if parameters.rsiz >= OPJ_PROFILE_BC_SINGLE
-        && parameters.rsiz <= (OPJ_PROFILE_BC_MULTI_R | 0x000b)
-    {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"JPEG 2000 Broadcast profiles not yet supported\n",
-        );
-        parameters.rsiz = OPJ_PROFILE_NONE;
-    } else if parameters.rsiz >= OPJ_PROFILE_IMF_2K
-        && parameters.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b)
-    {
-        opj_j2k_set_imf_parameters(parameters, image);
-        if !opj_j2k_is_imf_compliant(parameters, image, p_manager) {
-            parameters.rsiz = OPJ_PROFILE_NONE;
-        }
-    } else if (parameters.rsiz & OPJ_PROFILE_PART2) != 0 {
-        if parameters.rsiz == (OPJ_PROFILE_PART2 | OPJ_EXTENSION_NONE) {
-            p_manager.emit(
-                event::EventKind::Warning,
-                c"JPEG 2000 Part-2 profile defined but no Part-2 extension enabled\n",
-            );
-            parameters.rsiz = OPJ_PROFILE_NONE;
-        } else if parameters.rsiz != (OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT) {
-            p_manager.emit(
-                event::EventKind::Warning,
-                c"Unsupported Part-2 extension enabled\n",
-            );
-            parameters.rsiz = OPJ_PROFILE_NONE;
-        }
-    }
 
-    cp.m_specific_param.m_enc.m_max_comp_size = parameters.max_comp_size as u32;
-    cp.rsiz = parameters.rsiz;
-    if parameters.cp_fixed_alloc {
-        cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy =
-            QualityLayerAllocationStrategy::FixedLayer;
-    } else if parameters.cp_fixed_quality {
-        cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy =
-            QualityLayerAllocationStrategy::FixedDistortionRatio;
-    } else {
-        cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy =
-            QualityLayerAllocationStrategy::RateDistortionRatio;
-    }
-
-    if parameters.cp_fixed_alloc {
-        let matrix_len = parameters.tcp_numlayers as usize * parameters.numresolution as usize * 3;
-        cp.m_specific_param.m_enc.m_matrice_storage =
-            core::slice::from_raw_parts(parameters.cp_matrice, matrix_len).to_vec();
-        cp.m_specific_param.m_enc.m_matrice =
-            cp.m_specific_param.m_enc.m_matrice_storage.as_mut_ptr();
-    }
-
-    cp.tdx = parameters.cp_tdx as u32;
-    cp.tdy = parameters.cp_tdy as u32;
-    cp.tx0 = parameters.cp_tx0 as u32;
-    cp.ty0 = parameters.cp_ty0 as u32;
-
-    if !parameters.cp_comment.is_null() {
-        let comment = parameters.cp_comment as *const i8;
-        cp.comment_storage = std::ffi::CStr::from_ptr(comment)
-            .to_bytes_with_nul()
-            .to_vec();
-        cp.comment = cp.comment_storage.as_mut_ptr();
-    } else {
-        let comment = c"Created by OpenJPEG version 2.5.4";
-        cp.comment_storage = comment.to_bytes_with_nul().to_vec();
-        cp.comment = cp.comment_storage.as_mut_ptr();
-    }
-
-    if parameters.tile_size_on {
-        if cp.tdx == 0 {
-            p_manager.emit(event::EventKind::Error, c"Invalid tile width\n");
-            return false;
-        }
-        if cp.tdy == 0 {
-            p_manager.emit(event::EventKind::Error, c"Invalid tile height\n");
-            return false;
-        }
-        cp.tw = (image.x1 - cp.tx0).div_ceil(cp.tdx);
-        cp.th = (image.y1 - cp.ty0).div_ceil(cp.tdy);
-        if cp.tw > 65535 / cp.th {
-            p_manager.emit(event::EventKind::Error, c"Invalid number of tiles\n");
-            return false;
-        }
-    } else {
-        cp.tdx = image.x1 - cp.tx0;
-        cp.tdy = image.y1 - cp.ty0;
-    }
-
-    if parameters.tp_on != 0 {
-        cp.m_specific_param.m_enc.m_tp_flag = parameters.tp_flag as u8;
-        cp.m_specific_param.m_enc.m_tp_on = true;
-    }
-
-    cp.tcps_storage
-        .resize(cp.tw.wrapping_mul(cp.th) as usize, opj_tcp::default());
-    cp.tcps = cp.tcps_storage.as_mut_ptr();
-
-    let mut tileno = 0u32;
-    while tileno < cp.tw.wrapping_mul(cp.th) {
-        let tcp = cp.tcps.add(tileno as usize);
-        let fixed_distoratio = (cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy
-            == QualityLayerAllocationStrategy::FixedDistortionRatio)
-            as i32;
-        (*tcp).numlayers = parameters.tcp_numlayers as u32;
-
-        let is_profile_cinema_or_imf = ((cp.rsiz >= OPJ_PROFILE_CINEMA_2K
-            && cp.rsiz <= OPJ_PROFILE_CINEMA_S4K)
-            || (cp.rsiz >= OPJ_PROFILE_IMF_2K && cp.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b)))
-            as i32;
-
-        let mut j = 0u32;
-        while j < (*tcp).numlayers {
-            if is_profile_cinema_or_imf != 0 {
-                if fixed_distoratio != 0 {
-                    (*tcp).distoratio[j as usize] = parameters.tcp_distoratio[j as usize];
-                }
-                (*tcp).rates[j as usize] = parameters.tcp_rates[j as usize];
-            } else {
-                if fixed_distoratio != 0 {
-                    (*tcp).distoratio[j as usize] = parameters.tcp_distoratio[j as usize];
-                } else {
-                    (*tcp).rates[j as usize] = parameters.tcp_rates[j as usize];
-                }
-            }
-            if fixed_distoratio == 0 && (*tcp).rates[j as usize] <= 1.0 {
-                (*tcp).rates[j as usize] = 0.0;
-            }
-            j += 1;
-        }
-
-        (*tcp).csty = parameters.csty as u32;
-        (*tcp).prg = parameters.prog_order;
-        (*tcp).mct = parameters.tcp_mct as u32;
-        let mut numpocs_tile = 0u32;
-        (*tcp).poc = false;
-
-        if parameters.numpocs != 0 {
-            let mut i = 0u32;
-            while i < parameters.numpocs {
-                if tileno + 1 == parameters.poc[i as usize].tile {
-                    let tcp_poc = (*tcp).pocs.as_mut_ptr().add(numpocs_tile as usize);
-                    if parameters.poc[numpocs_tile as usize].compno0 >= image.numcomps {
-                        p_manager.emit(event::EventKind::Error, c"Invalid compno0 for POC\n");
-                        return false;
-                    }
-                    (*tcp_poc).resno0 = parameters.poc[numpocs_tile as usize].resno0;
-                    (*tcp_poc).compno0 = parameters.poc[numpocs_tile as usize].compno0;
-                    (*tcp_poc).layno1 = parameters.poc[numpocs_tile as usize].layno1;
-                    (*tcp_poc).resno1 = parameters.poc[numpocs_tile as usize].resno1;
-                    (*tcp_poc).compno1 = parameters.poc[numpocs_tile as usize]
-                        .compno1
-                        .min(image.numcomps);
-                    (*tcp_poc).prg1 = parameters.poc[numpocs_tile as usize].prg1;
-                    (*tcp_poc).tile = parameters.poc[numpocs_tile as usize].tile;
-                    numpocs_tile += 1;
-                }
-                i += 1;
-            }
-            if numpocs_tile != 0 {
-                opj_j2k_check_poc_val(
-                    parameters.poc.as_ptr(),
-                    tileno,
-                    parameters.numpocs,
-                    parameters.numresolution as u32,
-                    image.numcomps,
-                    parameters.tcp_numlayers as u32,
-                    p_manager,
-                );
-                (*tcp).poc = true;
-                (*tcp).numpocs = numpocs_tile - 1;
-            }
+        cp.m_specific_param.m_enc.m_max_comp_size = parameters.max_comp_size as u32;
+        cp.rsiz = parameters.rsiz;
+        if parameters.cp_fixed_alloc {
+            cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy =
+                QualityLayerAllocationStrategy::FixedLayer;
+        } else if parameters.cp_fixed_quality {
+            cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy =
+                QualityLayerAllocationStrategy::FixedDistortionRatio;
         } else {
-            (*tcp).numpocs = 0;
+            cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy =
+                QualityLayerAllocationStrategy::RateDistortionRatio;
         }
 
-        (*tcp)
-            .tccps_storage
-            .resize(image.numcomps as usize, opj_tccp::default());
-        (*tcp).tccps = (*tcp).tccps_storage.as_mut_ptr();
-
-        let mut i = 0u32;
-        while i < image.numcomps {
-            let tccp = (*tcp).tccps.add(i as usize);
-            (*tccp)
-                .stepsizes_storage
-                .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
-            (*tccp).stepsizes = (*tccp).stepsizes_storage.as_mut_ptr();
-            (*tccp).prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-            (*tccp).prcw = (*tccp).prcw_storage.as_mut_ptr();
-            (*tccp).prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-            (*tccp).prch = (*tccp).prch_storage.as_mut_ptr();
-            i += 1;
+        if parameters.cp_fixed_alloc {
+            let matrix_len =
+                parameters.tcp_numlayers as usize * parameters.numresolution as usize * 3;
+            cp.m_specific_param.m_enc.m_matrice_storage =
+                core::slice::from_raw_parts(parameters.cp_matrice, matrix_len).to_vec();
+            cp.m_specific_param.m_enc.m_matrice =
+                cp.m_specific_param.m_enc.m_matrice_storage.as_mut_ptr();
         }
 
-        if !parameters.mct_data.is_null() {
-            let l_mct_size = image
-                .numcomps
-                .wrapping_mul(image.numcomps)
-                .wrapping_mul(core::mem::size_of::<f32>() as u32);
-            let l_nb_mct_values = image.numcomps.wrapping_mul(image.numcomps) as usize;
-            let mut l_tmp_buf_storage = vec![0f32; l_nb_mct_values];
-            let l_tmp_buf = l_tmp_buf_storage.as_mut_ptr();
-            let l_dc_shift = (parameters.mct_data).add(l_mct_size as usize) as *mut i32;
-            (*tcp).mct = 2;
-            (*tcp)
-                .m_mct_coding_matrix_storage
-                .resize(l_nb_mct_values, 0.0);
-            (*tcp).m_mct_coding_matrix = (*tcp).m_mct_coding_matrix_storage.as_mut_ptr();
-            core::ptr::copy_nonoverlapping(
-                parameters.mct_data as *const u8,
-                (*tcp).m_mct_coding_matrix as *mut u8,
-                l_mct_size as usize,
-            );
-            core::ptr::copy_nonoverlapping(
-                parameters.mct_data as *const u8,
-                l_tmp_buf as *mut u8,
-                l_mct_size as usize,
-            );
+        cp.tdx = parameters.cp_tdx as u32;
+        cp.tdy = parameters.cp_tdy as u32;
+        cp.tx0 = parameters.cp_tx0 as u32;
+        cp.ty0 = parameters.cp_ty0 as u32;
 
-            (*tcp)
-                .m_mct_decoding_matrix_storage
-                .resize(l_nb_mct_values, 0.0);
-            (*tcp).m_mct_decoding_matrix = (*tcp).m_mct_decoding_matrix_storage.as_mut_ptr();
-            if invert::opj_matrix_inversion_f(
-                &mut l_tmp_buf_storage,
-                &mut (*tcp).m_mct_decoding_matrix_storage,
-                image.numcomps as usize,
-            )
-            .is_err()
-            {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Failed to inverse encoder MCT decoding matrix\n",
-                );
+        if !parameters.cp_comment.is_null() {
+            let comment = parameters.cp_comment as *const i8;
+            cp.comment_storage = std::ffi::CStr::from_ptr(comment)
+                .to_bytes_with_nul()
+                .to_vec();
+            cp.comment = cp.comment_storage.as_mut_ptr();
+        } else {
+            let comment = c"Created by OpenJPEG version 2.5.4";
+            cp.comment_storage = comment.to_bytes_with_nul().to_vec();
+            cp.comment = cp.comment_storage.as_mut_ptr();
+        }
+
+        if parameters.tile_size_on {
+            if cp.tdx == 0 {
+                p_manager.emit(event::EventKind::Error, c"Invalid tile width\n");
                 return false;
             }
+            if cp.tdy == 0 {
+                p_manager.emit(event::EventKind::Error, c"Invalid tile height\n");
+                return false;
+            }
+            cp.tw = (image.x1 - cp.tx0).div_ceil(cp.tdx);
+            cp.th = (image.y1 - cp.ty0).div_ceil(cp.tdy);
+            if cp.tw > 65535 / cp.th {
+                p_manager.emit(event::EventKind::Error, c"Invalid number of tiles\n");
+                return false;
+            }
+        } else {
+            cp.tdx = image.x1 - cp.tx0;
+            cp.tdy = image.y1 - cp.ty0;
+        }
+
+        if parameters.tp_on != 0 {
+            cp.m_specific_param.m_enc.m_tp_flag = parameters.tp_flag as u8;
+            cp.m_specific_param.m_enc.m_tp_on = true;
+        }
+
+        cp.tcps_storage
+            .resize(cp.tw.wrapping_mul(cp.th) as usize, opj_tcp::default());
+        cp.tcps = cp.tcps_storage.as_mut_ptr();
+
+        let mut tileno = 0u32;
+        while tileno < cp.tw.wrapping_mul(cp.th) {
+            let tcp = cp.tcps.add(tileno as usize);
+            let fixed_distoratio = (cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy
+                == QualityLayerAllocationStrategy::FixedDistortionRatio)
+                as i32;
+            (*tcp).numlayers = parameters.tcp_numlayers as u32;
+
+            let is_profile_cinema_or_imf = ((cp.rsiz >= OPJ_PROFILE_CINEMA_2K
+                && cp.rsiz <= OPJ_PROFILE_CINEMA_S4K)
+                || (cp.rsiz >= OPJ_PROFILE_IMF_2K && cp.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b)))
+                as i32;
+
+            let mut j = 0u32;
+            while j < (*tcp).numlayers {
+                if is_profile_cinema_or_imf != 0 {
+                    if fixed_distoratio != 0 {
+                        (*tcp).distoratio[j as usize] = parameters.tcp_distoratio[j as usize];
+                    }
+                    (*tcp).rates[j as usize] = parameters.tcp_rates[j as usize];
+                } else {
+                    if fixed_distoratio != 0 {
+                        (*tcp).distoratio[j as usize] = parameters.tcp_distoratio[j as usize];
+                    } else {
+                        (*tcp).rates[j as usize] = parameters.tcp_rates[j as usize];
+                    }
+                }
+                if fixed_distoratio == 0 && (*tcp).rates[j as usize] <= 1.0 {
+                    (*tcp).rates[j as usize] = 0.0;
+                }
+                j += 1;
+            }
+
+            (*tcp).csty = parameters.csty as u32;
+            (*tcp).prg = parameters.prog_order;
+            (*tcp).mct = parameters.tcp_mct as u32;
+            let mut numpocs_tile = 0u32;
+            (*tcp).poc = false;
+
+            if parameters.numpocs != 0 {
+                let mut i = 0u32;
+                while i < parameters.numpocs {
+                    if tileno + 1 == parameters.poc[i as usize].tile {
+                        let tcp_poc = (*tcp).pocs.as_mut_ptr().add(numpocs_tile as usize);
+                        if parameters.poc[numpocs_tile as usize].compno0 >= image.numcomps {
+                            p_manager.emit(event::EventKind::Error, c"Invalid compno0 for POC\n");
+                            return false;
+                        }
+                        (*tcp_poc).resno0 = parameters.poc[numpocs_tile as usize].resno0;
+                        (*tcp_poc).compno0 = parameters.poc[numpocs_tile as usize].compno0;
+                        (*tcp_poc).layno1 = parameters.poc[numpocs_tile as usize].layno1;
+                        (*tcp_poc).resno1 = parameters.poc[numpocs_tile as usize].resno1;
+                        (*tcp_poc).compno1 = parameters.poc[numpocs_tile as usize]
+                            .compno1
+                            .min(image.numcomps);
+                        (*tcp_poc).prg1 = parameters.poc[numpocs_tile as usize].prg1;
+                        (*tcp_poc).tile = parameters.poc[numpocs_tile as usize].tile;
+                        numpocs_tile += 1;
+                    }
+                    i += 1;
+                }
+                if numpocs_tile != 0 {
+                    opj_j2k_check_poc_val(
+                        parameters.poc.as_ptr(),
+                        tileno,
+                        parameters.numpocs,
+                        parameters.numresolution as u32,
+                        image.numcomps,
+                        parameters.tcp_numlayers as u32,
+                        p_manager,
+                    );
+                    (*tcp).poc = true;
+                    (*tcp).numpocs = numpocs_tile - 1;
+                }
+            } else {
+                (*tcp).numpocs = 0;
+            }
 
             (*tcp)
-                .mct_norms_storage
-                .resize(image.numcomps as usize, 0.0);
-            (*tcp).mct_norms = (*tcp).mct_norms_storage.as_mut_ptr();
-            mct::opj_calculate_norms(
-                core::slice::from_raw_parts_mut((*tcp).mct_norms, image.numcomps as usize),
-                image.numcomps,
-                core::slice::from_raw_parts(
-                    (*tcp).m_mct_decoding_matrix,
-                    image.numcomps as usize * image.numcomps as usize,
-                ),
-            );
+                .tccps_storage
+                .resize(image.numcomps as usize, opj_tccp::default());
+            (*tcp).tccps = (*tcp).tccps_storage.as_mut_ptr();
 
-            i = 0;
+            let mut i = 0u32;
             while i < image.numcomps {
                 let tccp = (*tcp).tccps.add(i as usize);
-                (*tccp).m_dc_level_shift = *l_dc_shift.add(i as usize);
+                (*tccp)
+                    .stepsizes_storage
+                    .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
+                (*tccp).stepsizes = (*tccp).stepsizes_storage.as_mut_ptr();
+                (*tccp).prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
+                (*tccp).prcw = (*tccp).prcw_storage.as_mut_ptr();
+                (*tccp).prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
+                (*tccp).prch = (*tccp).prch_storage.as_mut_ptr();
                 i += 1;
             }
 
-            if !opj_j2k_setup_mct_encoding(&mut *tcp, image) {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Failed to setup j2k mct encoding\n",
+            if !parameters.mct_data.is_null() {
+                let l_mct_size = image
+                    .numcomps
+                    .wrapping_mul(image.numcomps)
+                    .wrapping_mul(core::mem::size_of::<f32>() as u32);
+                let l_nb_mct_values = image.numcomps.wrapping_mul(image.numcomps) as usize;
+                let mut l_tmp_buf_storage = vec![0f32; l_nb_mct_values];
+                let l_tmp_buf = l_tmp_buf_storage.as_mut_ptr();
+                let l_dc_shift = (parameters.mct_data).add(l_mct_size as usize) as *mut i32;
+                (*tcp).mct = 2;
+                (*tcp)
+                    .m_mct_coding_matrix_storage
+                    .resize(l_nb_mct_values, 0.0);
+                (*tcp).m_mct_coding_matrix = (*tcp).m_mct_coding_matrix_storage.as_mut_ptr();
+                core::ptr::copy_nonoverlapping(
+                    parameters.mct_data as *const u8,
+                    (*tcp).m_mct_coding_matrix as *mut u8,
+                    l_mct_size as usize,
                 );
-                return false;
-            }
-        } else {
-            if (*tcp).mct == 1 && image.numcomps >= 3 {
-                let [c0, c1, c2, ..] = image_comps.as_slice() else {
-                    return false;
-                };
-                if c0.dx != c1.dx || c0.dx != c2.dx || c0.dy != c1.dy || c0.dy != c2.dy {
+                core::ptr::copy_nonoverlapping(
+                    parameters.mct_data as *const u8,
+                    l_tmp_buf as *mut u8,
+                    l_mct_size as usize,
+                );
+
+                (*tcp)
+                    .m_mct_decoding_matrix_storage
+                    .resize(l_nb_mct_values, 0.0);
+                (*tcp).m_mct_decoding_matrix = (*tcp).m_mct_decoding_matrix_storage.as_mut_ptr();
+                if invert::opj_matrix_inversion_f(
+                    &mut l_tmp_buf_storage,
+                    &mut (*tcp).m_mct_decoding_matrix_storage,
+                    image.numcomps as usize,
+                )
+                .is_err()
+                {
                     p_manager.emit(
+                        event::EventKind::Error,
+                        c"Failed to inverse encoder MCT decoding matrix\n",
+                    );
+                    return false;
+                }
+
+                (*tcp)
+                    .mct_norms_storage
+                    .resize(image.numcomps as usize, 0.0);
+                (*tcp).mct_norms = (*tcp).mct_norms_storage.as_mut_ptr();
+                mct::opj_calculate_norms(
+                    core::slice::from_raw_parts_mut((*tcp).mct_norms, image.numcomps as usize),
+                    image.numcomps,
+                    core::slice::from_raw_parts(
+                        (*tcp).m_mct_decoding_matrix,
+                        image.numcomps as usize * image.numcomps as usize,
+                    ),
+                );
+
+                i = 0;
+                while i < image.numcomps {
+                    let tccp = (*tcp).tccps.add(i as usize);
+                    (*tccp).m_dc_level_shift = *l_dc_shift.add(i as usize);
+                    i += 1;
+                }
+
+                if !opj_j2k_setup_mct_encoding(&mut *tcp, image) {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        c"Failed to setup j2k mct encoding\n",
+                    );
+                    return false;
+                }
+            } else {
+                if (*tcp).mct == 1 && image.numcomps >= 3 {
+                    let [c0, c1, c2, ..] = image_comps.as_slice() else {
+                        return false;
+                    };
+                    if c0.dx != c1.dx || c0.dx != c2.dx || c0.dy != c1.dy || c0.dy != c2.dy {
+                        p_manager.emit(
                         event::EventKind::Warning,
                         c"Cannot perform MCT on components with different sizes. Disabling MCT.\n",
                     );
-                    (*tcp).mct = 0;
+                        (*tcp).mct = 0;
+                    }
+                }
+                i = 0;
+                while i < image.numcomps {
+                    let tccp = (*tcp).tccps.add(i as usize);
+                    let comp = &image_comps[i as usize];
+                    if comp.sgnd == 0 {
+                        (*tccp).m_dc_level_shift = 1 << (comp.prec - 1);
+                    }
+                    i += 1;
                 }
             }
+
             i = 0;
             while i < image.numcomps {
                 let tccp = (*tcp).tccps.add(i as usize);
-                let comp = &image_comps[i as usize];
-                if comp.sgnd == 0 {
-                    (*tccp).m_dc_level_shift = 1 << (comp.prec - 1);
+                (*tccp).csty = (parameters.csty as u32) & 0x01;
+                (*tccp).numresolutions = parameters.numresolution as u32;
+                (*tccp).cblkw = parameters.cblockw_init.checked_ilog2().unwrap_or(0);
+                (*tccp).cblkh = parameters.cblockh_init.checked_ilog2().unwrap_or(0);
+                (*tccp).cblksty = parameters.mode as u32;
+                (*tccp).qmfbid = if parameters.irreversible { 0 } else { 1 };
+                (*tccp).qntsty = if parameters.irreversible {
+                    J2K_CCP_QNTSTY_SEQNT
+                } else {
+                    J2K_CCP_QNTSTY_NOQNT
+                };
+                (*tccp).numgbits = if (parameters.rsiz >= OPJ_PROFILE_CINEMA_2K
+                    && parameters.rsiz <= OPJ_PROFILE_CINEMA_S4K)
+                    && parameters.rsiz == OPJ_PROFILE_CINEMA_2K
+                {
+                    1
+                } else {
+                    2
+                };
+                if i as i32 == parameters.roi_compno {
+                    (*tccp).roishift = parameters.roi_shift;
+                } else {
+                    (*tccp).roishift = 0;
                 }
+
+                let l_prcw = (*tccp).prcw;
+                let l_prch = (*tccp).prch;
+                if (parameters.csty as u32 & J2K_CCP_CSTY_PRT) != 0 {
+                    let mut p = 0i32;
+                    let mut it_res = (*tccp).numresolutions as i32 - 1;
+                    while it_res >= 0 {
+                        if p < parameters.res_spec {
+                            if parameters.prcw_init[p as usize] < 1 {
+                                *l_prcw.add(it_res as usize) = 1;
+                            } else {
+                                *l_prcw.add(it_res as usize) = parameters.prcw_init[p as usize]
+                                    .checked_ilog2()
+                                    .unwrap_or(0);
+                            }
+                            if parameters.prch_init[p as usize] < 1 {
+                                *l_prch.add(it_res as usize) = 1;
+                            } else {
+                                *l_prch.add(it_res as usize) = parameters.prch_init[p as usize]
+                                    .checked_ilog2()
+                                    .unwrap_or(0);
+                            }
+                        } else {
+                            let res_spec = parameters.res_spec;
+                            debug_assert!(res_spec > 0);
+                            let size_prcw = parameters.prcw_init[(res_spec - 1) as usize]
+                                >> (p - (res_spec - 1));
+                            let size_prch = parameters.prch_init[(res_spec - 1) as usize]
+                                >> (p - (res_spec - 1));
+                            if size_prcw < 1 {
+                                *l_prcw.add(it_res as usize) = 1;
+                            } else {
+                                *l_prcw.add(it_res as usize) =
+                                    size_prcw.checked_ilog2().unwrap_or(0);
+                            }
+                            if size_prch < 1 {
+                                *l_prch.add(it_res as usize) = 1;
+                            } else {
+                                *l_prch.add(it_res as usize) =
+                                    size_prch.checked_ilog2().unwrap_or(0);
+                            }
+                        }
+                        p += 1;
+                        it_res -= 1;
+                    }
+                } else {
+                    j = 0;
+                    while j < (*tccp).numresolutions {
+                        *l_prcw.add(j as usize) = 15;
+                        *l_prch.add(j as usize) = 15;
+                        j += 1;
+                    }
+                }
+
+                dwt::opj_dwt_calc_explicit_stepsizes(&mut *tccp, image_comps[i as usize].prec);
                 i += 1;
             }
+
+            tileno += 1;
         }
 
-        i = 0;
-        while i < image.numcomps {
-            let tccp = (*tcp).tccps.add(i as usize);
-            (*tccp).csty = (parameters.csty as u32) & 0x01;
-            (*tccp).numresolutions = parameters.numresolution as u32;
-            (*tccp).cblkw = parameters.cblockw_init.checked_ilog2().unwrap_or(0);
-            (*tccp).cblkh = parameters.cblockh_init.checked_ilog2().unwrap_or(0);
-            (*tccp).cblksty = parameters.mode as u32;
-            (*tccp).qmfbid = if parameters.irreversible { 0 } else { 1 };
-            (*tccp).qntsty = if parameters.irreversible {
-                J2K_CCP_QNTSTY_SEQNT
-            } else {
-                J2K_CCP_QNTSTY_NOQNT
-            };
-            (*tccp).numgbits = if (parameters.rsiz >= OPJ_PROFILE_CINEMA_2K
-                && parameters.rsiz <= OPJ_PROFILE_CINEMA_S4K)
-                && parameters.rsiz == OPJ_PROFILE_CINEMA_2K
-            {
-                1
-            } else {
-                2
-            };
-            if i as i32 == parameters.roi_compno {
-                (*tccp).roishift = parameters.roi_shift;
-            } else {
-                (*tccp).roishift = 0;
-            }
-
-            let l_prcw = (*tccp).prcw;
-            let l_prch = (*tccp).prch;
-            if (parameters.csty as u32 & J2K_CCP_CSTY_PRT) != 0 {
-                let mut p = 0i32;
-                let mut it_res = (*tccp).numresolutions as i32 - 1;
-                while it_res >= 0 {
-                    if p < parameters.res_spec {
-                        if parameters.prcw_init[p as usize] < 1 {
-                            *l_prcw.add(it_res as usize) = 1;
-                        } else {
-                            *l_prcw.add(it_res as usize) = parameters.prcw_init[p as usize]
-                                .checked_ilog2()
-                                .unwrap_or(0);
-                        }
-                        if parameters.prch_init[p as usize] < 1 {
-                            *l_prch.add(it_res as usize) = 1;
-                        } else {
-                            *l_prch.add(it_res as usize) = parameters.prch_init[p as usize]
-                                .checked_ilog2()
-                                .unwrap_or(0);
-                        }
-                    } else {
-                        let res_spec = parameters.res_spec;
-                        debug_assert!(res_spec > 0);
-                        let size_prcw =
-                            parameters.prcw_init[(res_spec - 1) as usize] >> (p - (res_spec - 1));
-                        let size_prch =
-                            parameters.prch_init[(res_spec - 1) as usize] >> (p - (res_spec - 1));
-                        if size_prcw < 1 {
-                            *l_prcw.add(it_res as usize) = 1;
-                        } else {
-                            *l_prcw.add(it_res as usize) = size_prcw.checked_ilog2().unwrap_or(0);
-                        }
-                        if size_prch < 1 {
-                            *l_prch.add(it_res as usize) = 1;
-                        } else {
-                            *l_prch.add(it_res as usize) = size_prch.checked_ilog2().unwrap_or(0);
-                        }
-                    }
-                    p += 1;
-                    it_res -= 1;
-                }
-            } else {
-                j = 0;
-                while j < (*tccp).numresolutions {
-                    *l_prcw.add(j as usize) = 15;
-                    *l_prch.add(j as usize) = 15;
-                    j += 1;
-                }
-            }
-
-            dwt::opj_dwt_calc_explicit_stepsizes(&mut *tccp, image_comps[i as usize].prec);
-            i += 1;
+        if !parameters.mct_data.is_null() {
+            parameters.mct_data_storage.clear();
+            parameters.mct_data = core::ptr::null_mut();
         }
 
-        tileno += 1;
+        true
     }
-
-    if !parameters.mct_data.is_null() {
-        parameters.mct_data_storage.clear();
-        parameters.mct_data = core::ptr::null_mut();
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_add_mhmarker` (openjpeg/src/lib/openjp2/j2k.c:8394).
 pub unsafe fn opj_j2k_add_mhmarker(
@@ -6376,24 +6492,26 @@ pub unsafe fn opj_j2k_add_mhmarker(
     type_: u32,
     pos: i64,
     len: u32,
-) { unsafe {
-    debug_assert!(!cstr_index.is_null());
+) {
+    unsafe {
+        debug_assert!(!cstr_index.is_null());
 
-    if ((*cstr_index).marknum + 1) > (*cstr_index).maxmarknum {
-        (*cstr_index).maxmarknum += 100;
-        (*cstr_index).marker_storage.resize(
-            (*cstr_index).maxmarknum as usize,
-            openjpeg::opj_marker_info::default(),
-        );
-        (*cstr_index).marker = (*cstr_index).marker_storage.as_mut_ptr();
+        if ((*cstr_index).marknum + 1) > (*cstr_index).maxmarknum {
+            (*cstr_index).maxmarknum += 100;
+            (*cstr_index).marker_storage.resize(
+                (*cstr_index).maxmarknum as usize,
+                openjpeg::opj_marker_info::default(),
+            );
+            (*cstr_index).marker = (*cstr_index).marker_storage.as_mut_ptr();
+        }
+
+        let marker = (*cstr_index).marker.add((*cstr_index).marknum as usize);
+        (*marker).type_ = type_ as u16;
+        (*marker).pos = pos;
+        (*marker).len = len as i32;
+        (*cstr_index).marknum += 1;
     }
-
-    let marker = (*cstr_index).marker.add((*cstr_index).marknum as usize);
-    (*marker).type_ = type_ as u16;
-    (*marker).pos = pos;
-    (*marker).len = len as i32;
-    (*cstr_index).marknum += 1;
-}}
+}
 
 /// Original C function: `opj_j2k_add_tlmarker` (openjpeg/src/lib/openjp2/j2k.c:8425).
 pub unsafe fn opj_j2k_add_tlmarker(
@@ -6402,26 +6520,28 @@ pub unsafe fn opj_j2k_add_tlmarker(
     type_: u32,
     pos: i64,
     len: u32,
-) { unsafe {
-    debug_assert!(!cstr_index.is_null());
-    debug_assert!(!(*cstr_index).tile_index.is_null());
+) {
+    unsafe {
+        debug_assert!(!cstr_index.is_null());
+        debug_assert!(!(*cstr_index).tile_index.is_null());
 
-    let tile_index = (*cstr_index).tile_index.add(tileno as usize);
-    if ((*tile_index).marknum + 1) > (*tile_index).maxmarknum {
-        (*tile_index).maxmarknum += 100;
-        (*tile_index).marker_storage.resize(
-            (*tile_index).maxmarknum as usize,
-            openjpeg::opj_marker_info::default(),
-        );
-        (*tile_index).marker = (*tile_index).marker_storage.as_mut_ptr();
+        let tile_index = (*cstr_index).tile_index.add(tileno as usize);
+        if ((*tile_index).marknum + 1) > (*tile_index).maxmarknum {
+            (*tile_index).maxmarknum += 100;
+            (*tile_index).marker_storage.resize(
+                (*tile_index).maxmarknum as usize,
+                openjpeg::opj_marker_info::default(),
+            );
+            (*tile_index).marker = (*tile_index).marker_storage.as_mut_ptr();
+        }
+
+        let marker = (*tile_index).marker.add((*tile_index).marknum as usize);
+        (*marker).type_ = type_ as u16;
+        (*marker).pos = pos;
+        (*marker).len = len as i32;
+        (*tile_index).marknum += 1;
     }
-
-    let marker = (*tile_index).marker.add((*tile_index).marknum as usize);
-    (*marker).type_ = type_ as u16;
-    (*marker).pos = pos;
-    (*marker).len = len as i32;
-    (*tile_index).marknum += 1;
-}}
+}
 
 /// Original C function: `opj_j2k_end_decompress` (openjpeg/src/lib/openjp2/j2k.c:8479).
 pub fn opj_j2k_end_decompress() -> bool {
@@ -6433,45 +6553,47 @@ pub unsafe fn opj_j2k_read_header(
     p_stream: &mut dyn cio::CodecStream,
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
-) -> Option<Box<openjpeg::opj_image>> { unsafe {
-    p_j2k.m_private_image_storage = Some(image::opj_image_create0());
+) -> Option<Box<openjpeg::opj_image>> {
+    unsafe {
+        p_j2k.m_private_image_storage = Some(image::opj_image_create0());
 
-    opj_j2k_setup_decoding_validation(p_j2k);
+        opj_j2k_setup_decoding_validation(p_j2k);
 
-    // Leave an empty placeholder (not None) so validators that inspect
-    // `m_validation_list`/`m_procedure_list` during execution still see `Some`,
-    // matching the C where the list stays attached to the struct while running.
-    let mut validation_list = core::mem::replace(
-        &mut p_j2k.m_validation_list,
-        Some(function_list::ProcedureList::default()),
-    )
-    .unwrap();
-    let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
-    p_j2k.m_validation_list = Some(validation_list);
-    if validation_result.is_err() {
-        return None;
+        // Leave an empty placeholder (not None) so validators that inspect
+        // `m_validation_list`/`m_procedure_list` during execution still see `Some`,
+        // matching the C where the list stays attached to the struct while running.
+        let mut validation_list = core::mem::replace(
+            &mut p_j2k.m_validation_list,
+            Some(function_list::ProcedureList::default()),
+        )
+        .unwrap();
+        let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
+        p_j2k.m_validation_list = Some(validation_list);
+        if validation_result.is_err() {
+            return None;
+        }
+
+        opj_j2k_setup_header_reading(p_j2k);
+
+        let mut procedure_list = core::mem::replace(
+            &mut p_j2k.m_procedure_list,
+            Some(function_list::ProcedureList::default()),
+        )
+        .unwrap();
+        let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
+        p_j2k.m_procedure_list = Some(procedure_list);
+        if procedure_result.is_err() {
+            return None;
+        }
+
+        let mut image = image::opj_image_create0();
+        image::opj_copy_image_header(
+            p_j2k.m_private_image_storage.as_deref().unwrap(),
+            &mut image,
+        );
+        Some(image)
     }
-
-    opj_j2k_setup_header_reading(p_j2k);
-
-    let mut procedure_list = core::mem::replace(
-        &mut p_j2k.m_procedure_list,
-        Some(function_list::ProcedureList::default()),
-    )
-    .unwrap();
-    let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
-    p_j2k.m_procedure_list = Some(procedure_list);
-    if procedure_result.is_err() {
-        return None;
-    }
-
-    let mut image = image::opj_image_create0();
-    image::opj_copy_image_header(
-        p_j2k.m_private_image_storage.as_deref().unwrap(),
-        &mut image,
-    );
-    Some(image)
-}}
+}
 
 /// Original C function: `opj_j2k_setup_header_reading` (openjpeg/src/lib/openjp2/j2k.c:8545).
 pub fn opj_j2k_setup_header_reading(p_j2k: &mut opj_j2k) {
@@ -6503,196 +6625,202 @@ pub fn opj_j2k_setup_decoding_validation(p_j2k: &mut opj_j2k) {
 }
 
 /// Original C function: `opj_j2k_mct_validation` (openjpeg/src/lib/openjp2/j2k.c:8586).
-pub unsafe fn opj_j2k_mct_validation(p_j2k: &mut opj_j2k) -> bool { unsafe {
-    let mut l_is_valid = 1;
+pub unsafe fn opj_j2k_mct_validation(p_j2k: &mut opj_j2k) -> bool {
+    unsafe {
+        let mut l_is_valid = 1;
 
-    if (p_j2k.m_cp.rsiz & 0x8200) == 0x8200 {
-        let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
-        let mut l_tcp = p_j2k.m_cp.tcps;
+        if (p_j2k.m_cp.rsiz & 0x8200) == 0x8200 {
+            let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
+            let mut l_tcp = p_j2k.m_cp.tcps;
 
-        for _ in 0..l_nb_tiles {
-            if (*l_tcp).mct == 2 {
-                let mut l_tccp = (*l_tcp).tccps;
-                l_is_valid &= (!(*l_tcp).m_mct_coding_matrix.is_null()) as i32;
+            for _ in 0..l_nb_tiles {
+                if (*l_tcp).mct == 2 {
+                    let mut l_tccp = (*l_tcp).tccps;
+                    l_is_valid &= (!(*l_tcp).m_mct_coding_matrix.is_null()) as i32;
 
-                for _ in 0..p_j2k.m_private_image_storage.as_deref().unwrap().numcomps {
-                    l_is_valid &= (((*l_tccp).qmfbid & 1) == 0) as i32;
-                    l_tccp = l_tccp.add(1);
+                    for _ in 0..p_j2k.m_private_image_storage.as_deref().unwrap().numcomps {
+                        l_is_valid &= (((*l_tccp).qmfbid & 1) == 0) as i32;
+                        l_tccp = l_tccp.add(1);
+                    }
                 }
+                l_tcp = l_tcp.add(1);
             }
-            l_tcp = l_tcp.add(1);
         }
-    }
 
-    l_is_valid != 0
-}}
+        l_is_valid != 0
+    }
+}
 
 /// Original C function: `opj_j2k_setup_mct_encoding` (openjpeg/src/lib/openjp2/j2k.c:8622).
 pub unsafe fn opj_j2k_setup_mct_encoding(
     p_tcp: &mut opj_tcp,
     p_image: &openjpeg::opj_image,
-) -> bool { unsafe {
-    let mut l_indix = 1u32;
-    let mut l_mct_deco_data: *mut opj_mct_data = core::ptr::null_mut();
-    let mut l_mct_offset_data: *mut opj_mct_data;
-    let l_mcc_data: *mut opj_simple_mcc_decorrelation_data;
+) -> bool {
+    unsafe {
+        let mut l_indix = 1u32;
+        let mut l_mct_deco_data: *mut opj_mct_data = core::ptr::null_mut();
+        let mut l_mct_offset_data: *mut opj_mct_data;
+        let l_mcc_data: *mut opj_simple_mcc_decorrelation_data;
 
-    if p_tcp.mct != 2 {
-        return true;
-    }
+        if p_tcp.mct != 2 {
+            return true;
+        }
 
-    if !p_tcp.m_mct_decoding_matrix.is_null() {
+        if !p_tcp.m_mct_decoding_matrix.is_null() {
+            if p_tcp.m_nb_mct_records == p_tcp.m_nb_max_mct_records {
+                p_tcp.m_nb_max_mct_records = p_tcp
+                    .m_nb_max_mct_records
+                    .wrapping_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
+
+                p_tcp
+                    .m_mct_records_storage
+                    .resize(p_tcp.m_nb_max_mct_records as usize, opj_mct_data::default());
+                let new_mct_records = p_tcp.m_mct_records_storage.as_mut_ptr();
+                p_tcp.m_mct_records = new_mct_records;
+            }
+
+            l_mct_deco_data = p_tcp.m_mct_records.add(p_tcp.m_nb_mct_records as usize);
+
+            (*l_mct_deco_data).m_data_storage.clear();
+            (*l_mct_deco_data).m_data = core::ptr::null_mut();
+
+            (*l_mct_deco_data).m_index = l_indix;
+            l_indix = l_indix.wrapping_add(1);
+            (*l_mct_deco_data).m_array_type = MCT_TYPE_DECORRELATION;
+            (*l_mct_deco_data).m_element_type = MCT_TYPE_FLOAT;
+            let l_nb_elem = p_image.numcomps.wrapping_mul(p_image.numcomps);
+            let l_mct_size = l_nb_elem.wrapping_mul(core::mem::size_of::<f32>() as u32);
+            (*l_mct_deco_data)
+                .m_data_storage
+                .resize(l_mct_size as usize, 0);
+            (*l_mct_deco_data).m_data = (*l_mct_deco_data).m_data_storage.as_mut_ptr();
+
+            let l_mct_decoding_matrix =
+                core::slice::from_raw_parts(p_tcp.m_mct_decoding_matrix, l_nb_elem as usize);
+            let l_mct_record_data =
+                core::slice::from_raw_parts_mut((*l_mct_deco_data).m_data, l_mct_size as usize);
+            opj_j2k_write_float_to_float(l_mct_decoding_matrix, l_mct_record_data);
+            (*l_mct_deco_data).m_data_size = l_mct_size;
+            p_tcp.m_nb_mct_records = p_tcp.m_nb_mct_records.wrapping_add(1);
+        }
+
         if p_tcp.m_nb_mct_records == p_tcp.m_nb_max_mct_records {
             p_tcp.m_nb_max_mct_records = p_tcp
                 .m_nb_max_mct_records
                 .wrapping_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
-
             p_tcp
                 .m_mct_records_storage
                 .resize(p_tcp.m_nb_max_mct_records as usize, opj_mct_data::default());
             let new_mct_records = p_tcp.m_mct_records_storage.as_mut_ptr();
             p_tcp.m_mct_records = new_mct_records;
+            l_mct_offset_data = new_mct_records.add(p_tcp.m_nb_mct_records as usize);
+
+            if !l_mct_deco_data.is_null() {
+                l_mct_deco_data = l_mct_offset_data.sub(1);
+            }
         }
 
-        l_mct_deco_data = p_tcp.m_mct_records.add(p_tcp.m_nb_mct_records as usize);
+        l_mct_offset_data = p_tcp.m_mct_records.add(p_tcp.m_nb_mct_records as usize);
 
-        (*l_mct_deco_data).m_data_storage.clear();
-        (*l_mct_deco_data).m_data = core::ptr::null_mut();
+        (*l_mct_offset_data).m_data_storage.clear();
+        (*l_mct_offset_data).m_data = core::ptr::null_mut();
 
-        (*l_mct_deco_data).m_index = l_indix;
+        (*l_mct_offset_data).m_index = l_indix;
         l_indix = l_indix.wrapping_add(1);
-        (*l_mct_deco_data).m_array_type = MCT_TYPE_DECORRELATION;
-        (*l_mct_deco_data).m_element_type = MCT_TYPE_FLOAT;
-        let l_nb_elem = p_image.numcomps.wrapping_mul(p_image.numcomps);
+        (*l_mct_offset_data).m_array_type = MCT_TYPE_OFFSET;
+        (*l_mct_offset_data).m_element_type = MCT_TYPE_FLOAT;
+        let l_nb_elem = p_image.numcomps;
         let l_mct_size = l_nb_elem.wrapping_mul(core::mem::size_of::<f32>() as u32);
-        (*l_mct_deco_data)
+        (*l_mct_offset_data)
             .m_data_storage
             .resize(l_mct_size as usize, 0);
-        (*l_mct_deco_data).m_data = (*l_mct_deco_data).m_data_storage.as_mut_ptr();
+        (*l_mct_offset_data).m_data = (*l_mct_offset_data).m_data_storage.as_mut_ptr();
 
-        let l_mct_decoding_matrix =
-            core::slice::from_raw_parts(p_tcp.m_mct_decoding_matrix, l_nb_elem as usize);
-        let l_mct_record_data =
-            core::slice::from_raw_parts_mut((*l_mct_deco_data).m_data, l_mct_size as usize);
-        opj_j2k_write_float_to_float(l_mct_decoding_matrix, l_mct_record_data);
-        (*l_mct_deco_data).m_data_size = l_mct_size;
-        p_tcp.m_nb_mct_records = p_tcp.m_nb_mct_records.wrapping_add(1);
-    }
+        let mut l_data = vec![0f32; l_nb_elem as usize];
 
-    if p_tcp.m_nb_mct_records == p_tcp.m_nb_max_mct_records {
-        p_tcp.m_nb_max_mct_records = p_tcp
-            .m_nb_max_mct_records
-            .wrapping_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
-        p_tcp
-            .m_mct_records_storage
-            .resize(p_tcp.m_nb_max_mct_records as usize, opj_mct_data::default());
-        let new_mct_records = p_tcp.m_mct_records_storage.as_mut_ptr();
-        p_tcp.m_mct_records = new_mct_records;
-        l_mct_offset_data = new_mct_records.add(p_tcp.m_nb_mct_records as usize);
-
-        if !l_mct_deco_data.is_null() {
-            l_mct_deco_data = l_mct_offset_data.sub(1);
+        let mut l_tccp = p_tcp.tccps;
+        let mut l_current_data = l_data.as_mut_ptr();
+        let mut i = 0;
+        while i < l_nb_elem {
+            *l_current_data = (*l_tccp).m_dc_level_shift as f32;
+            l_current_data = l_current_data.add(1);
+            l_tccp = l_tccp.add(1);
+            i += 1;
         }
+
+        let l_mct_offset_record_data =
+            core::slice::from_raw_parts_mut((*l_mct_offset_data).m_data, l_mct_size as usize);
+        opj_j2k_write_float_to_float(l_data.as_slice(), l_mct_offset_record_data);
+        (*l_mct_offset_data).m_data_size = l_mct_size;
+        p_tcp.m_nb_mct_records = p_tcp.m_nb_mct_records.wrapping_add(1);
+
+        if p_tcp.m_nb_mcc_records == p_tcp.m_nb_max_mcc_records {
+            p_tcp.m_nb_max_mcc_records = p_tcp
+                .m_nb_max_mcc_records
+                .wrapping_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
+            p_tcp.m_mcc_records_storage.resize(
+                p_tcp.m_nb_max_mcc_records as usize,
+                opj_simple_mcc_decorrelation_data::default(),
+            );
+            let new_mcc_records = p_tcp.m_mcc_records_storage.as_mut_ptr();
+            p_tcp.m_mcc_records = new_mcc_records;
+        }
+
+        l_mcc_data = p_tcp.m_mcc_records.add(p_tcp.m_nb_mcc_records as usize);
+        (*l_mcc_data).m_decorrelation_array = l_mct_deco_data;
+        (*l_mcc_data).m_is_irreversible = true;
+        (*l_mcc_data).m_nb_comps = p_image.numcomps;
+        (*l_mcc_data).m_index = l_indix;
+        (*l_mcc_data).m_offset_array = l_mct_offset_data;
+        p_tcp.m_nb_mcc_records = p_tcp.m_nb_mcc_records.wrapping_add(1);
+
+        true
     }
-
-    l_mct_offset_data = p_tcp.m_mct_records.add(p_tcp.m_nb_mct_records as usize);
-
-    (*l_mct_offset_data).m_data_storage.clear();
-    (*l_mct_offset_data).m_data = core::ptr::null_mut();
-
-    (*l_mct_offset_data).m_index = l_indix;
-    l_indix = l_indix.wrapping_add(1);
-    (*l_mct_offset_data).m_array_type = MCT_TYPE_OFFSET;
-    (*l_mct_offset_data).m_element_type = MCT_TYPE_FLOAT;
-    let l_nb_elem = p_image.numcomps;
-    let l_mct_size = l_nb_elem.wrapping_mul(core::mem::size_of::<f32>() as u32);
-    (*l_mct_offset_data)
-        .m_data_storage
-        .resize(l_mct_size as usize, 0);
-    (*l_mct_offset_data).m_data = (*l_mct_offset_data).m_data_storage.as_mut_ptr();
-
-    let mut l_data = vec![0f32; l_nb_elem as usize];
-
-    let mut l_tccp = p_tcp.tccps;
-    let mut l_current_data = l_data.as_mut_ptr();
-    let mut i = 0;
-    while i < l_nb_elem {
-        *l_current_data = (*l_tccp).m_dc_level_shift as f32;
-        l_current_data = l_current_data.add(1);
-        l_tccp = l_tccp.add(1);
-        i += 1;
-    }
-
-    let l_mct_offset_record_data =
-        core::slice::from_raw_parts_mut((*l_mct_offset_data).m_data, l_mct_size as usize);
-    opj_j2k_write_float_to_float(l_data.as_slice(), l_mct_offset_record_data);
-    (*l_mct_offset_data).m_data_size = l_mct_size;
-    p_tcp.m_nb_mct_records = p_tcp.m_nb_mct_records.wrapping_add(1);
-
-    if p_tcp.m_nb_mcc_records == p_tcp.m_nb_max_mcc_records {
-        p_tcp.m_nb_max_mcc_records = p_tcp
-            .m_nb_max_mcc_records
-            .wrapping_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
-        p_tcp.m_mcc_records_storage.resize(
-            p_tcp.m_nb_max_mcc_records as usize,
-            opj_simple_mcc_decorrelation_data::default(),
-        );
-        let new_mcc_records = p_tcp.m_mcc_records_storage.as_mut_ptr();
-        p_tcp.m_mcc_records = new_mcc_records;
-    }
-
-    l_mcc_data = p_tcp.m_mcc_records.add(p_tcp.m_nb_mcc_records as usize);
-    (*l_mcc_data).m_decorrelation_array = l_mct_deco_data;
-    (*l_mcc_data).m_is_irreversible = true;
-    (*l_mcc_data).m_nb_comps = p_image.numcomps;
-    (*l_mcc_data).m_index = l_indix;
-    (*l_mcc_data).m_offset_array = l_mct_offset_data;
-    p_tcp.m_nb_mcc_records = p_tcp.m_nb_mcc_records.wrapping_add(1);
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_encoding_validation` (openjpeg/src/lib/openjp2/j2k.c:8809).
 pub unsafe fn opj_j2k_encoding_validation(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let _ = p_stream;
+) -> bool {
+    unsafe {
+        let _ = p_stream;
 
-    let mut l_is_valid = 1;
+        let mut l_is_valid = 1;
 
-    l_is_valid &= (p_j2k.m_specific_param.m_decoder.m_state == 0) as i32;
-    l_is_valid &= (p_j2k.m_procedure_list.is_some()) as i32;
-    l_is_valid &= (p_j2k.m_validation_list.is_some()) as i32;
+        l_is_valid &= (p_j2k.m_specific_param.m_decoder.m_state == 0) as i32;
+        l_is_valid &= (p_j2k.m_procedure_list.is_some()) as i32;
+        l_is_valid &= (p_j2k.m_validation_list.is_some()) as i32;
 
-    let l_tccp = (*p_j2k.m_cp.tcps).tccps;
-    if (*l_tccp).numresolutions == 0 || (*l_tccp).numresolutions > 32 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Number of resolutions is too high in comparison to the size of tiles\n",
-        );
-        return false;
+        let l_tccp = (*p_j2k.m_cp.tcps).tccps;
+        if (*l_tccp).numresolutions == 0 || (*l_tccp).numresolutions > 32 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Number of resolutions is too high in comparison to the size of tiles\n",
+            );
+            return false;
+        }
+
+        if p_j2k.m_cp.tdx < (1u32 << ((*l_tccp).numresolutions - 1)) {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Number of resolutions is too high in comparison to the size of tiles\n",
+            );
+            return false;
+        }
+
+        if p_j2k.m_cp.tdy < (1u32 << ((*l_tccp).numresolutions - 1)) {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Number of resolutions is too high in comparison to the size of tiles\n",
+            );
+            return false;
+        }
+
+        l_is_valid != 0
     }
-
-    if p_j2k.m_cp.tdx < (1u32 << ((*l_tccp).numresolutions - 1)) {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Number of resolutions is too high in comparison to the size of tiles\n",
-        );
-        return false;
-    }
-
-    if p_j2k.m_cp.tdy < (1u32 << ((*l_tccp).numresolutions - 1)) {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Number of resolutions is too high in comparison to the size of tiles\n",
-        );
-        return false;
-    }
-
-    l_is_valid != 0
-}}
+}
 
 /// Original C function: `opj_j2k_decoding_validation` (openjpeg/src/lib/openjp2/j2k.c:8860).
 pub unsafe fn opj_j2k_decoding_validation(
@@ -6725,236 +6853,101 @@ pub unsafe fn opj_j2k_decoding_validation(
 pub unsafe fn opj_j2k_build_tp_index_from_tlm(
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
-) { unsafe {
-    let cstr_index = p_j2k.cstr_index;
-    debug_assert!((*cstr_index).main_head_end > 0);
-    debug_assert!((*cstr_index).nb_of_tiles > 0);
-    debug_assert!(!(*cstr_index).tile_index.is_null());
+) {
+    unsafe {
+        let cstr_index = p_j2k.cstr_index;
+        debug_assert!((*cstr_index).main_head_end > 0);
+        debug_assert!((*cstr_index).nb_of_tiles > 0);
+        debug_assert!(!(*cstr_index).tile_index.is_null());
 
-    let l_tlm = &mut p_j2k.m_specific_param.m_decoder.m_tlm as *mut opj_j2k_tlm_info;
-    let l_tile_part_infos = (*l_tlm).m_tile_part_infos;
+        let l_tlm = &mut p_j2k.m_specific_param.m_decoder.m_tlm as *mut opj_j2k_tlm_info;
+        let l_tile_part_infos = (*l_tlm).m_tile_part_infos;
 
-    if (*l_tlm).m_entries_count == 0 {
-        (*l_tlm).m_is_invalid = true;
-        return;
-    }
-
-    if (*l_tlm).m_is_invalid {
-        return;
-    }
-
-    let mut i = 0;
-    while i < (*l_tlm).m_entries_count {
-        let l_tile_index_no = (*l_tile_part_infos.add(i as usize)).m_tile_index as u32;
-        debug_assert!(l_tile_index_no < (*cstr_index).nb_of_tiles);
-        let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
-        (*l_tile_index).tileno = l_tile_index_no;
-        (*l_tile_index).current_nb_tps = (*l_tile_index).current_nb_tps.wrapping_add(1);
-        i += 1;
-    }
-
-    i = 0;
-    while i < (*cstr_index).nb_of_tiles {
-        if (*(*cstr_index).tile_index.add(i as usize)).current_nb_tps == 0 {
-            p_manager.emit(event::EventKind::Error, c"opj_j2k_build_tp_index_from_tlm(): tile has no registered tile-part in TLM marker segments.\n");
+        if (*l_tlm).m_entries_count == 0 {
             (*l_tlm).m_is_invalid = true;
-            let mut j = 0;
-            while j < (*l_tlm).m_entries_count {
-                let l_tile_index_no = (*l_tile_part_infos.add(j as usize)).m_tile_index as u32;
-                let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
-                (*l_tile_index).current_nb_tps = 0;
-                (*l_tile_index).tp_index_storage.clear();
-                (*l_tile_index).tp_index = core::ptr::null_mut();
-                j += 1;
-            }
             return;
         }
-        i += 1;
-    }
 
-    let mut l_cur_offset = (*cstr_index).main_head_end;
-    i = 0;
-    while i < (*l_tlm).m_entries_count {
-        let l_tile_index_no = (*l_tile_part_infos.add(i as usize)).m_tile_index as u32;
-        let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
-        if (*l_tile_index).tp_index.is_null() {
-            (*l_tile_index).tp_index_storage.resize(
-                (*l_tile_index).current_nb_tps as usize,
-                openjpeg::opj_tp_index::default(),
-            );
-            (*l_tile_index).tp_index = (*l_tile_index).tp_index_storage.as_mut_ptr();
+        if (*l_tlm).m_is_invalid {
+            return;
         }
 
-        debug_assert!((*l_tile_index).nb_tps < (*l_tile_index).current_nb_tps);
-        let tp_index = (*l_tile_index)
-            .tp_index
-            .add((*l_tile_index).nb_tps as usize);
-        (*tp_index).start_pos = l_cur_offset;
-        (*tp_index).end_pos = l_cur_offset + (*l_tile_part_infos.add(i as usize)).m_length as i64;
-        (*l_tile_index).nb_tps = (*l_tile_index).nb_tps.wrapping_add(1);
+        let mut i = 0;
+        while i < (*l_tlm).m_entries_count {
+            let l_tile_index_no = (*l_tile_part_infos.add(i as usize)).m_tile_index as u32;
+            debug_assert!(l_tile_index_no < (*cstr_index).nb_of_tiles);
+            let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
+            (*l_tile_index).tileno = l_tile_index_no;
+            (*l_tile_index).current_nb_tps = (*l_tile_index).current_nb_tps.wrapping_add(1);
+            i += 1;
+        }
 
-        l_cur_offset += (*l_tile_part_infos.add(i as usize)).m_length as i64;
-        i += 1;
+        i = 0;
+        while i < (*cstr_index).nb_of_tiles {
+            if (*(*cstr_index).tile_index.add(i as usize)).current_nb_tps == 0 {
+                p_manager.emit(event::EventKind::Error, c"opj_j2k_build_tp_index_from_tlm(): tile has no registered tile-part in TLM marker segments.\n");
+                (*l_tlm).m_is_invalid = true;
+                let mut j = 0;
+                while j < (*l_tlm).m_entries_count {
+                    let l_tile_index_no = (*l_tile_part_infos.add(j as usize)).m_tile_index as u32;
+                    let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
+                    (*l_tile_index).current_nb_tps = 0;
+                    (*l_tile_index).tp_index_storage.clear();
+                    (*l_tile_index).tp_index = core::ptr::null_mut();
+                    j += 1;
+                }
+                return;
+            }
+            i += 1;
+        }
+
+        let mut l_cur_offset = (*cstr_index).main_head_end;
+        i = 0;
+        while i < (*l_tlm).m_entries_count {
+            let l_tile_index_no = (*l_tile_part_infos.add(i as usize)).m_tile_index as u32;
+            let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
+            if (*l_tile_index).tp_index.is_null() {
+                (*l_tile_index).tp_index_storage.resize(
+                    (*l_tile_index).current_nb_tps as usize,
+                    openjpeg::opj_tp_index::default(),
+                );
+                (*l_tile_index).tp_index = (*l_tile_index).tp_index_storage.as_mut_ptr();
+            }
+
+            debug_assert!((*l_tile_index).nb_tps < (*l_tile_index).current_nb_tps);
+            let tp_index = (*l_tile_index)
+                .tp_index
+                .add((*l_tile_index).nb_tps as usize);
+            (*tp_index).start_pos = l_cur_offset;
+            (*tp_index).end_pos =
+                l_cur_offset + (*l_tile_part_infos.add(i as usize)).m_length as i64;
+            (*l_tile_index).nb_tps = (*l_tile_index).nb_tps.wrapping_add(1);
+
+            l_cur_offset += (*l_tile_part_infos.add(i as usize)).m_length as i64;
+            i += 1;
+        }
     }
-}}
+}
 
 /// Original C function: `opj_j2k_read_header_procedure` (openjpeg/src/lib/openjp2/j2k.c:8974).
 pub unsafe fn opj_j2k_read_header_procedure(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let mut l_current_marker;
-    let mut l_marker_size;
-    let mut l_has_siz = 0;
-    let mut l_has_cod = 0;
-    let mut l_has_qcd = 0;
+) -> bool {
+    unsafe {
+        let mut l_current_marker;
+        let mut l_marker_size;
+        let mut l_has_siz = 0;
+        let mut l_has_cod = 0;
+        let mut l_has_qcd = 0;
 
-    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSOC;
+        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSOC;
 
-    if !opj_j2k_read_soc(p_j2k, p_stream, p_manager) {
-        p_manager.emit(event::EventKind::Error, c"Expected a SOC marker \n");
-        return false;
-    }
-
-    if p_stream.read(
-        core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-        p_manager,
-    ) != Ok(2)
-    {
-        p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-        return false;
-    }
-
-    l_current_marker = cio::opj_read_bytes_be_buf(
-        core::slice::from_raw_parts(
-            p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
-            2,
-        ),
-        2,
-    );
-
-    while l_current_marker != J2K_MS_SOT {
-        if l_current_marker < 0xff00 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"A marker ID was expected (0xff--) instead of %.8x\n",
-            );
+        if !opj_j2k_read_soc(p_j2k, p_stream, p_manager) {
+            p_manager.emit(event::EventKind::Error, c"Expected a SOC marker \n");
             return false;
         }
-
-        let mut l_marker_handler = opj_j2k_get_marker_handler(l_current_marker);
-
-        if l_marker_handler.id == J2K_MS_UNK {
-            l_current_marker = match opj_j2k_read_unk(p_j2k, p_stream, p_manager) {
-                Ok(marker) => marker,
-                Err(()) => {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Unknown marker has been detected and generated error.\n",
-                    );
-                    return false;
-                }
-            };
-
-            if l_current_marker == J2K_MS_SOT {
-                break;
-            } else {
-                l_marker_handler = opj_j2k_get_marker_handler(l_current_marker);
-            }
-        }
-
-        if l_marker_handler.id == J2K_MS_SIZ {
-            l_has_siz = 1;
-        }
-        if l_marker_handler.id == J2K_MS_COD {
-            l_has_cod = 1;
-        }
-        if l_marker_handler.id == J2K_MS_QCD {
-            l_has_qcd = 1;
-        }
-
-        if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Marker is not compliant with its position\n",
-            );
-            return false;
-        }
-
-        if p_stream.read(
-            core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-            p_manager,
-        ) != Ok(2)
-        {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-            return false;
-        }
-
-        l_marker_size = cio::opj_read_bytes_be_buf(
-            core::slice::from_raw_parts(
-                p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
-                2,
-            ),
-            2,
-        );
-        if l_marker_size < 2 {
-            p_manager.emit(event::EventKind::Error, c"Invalid marker size\n");
-            return false;
-        }
-        l_marker_size -= 2;
-
-        if l_marker_size > p_j2k.m_specific_param.m_decoder.m_header_data_size {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_header_data_storage
-                .resize(l_marker_size as usize, 0);
-            p_j2k.m_specific_param.m_decoder.m_header_data = p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_header_data_storage
-                .as_mut_ptr();
-            p_j2k.m_specific_param.m_decoder.m_header_data_size = l_marker_size;
-        }
-
-        if p_stream.read(
-            core::slice::from_raw_parts_mut(
-                p_j2k.m_specific_param.m_decoder.m_header_data,
-                l_marker_size as usize,
-            ),
-            p_manager,
-        ) != Ok(l_marker_size as usize)
-        {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-            return false;
-        }
-
-        let Some(handler) = l_marker_handler.handler else {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Marker handler function is missing\n",
-            );
-            return false;
-        };
-        let marker_payload = core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_decoder.m_header_data,
-            l_marker_size as usize,
-        );
-        if handler(p_j2k, marker_payload, p_manager) == 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Marker handler function failed to read the marker segment\n",
-            );
-            return false;
-        }
-
-        opj_j2k_add_mhmarker(
-            p_j2k.cstr_index,
-            l_marker_handler.id,
-            p_stream.tell() - l_marker_size as i64 - 4,
-            l_marker_size + 4,
-        );
 
         if p_stream.read(
             core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
@@ -6972,48 +6965,188 @@ pub unsafe fn opj_j2k_read_header_procedure(
             ),
             2,
         );
-    }
 
-    if l_has_siz == 0 {
+        while l_current_marker != J2K_MS_SOT {
+            if l_current_marker < 0xff00 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"A marker ID was expected (0xff--) instead of %.8x\n",
+                );
+                return false;
+            }
+
+            let mut l_marker_handler = opj_j2k_get_marker_handler(l_current_marker);
+
+            if l_marker_handler.id == J2K_MS_UNK {
+                l_current_marker = match opj_j2k_read_unk(p_j2k, p_stream, p_manager) {
+                    Ok(marker) => marker,
+                    Err(()) => {
+                        p_manager.emit(
+                            event::EventKind::Error,
+                            c"Unknown marker has been detected and generated error.\n",
+                        );
+                        return false;
+                    }
+                };
+
+                if l_current_marker == J2K_MS_SOT {
+                    break;
+                } else {
+                    l_marker_handler = opj_j2k_get_marker_handler(l_current_marker);
+                }
+            }
+
+            if l_marker_handler.id == J2K_MS_SIZ {
+                l_has_siz = 1;
+            }
+            if l_marker_handler.id == J2K_MS_COD {
+                l_has_cod = 1;
+            }
+            if l_marker_handler.id == J2K_MS_QCD {
+                l_has_qcd = 1;
+            }
+
+            if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Marker is not compliant with its position\n",
+                );
+                return false;
+            }
+
+            if p_stream.read(
+                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
+                p_manager,
+            ) != Ok(2)
+            {
+                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                return false;
+            }
+
+            l_marker_size = cio::opj_read_bytes_be_buf(
+                core::slice::from_raw_parts(
+                    p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
+                    2,
+                ),
+                2,
+            );
+            if l_marker_size < 2 {
+                p_manager.emit(event::EventKind::Error, c"Invalid marker size\n");
+                return false;
+            }
+            l_marker_size -= 2;
+
+            if l_marker_size > p_j2k.m_specific_param.m_decoder.m_header_data_size {
+                p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_header_data_storage
+                    .resize(l_marker_size as usize, 0);
+                p_j2k.m_specific_param.m_decoder.m_header_data = p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_header_data_storage
+                    .as_mut_ptr();
+                p_j2k.m_specific_param.m_decoder.m_header_data_size = l_marker_size;
+            }
+
+            if p_stream.read(
+                core::slice::from_raw_parts_mut(
+                    p_j2k.m_specific_param.m_decoder.m_header_data,
+                    l_marker_size as usize,
+                ),
+                p_manager,
+            ) != Ok(l_marker_size as usize)
+            {
+                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                return false;
+            }
+
+            let Some(handler) = l_marker_handler.handler else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Marker handler function is missing\n",
+                );
+                return false;
+            };
+            let marker_payload = core::slice::from_raw_parts_mut(
+                p_j2k.m_specific_param.m_decoder.m_header_data,
+                l_marker_size as usize,
+            );
+            if handler(p_j2k, marker_payload, p_manager) == 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Marker handler function failed to read the marker segment\n",
+                );
+                return false;
+            }
+
+            opj_j2k_add_mhmarker(
+                p_j2k.cstr_index,
+                l_marker_handler.id,
+                p_stream.tell() - l_marker_size as i64 - 4,
+                l_marker_size + 4,
+            );
+
+            if p_stream.read(
+                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
+                p_manager,
+            ) != Ok(2)
+            {
+                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                return false;
+            }
+
+            l_current_marker = cio::opj_read_bytes_be_buf(
+                core::slice::from_raw_parts(
+                    p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
+                    2,
+                ),
+                2,
+            );
+        }
+
+        if l_has_siz == 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"required SIZ marker not found in main header\n",
+            );
+            return false;
+        }
+        if l_has_cod == 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"required COD marker not found in main header\n",
+            );
+            return false;
+        }
+        if l_has_qcd == 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"required QCD marker not found in main header\n",
+            );
+            return false;
+        }
+
+        if !opj_j2k_merge_ppm(&mut p_j2k.m_cp, p_manager) {
+            p_manager.emit(event::EventKind::Error, c"Failed to merge PPM data\n");
+            return false;
+        }
+
         p_manager.emit(
-            event::EventKind::Error,
-            c"required SIZ marker not found in main header\n",
+            event::EventKind::Info,
+            c"Main header has been correctly decoded.\n",
         );
-        return false;
+
+        (*(p_j2k.cstr_index)).main_head_end = p_stream.tell() - 2;
+
+        opj_j2k_build_tp_index_from_tlm(p_j2k, p_manager);
+
+        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
+
+        true
     }
-    if l_has_cod == 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"required COD marker not found in main header\n",
-        );
-        return false;
-    }
-    if l_has_qcd == 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"required QCD marker not found in main header\n",
-        );
-        return false;
-    }
-
-    if !opj_j2k_merge_ppm(&mut p_j2k.m_cp, p_manager) {
-        p_manager.emit(event::EventKind::Error, c"Failed to merge PPM data\n");
-        return false;
-    }
-
-    p_manager.emit(
-        event::EventKind::Info,
-        c"Main header has been correctly decoded.\n",
-    );
-
-    (*(p_j2k.cstr_index)).main_head_end = p_stream.tell() - 2;
-
-    opj_j2k_build_tp_index_from_tlm(p_j2k, p_manager);
-
-    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_exec` (openjpeg/src/lib/openjp2/j2k.c:9162).
 pub unsafe fn opj_j2k_exec(
@@ -7038,138 +7171,142 @@ pub unsafe fn opj_j2k_copy_default_tcp_and_create_tcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let _ = p_stream;
+) -> bool {
+    unsafe {
+        let _ = p_stream;
 
-    let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-    let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
-    let mut l_tcp = p_j2k.m_cp.tcps;
-    let l_default_tcp = p_j2k
-        .m_specific_param
-        .m_decoder
-        .m_default_tcp_storage
-        .as_deref()
-        .unwrap() as *const opj_tcp as *mut opj_tcp;
-    let l_mct_size = (*l_image)
-        .numcomps
-        .wrapping_mul((*l_image).numcomps)
-        .wrapping_mul(core::mem::size_of::<f32>() as u32);
+        let l_image =
+            p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
+        let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
+        let mut l_tcp = p_j2k.m_cp.tcps;
+        let l_default_tcp = p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref()
+            .unwrap() as *const opj_tcp as *mut opj_tcp;
+        let l_mct_size = (*l_image)
+            .numcomps
+            .wrapping_mul((*l_image).numcomps)
+            .wrapping_mul(core::mem::size_of::<f32>() as u32);
 
-    let mut i = 0;
-    while i < l_nb_tiles {
-        *l_tcp = (*l_default_tcp).clone();
+        let mut i = 0;
+        while i < l_nb_tiles {
+            *l_tcp = (*l_default_tcp).clone();
 
-        (*l_tcp).cod = false;
-        (*l_tcp).ppt = false;
-        (*l_tcp).ppt_markers_count = 0;
-        (*l_tcp).ppt_markers_storage.clear();
-        (*l_tcp).ppt_marker_data_storage.clear();
-        (*l_tcp).ppt_markers = core::ptr::null_mut();
-        (*l_tcp).ppt_data = core::ptr::null_mut();
-        (*l_tcp).ppt_buffer_storage.clear();
-        (*l_tcp).ppt_buffer = core::ptr::null_mut();
-        (*l_tcp).ppt_data_size = 0;
-        (*l_tcp).ppt_len = 0;
-        (*l_tcp).m_current_tile_part_number = -1;
-        (*l_tcp).m_mct_decoding_matrix_storage.clear();
-        (*l_tcp).m_mct_decoding_matrix = core::ptr::null_mut();
-        (*l_tcp).m_nb_max_mct_records = 0;
-        (*l_tcp).m_mct_records = core::ptr::null_mut();
-        (*l_tcp).m_mct_records_storage.clear();
-        (*l_tcp).m_nb_max_mcc_records = 0;
-        (*l_tcp).m_mcc_records = core::ptr::null_mut();
-        (*l_tcp).m_mcc_records_storage.clear();
+            (*l_tcp).cod = false;
+            (*l_tcp).ppt = false;
+            (*l_tcp).ppt_markers_count = 0;
+            (*l_tcp).ppt_markers_storage.clear();
+            (*l_tcp).ppt_marker_data_storage.clear();
+            (*l_tcp).ppt_markers = core::ptr::null_mut();
+            (*l_tcp).ppt_data = core::ptr::null_mut();
+            (*l_tcp).ppt_buffer_storage.clear();
+            (*l_tcp).ppt_buffer = core::ptr::null_mut();
+            (*l_tcp).ppt_data_size = 0;
+            (*l_tcp).ppt_len = 0;
+            (*l_tcp).m_current_tile_part_number = -1;
+            (*l_tcp).m_mct_decoding_matrix_storage.clear();
+            (*l_tcp).m_mct_decoding_matrix = core::ptr::null_mut();
+            (*l_tcp).m_nb_max_mct_records = 0;
+            (*l_tcp).m_mct_records = core::ptr::null_mut();
+            (*l_tcp).m_mct_records_storage.clear();
+            (*l_tcp).m_nb_max_mcc_records = 0;
+            (*l_tcp).m_mcc_records = core::ptr::null_mut();
+            (*l_tcp).m_mcc_records_storage.clear();
 
-        if !(*l_default_tcp).m_mct_decoding_matrix.is_null() {
-            let l_nb_mct_values = l_mct_size / core::mem::size_of::<f32>() as u32;
-            (*l_tcp)
-                .m_mct_decoding_matrix_storage
-                .resize(l_nb_mct_values as usize, 0.0);
-            (*l_tcp).m_mct_decoding_matrix = (*l_tcp).m_mct_decoding_matrix_storage.as_mut_ptr();
-            core::ptr::copy_nonoverlapping(
-                (*l_default_tcp).m_mct_decoding_matrix as *const u8,
-                (*l_tcp).m_mct_decoding_matrix as *mut u8,
-                l_mct_size as usize,
+            if !(*l_default_tcp).m_mct_decoding_matrix.is_null() {
+                let l_nb_mct_values = l_mct_size / core::mem::size_of::<f32>() as u32;
+                (*l_tcp)
+                    .m_mct_decoding_matrix_storage
+                    .resize(l_nb_mct_values as usize, 0.0);
+                (*l_tcp).m_mct_decoding_matrix =
+                    (*l_tcp).m_mct_decoding_matrix_storage.as_mut_ptr();
+                core::ptr::copy_nonoverlapping(
+                    (*l_default_tcp).m_mct_decoding_matrix as *const u8,
+                    (*l_tcp).m_mct_decoding_matrix as *mut u8,
+                    l_mct_size as usize,
+                );
+            }
+
+            let l_mct_records_size = (*l_default_tcp)
+                .m_nb_max_mct_records
+                .wrapping_mul(core::mem::size_of::<opj_mct_data>() as u32);
+            let _ = l_mct_records_size;
+            (*l_tcp).m_mct_records_storage.resize(
+                (*l_default_tcp).m_nb_max_mct_records as usize,
+                opj_mct_data::default(),
             );
-        }
-
-        let l_mct_records_size = (*l_default_tcp)
-            .m_nb_max_mct_records
-            .wrapping_mul(core::mem::size_of::<opj_mct_data>() as u32);
-        let _ = l_mct_records_size;
-        (*l_tcp).m_mct_records_storage.resize(
-            (*l_default_tcp).m_nb_max_mct_records as usize,
-            opj_mct_data::default(),
-        );
-        (*l_tcp).m_mct_records = (*l_tcp).m_mct_records_storage.as_mut_ptr();
-        let mut l_src_mct_rec = (*l_default_tcp).m_mct_records;
-        let mut j = 0;
-        while j < (*l_default_tcp).m_nb_max_mct_records {
-            (&mut (*l_tcp).m_mct_records_storage)[j as usize] = (*l_src_mct_rec).clone();
-            l_src_mct_rec = l_src_mct_rec.add(1);
-            if j < (*l_default_tcp).m_nb_mct_records {
-                (*l_tcp).m_nb_max_mct_records = (*l_tcp).m_nb_max_mct_records.wrapping_add(1);
-            }
-            j += 1;
-        }
-
-        let l_mcc_records_size = (*l_default_tcp)
-            .m_nb_max_mcc_records
-            .wrapping_mul(core::mem::size_of::<opj_simple_mcc_decorrelation_data>() as u32);
-        let _ = l_mcc_records_size;
-        (*l_tcp).m_mcc_records_storage.resize(
-            (*l_default_tcp).m_nb_max_mcc_records as usize,
-            opj_simple_mcc_decorrelation_data::default(),
-        );
-        (*l_tcp).m_mcc_records = (*l_tcp).m_mcc_records_storage.as_mut_ptr();
-        core::ptr::copy_nonoverlapping(
-            (*l_default_tcp).m_mcc_records as *const opj_simple_mcc_decorrelation_data,
-            (*l_tcp).m_mcc_records,
-            (*l_default_tcp).m_nb_max_mcc_records as usize,
-        );
-        (*l_tcp).m_nb_max_mcc_records = (*l_default_tcp).m_nb_max_mcc_records;
-
-        let mut l_src_mcc_rec = (*l_default_tcp).m_mcc_records;
-        let mut l_dest_mcc_rec = (*l_tcp).m_mcc_records;
-        j = 0;
-        while j < (*l_default_tcp).m_nb_max_mcc_records {
-            if !(*l_src_mcc_rec).m_decorrelation_array.is_null() {
-                let l_offset = (*l_src_mcc_rec)
-                    .m_decorrelation_array
-                    .offset_from((*l_default_tcp).m_mct_records)
-                    as usize;
-                (*l_dest_mcc_rec).m_decorrelation_array = (*l_tcp).m_mct_records.add(l_offset);
+            (*l_tcp).m_mct_records = (*l_tcp).m_mct_records_storage.as_mut_ptr();
+            let mut l_src_mct_rec = (*l_default_tcp).m_mct_records;
+            let mut j = 0;
+            while j < (*l_default_tcp).m_nb_max_mct_records {
+                (&mut (*l_tcp).m_mct_records_storage)[j as usize] = (*l_src_mct_rec).clone();
+                l_src_mct_rec = l_src_mct_rec.add(1);
+                if j < (*l_default_tcp).m_nb_mct_records {
+                    (*l_tcp).m_nb_max_mct_records = (*l_tcp).m_nb_max_mct_records.wrapping_add(1);
+                }
+                j += 1;
             }
 
-            if !(*l_src_mcc_rec).m_offset_array.is_null() {
-                let l_offset = (*l_src_mcc_rec)
-                    .m_offset_array
-                    .offset_from((*l_default_tcp).m_mct_records)
-                    as usize;
-                (*l_dest_mcc_rec).m_offset_array = (*l_tcp).m_mct_records.add(l_offset);
+            let l_mcc_records_size = (*l_default_tcp)
+                .m_nb_max_mcc_records
+                .wrapping_mul(core::mem::size_of::<opj_simple_mcc_decorrelation_data>() as u32);
+            let _ = l_mcc_records_size;
+            (*l_tcp).m_mcc_records_storage.resize(
+                (*l_default_tcp).m_nb_max_mcc_records as usize,
+                opj_simple_mcc_decorrelation_data::default(),
+            );
+            (*l_tcp).m_mcc_records = (*l_tcp).m_mcc_records_storage.as_mut_ptr();
+            core::ptr::copy_nonoverlapping(
+                (*l_default_tcp).m_mcc_records as *const opj_simple_mcc_decorrelation_data,
+                (*l_tcp).m_mcc_records,
+                (*l_default_tcp).m_nb_max_mcc_records as usize,
+            );
+            (*l_tcp).m_nb_max_mcc_records = (*l_default_tcp).m_nb_max_mcc_records;
+
+            let mut l_src_mcc_rec = (*l_default_tcp).m_mcc_records;
+            let mut l_dest_mcc_rec = (*l_tcp).m_mcc_records;
+            j = 0;
+            while j < (*l_default_tcp).m_nb_max_mcc_records {
+                if !(*l_src_mcc_rec).m_decorrelation_array.is_null() {
+                    let l_offset = (*l_src_mcc_rec)
+                        .m_decorrelation_array
+                        .offset_from((*l_default_tcp).m_mct_records)
+                        as usize;
+                    (*l_dest_mcc_rec).m_decorrelation_array = (*l_tcp).m_mct_records.add(l_offset);
+                }
+
+                if !(*l_src_mcc_rec).m_offset_array.is_null() {
+                    let l_offset = (*l_src_mcc_rec)
+                        .m_offset_array
+                        .offset_from((*l_default_tcp).m_mct_records)
+                        as usize;
+                    (*l_dest_mcc_rec).m_offset_array = (*l_tcp).m_mct_records.add(l_offset);
+                }
+
+                l_src_mcc_rec = l_src_mcc_rec.add(1);
+                l_dest_mcc_rec = l_dest_mcc_rec.add(1);
+                j += 1;
             }
 
-            l_src_mcc_rec = l_src_mcc_rec.add(1);
-            l_dest_mcc_rec = l_dest_mcc_rec.add(1);
-            j += 1;
+            l_tcp = l_tcp.add(1);
+            i += 1;
         }
 
-        l_tcp = l_tcp.add(1);
-        i += 1;
+        p_j2k.m_tcd_storage = Some(tcd::opj_tcd_create(true));
+
+        let thread_pool = p_j2k.m_tp.as_deref_mut();
+        tcd::opj_tcd_init(
+            p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
+            &mut *l_image,
+            &mut p_j2k.m_cp,
+            thread_pool,
+        );
+
+        true
     }
-
-    p_j2k.m_tcd_storage = Some(tcd::opj_tcd_create(true));
-
-    let thread_pool = p_j2k.m_tp.as_deref_mut();
-    tcd::opj_tcd_init(
-        p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
-        &mut *l_image,
-        &mut p_j2k.m_cp,
-        thread_pool,
-    );
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_get_marker_handler` (openjpeg/src/lib/openjp2/j2k.c:9343).
 fn opj_j2k_get_marker_handler(p_id: u32) -> &'static MarkerHandler {
@@ -7184,94 +7321,96 @@ unsafe fn opj_j2k_need_nb_tile_parts_correction(
     p_stream: &mut dyn cio::CodecStream,
     tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<bool, ()> { unsafe {
-    let mut l_header_data = [0u8; 10];
-    let final_current_part;
-    let final_num_parts;
+) -> Result<bool, ()> {
+    unsafe {
+        let mut l_header_data = [0u8; 10];
+        let final_current_part;
+        let final_num_parts;
 
-    if !p_stream.has_seek() {
-        return Ok(false);
-    }
-
-    let l_stream_pos_backup = p_stream.tell();
-    if l_stream_pos_backup == -1 {
-        return Ok(false);
-    }
-
-    loop {
-        if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
-            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
-                return Err(());
-            }
+        if !p_stream.has_seek() {
             return Ok(false);
         }
 
-        let l_current_marker = cio::opj_read_bytes_be_buf(&l_header_data, 2);
-
-        if l_current_marker != J2K_MS_SOT {
-            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
-                return Err(());
-            }
+        let l_stream_pos_backup = p_stream.tell();
+        if l_stream_pos_backup == -1 {
             return Ok(false);
         }
 
-        if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-            return Err(());
-        }
+        loop {
+            if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
+                if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+                    return Err(());
+                }
+                return Ok(false);
+            }
 
-        let mut l_marker_size = cio::opj_read_bytes_be_buf(&l_header_data, 2);
+            let l_current_marker = cio::opj_read_bytes_be_buf(&l_header_data, 2);
 
-        if l_marker_size != 10 {
-            p_manager.emit(event::EventKind::Error, c"Inconsistent marker size\n");
-            return Err(());
-        }
-        l_marker_size = l_marker_size.wrapping_sub(2);
+            if l_current_marker != J2K_MS_SOT {
+                if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+                    return Err(());
+                }
+                return Ok(false);
+            }
 
-        if p_stream.read(&mut l_header_data[..l_marker_size as usize], p_manager)
-            != Ok(l_marker_size as usize)
-        {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-            return Err(());
-        }
-
-        let Some((tile_no_value, tot_len, current_part, num_parts)) =
-            opj_j2k_get_sot_values(&l_header_data[..l_marker_size as usize], p_manager)
-        else {
-            return Err(());
-        };
-        if tile_no_value == tile_no {
-            final_current_part = current_part;
-            final_num_parts = num_parts;
-            break;
-        }
-
-        if tot_len < 14 {
-            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+            if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
+                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
                 return Err(());
             }
-            return Ok(false);
-        }
-        let skip_len = tot_len.wrapping_sub(12);
-        if !matches!(
-            p_stream.skip(skip_len as i64, p_manager),
-            Ok(skip) if skip.bytes == skip_len as i64
-        ) {
-            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+
+            let mut l_marker_size = cio::opj_read_bytes_be_buf(&l_header_data, 2);
+
+            if l_marker_size != 10 {
+                p_manager.emit(event::EventKind::Error, c"Inconsistent marker size\n");
                 return Err(());
             }
-            return Ok(false);
+            l_marker_size = l_marker_size.wrapping_sub(2);
+
+            if p_stream.read(&mut l_header_data[..l_marker_size as usize], p_manager)
+                != Ok(l_marker_size as usize)
+            {
+                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                return Err(());
+            }
+
+            let Some((tile_no_value, tot_len, current_part, num_parts)) =
+                opj_j2k_get_sot_values(&l_header_data[..l_marker_size as usize], p_manager)
+            else {
+                return Err(());
+            };
+            if tile_no_value == tile_no {
+                final_current_part = current_part;
+                final_num_parts = num_parts;
+                break;
+            }
+
+            if tot_len < 14 {
+                if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+                    return Err(());
+                }
+                return Ok(false);
+            }
+            let skip_len = tot_len.wrapping_sub(12);
+            if !matches!(
+                p_stream.skip(skip_len as i64, p_manager),
+                Ok(skip) if skip.bytes == skip_len as i64
+            ) {
+                if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+                    return Err(());
+                }
+                return Ok(false);
+            }
         }
+
+        let correction_needed = final_current_part == final_num_parts;
+
+        if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+            return Err(());
+        }
+
+        Ok(correction_needed)
     }
-
-    let correction_needed = final_current_part == final_num_parts;
-
-    if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
-        return Err(());
-    }
-
-    Ok(correction_needed)
-}}
+}
 
 /// Original C function: `opj_j2k_read_tile_header` (openjpeg/src/lib/openjp2/j2k.c:9701).
 pub unsafe fn opj_j2k_read_tile_header(
@@ -7279,205 +7418,51 @@ pub unsafe fn opj_j2k_read_tile_header(
     read_data_size: bool,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<openjpeg::TileHeader, ()> { unsafe {
-    let mut l_current_marker = J2K_MS_SOT;
-    let mut l_marker_size;
-    let l_nb_tiles = p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th);
+) -> Result<openjpeg::TileHeader, ()> {
+    unsafe {
+        let mut l_current_marker = J2K_MS_SOT;
+        let mut l_marker_size;
+        let l_nb_tiles = p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th);
 
-    if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_EOC {
-        l_current_marker = J2K_MS_EOC;
-    } else if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_TPHSOT {
-        return Err(());
-    }
-
-    while !p_j2k.m_specific_param.m_decoder.m_can_decode && l_current_marker != J2K_MS_EOC {
-        if p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_num_intersecting_tile_parts
-            > 0
-            && p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_idx_intersecting_tile_parts
-                < p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_num_intersecting_tile_parts
-        {
-            let next_tp_sot_pos = *(p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_intersecting_tile_parts_offset)
-                .add(
-                    p_j2k
-                        .m_specific_param
-                        .m_decoder
-                        .m_idx_intersecting_tile_parts as usize,
-                );
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_idx_intersecting_tile_parts += 1;
-            if p_stream.seek(next_tp_sot_pos, p_manager).is_err() {
-                p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
-                return Err(());
-            }
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-                p_manager,
-            ) != Ok(2)
-            {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-                return Err(());
-            }
-            l_current_marker = cio::opj_read_bytes_be_buf(
-                core::slice::from_raw_parts(
-                    p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
-                    2,
-                ),
-                2,
-            );
-            if l_current_marker != J2K_MS_SOT {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Did not get expected SOT marker\n",
-                );
-                return Err(());
-            }
+        if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_EOC {
+            l_current_marker = J2K_MS_EOC;
+        } else if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_TPHSOT {
+            return Err(());
         }
 
-        while l_current_marker != J2K_MS_SOD {
-            if p_stream.remaining() == 0 {
-                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
-                break;
-            }
-
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-                p_manager,
-            ) != Ok(2)
+        while !p_j2k.m_specific_param.m_decoder.m_can_decode && l_current_marker != J2K_MS_EOC {
+            if p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_num_intersecting_tile_parts
+                > 0
+                && p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_idx_intersecting_tile_parts
+                    < p_j2k
+                        .m_specific_param
+                        .m_decoder
+                        .m_num_intersecting_tile_parts
             {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-                return Err(());
-            }
-            l_marker_size = cio::opj_read_bytes_be_buf(
-                core::slice::from_raw_parts(
-                    p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
-                    2,
-                ),
-                2,
-            );
-            if l_marker_size < 2 {
-                p_manager.emit(event::EventKind::Error, c"Inconsistent marker size\n");
-                return Err(());
-            }
-
-            if l_current_marker == 0x8080 && p_stream.remaining() == 0 {
-                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
-                break;
-            }
-
-            if (p_j2k.m_specific_param.m_decoder.m_state & J2K_STATE_TPH) != 0
-                && p_j2k.m_specific_param.m_decoder.m_sot_length != 0
-            {
-                if p_j2k.m_specific_param.m_decoder.m_sot_length < l_marker_size + 2 {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Sot length is less than marker size + marker ID\n",
+                let next_tp_sot_pos = *(p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_intersecting_tile_parts_offset)
+                    .add(
+                        p_j2k
+                            .m_specific_param
+                            .m_decoder
+                            .m_idx_intersecting_tile_parts as usize,
                     );
-                    return Err(());
-                }
-                p_j2k.m_specific_param.m_decoder.m_sot_length -= l_marker_size + 2;
-            }
-            l_marker_size -= 2;
-
-            let l_marker_handler = opj_j2k_get_marker_handler(l_current_marker);
-            if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Marker is not compliant with its position\n",
-                );
-                return Err(());
-            }
-
-            if l_marker_size > p_j2k.m_specific_param.m_decoder.m_header_data_size {
-                if l_marker_size as i64 > p_stream.remaining() {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Marker size inconsistent with stream length\n",
-                    );
-                    return Err(());
-                }
                 p_j2k
                     .m_specific_param
                     .m_decoder
-                    .m_header_data_storage
-                    .resize(l_marker_size as usize, 0);
-                p_j2k.m_specific_param.m_decoder.m_header_data = p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_header_data_storage
-                    .as_mut_ptr();
-                p_j2k.m_specific_param.m_decoder.m_header_data_size = l_marker_size;
-            }
-
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(
-                    p_j2k.m_specific_param.m_decoder.m_header_data,
-                    l_marker_size as usize,
-                ),
-                p_manager,
-            ) != Ok(l_marker_size as usize)
-            {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-                return Err(());
-            }
-
-            let Some(handler) = l_marker_handler.handler else {
-                p_manager.emit(event::EventKind::Error, c"Not sure how that happened.\n");
-                return Err(());
-            };
-            let marker_payload = core::slice::from_raw_parts_mut(
-                p_j2k.m_specific_param.m_decoder.m_header_data,
-                l_marker_size as usize,
-            );
-            if handler(p_j2k, marker_payload, p_manager) == 0 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Fail to read the current marker segment\n",
-                );
-                return Err(());
-            }
-
-            opj_j2k_add_tlmarker(
-                p_j2k.m_current_tile_number,
-                p_j2k.cstr_index,
-                l_marker_handler.id,
-                p_stream.tell() - l_marker_size as i64 - 4,
-                l_marker_size + 4,
-            );
-
-            if l_marker_handler.id == J2K_MS_SOT {
-                let sot_pos = p_stream.tell() - l_marker_size as i64 - 4;
-                if sot_pos > p_j2k.m_specific_param.m_decoder.m_last_sot_read_pos {
-                    p_j2k.m_specific_param.m_decoder.m_last_sot_read_pos = sot_pos;
-                }
-            }
-
-            if p_j2k.m_specific_param.m_decoder.m_skip_data {
-                if !matches!(
-                    p_stream.skip(
-                        p_j2k.m_specific_param.m_decoder.m_sot_length as i64,
-                        p_manager,
-                    ),
-                    Ok(skip) if skip.bytes == p_j2k.m_specific_param.m_decoder.m_sot_length as i64
-                ) {
-                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    .m_idx_intersecting_tile_parts += 1;
+                if p_stream.seek(next_tp_sot_pos, p_manager).is_err() {
+                    p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
                     return Err(());
                 }
-                l_current_marker = J2K_MS_SOD;
-            } else {
                 if p_stream.read(
                     core::slice::from_raw_parts_mut(
                         p_j2k.m_specific_param.m_decoder.m_header_data,
@@ -7496,42 +7481,149 @@ pub unsafe fn opj_j2k_read_tile_header(
                     ),
                     2,
                 );
-            }
-        }
-
-        if p_stream.remaining() == 0 && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC {
-            break;
-        }
-
-        if !p_j2k.m_specific_param.m_decoder.m_skip_data {
-            if opj_j2k_read_sod(p_j2k, p_stream, p_manager) == 0 {
-                return Err(());
+                if l_current_marker != J2K_MS_SOT {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        c"Did not get expected SOT marker\n",
+                    );
+                    return Err(());
+                }
             }
 
-            if !p_j2k.m_specific_param.m_decoder.m_can_decode
-                && p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec >= 0
-                && p_j2k.m_current_tile_number
-                    == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32
-                && !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid
-                && p_stream.has_seek()
-            {
-                let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-                let tile_index = (*(p_j2k.cstr_index))
-                    .tile_index
-                    .add(p_j2k.m_current_tile_number as usize);
-                if (*l_tcp).m_nb_tile_parts == (*tile_index).nb_tps
-                    && ((*l_tcp).m_current_tile_part_number as u32) + 1 < (*l_tcp).m_nb_tile_parts
+            while l_current_marker != J2K_MS_SOD {
+                if p_stream.remaining() == 0 {
+                    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
+                    break;
+                }
+
+                if p_stream.read(
+                    core::slice::from_raw_parts_mut(
+                        p_j2k.m_specific_param.m_decoder.m_header_data,
+                        2,
+                    ),
+                    p_manager,
+                ) != Ok(2)
                 {
-                    let next_tp_sot_pos = (*(*tile_index)
-                        .tp_index
-                        .add(((*l_tcp).m_current_tile_part_number + 1) as usize))
-                    .start_pos;
-                    if next_tp_sot_pos != p_stream.tell()
-                        && p_stream.seek(next_tp_sot_pos, p_manager).is_err()
-                    {
-                        p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    return Err(());
+                }
+                l_marker_size = cio::opj_read_bytes_be_buf(
+                    core::slice::from_raw_parts(
+                        p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
+                        2,
+                    ),
+                    2,
+                );
+                if l_marker_size < 2 {
+                    p_manager.emit(event::EventKind::Error, c"Inconsistent marker size\n");
+                    return Err(());
+                }
+
+                if l_current_marker == 0x8080 && p_stream.remaining() == 0 {
+                    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
+                    break;
+                }
+
+                if (p_j2k.m_specific_param.m_decoder.m_state & J2K_STATE_TPH) != 0
+                    && p_j2k.m_specific_param.m_decoder.m_sot_length != 0
+                {
+                    if p_j2k.m_specific_param.m_decoder.m_sot_length < l_marker_size + 2 {
+                        p_manager.emit(
+                            event::EventKind::Error,
+                            c"Sot length is less than marker size + marker ID\n",
+                        );
                         return Err(());
                     }
+                    p_j2k.m_specific_param.m_decoder.m_sot_length -= l_marker_size + 2;
+                }
+                l_marker_size -= 2;
+
+                let l_marker_handler = opj_j2k_get_marker_handler(l_current_marker);
+                if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        c"Marker is not compliant with its position\n",
+                    );
+                    return Err(());
+                }
+
+                if l_marker_size > p_j2k.m_specific_param.m_decoder.m_header_data_size {
+                    if l_marker_size as i64 > p_stream.remaining() {
+                        p_manager.emit(
+                            event::EventKind::Error,
+                            c"Marker size inconsistent with stream length\n",
+                        );
+                        return Err(());
+                    }
+                    p_j2k
+                        .m_specific_param
+                        .m_decoder
+                        .m_header_data_storage
+                        .resize(l_marker_size as usize, 0);
+                    p_j2k.m_specific_param.m_decoder.m_header_data = p_j2k
+                        .m_specific_param
+                        .m_decoder
+                        .m_header_data_storage
+                        .as_mut_ptr();
+                    p_j2k.m_specific_param.m_decoder.m_header_data_size = l_marker_size;
+                }
+
+                if p_stream.read(
+                    core::slice::from_raw_parts_mut(
+                        p_j2k.m_specific_param.m_decoder.m_header_data,
+                        l_marker_size as usize,
+                    ),
+                    p_manager,
+                ) != Ok(l_marker_size as usize)
+                {
+                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    return Err(());
+                }
+
+                let Some(handler) = l_marker_handler.handler else {
+                    p_manager.emit(event::EventKind::Error, c"Not sure how that happened.\n");
+                    return Err(());
+                };
+                let marker_payload = core::slice::from_raw_parts_mut(
+                    p_j2k.m_specific_param.m_decoder.m_header_data,
+                    l_marker_size as usize,
+                );
+                if handler(p_j2k, marker_payload, p_manager) == 0 {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        c"Fail to read the current marker segment\n",
+                    );
+                    return Err(());
+                }
+
+                opj_j2k_add_tlmarker(
+                    p_j2k.m_current_tile_number,
+                    p_j2k.cstr_index,
+                    l_marker_handler.id,
+                    p_stream.tell() - l_marker_size as i64 - 4,
+                    l_marker_size + 4,
+                );
+
+                if l_marker_handler.id == J2K_MS_SOT {
+                    let sot_pos = p_stream.tell() - l_marker_size as i64 - 4;
+                    if sot_pos > p_j2k.m_specific_param.m_decoder.m_last_sot_read_pos {
+                        p_j2k.m_specific_param.m_decoder.m_last_sot_read_pos = sot_pos;
+                    }
+                }
+
+                if p_j2k.m_specific_param.m_decoder.m_skip_data {
+                    if !matches!(
+                        p_stream.skip(
+                            p_j2k.m_specific_param.m_decoder.m_sot_length as i64,
+                            p_manager,
+                        ),
+                        Ok(skip) if skip.bytes == p_j2k.m_specific_param.m_decoder.m_sot_length as i64
+                    ) {
+                        p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                        return Err(());
+                    }
+                    l_current_marker = J2K_MS_SOD;
+                } else {
                     if p_stream.read(
                         core::slice::from_raw_parts_mut(
                             p_j2k.m_specific_param.m_decoder.m_header_data,
@@ -7550,176 +7642,241 @@ pub unsafe fn opj_j2k_read_tile_header(
                         ),
                         2,
                     );
-                    if l_current_marker != J2K_MS_SOT {
-                        p_manager.emit(
-                            event::EventKind::Error,
-                            c"Did not get expected SOT marker\n",
-                        );
-                        return Err(());
-                    }
-                    continue;
                 }
             }
 
-            if p_j2k.m_specific_param.m_decoder.m_can_decode
-                && !p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_nb_tile_parts_correction_checked
+            if p_stream.remaining() == 0
+                && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC
             {
-                let mut l_correction_needed = false;
-                p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_nb_tile_parts_correction_checked = true;
-                let tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-                if (*tcp).m_nb_tile_parts != 1 {
-                    l_correction_needed = match opj_j2k_need_nb_tile_parts_correction(
-                        p_stream,
-                        p_j2k.m_current_tile_number,
-                        p_manager,
-                    ) {
-                        Ok(correction_needed) => correction_needed,
-                        Err(()) => {
+                break;
+            }
+
+            if !p_j2k.m_specific_param.m_decoder.m_skip_data {
+                if opj_j2k_read_sod(p_j2k, p_stream, p_manager) == 0 {
+                    return Err(());
+                }
+
+                if !p_j2k.m_specific_param.m_decoder.m_can_decode
+                    && p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec >= 0
+                    && p_j2k.m_current_tile_number
+                        == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32
+                    && !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid
+                    && p_stream.has_seek()
+                {
+                    let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+                    let tile_index = (*(p_j2k.cstr_index))
+                        .tile_index
+                        .add(p_j2k.m_current_tile_number as usize);
+                    if (*l_tcp).m_nb_tile_parts == (*tile_index).nb_tps
+                        && ((*l_tcp).m_current_tile_part_number as u32) + 1
+                            < (*l_tcp).m_nb_tile_parts
+                    {
+                        let next_tp_sot_pos = (*(*tile_index)
+                            .tp_index
+                            .add(((*l_tcp).m_current_tile_part_number + 1) as usize))
+                        .start_pos;
+                        if next_tp_sot_pos != p_stream.tell()
+                            && p_stream.seek(next_tp_sot_pos, p_manager).is_err()
+                        {
+                            p_manager
+                                .emit(event::EventKind::Error, c"Problem with seek function\n");
+                            return Err(());
+                        }
+                        if p_stream.read(
+                            core::slice::from_raw_parts_mut(
+                                p_j2k.m_specific_param.m_decoder.m_header_data,
+                                2,
+                            ),
+                            p_manager,
+                        ) != Ok(2)
+                        {
+                            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                            return Err(());
+                        }
+                        l_current_marker = cio::opj_read_bytes_be_buf(
+                            core::slice::from_raw_parts(
+                                p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
+                                2,
+                            ),
+                            2,
+                        );
+                        if l_current_marker != J2K_MS_SOT {
                             p_manager.emit(
                                 event::EventKind::Error,
-                                c"opj_j2k_apply_nb_tile_parts_correction error\n",
+                                c"Did not get expected SOT marker\n",
                             );
                             return Err(());
                         }
-                    };
-                }
-                if l_correction_needed {
-                    p_j2k.m_specific_param.m_decoder.m_can_decode = false;
-                    p_j2k.m_specific_param.m_decoder.m_nb_tile_parts_correction = true;
-                    let mut l_tile_no = 0u32;
-                    while l_tile_no < l_nb_tiles {
-                        let tcp = p_j2k.m_cp.tcps.add(l_tile_no as usize);
-                        if (*tcp).m_nb_tile_parts != 0 {
-                            (*tcp).m_nb_tile_parts += 1;
-                        }
-                        l_tile_no += 1;
+                        continue;
                     }
-                    p_manager.emit(
-                        event::EventKind::Warning,
-                        c"Non conformant codestream TPsot==TNsot.\n",
-                    );
                 }
+
+                if p_j2k.m_specific_param.m_decoder.m_can_decode
+                    && !p_j2k
+                        .m_specific_param
+                        .m_decoder
+                        .m_nb_tile_parts_correction_checked
+                {
+                    let mut l_correction_needed = false;
+                    p_j2k
+                        .m_specific_param
+                        .m_decoder
+                        .m_nb_tile_parts_correction_checked = true;
+                    let tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+                    if (*tcp).m_nb_tile_parts != 1 {
+                        l_correction_needed = match opj_j2k_need_nb_tile_parts_correction(
+                            p_stream,
+                            p_j2k.m_current_tile_number,
+                            p_manager,
+                        ) {
+                            Ok(correction_needed) => correction_needed,
+                            Err(()) => {
+                                p_manager.emit(
+                                    event::EventKind::Error,
+                                    c"opj_j2k_apply_nb_tile_parts_correction error\n",
+                                );
+                                return Err(());
+                            }
+                        };
+                    }
+                    if l_correction_needed {
+                        p_j2k.m_specific_param.m_decoder.m_can_decode = false;
+                        p_j2k.m_specific_param.m_decoder.m_nb_tile_parts_correction = true;
+                        let mut l_tile_no = 0u32;
+                        while l_tile_no < l_nb_tiles {
+                            let tcp = p_j2k.m_cp.tcps.add(l_tile_no as usize);
+                            if (*tcp).m_nb_tile_parts != 0 {
+                                (*tcp).m_nb_tile_parts += 1;
+                            }
+                            l_tile_no += 1;
+                        }
+                        p_manager.emit(
+                            event::EventKind::Warning,
+                            c"Non conformant codestream TPsot==TNsot.\n",
+                        );
+                    }
+                }
+            } else {
+                p_j2k.m_specific_param.m_decoder.m_skip_data = false;
+                p_j2k.m_specific_param.m_decoder.m_can_decode = false;
+                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
             }
-        } else {
-            p_j2k.m_specific_param.m_decoder.m_skip_data = false;
-            p_j2k.m_specific_param.m_decoder.m_can_decode = false;
-            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
+
+            if !p_j2k.m_specific_param.m_decoder.m_can_decode {
+                if p_stream.read(
+                    core::slice::from_raw_parts_mut(
+                        p_j2k.m_specific_param.m_decoder.m_header_data,
+                        2,
+                    ),
+                    p_manager,
+                ) != Ok(2)
+                {
+                    if p_j2k.m_current_tile_number + 1 == l_nb_tiles {
+                        let mut l_tile_no = 0u32;
+                        while l_tile_no < l_nb_tiles {
+                            let tcp = p_j2k.m_cp.tcps.add(l_tile_no as usize);
+                            if (*tcp).m_current_tile_part_number == 0 && (*tcp).m_nb_tile_parts == 0
+                            {
+                                break;
+                            }
+                            l_tile_no += 1;
+                        }
+                        if l_tile_no < l_nb_tiles {
+                            p_manager.emit(event::EventKind::Info, c"Tile has TPsot == 0 and TNsot == 0, but no other tile-parts were found. EOC is also missing.\n");
+                            p_j2k.m_current_tile_number = l_tile_no;
+                            l_current_marker = J2K_MS_EOC;
+                            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
+                            break;
+                        }
+                    }
+                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    return Err(());
+                }
+                l_current_marker = cio::opj_read_bytes_be_buf(
+                    core::slice::from_raw_parts(
+                        p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
+                        2,
+                    ),
+                    2,
+                );
+            }
+        }
+
+        if l_current_marker == J2K_MS_EOC
+            && p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_EOC
+        {
+            p_j2k.m_current_tile_number = 0;
+            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
         }
 
         if !p_j2k.m_specific_param.m_decoder.m_can_decode {
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-                p_manager,
-            ) != Ok(2)
-            {
-                if p_j2k.m_current_tile_number + 1 == l_nb_tiles {
-                    let mut l_tile_no = 0u32;
-                    while l_tile_no < l_nb_tiles {
-                        let tcp = p_j2k.m_cp.tcps.add(l_tile_no as usize);
-                        if (*tcp).m_current_tile_part_number == 0 && (*tcp).m_nb_tile_parts == 0 {
-                            break;
-                        }
-                        l_tile_no += 1;
-                    }
-                    if l_tile_no < l_nb_tiles {
-                        p_manager.emit(event::EventKind::Info, c"Tile has TPsot == 0 and TNsot == 0, but no other tile-parts were found. EOC is also missing.\n");
-                        p_j2k.m_current_tile_number = l_tile_no;
-                        l_current_marker = J2K_MS_EOC;
-                        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
-                        break;
-                    }
-                }
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-                return Err(());
+            let mut l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+            while p_j2k.m_current_tile_number < l_nb_tiles && (*l_tcp).m_data.is_null() {
+                p_j2k.m_current_tile_number += 1;
+                l_tcp = l_tcp.add(1);
             }
-            l_current_marker = cio::opj_read_bytes_be_buf(
-                core::slice::from_raw_parts(
-                    p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
-                    2,
-                ),
-                2,
-            );
+            if p_j2k.m_current_tile_number == l_nb_tiles {
+                return Ok(openjpeg::TileHeader {
+                    tile_index: p_j2k.m_current_tile_number,
+                    data_size: 0,
+                    tile_x0: None,
+                    tile_y0: None,
+                    tile_x1: None,
+                    tile_y1: None,
+                    nb_comps: None,
+                    should_go_on: false,
+                });
+            }
         }
-    }
 
-    if l_current_marker == J2K_MS_EOC && p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_EOC {
-        p_j2k.m_current_tile_number = 0;
-        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
-    }
-
-    if !p_j2k.m_specific_param.m_decoder.m_can_decode {
-        let mut l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-        while p_j2k.m_current_tile_number < l_nb_tiles && (*l_tcp).m_data.is_null() {
-            p_j2k.m_current_tile_number += 1;
-            l_tcp = l_tcp.add(1);
-        }
-        if p_j2k.m_current_tile_number == l_nb_tiles {
-            return Ok(openjpeg::TileHeader {
-                tile_index: p_j2k.m_current_tile_number,
-                data_size: 0,
-                tile_x0: None,
-                tile_y0: None,
-                tile_x1: None,
-                tile_y1: None,
-                nb_comps: None,
-                should_go_on: false,
-            });
-        }
-    }
-
-    let current_tcp = &mut *p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    if !opj_j2k_merge_ppt(current_tcp, p_manager) {
-        p_manager.emit(event::EventKind::Error, c"Failed to merge PPT data\n");
-        return Err(());
-    }
-
-    if !tcd::opj_tcd_init_decode_tile(
-        p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
-        p_j2k.m_current_tile_number,
-        p_manager,
-    ) {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Cannot decode tile, memory error\n",
-        );
-        return Err(());
-    }
-
-    p_manager.emit(event::EventKind::Info, c"Header of tile has been read.\n");
-
-    let data_size = if read_data_size {
-        let Ok(data_size) =
-            tcd::opj_tcd_get_decoded_tile_size(p_j2k.m_tcd_storage.as_deref().unwrap(), false)
-        else {
+        let current_tcp = &mut *p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        if !opj_j2k_merge_ppt(current_tcp, p_manager) {
+            p_manager.emit(event::EventKind::Error, c"Failed to merge PPT data\n");
             return Err(());
+        }
+
+        if !tcd::opj_tcd_init_decode_tile(
+            p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
+            p_j2k.m_current_tile_number,
+            p_manager,
+        ) {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Cannot decode tile, memory error\n",
+            );
+            return Err(());
+        }
+
+        p_manager.emit(event::EventKind::Info, c"Header of tile has been read.\n");
+
+        let data_size = if read_data_size {
+            let Ok(data_size) =
+                tcd::opj_tcd_get_decoded_tile_size(p_j2k.m_tcd_storage.as_deref().unwrap(), false)
+            else {
+                return Err(());
+            };
+            data_size
+        } else {
+            0
         };
-        data_size
-    } else {
-        0
-    };
 
-    let l_tcd = p_j2k.m_tcd_storage.as_deref().unwrap();
-    let l_tile = (*l_tcd.tcd_image).tiles;
+        let l_tcd = p_j2k.m_tcd_storage.as_deref().unwrap();
+        let l_tile = (*l_tcd.tcd_image).tiles;
 
-    p_j2k.m_specific_param.m_decoder.m_state |= J2K_STATE_DATA;
+        p_j2k.m_specific_param.m_decoder.m_state |= J2K_STATE_DATA;
 
-    Ok(openjpeg::TileHeader {
-        tile_index: p_j2k.m_current_tile_number,
-        data_size,
-        tile_x0: Some((*l_tile).x0),
-        tile_y0: Some((*l_tile).y0),
-        tile_x1: Some((*l_tile).x1),
-        tile_y1: Some((*l_tile).y1),
-        nb_comps: Some((*l_tile).numcomps),
-        should_go_on: true,
-    })
-}}
+        Ok(openjpeg::TileHeader {
+            tile_index: p_j2k.m_current_tile_number,
+            data_size,
+            tile_x0: Some((*l_tile).x0),
+            tile_y0: Some((*l_tile).y0),
+            tile_x1: Some((*l_tile).x1),
+            tile_y1: Some((*l_tile).y1),
+            nb_comps: Some((*l_tile).numcomps),
+            should_go_on: true,
+        })
+    }
+}
 
 /// Original C function: `opj_j2k_decode_tile` (openjpeg/src/lib/openjp2/j2k.c:10113).
 pub unsafe fn opj_j2k_decode_tile(
@@ -7728,374 +7885,387 @@ pub unsafe fn opj_j2k_decode_tile(
     p_data: Option<&mut [u8]>,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_current_marker;
-    let mut l_data = [0u8; 2];
+) -> bool {
+    unsafe {
+        let l_current_marker;
+        let mut l_data = [0u8; 2];
 
-    if (p_j2k.m_specific_param.m_decoder.m_state & J2K_STATE_DATA) == 0
-        || p_tile_index != p_j2k.m_current_tile_number
-    {
-        return false;
-    }
-
-    let l_tcp = p_j2k.m_cp.tcps.add(p_tile_index as usize);
-    if (*l_tcp).m_data.is_null() {
-        (*l_tcp).m_data_storage.clear();
-        (*l_tcp).m_data = core::ptr::null_mut();
-        (*l_tcp).m_data_size = 0;
-        return false;
-    }
-
-    let l_image_for_bounds = p_j2k.m_output_image_storage.as_deref().map_or(
-        p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image,
-        |image| image as *const openjpeg::opj_image,
-    );
-    let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
-    let comps_indices_to_decode = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
-    let cstr_index = p_j2k.cstr_index;
-
-    if tcd::opj_tcd_decode_tile(
-        p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
-        (*l_image_for_bounds).x0,
-        (*l_image_for_bounds).y0,
-        (*l_image_for_bounds).x1,
-        (*l_image_for_bounds).y1,
-        numcomps_to_decode,
-        comps_indices_to_decode,
-        core::slice::from_raw_parts((*l_tcp).m_data, (*l_tcp).m_data_size as usize),
-        p_tile_index,
-        cstr_index as *mut openjpeg::opj_codestream_info_v2,
-        p_manager,
-    )
-    .is_err()
-    {
-        (*l_tcp).m_data_storage.clear();
-        (*l_tcp).m_data = core::ptr::null_mut();
-        (*l_tcp).m_data_size = 0;
-        p_j2k.m_specific_param.m_decoder.m_state |= J2K_DEC_STATE_ERR;
-        p_manager.emit(event::EventKind::Error, c"Failed to decode.\n");
-        return false;
-    }
-
-    if let Some(p_data) = p_data {
-        if tcd::opj_tcd_update_tile_data(p_j2k.m_tcd_storage.as_deref().unwrap(), p_data).is_err() {
+        if (p_j2k.m_specific_param.m_decoder.m_state & J2K_STATE_DATA) == 0
+            || p_tile_index != p_j2k.m_current_tile_number
+        {
             return false;
         }
 
-        (*l_tcp).m_data_storage.clear();
-        (*l_tcp).m_data = core::ptr::null_mut();
-        (*l_tcp).m_data_size = 0;
-    }
-
-    p_j2k.m_specific_param.m_decoder.m_can_decode = false;
-    p_j2k.m_specific_param.m_decoder.m_state &= !J2K_STATE_DATA;
-
-    if p_stream.remaining() == 0 && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC {
-        return true;
-    }
-
-    if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_EOC {
-        if p_stream.read(&mut l_data[..2], p_manager) != Ok(2) {
-            p_manager.emit(
-                if p_j2k.m_cp.strict {
-                    event::EventKind::Error
-                } else {
-                    event::EventKind::Warning
-                },
-                c"Stream too short\n",
-            );
-            return !p_j2k.m_cp.strict;
+        let l_tcp = p_j2k.m_cp.tcps.add(p_tile_index as usize);
+        if (*l_tcp).m_data.is_null() {
+            (*l_tcp).m_data_storage.clear();
+            (*l_tcp).m_data = core::ptr::null_mut();
+            (*l_tcp).m_data_size = 0;
+            return false;
         }
-        l_current_marker = cio::opj_read_bytes_be_buf(&l_data, 2);
 
-        if l_current_marker == J2K_MS_EOC {
-            p_j2k.m_current_tile_number = 0;
-            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
-        } else if l_current_marker != J2K_MS_SOT {
-            if p_stream.remaining() == 0 {
-                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
-                p_manager.emit(event::EventKind::Warning, c"Stream does not end with EOC\n");
-                return true;
+        let l_image_for_bounds = p_j2k.m_output_image_storage.as_deref().map_or(
+            p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image,
+            |image| image as *const openjpeg::opj_image,
+        );
+        let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
+        let comps_indices_to_decode = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
+        let cstr_index = p_j2k.cstr_index;
+
+        if tcd::opj_tcd_decode_tile(
+            p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
+            (*l_image_for_bounds).x0,
+            (*l_image_for_bounds).y0,
+            (*l_image_for_bounds).x1,
+            (*l_image_for_bounds).y1,
+            numcomps_to_decode,
+            comps_indices_to_decode,
+            core::slice::from_raw_parts((*l_tcp).m_data, (*l_tcp).m_data_size as usize),
+            p_tile_index,
+            cstr_index as *mut openjpeg::opj_codestream_info_v2,
+            p_manager,
+        )
+        .is_err()
+        {
+            (*l_tcp).m_data_storage.clear();
+            (*l_tcp).m_data = core::ptr::null_mut();
+            (*l_tcp).m_data_size = 0;
+            p_j2k.m_specific_param.m_decoder.m_state |= J2K_DEC_STATE_ERR;
+            p_manager.emit(event::EventKind::Error, c"Failed to decode.\n");
+            return false;
+        }
+
+        if let Some(p_data) = p_data {
+            if tcd::opj_tcd_update_tile_data(p_j2k.m_tcd_storage.as_deref().unwrap(), p_data)
+                .is_err()
+            {
+                return false;
             }
-            p_manager.emit(event::EventKind::Error, c"Stream too short, expected SOT\n");
-            return false;
+
+            (*l_tcp).m_data_storage.clear();
+            (*l_tcp).m_data = core::ptr::null_mut();
+            (*l_tcp).m_data_size = 0;
         }
+
+        p_j2k.m_specific_param.m_decoder.m_can_decode = false;
+        p_j2k.m_specific_param.m_decoder.m_state &= !J2K_STATE_DATA;
+
+        if p_stream.remaining() == 0 && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC {
+            return true;
+        }
+
+        if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_EOC {
+            if p_stream.read(&mut l_data[..2], p_manager) != Ok(2) {
+                p_manager.emit(
+                    if p_j2k.m_cp.strict {
+                        event::EventKind::Error
+                    } else {
+                        event::EventKind::Warning
+                    },
+                    c"Stream too short\n",
+                );
+                return !p_j2k.m_cp.strict;
+            }
+            l_current_marker = cio::opj_read_bytes_be_buf(&l_data, 2);
+
+            if l_current_marker == J2K_MS_EOC {
+                p_j2k.m_current_tile_number = 0;
+                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
+            } else if l_current_marker != J2K_MS_SOT {
+                if p_stream.remaining() == 0 {
+                    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
+                    p_manager.emit(event::EventKind::Warning, c"Stream does not end with EOC\n");
+                    return true;
+                }
+                p_manager.emit(event::EventKind::Error, c"Stream too short, expected SOT\n");
+                return false;
+            }
+        }
+        true
     }
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_update_image_data` (openjpeg/src/lib/openjp2/j2k.c:10213).
 pub unsafe fn opj_j2k_update_image_data(
     p_tcd: &tcd::opj_tcd,
     p_output_image: &mut openjpeg::opj_image,
-) -> bool { unsafe {
-    let p_output_image = p_output_image as *mut openjpeg::opj_image;
-    let mut l_tilec = (*(*p_tcd.tcd_image).tiles).comps.as_mut_ptr();
-    let l_image_src = p_tcd.image;
-    let mut l_img_comp_src = (*l_image_src).comps;
-    let mut l_img_comp_dest = (*p_output_image).comps;
+) -> bool {
+    unsafe {
+        let p_output_image = p_output_image as *mut openjpeg::opj_image;
+        let mut l_tilec = (*(*p_tcd.tcd_image).tiles).comps.as_mut_ptr();
+        let l_image_src = p_tcd.image;
+        let mut l_img_comp_src = (*l_image_src).comps;
+        let mut l_img_comp_dest = (*p_output_image).comps;
 
-    for _i in 0..(*l_image_src).numcomps {
-        (*l_img_comp_dest).resno_decoded = (*l_img_comp_src).resno_decoded;
+        for _i in 0..(*l_image_src).numcomps {
+            (*l_img_comp_dest).resno_decoded = (*l_img_comp_src).resno_decoded;
 
-        let l_res = (*l_tilec)
-            .resolutions
-            .add((*l_img_comp_src).resno_decoded as usize);
-        let (res_x0, res_y0, res_x1, res_y1, src_data_stride, p_src_data) =
-            if p_tcd.whole_tile_decoding {
-                let l_min_res = (*l_tilec)
-                    .resolutions
-                    .add(((*l_tilec).minimum_num_resolutions - 1) as usize);
-                (
-                    (*l_res).x0,
-                    (*l_res).y0,
-                    (*l_res).x1,
-                    (*l_res).y1,
-                    ((*l_min_res).x1 - (*l_min_res).x0) as u32,
-                    (*l_tilec).data as *const i32,
-                )
-            } else {
-                (
-                    (*l_res).win_x0 as i32,
-                    (*l_res).win_y0 as i32,
-                    (*l_res).win_x1 as i32,
-                    (*l_res).win_y1 as i32,
-                    (*l_res).win_x1 - (*l_res).win_x0,
-                    (*l_tilec).data_win as *const i32,
-                )
-            };
-
-        if p_src_data.is_null() {
-            l_img_comp_dest = l_img_comp_dest.add(1);
-            l_img_comp_src = l_img_comp_src.add(1);
-            l_tilec = l_tilec.add(1);
-            continue;
-        }
-
-        let l_width_src = (res_x1 - res_x0) as u32;
-        let l_height_src = (res_y1 - res_y0) as u32;
-
-        let dest_scale = 1u64 << (*l_img_comp_dest).factor;
-        let l_x0_dest = u64::from((*l_img_comp_dest).x0).div_ceil(dest_scale) as u32;
-        let l_y0_dest = u64::from((*l_img_comp_dest).y0).div_ceil(dest_scale) as u32;
-        let l_x1_dest = l_x0_dest.wrapping_add((*l_img_comp_dest).w);
-        let l_y1_dest = l_y0_dest.wrapping_add((*l_img_comp_dest).h);
-
-        let (l_start_x_dest, l_width_dest, l_offset_x0_src, l_offset_x1_src) =
-            if l_x0_dest < res_x0 as u32 {
-                let l_start_x_dest = (res_x0 as u32).wrapping_sub(l_x0_dest);
-                if l_x1_dest >= res_x1 as u32 {
-                    (l_start_x_dest, l_width_src, 0, 0)
-                } else {
-                    let l_width_dest = l_x1_dest.wrapping_sub(res_x0 as u32);
+            let l_res = (*l_tilec)
+                .resolutions
+                .add((*l_img_comp_src).resno_decoded as usize);
+            let (res_x0, res_y0, res_x1, res_y1, src_data_stride, p_src_data) =
+                if p_tcd.whole_tile_decoding {
+                    let l_min_res = (*l_tilec)
+                        .resolutions
+                        .add(((*l_tilec).minimum_num_resolutions - 1) as usize);
                     (
-                        l_start_x_dest,
-                        l_width_dest,
-                        0,
-                        (l_width_src.wrapping_sub(l_width_dest)) as i32,
-                    )
-                }
-            } else {
-                let l_offset_x0_src = l_x0_dest as i32 - res_x0;
-                if l_x1_dest >= res_x1 as u32 {
-                    (
-                        0,
-                        l_width_src.wrapping_sub(l_offset_x0_src as u32),
-                        l_offset_x0_src,
-                        0,
+                        (*l_res).x0,
+                        (*l_res).y0,
+                        (*l_res).x1,
+                        (*l_res).y1,
+                        ((*l_min_res).x1 - (*l_min_res).x0) as u32,
+                        (*l_tilec).data as *const i32,
                     )
                 } else {
                     (
-                        0,
-                        (*l_img_comp_dest).w,
-                        l_offset_x0_src,
-                        res_x1 - l_x1_dest as i32,
+                        (*l_res).win_x0 as i32,
+                        (*l_res).win_y0 as i32,
+                        (*l_res).win_x1 as i32,
+                        (*l_res).win_y1 as i32,
+                        (*l_res).win_x1 - (*l_res).win_x0,
+                        (*l_tilec).data_win as *const i32,
                     )
-                }
-            };
-
-        let (l_start_y_dest, l_height_dest, l_offset_y0_src, l_offset_y1_src) =
-            if l_y0_dest < res_y0 as u32 {
-                let l_start_y_dest = (res_y0 as u32).wrapping_sub(l_y0_dest);
-                if l_y1_dest >= res_y1 as u32 {
-                    (l_start_y_dest, l_height_src, 0, 0)
-                } else {
-                    let l_height_dest = l_y1_dest.wrapping_sub(res_y0 as u32);
-                    (
-                        l_start_y_dest,
-                        l_height_dest,
-                        0,
-                        (l_height_src.wrapping_sub(l_height_dest)) as i32,
-                    )
-                }
-            } else {
-                let l_offset_y0_src = l_y0_dest as i32 - res_y0;
-                if l_y1_dest >= res_y1 as u32 {
-                    (
-                        0,
-                        l_height_src.wrapping_sub(l_offset_y0_src as u32),
-                        l_offset_y0_src,
-                        0,
-                    )
-                } else {
-                    (
-                        0,
-                        (*l_img_comp_dest).h,
-                        l_offset_y0_src,
-                        res_y1 - l_y1_dest as i32,
-                    )
-                }
-            };
-
-        if l_offset_x0_src < 0 || l_offset_y0_src < 0 || l_offset_x1_src < 0 || l_offset_y1_src < 0
-        {
-            return false;
-        }
-        if (l_width_dest as i32) < 0 || (l_height_dest as i32) < 0 {
-            return false;
-        }
-
-        let l_start_offset_src = l_offset_x0_src as usize
-            + (l_offset_y0_src as usize).wrapping_mul(src_data_stride as usize);
-        let l_start_offset_dest = l_start_x_dest as usize
-            + (l_start_y_dest as usize).wrapping_mul((*l_img_comp_dest).w as usize);
-
-        if (*l_img_comp_dest).data.is_null()
-            && l_start_offset_src == 0
-            && l_start_offset_dest == 0
-            && src_data_stride == (*l_img_comp_dest).w
-            && l_width_dest == (*l_img_comp_dest).w
-            && l_height_dest == (*l_img_comp_dest).h
-        {
-            let sample_count =
-                ((*l_img_comp_dest).w as usize).wrapping_mul((*l_img_comp_dest).h as usize);
-            if p_tcd.whole_tile_decoding {
-                (*l_img_comp_dest).data_storage = core::mem::take(&mut (*l_tilec).data_storage);
-                if (*l_img_comp_dest).data_storage.is_empty() && !(*l_tilec).data.is_null() {
-                    (*l_img_comp_dest).data_storage =
-                        core::slice::from_raw_parts((*l_tilec).data, sample_count).to_vec();
-                }
-                (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
-                    core::ptr::null_mut()
-                } else {
-                    (*l_img_comp_dest).data_storage.as_mut_ptr()
                 };
-                (*l_tilec).data = core::ptr::null_mut();
-                (*l_tilec).owns_data = false;
-                (*l_tilec).data_size = 0;
-                (*l_tilec).data_size_needed = 0;
-            } else {
-                (*l_img_comp_dest).data_storage = core::mem::take(&mut (*l_tilec).data_win_storage);
-                if (*l_img_comp_dest).data_storage.is_empty() && !(*l_tilec).data_win.is_null() {
-                    (*l_img_comp_dest).data_storage =
-                        core::slice::from_raw_parts((*l_tilec).data_win, sample_count).to_vec();
-                }
-                (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
-                    core::ptr::null_mut()
-                } else {
-                    (*l_img_comp_dest).data_storage.as_mut_ptr()
-                };
-                (*l_tilec).data_win = core::ptr::null_mut();
+
+            if p_src_data.is_null() {
+                l_img_comp_dest = l_img_comp_dest.add(1);
+                l_img_comp_src = l_img_comp_src.add(1);
+                l_tilec = l_tilec.add(1);
+                continue;
             }
 
-            l_img_comp_dest = l_img_comp_dest.add(1);
-            l_img_comp_src = l_img_comp_src.add(1);
-            l_tilec = l_tilec.add(1);
-            continue;
-        } else if (*l_img_comp_dest).data.is_null() {
-            let l_width = (*l_img_comp_dest).w as usize;
-            let l_height = (*l_img_comp_dest).h as usize;
-            if l_height == 0
-                || l_width > usize::MAX / l_height
-                || l_width.wrapping_mul(l_height) > usize::MAX / core::mem::size_of::<i32>()
+            let l_width_src = (res_x1 - res_x0) as u32;
+            let l_height_src = (res_y1 - res_y0) as u32;
+
+            let dest_scale = 1u64 << (*l_img_comp_dest).factor;
+            let l_x0_dest = u64::from((*l_img_comp_dest).x0).div_ceil(dest_scale) as u32;
+            let l_y0_dest = u64::from((*l_img_comp_dest).y0).div_ceil(dest_scale) as u32;
+            let l_x1_dest = l_x0_dest.wrapping_add((*l_img_comp_dest).w);
+            let l_y1_dest = l_y0_dest.wrapping_add((*l_img_comp_dest).h);
+
+            let (l_start_x_dest, l_width_dest, l_offset_x0_src, l_offset_x1_src) =
+                if l_x0_dest < res_x0 as u32 {
+                    let l_start_x_dest = (res_x0 as u32).wrapping_sub(l_x0_dest);
+                    if l_x1_dest >= res_x1 as u32 {
+                        (l_start_x_dest, l_width_src, 0, 0)
+                    } else {
+                        let l_width_dest = l_x1_dest.wrapping_sub(res_x0 as u32);
+                        (
+                            l_start_x_dest,
+                            l_width_dest,
+                            0,
+                            (l_width_src.wrapping_sub(l_width_dest)) as i32,
+                        )
+                    }
+                } else {
+                    let l_offset_x0_src = l_x0_dest as i32 - res_x0;
+                    if l_x1_dest >= res_x1 as u32 {
+                        (
+                            0,
+                            l_width_src.wrapping_sub(l_offset_x0_src as u32),
+                            l_offset_x0_src,
+                            0,
+                        )
+                    } else {
+                        (
+                            0,
+                            (*l_img_comp_dest).w,
+                            l_offset_x0_src,
+                            res_x1 - l_x1_dest as i32,
+                        )
+                    }
+                };
+
+            let (l_start_y_dest, l_height_dest, l_offset_y0_src, l_offset_y1_src) =
+                if l_y0_dest < res_y0 as u32 {
+                    let l_start_y_dest = (res_y0 as u32).wrapping_sub(l_y0_dest);
+                    if l_y1_dest >= res_y1 as u32 {
+                        (l_start_y_dest, l_height_src, 0, 0)
+                    } else {
+                        let l_height_dest = l_y1_dest.wrapping_sub(res_y0 as u32);
+                        (
+                            l_start_y_dest,
+                            l_height_dest,
+                            0,
+                            (l_height_src.wrapping_sub(l_height_dest)) as i32,
+                        )
+                    }
+                } else {
+                    let l_offset_y0_src = l_y0_dest as i32 - res_y0;
+                    if l_y1_dest >= res_y1 as u32 {
+                        (
+                            0,
+                            l_height_src.wrapping_sub(l_offset_y0_src as u32),
+                            l_offset_y0_src,
+                            0,
+                        )
+                    } else {
+                        (
+                            0,
+                            (*l_img_comp_dest).h,
+                            l_offset_y0_src,
+                            res_y1 - l_y1_dest as i32,
+                        )
+                    }
+                };
+
+            if l_offset_x0_src < 0
+                || l_offset_y0_src < 0
+                || l_offset_x1_src < 0
+                || l_offset_y1_src < 0
             {
                 return false;
             }
-
-            let l_data_len = l_width.wrapping_mul(l_height);
-            (*l_img_comp_dest).data_storage = vec![0; l_data_len];
-            (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
-                core::ptr::null_mut()
-            } else {
-                (*l_img_comp_dest).data_storage.as_mut_ptr()
-            };
-            if (*l_img_comp_dest).data.is_null() {
+            if (l_width_dest as i32) < 0 || (l_height_dest as i32) < 0 {
                 return false;
             }
+
+            let l_start_offset_src = l_offset_x0_src as usize
+                + (l_offset_y0_src as usize).wrapping_mul(src_data_stride as usize);
+            let l_start_offset_dest = l_start_x_dest as usize
+                + (l_start_y_dest as usize).wrapping_mul((*l_img_comp_dest).w as usize);
+
+            if (*l_img_comp_dest).data.is_null()
+                && l_start_offset_src == 0
+                && l_start_offset_dest == 0
+                && src_data_stride == (*l_img_comp_dest).w
+                && l_width_dest == (*l_img_comp_dest).w
+                && l_height_dest == (*l_img_comp_dest).h
+            {
+                let sample_count =
+                    ((*l_img_comp_dest).w as usize).wrapping_mul((*l_img_comp_dest).h as usize);
+                if p_tcd.whole_tile_decoding {
+                    (*l_img_comp_dest).data_storage = core::mem::take(&mut (*l_tilec).data_storage);
+                    if (*l_img_comp_dest).data_storage.is_empty() && !(*l_tilec).data.is_null() {
+                        (*l_img_comp_dest).data_storage =
+                            core::slice::from_raw_parts((*l_tilec).data, sample_count).to_vec();
+                    }
+                    (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
+                        core::ptr::null_mut()
+                    } else {
+                        (*l_img_comp_dest).data_storage.as_mut_ptr()
+                    };
+                    (*l_tilec).data = core::ptr::null_mut();
+                    (*l_tilec).owns_data = false;
+                    (*l_tilec).data_size = 0;
+                    (*l_tilec).data_size_needed = 0;
+                } else {
+                    (*l_img_comp_dest).data_storage =
+                        core::mem::take(&mut (*l_tilec).data_win_storage);
+                    if (*l_img_comp_dest).data_storage.is_empty() && !(*l_tilec).data_win.is_null()
+                    {
+                        (*l_img_comp_dest).data_storage =
+                            core::slice::from_raw_parts((*l_tilec).data_win, sample_count).to_vec();
+                    }
+                    (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
+                        core::ptr::null_mut()
+                    } else {
+                        (*l_img_comp_dest).data_storage.as_mut_ptr()
+                    };
+                    (*l_tilec).data_win = core::ptr::null_mut();
+                }
+
+                l_img_comp_dest = l_img_comp_dest.add(1);
+                l_img_comp_src = l_img_comp_src.add(1);
+                l_tilec = l_tilec.add(1);
+                continue;
+            } else if (*l_img_comp_dest).data.is_null() {
+                let l_width = (*l_img_comp_dest).w as usize;
+                let l_height = (*l_img_comp_dest).h as usize;
+                if l_height == 0
+                    || l_width > usize::MAX / l_height
+                    || l_width.wrapping_mul(l_height) > usize::MAX / core::mem::size_of::<i32>()
+                {
+                    return false;
+                }
+
+                let l_data_len = l_width.wrapping_mul(l_height);
+                (*l_img_comp_dest).data_storage = vec![0; l_data_len];
+                (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
+                    core::ptr::null_mut()
+                } else {
+                    (*l_img_comp_dest).data_storage.as_mut_ptr()
+                };
+                if (*l_img_comp_dest).data.is_null() {
+                    return false;
+                }
+            }
+
+            let mut l_dest_ptr = (*l_img_comp_dest).data.add(l_start_offset_dest);
+            let mut l_src_ptr = p_src_data.add(l_start_offset_src);
+            for _j in 0..l_height_dest {
+                core::ptr::copy_nonoverlapping(l_src_ptr, l_dest_ptr, l_width_dest as usize);
+                l_dest_ptr = l_dest_ptr.add((*l_img_comp_dest).w as usize);
+                l_src_ptr = l_src_ptr.add(src_data_stride as usize);
+            }
+
+            l_img_comp_dest = l_img_comp_dest.add(1);
+            l_img_comp_src = l_img_comp_src.add(1);
+            l_tilec = l_tilec.add(1);
         }
 
-        let mut l_dest_ptr = (*l_img_comp_dest).data.add(l_start_offset_dest);
-        let mut l_src_ptr = p_src_data.add(l_start_offset_src);
-        for _j in 0..l_height_dest {
-            core::ptr::copy_nonoverlapping(l_src_ptr, l_dest_ptr, l_width_dest as usize);
-            l_dest_ptr = l_dest_ptr.add((*l_img_comp_dest).w as usize);
-            l_src_ptr = l_src_ptr.add(src_data_stride as usize);
-        }
-
-        l_img_comp_dest = l_img_comp_dest.add(1);
-        l_img_comp_src = l_img_comp_src.add(1);
-        l_tilec = l_tilec.add(1);
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_update_image_dimensions` (openjpeg/src/lib/openjp2/j2k.c:10430).
 pub unsafe fn opj_j2k_update_image_dimensions(
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let p_image = p_image as *mut openjpeg::opj_image;
-    let mut l_img_comp = (*p_image).comps;
+) -> bool {
+    unsafe {
+        let p_image = p_image as *mut openjpeg::opj_image;
+        let mut l_img_comp = (*p_image).comps;
 
-    for _it_comp in 0..(*p_image).numcomps {
-        if (*p_image).x0 > i32::MAX as u32
-            || (*p_image).y0 > i32::MAX as u32
-            || (*p_image).x1 > i32::MAX as u32
-            || (*p_image).y1 > i32::MAX as u32
-        {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Image coordinates above INT_MAX are not supported\n",
-            );
-            return false;
+        for _it_comp in 0..(*p_image).numcomps {
+            if (*p_image).x0 > i32::MAX as u32
+                || (*p_image).y0 > i32::MAX as u32
+                || (*p_image).x1 > i32::MAX as u32
+                || (*p_image).y1 > i32::MAX as u32
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Image coordinates above INT_MAX are not supported\n",
+                );
+                return false;
+            }
+
+            (*l_img_comp).x0 = (*p_image).x0.div_ceil((*l_img_comp).dx);
+            (*l_img_comp).y0 = (*p_image).y0.div_ceil((*l_img_comp).dy);
+            let l_comp_x1 = ((i64::from((*p_image).x1) + i64::from((*l_img_comp).dx) - 1)
+                / i64::from((*l_img_comp).dx)) as i32;
+            let l_comp_y1 = ((i64::from((*p_image).y1) + i64::from((*l_img_comp).dy) - 1)
+                / i64::from((*l_img_comp).dy)) as i32;
+
+            let scale = 1i64 << (*l_img_comp).factor;
+            let l_w = ((i64::from(l_comp_x1) + scale - 1) / scale) as i32
+                - ((i64::from((*l_img_comp).x0) + scale - 1) / scale) as i32;
+            if l_w < 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Size x of the decoded component image is incorrect.\n",
+                );
+                return false;
+            }
+            (*l_img_comp).w = l_w as u32;
+
+            let l_h = ((i64::from(l_comp_y1) + scale - 1) / scale) as i32
+                - ((i64::from((*l_img_comp).y0) + scale - 1) / scale) as i32;
+            if l_h < 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Size y of the decoded component image is incorrect.\n",
+                );
+                return false;
+            }
+            (*l_img_comp).h = l_h as u32;
+
+            l_img_comp = l_img_comp.add(1);
         }
 
-        (*l_img_comp).x0 = (*p_image).x0.div_ceil((*l_img_comp).dx);
-        (*l_img_comp).y0 = (*p_image).y0.div_ceil((*l_img_comp).dy);
-        let l_comp_x1 = ((i64::from((*p_image).x1) + i64::from((*l_img_comp).dx) - 1)
-            / i64::from((*l_img_comp).dx)) as i32;
-        let l_comp_y1 = ((i64::from((*p_image).y1) + i64::from((*l_img_comp).dy) - 1)
-            / i64::from((*l_img_comp).dy)) as i32;
-
-        let scale = 1i64 << (*l_img_comp).factor;
-        let l_w = ((i64::from(l_comp_x1) + scale - 1) / scale) as i32
-            - ((i64::from((*l_img_comp).x0) + scale - 1) / scale) as i32;
-        if l_w < 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Size x of the decoded component image is incorrect.\n",
-            );
-            return false;
-        }
-        (*l_img_comp).w = l_w as u32;
-
-        let l_h = ((i64::from(l_comp_y1) + scale - 1) / scale) as i32
-            - ((i64::from((*l_img_comp).y0) + scale - 1) / scale) as i32;
-        if l_h < 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Size y of the decoded component image is incorrect.\n",
-            );
-            return false;
-        }
-        (*l_img_comp).h = l_h as u32;
-
-        l_img_comp = l_img_comp.add(1);
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_set_decoded_components` (openjpeg/src/lib/openjp2/j2k.c:10480).
 pub unsafe fn opj_j2k_set_decoded_components(
@@ -8153,210 +8323,218 @@ pub unsafe fn opj_j2k_set_decode_area(
     p_end_x: i32,
     p_end_y: i32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
-    let l_image = p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
-    let p_image = p_image as *mut openjpeg::opj_image;
+) -> bool {
+    unsafe {
+        let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
+        let l_image =
+            p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
+        let p_image = p_image as *mut openjpeg::opj_image;
 
-    if p_j2k.m_cp.tw == 1
-        && p_j2k.m_cp.th == 1
-        && !((*p_j2k.m_cp.tcps.cast::<opj_tcp>()).m_data).is_null()
-    {
-    } else if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_TPHSOT {
-        p_manager.emit(
+        if p_j2k.m_cp.tw == 1
+            && p_j2k.m_cp.th == 1
+            && !((*p_j2k.m_cp.tcps.cast::<opj_tcp>()).m_data).is_null()
+        {
+        } else if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_TPHSOT {
+            p_manager.emit(
             event::EventKind::Error,
             c"Need to decode the main header before begin to decode the remaining codestream.\n",
         );
-        return false;
+            return false;
+        }
+
+        let mut it_comp = 0;
+        while it_comp < (*p_image).numcomps {
+            (*(*p_image).comps.add(it_comp as usize)).factor =
+                p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
+            it_comp += 1;
+        }
+
+        let decoder = &mut p_j2k.m_specific_param.m_decoder;
+
+        if p_start_x == 0 && p_start_y == 0 && p_end_x == 0 && p_end_y == 0 {
+            p_manager.emit(
+                event::EventKind::Info,
+                c"No decoded area parameters, set the decoded area to the whole image\n",
+            );
+
+            decoder.m_start_tile_x = 0;
+            decoder.m_start_tile_y = 0;
+            decoder.m_end_tile_x = (*l_cp).tw;
+            decoder.m_end_tile_y = (*l_cp).th;
+
+            (*p_image).x0 = (*l_image).x0;
+            (*p_image).y0 = (*l_image).y0;
+            (*p_image).x1 = (*l_image).x1;
+            (*p_image).y1 = (*l_image).y1;
+
+            return opj_j2k_update_image_dimensions(&mut *p_image, p_manager);
+        }
+
+        if p_start_x < 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Left position of the decoded area should be >= 0.\n",
+            );
+            return false;
+        } else if p_start_x as u32 > (*l_image).x1 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Left position of the decoded area is outside the image area.\n",
+            );
+            return false;
+        } else if (p_start_x as u32) < (*l_image).x0 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"Left position of the decoded area is outside the image area.\n",
+            );
+            decoder.m_start_tile_x = 0;
+            (*p_image).x0 = (*l_image).x0;
+        } else {
+            decoder.m_start_tile_x = ((p_start_x as u32).wrapping_sub((*l_cp).tx0)) / (*l_cp).tdx;
+            (*p_image).x0 = p_start_x as u32;
+        }
+
+        if p_start_y < 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Up position of the decoded area should be >= 0.\n",
+            );
+            return false;
+        } else if p_start_y as u32 > (*l_image).y1 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Up position of the decoded area is outside the image area.\n",
+            );
+            return false;
+        } else if (p_start_y as u32) < (*l_image).y0 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"Up position of the decoded area is outside the image area.\n",
+            );
+            decoder.m_start_tile_y = 0;
+            (*p_image).y0 = (*l_image).y0;
+        } else {
+            decoder.m_start_tile_y = ((p_start_y as u32).wrapping_sub((*l_cp).ty0)) / (*l_cp).tdy;
+            (*p_image).y0 = p_start_y as u32;
+        }
+
+        if p_end_x <= 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Right position of the decoded area should be > 0.\n",
+            );
+            return false;
+        } else if (p_end_x as u32) < (*l_image).x0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Right position of the decoded area is outside the image area.\n",
+            );
+            return false;
+        } else if p_end_x as u32 > (*l_image).x1 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"Right position of the decoded area is outside the image area.\n",
+            );
+            decoder.m_end_tile_x = (*l_cp).tw;
+            (*p_image).x1 = (*l_image).x1;
+        } else {
+            decoder.m_end_tile_x = (p_end_x as u32)
+                .wrapping_sub((*l_cp).tx0)
+                .div_ceil((*l_cp).tdx);
+            (*p_image).x1 = p_end_x as u32;
+        }
+
+        if p_end_y <= 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Bottom position of the decoded area should be > 0.\n",
+            );
+            return false;
+        } else if (p_end_y as u32) < (*l_image).y0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Bottom position of the decoded area is outside the image area.\n",
+            );
+            return false;
+        }
+
+        if p_end_y as u32 > (*l_image).y1 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                c"Bottom position of the decoded area is outside the image area.\n",
+            );
+            decoder.m_end_tile_y = (*l_cp).th;
+            (*p_image).y1 = (*l_image).y1;
+        } else {
+            decoder.m_end_tile_y = (p_end_y as u32)
+                .wrapping_sub((*l_cp).ty0)
+                .div_ceil((*l_cp).tdy);
+            (*p_image).y1 = p_end_y as u32;
+        }
+
+        decoder.m_discard_tiles = true;
+
+        let ret = opj_j2k_update_image_dimensions(&mut *p_image, p_manager);
+        if ret {
+            p_manager.emit(event::EventKind::Info, c"Setting decoding area\n");
+        }
+
+        ret
     }
-
-    let mut it_comp = 0;
-    while it_comp < (*p_image).numcomps {
-        (*(*p_image).comps.add(it_comp as usize)).factor =
-            p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
-        it_comp += 1;
-    }
-
-    let decoder = &mut p_j2k.m_specific_param.m_decoder;
-
-    if p_start_x == 0 && p_start_y == 0 && p_end_x == 0 && p_end_y == 0 {
-        p_manager.emit(
-            event::EventKind::Info,
-            c"No decoded area parameters, set the decoded area to the whole image\n",
-        );
-
-        decoder.m_start_tile_x = 0;
-        decoder.m_start_tile_y = 0;
-        decoder.m_end_tile_x = (*l_cp).tw;
-        decoder.m_end_tile_y = (*l_cp).th;
-
-        (*p_image).x0 = (*l_image).x0;
-        (*p_image).y0 = (*l_image).y0;
-        (*p_image).x1 = (*l_image).x1;
-        (*p_image).y1 = (*l_image).y1;
-
-        return opj_j2k_update_image_dimensions(&mut *p_image, p_manager);
-    }
-
-    if p_start_x < 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Left position of the decoded area should be >= 0.\n",
-        );
-        return false;
-    } else if p_start_x as u32 > (*l_image).x1 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Left position of the decoded area is outside the image area.\n",
-        );
-        return false;
-    } else if (p_start_x as u32) < (*l_image).x0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Left position of the decoded area is outside the image area.\n",
-        );
-        decoder.m_start_tile_x = 0;
-        (*p_image).x0 = (*l_image).x0;
-    } else {
-        decoder.m_start_tile_x = ((p_start_x as u32).wrapping_sub((*l_cp).tx0)) / (*l_cp).tdx;
-        (*p_image).x0 = p_start_x as u32;
-    }
-
-    if p_start_y < 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Up position of the decoded area should be >= 0.\n",
-        );
-        return false;
-    } else if p_start_y as u32 > (*l_image).y1 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Up position of the decoded area is outside the image area.\n",
-        );
-        return false;
-    } else if (p_start_y as u32) < (*l_image).y0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Up position of the decoded area is outside the image area.\n",
-        );
-        decoder.m_start_tile_y = 0;
-        (*p_image).y0 = (*l_image).y0;
-    } else {
-        decoder.m_start_tile_y = ((p_start_y as u32).wrapping_sub((*l_cp).ty0)) / (*l_cp).tdy;
-        (*p_image).y0 = p_start_y as u32;
-    }
-
-    if p_end_x <= 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Right position of the decoded area should be > 0.\n",
-        );
-        return false;
-    } else if (p_end_x as u32) < (*l_image).x0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Right position of the decoded area is outside the image area.\n",
-        );
-        return false;
-    } else if p_end_x as u32 > (*l_image).x1 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Right position of the decoded area is outside the image area.\n",
-        );
-        decoder.m_end_tile_x = (*l_cp).tw;
-        (*p_image).x1 = (*l_image).x1;
-    } else {
-        decoder.m_end_tile_x = (p_end_x as u32)
-            .wrapping_sub((*l_cp).tx0)
-            .div_ceil((*l_cp).tdx);
-        (*p_image).x1 = p_end_x as u32;
-    }
-
-    if p_end_y <= 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Bottom position of the decoded area should be > 0.\n",
-        );
-        return false;
-    } else if (p_end_y as u32) < (*l_image).y0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Bottom position of the decoded area is outside the image area.\n",
-        );
-        return false;
-    }
-
-    if p_end_y as u32 > (*l_image).y1 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            c"Bottom position of the decoded area is outside the image area.\n",
-        );
-        decoder.m_end_tile_y = (*l_cp).th;
-        (*p_image).y1 = (*l_image).y1;
-    } else {
-        decoder.m_end_tile_y = (p_end_y as u32)
-            .wrapping_sub((*l_cp).ty0)
-            .div_ceil((*l_cp).tdy);
-        (*p_image).y1 = p_end_y as u32;
-    }
-
-    decoder.m_discard_tiles = true;
-
-    let ret = opj_j2k_update_image_dimensions(&mut *p_image, p_manager);
-    if ret {
-        p_manager.emit(event::EventKind::Info, c"Setting decoding area\n");
-    }
-
-    ret
-}}
+}
 
 /// Original C function: `opj_j2k_create_decompress` (openjpeg/src/lib/openjp2/j2k.c:10695).
-pub unsafe fn opj_j2k_create_decompress() -> Option<Box<opj_j2k>> { unsafe {
-    let mut j2k = Box::new(opj_j2k::default());
-    let l_j2k = j2k.as_mut() as *mut opj_j2k;
+pub unsafe fn opj_j2k_create_decompress() -> Option<Box<opj_j2k>> {
+    unsafe {
+        let mut j2k = Box::new(opj_j2k::default());
+        let l_j2k = j2k.as_mut() as *mut opj_j2k;
 
-    (*l_j2k).m_is_decoder = true;
-    (*l_j2k).m_cp.m_is_decoder = true;
-    (*l_j2k).m_cp.allow_different_bit_depth_sign = true;
-    (*l_j2k).m_cp.strict = true;
+        (*l_j2k).m_is_decoder = true;
+        (*l_j2k).m_cp.m_is_decoder = true;
+        (*l_j2k).m_cp.allow_different_bit_depth_sign = true;
+        (*l_j2k).m_cp.strict = true;
 
-    (*l_j2k).m_specific_param.m_decoder.m_default_tcp_storage = Some(Box::new(opj_tcp::default()));
+        (*l_j2k).m_specific_param.m_decoder.m_default_tcp_storage =
+            Some(Box::new(opj_tcp::default()));
 
-    (*l_j2k)
-        .m_specific_param
-        .m_decoder
-        .m_header_data_storage
-        .resize(OPJ_J2K_DEFAULT_HEADER_SIZE, 0);
-    (*l_j2k).m_specific_param.m_decoder.m_header_data = (*l_j2k)
-        .m_specific_param
-        .m_decoder
-        .m_header_data_storage
-        .as_mut_ptr();
+        (*l_j2k)
+            .m_specific_param
+            .m_decoder
+            .m_header_data_storage
+            .resize(OPJ_J2K_DEFAULT_HEADER_SIZE, 0);
+        (*l_j2k).m_specific_param.m_decoder.m_header_data = (*l_j2k)
+            .m_specific_param
+            .m_decoder
+            .m_header_data_storage
+            .as_mut_ptr();
 
-    (*l_j2k).m_specific_param.m_decoder.m_header_data_size = OPJ_J2K_DEFAULT_HEADER_SIZE as u32;
-    (*l_j2k).m_specific_param.m_decoder.m_tile_ind_to_dec = -1;
-    (*l_j2k).m_specific_param.m_decoder.m_last_sot_read_pos = 0;
+        (*l_j2k).m_specific_param.m_decoder.m_header_data_size = OPJ_J2K_DEFAULT_HEADER_SIZE as u32;
+        (*l_j2k).m_specific_param.m_decoder.m_tile_ind_to_dec = -1;
+        (*l_j2k).m_specific_param.m_decoder.m_last_sot_read_pos = 0;
 
-    (*l_j2k).cstr_index_storage = Some(opj_j2k_create_cstr_index());
-    (*l_j2k).cstr_index = (*l_j2k)
-        .cstr_index_storage
-        .as_deref_mut()
-        .map_or(core::ptr::null_mut(), |cstr_index| {
-            cstr_index as *mut openjpeg::opj_codestream_index
-        });
+        (*l_j2k).cstr_index_storage = Some(opj_j2k_create_cstr_index());
+        (*l_j2k).cstr_index = (*l_j2k)
+            .cstr_index_storage
+            .as_deref_mut()
+            .map_or(core::ptr::null_mut(), |cstr_index| {
+                cstr_index as *mut openjpeg::opj_codestream_index
+            });
 
-    (*l_j2k).m_validation_list = Some(function_list::ProcedureList::default());
-    (*l_j2k).m_procedure_list = Some(function_list::ProcedureList::default());
+        (*l_j2k).m_validation_list = Some(function_list::ProcedureList::default());
+        (*l_j2k).m_procedure_list = Some(function_list::ProcedureList::default());
 
-    (*l_j2k).m_tp = Some(
-        thread::opj_thread_pool_create(opj_j2k_get_default_thread_count()).unwrap_or_else(|_| {
-            thread::opj_thread_pool_create(0)
-                .expect("single-thread fallback pool creation is infallible")
-        }),
-    );
+        (*l_j2k).m_tp = Some(
+            thread::opj_thread_pool_create(opj_j2k_get_default_thread_count()).unwrap_or_else(
+                |_| {
+                    thread::opj_thread_pool_create(0)
+                        .expect("single-thread fallback pool creation is infallible")
+                },
+            ),
+        );
 
-    Some(j2k)
-}}
+        Some(j2k)
+    }
+}
 
 /// Original C function: `opj_j2k_create_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:10769).
 pub fn opj_j2k_create_cstr_index() -> Box<openjpeg::opj_codestream_index> {
@@ -8437,38 +8615,15 @@ pub unsafe fn opj_j2k_write_sp_cod_sp_coc(
     p_data: &mut [u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_cp = &mut p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_tile_no as usize);
-    let l_tcp = &*l_tcp;
-    let l_tccp = &l_tcp.tccps_storage[p_comp_no as usize];
-    let mut offset = 0usize;
+) -> bool {
+    unsafe {
+        let l_cp = &mut p_j2k.m_cp;
+        let l_tcp = l_cp.tcps.add(p_tile_no as usize);
+        let l_tcp = &*l_tcp;
+        let l_tccp = &l_tcp.tccps_storage[p_comp_no as usize];
+        let mut offset = 0usize;
 
-    if *p_header_size < 5 || p_data.len() < 5 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error writing SPCod SPCoc element\n",
-        );
-        return false;
-    }
-
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.numresolutions - 1, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblkw - 2, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblkh - 2, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblksty, 1);
-    offset += 1;
-    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.qmfbid, 1);
-    offset += 1;
-
-    *p_header_size -= 5;
-
-    if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
-        if *p_header_size < l_tccp.numresolutions
-            || p_data[offset..].len() < l_tccp.numresolutions as usize
-        {
+        if *p_header_size < 5 || p_data.len() < 5 {
             p_manager.emit(
                 event::EventKind::Error,
                 c"Error writing SPCod SPCoc element\n",
@@ -8476,20 +8631,45 @@ pub unsafe fn opj_j2k_write_sp_cod_sp_coc(
             return false;
         }
 
-        for i in 0..l_tccp.numresolutions as usize {
-            cio::opj_write_bytes_be_buf(
-                &mut p_data[offset..],
-                l_tccp.prcw_storage[i] + (l_tccp.prch_storage[i] << 4),
-                1,
-            );
-            offset += 1;
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.numresolutions - 1, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblkw - 2, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblkh - 2, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblksty, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.qmfbid, 1);
+        offset += 1;
+
+        *p_header_size -= 5;
+
+        if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
+            if *p_header_size < l_tccp.numresolutions
+                || p_data[offset..].len() < l_tccp.numresolutions as usize
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Error writing SPCod SPCoc element\n",
+                );
+                return false;
+            }
+
+            for i in 0..l_tccp.numresolutions as usize {
+                cio::opj_write_bytes_be_buf(
+                    &mut p_data[offset..],
+                    l_tccp.prcw_storage[i] + (l_tccp.prch_storage[i] << 4),
+                    1,
+                );
+                offset += 1;
+            }
+
+            *p_header_size -= l_tccp.numresolutions;
         }
 
-        *p_header_size -= l_tccp.numresolutions;
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_SPCod_SPCoc` (openjpeg/src/lib/openjp2/j2k.c:10933).
 pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
@@ -8498,90 +8678,24 @@ pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
     p_header_data: &[u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let reduce = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
-    let l_tcp = &mut *l_tcp;
-    let l_tccp = &mut l_tcp.tccps_storage[compno as usize];
-    let mut offset = 0usize;
+) -> i32 {
+    unsafe {
+        let reduce = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap() as *mut opj_tcp
+        };
+        let l_tcp = &mut *l_tcp;
+        let l_tccp = &mut l_tcp.tccps_storage[compno as usize];
+        let mut offset = 0usize;
 
-    if *p_header_size < 5 || p_header_data.len() < 5 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error reading SPCod SPCoc element\n",
-        );
-        return 0;
-    }
-
-    l_tccp.numresolutions = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 1;
-    offset += 1;
-    if l_tccp.numresolutions > OPJ_J2K_MAXRLVLS {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Invalid value for numresolutions\n",
-        );
-        return 0;
-    }
-
-    if reduce >= l_tccp.numresolutions {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error decoding component: reduce is greater or equal than component resolutions\n",
-        );
-        p_j2k.m_specific_param.m_decoder.m_state |= J2K_DEC_STATE_ERR;
-        return 0;
-    }
-
-    l_tccp.cblkw = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
-    offset += 1;
-
-    l_tccp.cblkh = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
-    offset += 1;
-
-    if l_tccp.cblkw > 10 || l_tccp.cblkh > 10 || (l_tccp.cblkw + l_tccp.cblkh) > 12 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error reading SPCod SPCoc element, Invalid cblkw/cblkh combination\n",
-        );
-        return 0;
-    }
-
-    l_tccp.cblksty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-    if l_tccp.cblksty & J2K_CCP_CBLKSTY_HTMIXED != 0 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error reading SPCod SPCoc element. Unsupported Mixed HT code-block style found\n",
-        );
-        return 0;
-    }
-
-    l_tccp.qmfbid = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-
-    if l_tccp.qmfbid > 1 {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error reading SPCod SPCoc element, Invalid transformation found\n",
-        );
-        return 0;
-    }
-
-    *p_header_size -= 5;
-
-    if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
-        if *p_header_size < l_tccp.numresolutions
-            || p_header_data[offset..].len() < l_tccp.numresolutions as usize
-        {
+        if *p_header_size < 5 || p_header_data.len() < 5 {
             p_manager.emit(
                 event::EventKind::Error,
                 c"Error reading SPCod SPCoc element\n",
@@ -8589,59 +8703,129 @@ pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
             return 0;
         }
 
-        for i in 0..l_tccp.numresolutions as usize {
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-            if i != 0 && ((l_tmp & 0xf) == 0 || (l_tmp >> 4) == 0) {
-                p_manager.emit(event::EventKind::Error, c"Invalid precinct size\n");
+        l_tccp.numresolutions = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 1;
+        offset += 1;
+        if l_tccp.numresolutions > OPJ_J2K_MAXRLVLS {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Invalid value for numresolutions\n",
+            );
+            return 0;
+        }
+
+        if reduce >= l_tccp.numresolutions {
+            p_manager.emit(
+            event::EventKind::Error,
+            c"Error decoding component: reduce is greater or equal than component resolutions\n",
+        );
+            p_j2k.m_specific_param.m_decoder.m_state |= J2K_DEC_STATE_ERR;
+            return 0;
+        }
+
+        l_tccp.cblkw = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
+        offset += 1;
+
+        l_tccp.cblkh = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
+        offset += 1;
+
+        if l_tccp.cblkw > 10 || l_tccp.cblkh > 10 || (l_tccp.cblkw + l_tccp.cblkh) > 12 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error reading SPCod SPCoc element, Invalid cblkw/cblkh combination\n",
+            );
+            return 0;
+        }
+
+        l_tccp.cblksty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+        if l_tccp.cblksty & J2K_CCP_CBLKSTY_HTMIXED != 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error reading SPCod SPCoc element. Unsupported Mixed HT code-block style found\n",
+            );
+            return 0;
+        }
+
+        l_tccp.qmfbid = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+
+        if l_tccp.qmfbid > 1 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error reading SPCod SPCoc element, Invalid transformation found\n",
+            );
+            return 0;
+        }
+
+        *p_header_size -= 5;
+
+        if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
+            if *p_header_size < l_tccp.numresolutions
+                || p_header_data[offset..].len() < l_tccp.numresolutions as usize
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Error reading SPCod SPCoc element\n",
+                );
                 return 0;
             }
-            l_tccp.prcw_storage[i] = l_tmp & 0xf;
-            l_tccp.prch_storage[i] = l_tmp >> 4;
+
+            for i in 0..l_tccp.numresolutions as usize {
+                let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+                offset += 1;
+                if i != 0 && ((l_tmp & 0xf) == 0 || (l_tmp >> 4) == 0) {
+                    p_manager.emit(event::EventKind::Error, c"Invalid precinct size\n");
+                    return 0;
+                }
+                l_tccp.prcw_storage[i] = l_tmp & 0xf;
+                l_tccp.prch_storage[i] = l_tmp >> 4;
+            }
+
+            *p_header_size -= l_tccp.numresolutions;
+        } else {
+            for i in 0..l_tccp.numresolutions as usize {
+                l_tccp.prcw_storage[i] = 15;
+                l_tccp.prch_storage[i] = 15;
+            }
         }
 
-        *p_header_size -= l_tccp.numresolutions;
-    } else {
-        for i in 0..l_tccp.numresolutions as usize {
-            l_tccp.prcw_storage[i] = 15;
-            l_tccp.prch_storage[i] = 15;
-        }
+        1
     }
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_copy_tile_component_parameters` (openjpeg/src/lib/openjp2/j2k.c:11085).
-pub unsafe fn opj_j2k_copy_tile_component_parameters(p_j2k: &mut opj_j2k) { unsafe {
-    let l_cp = &mut p_j2k.m_cp;
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref()
-            .unwrap() as *const opj_tcp as *mut opj_tcp
-    };
-    let l_tcp = &mut *l_tcp;
-    let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-    let l_ref_tccp = l_tcp.tccps_storage[0].clone();
+pub unsafe fn opj_j2k_copy_tile_component_parameters(p_j2k: &mut opj_j2k) {
+    unsafe {
+        let l_cp = &mut p_j2k.m_cp;
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref()
+                .unwrap() as *const opj_tcp as *mut opj_tcp
+        };
+        let l_tcp = &mut *l_tcp;
+        let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+        let l_ref_tccp = l_tcp.tccps_storage[0].clone();
 
-    for compno in 1..l_numcomps as usize {
-        let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
-        l_copied_tccp.numresolutions = l_ref_tccp.numresolutions;
-        l_copied_tccp.cblkw = l_ref_tccp.cblkw;
-        l_copied_tccp.cblkh = l_ref_tccp.cblkh;
-        l_copied_tccp.cblksty = l_ref_tccp.cblksty;
-        l_copied_tccp.qmfbid = l_ref_tccp.qmfbid;
-        let numresolutions = l_ref_tccp.numresolutions as usize;
-        l_copied_tccp.prcw_storage[..numresolutions]
-            .copy_from_slice(&l_ref_tccp.prcw_storage[..numresolutions]);
-        l_copied_tccp.prch_storage[..numresolutions]
-            .copy_from_slice(&l_ref_tccp.prch_storage[..numresolutions]);
+        for compno in 1..l_numcomps as usize {
+            let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
+            l_copied_tccp.numresolutions = l_ref_tccp.numresolutions;
+            l_copied_tccp.cblkw = l_ref_tccp.cblkw;
+            l_copied_tccp.cblkh = l_ref_tccp.cblkh;
+            l_copied_tccp.cblksty = l_ref_tccp.cblksty;
+            l_copied_tccp.qmfbid = l_ref_tccp.qmfbid;
+            let numresolutions = l_ref_tccp.numresolutions as usize;
+            l_copied_tccp.prcw_storage[..numresolutions]
+                .copy_from_slice(&l_ref_tccp.prcw_storage[..numresolutions]);
+            l_copied_tccp.prch_storage[..numresolutions]
+                .copy_from_slice(&l_ref_tccp.prch_storage[..numresolutions]);
+        }
     }
-}}
+}
 
 /// Original C function: `opj_j2k_get_SQcd_SQcc_size` (openjpeg/src/lib/openjp2/j2k.c:11119).
 pub fn opj_j2k_get_s_qcd_s_qcc_size(p_j2k: &opj_j2k, p_tile_no: u32, p_comp_no: u32) -> u32 {
@@ -8715,71 +8899,73 @@ pub unsafe fn opj_j2k_write_s_qcd_s_qcc(
     p_data: &mut [u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_cp = &mut p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_tile_no as usize);
-    let l_tcp = &*l_tcp;
-    let l_tccp = &l_tcp.tccps_storage[p_comp_no as usize];
-    let mut offset = 0usize;
-    let l_num_bands = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
-        1
-    } else {
-        l_tccp.numresolutions * 3 - 2
-    };
+) -> bool {
+    unsafe {
+        let l_cp = &mut p_j2k.m_cp;
+        let l_tcp = l_cp.tcps.add(p_tile_no as usize);
+        let l_tcp = &*l_tcp;
+        let l_tccp = &l_tcp.tccps_storage[p_comp_no as usize];
+        let mut offset = 0usize;
+        let l_num_bands = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+            1
+        } else {
+            l_tccp.numresolutions * 3 - 2
+        };
 
-    if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
-        let l_header_size = 1 + l_num_bands;
-        if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error writing SQcd SQcc element\n",
+        if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
+            let l_header_size = 1 + l_num_bands;
+            if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Error writing SQcd SQcc element\n",
+                );
+                return false;
+            }
+
+            cio::opj_write_bytes_be_buf(
+                &mut p_data[offset..],
+                l_tccp.qntsty + (l_tccp.numgbits << 5),
+                1,
             );
-            return false;
-        }
-
-        cio::opj_write_bytes_be_buf(
-            &mut p_data[offset..],
-            l_tccp.qntsty + (l_tccp.numgbits << 5),
-            1,
-        );
-        offset += 1;
-
-        for l_band_no in 0..l_num_bands as usize {
-            let l_expn = l_tccp.stepsizes_storage[l_band_no].expn as u32;
-            cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_expn << 3, 1);
             offset += 1;
-        }
 
-        *p_header_size -= l_header_size;
-    } else {
-        let l_header_size = 1 + 2 * l_num_bands;
-        if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error writing SQcd SQcc element\n",
+            for l_band_no in 0..l_num_bands as usize {
+                let l_expn = l_tccp.stepsizes_storage[l_band_no].expn as u32;
+                cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_expn << 3, 1);
+                offset += 1;
+            }
+
+            *p_header_size -= l_header_size;
+        } else {
+            let l_header_size = 1 + 2 * l_num_bands;
+            if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Error writing SQcd SQcc element\n",
+                );
+                return false;
+            }
+
+            cio::opj_write_bytes_be_buf(
+                &mut p_data[offset..],
+                l_tccp.qntsty + (l_tccp.numgbits << 5),
+                1,
             );
-            return false;
+            offset += 1;
+
+            for l_band_no in 0..l_num_bands as usize {
+                let l_expn = l_tccp.stepsizes_storage[l_band_no].expn as u32;
+                let l_mant = l_tccp.stepsizes_storage[l_band_no].mant as u32;
+                cio::opj_write_bytes_be_buf(&mut p_data[offset..], (l_expn << 11) + l_mant, 2);
+                offset += 2;
+            }
+
+            *p_header_size -= l_header_size;
         }
 
-        cio::opj_write_bytes_be_buf(
-            &mut p_data[offset..],
-            l_tccp.qntsty + (l_tccp.numgbits << 5),
-            1,
-        );
-        offset += 1;
-
-        for l_band_no in 0..l_num_bands as usize {
-            let l_expn = l_tccp.stepsizes_storage[l_band_no].expn as u32;
-            let l_mant = l_tccp.stepsizes_storage[l_band_no].mant as u32;
-            cio::opj_write_bytes_be_buf(&mut p_data[offset..], (l_expn << 11) + l_mant, 2);
-            offset += 2;
-        }
-
-        *p_header_size -= l_header_size;
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_read_SQcd_SQcc` (openjpeg/src/lib/openjp2/j2k.c:11273).
 pub unsafe fn opj_j2k_read_s_qcd_s_qcc(
@@ -8788,384 +8974,400 @@ pub unsafe fn opj_j2k_read_s_qcd_s_qcc(
     p_header_data: &[u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
-) -> i32 { unsafe {
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref_mut()
-            .unwrap() as *mut opj_tcp
-    };
-    let l_tcp = &mut *l_tcp;
-    let l_tccp = &mut l_tcp.tccps_storage[p_comp_no as usize];
-    let mut offset = 0usize;
-
-    if *p_header_size < 1 || p_header_data.is_empty() {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error reading SQcd or SQcc element\n",
-        );
-        return 0;
-    }
-    *p_header_size -= 1;
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-
-    l_tccp.qntsty = l_tmp & 0x1f;
-    l_tccp.numgbits = l_tmp >> 5;
-    let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
-        1
-    } else {
-        let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
-            *p_header_size
+) -> i32 {
+    unsafe {
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
         } else {
-            *p_header_size / 2
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap() as *mut opj_tcp
         };
-        if l_num_band > OPJ_J2K_MAXBANDS {
-            p_manager.emit(event::EventKind::Warning, c"While reading CCP_QNTSTY element inside QCD or QCC marker segment, number of subbands is greater than OPJ_J2K_MAXBANDS; skipping the rest.\n");
-        }
-        l_num_band
-    };
+        let l_tcp = &mut *l_tcp;
+        let l_tccp = &mut l_tcp.tccps_storage[p_comp_no as usize];
+        let mut offset = 0usize;
 
-    if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
-        for l_band_no in 0..l_num_band {
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-            if l_band_no < OPJ_J2K_MAXBANDS {
-                l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 3) as i32;
-                l_tccp.stepsizes_storage[l_band_no as usize].mant = 0;
+        if *p_header_size < 1 || p_header_data.is_empty() {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error reading SQcd or SQcc element\n",
+            );
+            return 0;
+        }
+        *p_header_size -= 1;
+
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        offset += 1;
+
+        l_tccp.qntsty = l_tmp & 0x1f;
+        l_tccp.numgbits = l_tmp >> 5;
+        let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+            1
+        } else {
+            let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
+                *p_header_size
+            } else {
+                *p_header_size / 2
+            };
+            if l_num_band > OPJ_J2K_MAXBANDS {
+                p_manager.emit(event::EventKind::Warning, c"While reading CCP_QNTSTY element inside QCD or QCC marker segment, number of subbands is greater than OPJ_J2K_MAXBANDS; skipping the rest.\n");
+            }
+            l_num_band
+        };
+
+        if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
+            for l_band_no in 0..l_num_band {
+                let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+                offset += 1;
+                if l_band_no < OPJ_J2K_MAXBANDS {
+                    l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 3) as i32;
+                    l_tccp.stepsizes_storage[l_band_no as usize].mant = 0;
+                }
+            }
+
+            if *p_header_size < l_num_band {
+                return 0;
+            }
+            *p_header_size -= l_num_band;
+        } else {
+            for l_band_no in 0..l_num_band {
+                let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+                offset += 2;
+                if l_band_no < OPJ_J2K_MAXBANDS {
+                    l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 11) as i32;
+                    l_tccp.stepsizes_storage[l_band_no as usize].mant = (l_tmp & 0x7ff) as i32;
+                }
+            }
+
+            if *p_header_size < 2 * l_num_band {
+                return 0;
+            }
+            *p_header_size -= 2 * l_num_band;
+        }
+
+        if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+            for l_band_no in 1..OPJ_J2K_MAXBANDS {
+                let l_expn = l_tccp.stepsizes_storage[0].expn - ((l_band_no - 1) / 3) as i32;
+                l_tccp.stepsizes_storage[l_band_no as usize].expn =
+                    if l_expn > 0 { l_expn } else { 0 };
+                l_tccp.stepsizes_storage[l_band_no as usize].mant =
+                    l_tccp.stepsizes_storage[0].mant;
             }
         }
 
-        if *p_header_size < l_num_band {
-            return 0;
-        }
-        *p_header_size -= l_num_band;
-    } else {
-        for l_band_no in 0..l_num_band {
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-            offset += 2;
-            if l_band_no < OPJ_J2K_MAXBANDS {
-                l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 11) as i32;
-                l_tccp.stepsizes_storage[l_band_no as usize].mant = (l_tmp & 0x7ff) as i32;
-            }
-        }
-
-        if *p_header_size < 2 * l_num_band {
-            return 0;
-        }
-        *p_header_size -= 2 * l_num_band;
+        1
     }
-
-    if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
-        for l_band_no in 1..OPJ_J2K_MAXBANDS {
-            let l_expn = l_tccp.stepsizes_storage[0].expn - ((l_band_no - 1) / 3) as i32;
-            l_tccp.stepsizes_storage[l_band_no as usize].expn = if l_expn > 0 { l_expn } else { 0 };
-            l_tccp.stepsizes_storage[l_band_no as usize].mant = l_tccp.stepsizes_storage[0].mant;
-        }
-    }
-
-    1
-}}
+}
 
 /// Original C function: `opj_j2k_copy_tile_quantization_parameters` (openjpeg/src/lib/openjp2/j2k.c:11400).
-pub unsafe fn opj_j2k_copy_tile_quantization_parameters(p_j2k: &mut opj_j2k) { unsafe {
-    let l_cp = &mut p_j2k.m_cp;
-    let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-        l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-    } else {
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref()
-            .unwrap() as *const opj_tcp as *mut opj_tcp
-    };
-    let l_tcp = &mut *l_tcp;
-    let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-    let l_ref_tccp = l_tcp.tccps_storage[0].clone();
+pub unsafe fn opj_j2k_copy_tile_quantization_parameters(p_j2k: &mut opj_j2k) {
+    unsafe {
+        let l_cp = &mut p_j2k.m_cp;
+        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref()
+                .unwrap() as *const opj_tcp as *mut opj_tcp
+        };
+        let l_tcp = &mut *l_tcp;
+        let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+        let l_ref_tccp = l_tcp.tccps_storage[0].clone();
 
-    for compno in 1..l_numcomps as usize {
-        let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
-        l_copied_tccp.qntsty = l_ref_tccp.qntsty;
-        l_copied_tccp.numgbits = l_ref_tccp.numgbits;
-        l_copied_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]
-            .copy_from_slice(&l_ref_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]);
+        for compno in 1..l_numcomps as usize {
+            let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
+            l_copied_tccp.qntsty = l_ref_tccp.qntsty;
+            l_copied_tccp.numgbits = l_ref_tccp.numgbits;
+            l_copied_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]
+                .copy_from_slice(&l_ref_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]);
+        }
     }
-}}
+}
 
 /// Original C function: `opj_j2k_dump_tile_info` (openjpeg/src/lib/openjp2/j2k.c:11429).
 pub unsafe fn opj_j2k_dump_tile_info(
     l_default_tile: *mut opj_tcp,
     numcomps: i32,
     out_stream: &mut dyn Write,
-) { unsafe {
-    if !l_default_tile.is_null() {
-        let _ = writeln!(out_stream, "\t default tile {{");
-        let _ = writeln!(out_stream, "\t\t csty={:#x}", (*l_default_tile).csty);
-        let _ = writeln!(out_stream, "\t\t prg={:#x}", (*l_default_tile).prg as u32);
-        let _ = writeln!(
-            out_stream,
-            "\t\t numlayers={}",
-            (*l_default_tile).numlayers as i32
-        );
-        let _ = writeln!(out_stream, "\t\t mct={:x}", (*l_default_tile).mct);
-
-        for compno in 0..numcomps {
-            let l_tccp = (*l_default_tile).tccps.add(compno as usize);
-
-            let _ = writeln!(out_stream, "\t\t comp {} {{", compno);
-            let _ = writeln!(out_stream, "\t\t\t csty={:#x}", (*l_tccp).csty);
+) {
+    unsafe {
+        if !l_default_tile.is_null() {
+            let _ = writeln!(out_stream, "\t default tile {{");
+            let _ = writeln!(out_stream, "\t\t csty={:#x}", (*l_default_tile).csty);
+            let _ = writeln!(out_stream, "\t\t prg={:#x}", (*l_default_tile).prg as u32);
             let _ = writeln!(
                 out_stream,
-                "\t\t\t numresolutions={}",
-                (*l_tccp).numresolutions as i32
+                "\t\t numlayers={}",
+                (*l_default_tile).numlayers as i32
             );
-            let _ = writeln!(out_stream, "\t\t\t cblkw=2^{}", (*l_tccp).cblkw as i32);
-            let _ = writeln!(out_stream, "\t\t\t cblkh=2^{}", (*l_tccp).cblkh as i32);
-            let _ = writeln!(out_stream, "\t\t\t cblksty={:#x}", (*l_tccp).cblksty);
-            let _ = writeln!(out_stream, "\t\t\t qmfbid={}", (*l_tccp).qmfbid as i32);
+            let _ = writeln!(out_stream, "\t\t mct={:x}", (*l_default_tile).mct);
 
-            let _ = write!(out_stream, "\t\t\t preccintsize (w,h)=");
-            for resno in 0..(*l_tccp).numresolutions {
-                let _ = write!(
-                    out_stream,
-                    "({},{}) ",
-                    *((*l_tccp).prcw).add(resno as usize) as i32,
-                    *((*l_tccp).prch).add(resno as usize) as i32,
-                );
-            }
-            let _ = writeln!(out_stream);
+            for compno in 0..numcomps {
+                let l_tccp = (*l_default_tile).tccps.add(compno as usize);
 
-            let _ = writeln!(out_stream, "\t\t\t qntsty={}", (*l_tccp).qntsty as i32);
-            let _ = writeln!(out_stream, "\t\t\t numgbits={}", (*l_tccp).numgbits as i32);
-            let _ = write!(out_stream, "\t\t\t stepsizes (m,e)=");
-            let numbands = if (*l_tccp).qntsty == J2K_CCP_QNTSTY_SIQNT {
-                1
-            } else {
-                (*l_tccp).numresolutions as i32 * 3 - 2
-            };
-            for bandno in 0..numbands {
-                let l_stepsize = ((*l_tccp).stepsizes).add(bandno as usize);
-                let _ = write!(
-                    out_stream,
-                    "({},{}) ",
-                    (*l_stepsize).mant,
-                    (*l_stepsize).expn,
-                );
-            }
-            let _ = writeln!(out_stream);
-
-            let _ = writeln!(out_stream, "\t\t\t roishift={}", (*l_tccp).roishift);
-
-            let _ = writeln!(out_stream, "\t\t }}");
-        }
-        let _ = writeln!(out_stream, "\t }}");
-    }
-}}
-
-/// Original C function: `j2k_dump` (openjpeg/src/lib/openjp2/j2k.c:11482).
-pub unsafe fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Write) { unsafe {
-    if (flag & OPJ_JP2_INFO) != 0 || (flag & OPJ_JP2_IND) != 0 {
-        let _ = writeln!(out_stream, "Wrong flag");
-        return;
-    }
-
-    if (flag & OPJ_IMG_INFO) != 0 {
-        if let Some(private_image) = p_j2k.m_private_image_storage.as_deref() {
-            j2k_dump_image_header(private_image, 0, out_stream);
-        }
-    }
-
-    if (flag & OPJ_J2K_MH_INFO) != 0 && p_j2k.m_private_image_storage.is_some() {
-        opj_j2k_dump_mh_info(p_j2k, out_stream);
-    }
-
-    if (flag & OPJ_J2K_TCH_INFO) != 0 {
-        let l_nb_tiles = p_j2k.m_cp.th * p_j2k.m_cp.tw;
-        let mut l_tcp = p_j2k.m_cp.tcps;
-        if let Some(private_image) = p_j2k.m_private_image_storage.as_deref() {
-            for _i in 0..l_nb_tiles {
-                opj_j2k_dump_tile_info(l_tcp, private_image.numcomps as i32, out_stream);
-                l_tcp = l_tcp.add(1);
-            }
-        }
-    }
-
-    if (flag & OPJ_J2K_TH_INFO) != 0 {}
-
-    if (flag & OPJ_J2K_MH_IND) != 0 {
-        opj_j2k_dump_mh_index(p_j2k, out_stream);
-    }
-
-    if (flag & OPJ_J2K_TH_IND) != 0 {}
-}}
-
-/// Original C function: `opj_j2k_dump_MH_index` (openjpeg/src/lib/openjp2/j2k.c:11534).
-pub unsafe fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) { unsafe {
-    let cstr_index = p_j2k.cstr_index;
-
-    let _ = writeln!(out_stream, "Codestream index from main header: {{");
-
-    let _ = writeln!(
-        out_stream,
-        "\t Main header start position={}\n\t Main header end position={}",
-        (*cstr_index).main_head_start,
-        (*cstr_index).main_head_end,
-    );
-
-    let _ = writeln!(out_stream, "\t Marker list: {{");
-
-    if !(*cstr_index).marker.is_null() {
-        for it_marker in 0..(*cstr_index).marknum {
-            let marker = (*cstr_index).marker.add(it_marker as usize);
-            let _ = writeln!(
-                out_stream,
-                "\t\t type={:#x}, pos={}, len={}",
-                (*marker).type_ as u32,
-                (*marker).pos,
-                (*marker).len,
-            );
-        }
-    }
-
-    let _ = writeln!(out_stream, "\t }}");
-
-    if !(*cstr_index).tile_index.is_null() {
-        let mut l_acc_nb_of_tile_part = 0u32;
-        for it_tile in 0..(*cstr_index).nb_of_tiles {
-            let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
-            l_acc_nb_of_tile_part = l_acc_nb_of_tile_part.wrapping_add((*tile_index).nb_tps);
-            if (*tile_index).nb_tps != 0
-                && !(*tile_index).tp_index.is_null()
-                && (*(*tile_index).tp_index).start_pos > 0
-                && (*(*tile_index).tp_index).end_header == 0
-                && std::env::var_os("OJP_DO_NOT_DISPLAY_TILE_INDEX_IF_TLM").is_some()
-            {
-                l_acc_nb_of_tile_part = 0;
-                break;
-            }
-        }
-
-        if l_acc_nb_of_tile_part != 0 {
-            let _ = writeln!(out_stream, "\t Tile index: {{");
-
-            for it_tile in 0..(*cstr_index).nb_of_tiles {
-                let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
-                let nb_of_tile_part = (*tile_index).nb_tps;
-
+                let _ = writeln!(out_stream, "\t\t comp {} {{", compno);
+                let _ = writeln!(out_stream, "\t\t\t csty={:#x}", (*l_tccp).csty);
                 let _ = writeln!(
                     out_stream,
-                    "\t\t nb of tile-part in tile [{}]={}",
-                    it_tile as i32, nb_of_tile_part as i32,
+                    "\t\t\t numresolutions={}",
+                    (*l_tccp).numresolutions as i32
                 );
+                let _ = writeln!(out_stream, "\t\t\t cblkw=2^{}", (*l_tccp).cblkw as i32);
+                let _ = writeln!(out_stream, "\t\t\t cblkh=2^{}", (*l_tccp).cblkh as i32);
+                let _ = writeln!(out_stream, "\t\t\t cblksty={:#x}", (*l_tccp).cblksty);
+                let _ = writeln!(out_stream, "\t\t\t qmfbid={}", (*l_tccp).qmfbid as i32);
 
-                if !(*tile_index).tp_index.is_null() {
-                    for it_tile_part in 0..nb_of_tile_part {
-                        let tp_index = (*tile_index).tp_index.add(it_tile_part as usize);
-                        let _ = writeln!(
-                            out_stream,
-                            "\t\t\t tile-part[{}]: star_pos={}, end_header={}, end_pos={}.",
-                            it_tile_part as i32,
-                            (*tp_index).start_pos,
-                            (*tp_index).end_header,
-                            (*tp_index).end_pos,
-                        );
-                    }
+                let _ = write!(out_stream, "\t\t\t preccintsize (w,h)=");
+                for resno in 0..(*l_tccp).numresolutions {
+                    let _ = write!(
+                        out_stream,
+                        "({},{}) ",
+                        *((*l_tccp).prcw).add(resno as usize) as i32,
+                        *((*l_tccp).prch).add(resno as usize) as i32,
+                    );
                 }
+                let _ = writeln!(out_stream);
 
-                if !(*tile_index).marker.is_null() {
-                    for it_marker in 0..(*tile_index).marknum {
-                        let marker = (*tile_index).marker.add(it_marker as usize);
-                        let _ = writeln!(
-                            out_stream,
-                            "\t\t type={:#x}, pos={}, len={}",
-                            (*marker).type_ as u32,
-                            (*marker).pos,
-                            (*marker).len,
-                        );
-                    }
+                let _ = writeln!(out_stream, "\t\t\t qntsty={}", (*l_tccp).qntsty as i32);
+                let _ = writeln!(out_stream, "\t\t\t numgbits={}", (*l_tccp).numgbits as i32);
+                let _ = write!(out_stream, "\t\t\t stepsizes (m,e)=");
+                let numbands = if (*l_tccp).qntsty == J2K_CCP_QNTSTY_SIQNT {
+                    1
+                } else {
+                    (*l_tccp).numresolutions as i32 * 3 - 2
+                };
+                for bandno in 0..numbands {
+                    let l_stepsize = ((*l_tccp).stepsizes).add(bandno as usize);
+                    let _ = write!(
+                        out_stream,
+                        "({},{}) ",
+                        (*l_stepsize).mant,
+                        (*l_stepsize).expn,
+                    );
                 }
+                let _ = writeln!(out_stream);
+
+                let _ = writeln!(out_stream, "\t\t\t roishift={}", (*l_tccp).roishift);
+
+                let _ = writeln!(out_stream, "\t\t }}");
             }
             let _ = writeln!(out_stream, "\t }}");
         }
     }
+}
 
-    let _ = writeln!(out_stream, "}}");
-}}
+/// Original C function: `j2k_dump` (openjpeg/src/lib/openjp2/j2k.c:11482).
+pub unsafe fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Write) {
+    unsafe {
+        if (flag & OPJ_JP2_INFO) != 0 || (flag & OPJ_JP2_IND) != 0 {
+            let _ = writeln!(out_stream, "Wrong flag");
+            return;
+        }
+
+        if (flag & OPJ_IMG_INFO) != 0 {
+            if let Some(private_image) = p_j2k.m_private_image_storage.as_deref() {
+                j2k_dump_image_header(private_image, 0, out_stream);
+            }
+        }
+
+        if (flag & OPJ_J2K_MH_INFO) != 0 && p_j2k.m_private_image_storage.is_some() {
+            opj_j2k_dump_mh_info(p_j2k, out_stream);
+        }
+
+        if (flag & OPJ_J2K_TCH_INFO) != 0 {
+            let l_nb_tiles = p_j2k.m_cp.th * p_j2k.m_cp.tw;
+            let mut l_tcp = p_j2k.m_cp.tcps;
+            if let Some(private_image) = p_j2k.m_private_image_storage.as_deref() {
+                for _i in 0..l_nb_tiles {
+                    opj_j2k_dump_tile_info(l_tcp, private_image.numcomps as i32, out_stream);
+                    l_tcp = l_tcp.add(1);
+                }
+            }
+        }
+
+        if (flag & OPJ_J2K_TH_INFO) != 0 {}
+
+        if (flag & OPJ_J2K_MH_IND) != 0 {
+            opj_j2k_dump_mh_index(p_j2k, out_stream);
+        }
+
+        if (flag & OPJ_J2K_TH_IND) != 0 {}
+    }
+}
+
+/// Original C function: `opj_j2k_dump_MH_index` (openjpeg/src/lib/openjp2/j2k.c:11534).
+pub unsafe fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
+    unsafe {
+        let cstr_index = p_j2k.cstr_index;
+
+        let _ = writeln!(out_stream, "Codestream index from main header: {{");
+
+        let _ = writeln!(
+            out_stream,
+            "\t Main header start position={}\n\t Main header end position={}",
+            (*cstr_index).main_head_start,
+            (*cstr_index).main_head_end,
+        );
+
+        let _ = writeln!(out_stream, "\t Marker list: {{");
+
+        if !(*cstr_index).marker.is_null() {
+            for it_marker in 0..(*cstr_index).marknum {
+                let marker = (*cstr_index).marker.add(it_marker as usize);
+                let _ = writeln!(
+                    out_stream,
+                    "\t\t type={:#x}, pos={}, len={}",
+                    (*marker).type_ as u32,
+                    (*marker).pos,
+                    (*marker).len,
+                );
+            }
+        }
+
+        let _ = writeln!(out_stream, "\t }}");
+
+        if !(*cstr_index).tile_index.is_null() {
+            let mut l_acc_nb_of_tile_part = 0u32;
+            for it_tile in 0..(*cstr_index).nb_of_tiles {
+                let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
+                l_acc_nb_of_tile_part = l_acc_nb_of_tile_part.wrapping_add((*tile_index).nb_tps);
+                if (*tile_index).nb_tps != 0
+                    && !(*tile_index).tp_index.is_null()
+                    && (*(*tile_index).tp_index).start_pos > 0
+                    && (*(*tile_index).tp_index).end_header == 0
+                    && std::env::var_os("OJP_DO_NOT_DISPLAY_TILE_INDEX_IF_TLM").is_some()
+                {
+                    l_acc_nb_of_tile_part = 0;
+                    break;
+                }
+            }
+
+            if l_acc_nb_of_tile_part != 0 {
+                let _ = writeln!(out_stream, "\t Tile index: {{");
+
+                for it_tile in 0..(*cstr_index).nb_of_tiles {
+                    let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
+                    let nb_of_tile_part = (*tile_index).nb_tps;
+
+                    let _ = writeln!(
+                        out_stream,
+                        "\t\t nb of tile-part in tile [{}]={}",
+                        it_tile as i32, nb_of_tile_part as i32,
+                    );
+
+                    if !(*tile_index).tp_index.is_null() {
+                        for it_tile_part in 0..nb_of_tile_part {
+                            let tp_index = (*tile_index).tp_index.add(it_tile_part as usize);
+                            let _ = writeln!(
+                                out_stream,
+                                "\t\t\t tile-part[{}]: star_pos={}, end_header={}, end_pos={}.",
+                                it_tile_part as i32,
+                                (*tp_index).start_pos,
+                                (*tp_index).end_header,
+                                (*tp_index).end_pos,
+                            );
+                        }
+                    }
+
+                    if !(*tile_index).marker.is_null() {
+                        for it_marker in 0..(*tile_index).marknum {
+                            let marker = (*tile_index).marker.add(it_marker as usize);
+                            let _ = writeln!(
+                                out_stream,
+                                "\t\t type={:#x}, pos={}, len={}",
+                                (*marker).type_ as u32,
+                                (*marker).pos,
+                                (*marker).len,
+                            );
+                        }
+                    }
+                }
+                let _ = writeln!(out_stream, "\t }}");
+            }
+        }
+
+        let _ = writeln!(out_stream, "}}");
+    }
+}
 
 /// Original C function: `opj_j2k_dump_MH_info` (openjpeg/src/lib/openjp2/j2k.c:11616).
-pub unsafe fn opj_j2k_dump_mh_info(p_j2k: &opj_j2k, out_stream: &mut dyn Write) { unsafe {
-    let _ = writeln!(out_stream, "Codestream info from main header: {{");
+pub unsafe fn opj_j2k_dump_mh_info(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
+    unsafe {
+        let _ = writeln!(out_stream, "Codestream info from main header: {{");
 
-    let _ = writeln!(
-        out_stream,
-        "\t tx0={}, ty0={}",
-        p_j2k.m_cp.tx0, p_j2k.m_cp.ty0,
-    );
-    let _ = writeln!(
-        out_stream,
-        "\t tdx={}, tdy={}",
-        p_j2k.m_cp.tdx, p_j2k.m_cp.tdy,
-    );
-    let _ = writeln!(out_stream, "\t tw={}, th={}", p_j2k.m_cp.tw, p_j2k.m_cp.th,);
-    opj_j2k_dump_tile_info(
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref()
-            .unwrap() as *const opj_tcp as *mut opj_tcp,
-        p_j2k.m_private_image_storage.as_deref().unwrap().numcomps as i32,
-        out_stream,
-    );
-    let _ = writeln!(out_stream, "}}");
-}}
+        let _ = writeln!(
+            out_stream,
+            "\t tx0={}, ty0={}",
+            p_j2k.m_cp.tx0, p_j2k.m_cp.ty0,
+        );
+        let _ = writeln!(
+            out_stream,
+            "\t tdx={}, tdy={}",
+            p_j2k.m_cp.tdx, p_j2k.m_cp.tdy,
+        );
+        let _ = writeln!(out_stream, "\t tw={}, th={}", p_j2k.m_cp.tw, p_j2k.m_cp.th,);
+        opj_j2k_dump_tile_info(
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref()
+                .unwrap() as *const opj_tcp as *mut opj_tcp,
+            p_j2k.m_private_image_storage.as_deref().unwrap().numcomps as i32,
+            out_stream,
+        );
+        let _ = writeln!(out_stream, "}}");
+    }
+}
 
 /// Original C function: `j2k_dump_image_header` (openjpeg/src/lib/openjp2/j2k.c:11632).
 pub unsafe fn j2k_dump_image_header(
     img_header: &openjpeg::opj_image,
     dev_dump_flag: i32,
     out_stream: &mut dyn Write,
-) { unsafe {
-    let tab = if dev_dump_flag != 0 {
-        let _ = writeln!(std::io::stdout(), "[DEV] Dump an image_header struct {{");
-        ""
-    } else {
-        let _ = writeln!(out_stream, "Image info {{");
-        "\t"
-    };
+) {
+    unsafe {
+        let tab = if dev_dump_flag != 0 {
+            let _ = writeln!(std::io::stdout(), "[DEV] Dump an image_header struct {{");
+            ""
+        } else {
+            let _ = writeln!(out_stream, "Image info {{");
+            "\t"
+        };
 
-    let _ = writeln!(
-        out_stream,
-        "{} x0={}, y0={}",
-        tab, img_header.x0 as i32, img_header.y0 as i32
-    );
-    let _ = writeln!(
-        out_stream,
-        "{} x1={}, y1={}",
-        tab, img_header.x1 as i32, img_header.y1 as i32
-    );
-    let _ = writeln!(
-        out_stream,
-        "{} numcomps={}",
-        tab, img_header.numcomps as i32
-    );
+        let _ = writeln!(
+            out_stream,
+            "{} x0={}, y0={}",
+            tab, img_header.x0 as i32, img_header.y0 as i32
+        );
+        let _ = writeln!(
+            out_stream,
+            "{} x1={}, y1={}",
+            tab, img_header.x1 as i32, img_header.y1 as i32
+        );
+        let _ = writeln!(
+            out_stream,
+            "{} numcomps={}",
+            tab, img_header.numcomps as i32
+        );
 
-    if !img_header.comps_storage.is_empty() {
-        for (compno, comp_header) in img_header.comps_storage.iter().enumerate() {
-            let _ = writeln!(out_stream, "{}\t component {} {{", tab, compno as i32);
-            j2k_dump_image_comp_header(comp_header, dev_dump_flag, out_stream);
-            let _ = writeln!(out_stream, "{}}}", tab);
+        if !img_header.comps_storage.is_empty() {
+            for (compno, comp_header) in img_header.comps_storage.iter().enumerate() {
+                let _ = writeln!(out_stream, "{}\t component {} {{", tab, compno as i32);
+                j2k_dump_image_comp_header(comp_header, dev_dump_flag, out_stream);
+                let _ = writeln!(out_stream, "{}}}", tab);
+            }
         }
-    }
 
-    let _ = writeln!(out_stream, "}}");
-}}
+        let _ = writeln!(out_stream, "}}");
+    }
+}
 
 /// Original C function: `j2k_dump_image_comp_header` (openjpeg/src/lib/openjp2/j2k.c:11664).
 pub unsafe fn j2k_dump_image_comp_header(
@@ -9197,237 +9399,245 @@ pub unsafe fn j2k_dump_image_comp_header(
 }
 
 /// Original C function: `j2k_get_cstr_info` (openjpeg/src/lib/openjp2/j2k.c:11687).
-pub unsafe fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_info_v2> { unsafe {
-    let numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-    let mut cstr_info = Box::new(openjpeg::opj_codestream_info_v2::default());
-    let cstr_info_ptr = &mut *cstr_info as *mut openjpeg::opj_codestream_info_v2;
+pub unsafe fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_info_v2> {
+    unsafe {
+        let numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+        let mut cstr_info = Box::new(openjpeg::opj_codestream_info_v2::default());
+        let cstr_info_ptr = &mut *cstr_info as *mut openjpeg::opj_codestream_info_v2;
 
-    (*cstr_info_ptr).nbcomps = numcomps;
-    (*cstr_info_ptr).tx0 = p_j2k.m_cp.tx0;
-    (*cstr_info_ptr).ty0 = p_j2k.m_cp.ty0;
-    (*cstr_info_ptr).tdx = p_j2k.m_cp.tdx;
-    (*cstr_info_ptr).tdy = p_j2k.m_cp.tdy;
-    (*cstr_info_ptr).tw = p_j2k.m_cp.tw;
-    (*cstr_info_ptr).th = p_j2k.m_cp.th;
-    (*cstr_info_ptr).tile_info = core::ptr::null_mut();
+        (*cstr_info_ptr).nbcomps = numcomps;
+        (*cstr_info_ptr).tx0 = p_j2k.m_cp.tx0;
+        (*cstr_info_ptr).ty0 = p_j2k.m_cp.ty0;
+        (*cstr_info_ptr).tdx = p_j2k.m_cp.tdx;
+        (*cstr_info_ptr).tdy = p_j2k.m_cp.tdy;
+        (*cstr_info_ptr).tw = p_j2k.m_cp.tw;
+        (*cstr_info_ptr).th = p_j2k.m_cp.th;
+        (*cstr_info_ptr).tile_info = core::ptr::null_mut();
 
-    let l_default_tile = p_j2k
-        .m_specific_param
-        .m_decoder
-        .m_default_tcp_storage
-        .as_deref()
-        .unwrap() as *const opj_tcp as *mut opj_tcp;
-    (*cstr_info_ptr).m_default_tile_info.csty = (*l_default_tile).csty;
-    (*cstr_info_ptr).m_default_tile_info.prg = (*l_default_tile).prg;
-    (*cstr_info_ptr).m_default_tile_info.numlayers = (*l_default_tile).numlayers;
-    (*cstr_info_ptr).m_default_tile_info.mct = (*l_default_tile).mct;
+        let l_default_tile = p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref()
+            .unwrap() as *const opj_tcp as *mut opj_tcp;
+        (*cstr_info_ptr).m_default_tile_info.csty = (*l_default_tile).csty;
+        (*cstr_info_ptr).m_default_tile_info.prg = (*l_default_tile).prg;
+        (*cstr_info_ptr).m_default_tile_info.numlayers = (*l_default_tile).numlayers;
+        (*cstr_info_ptr).m_default_tile_info.mct = (*l_default_tile).mct;
 
-    (*cstr_info_ptr)
-        .m_default_tile_info
-        .tccp_info_storage
-        .resize(
-            (*cstr_info_ptr).nbcomps as usize,
-            openjpeg::opj_tccp_info::default(),
-        );
-    (*cstr_info_ptr).m_default_tile_info.tccp_info = (*cstr_info_ptr)
-        .m_default_tile_info
-        .tccp_info_storage
-        .as_mut_ptr();
-
-    for compno in 0..numcomps {
-        let l_tccp = (*l_default_tile).tccps.add(compno as usize);
-        let l_tccp_info = (*cstr_info_ptr)
+        (*cstr_info_ptr)
             .m_default_tile_info
-            .tccp_info
-            .add(compno as usize);
-
-        (*l_tccp_info).csty = (*l_tccp).csty;
-        (*l_tccp_info).numresolutions = (*l_tccp).numresolutions;
-        (*l_tccp_info).cblkw = (*l_tccp).cblkw;
-        (*l_tccp_info).cblkh = (*l_tccp).cblkh;
-        (*l_tccp_info).cblksty = (*l_tccp).cblksty;
-        (*l_tccp_info).qmfbid = (*l_tccp).qmfbid;
-        if (*l_tccp).numresolutions < OPJ_J2K_MAXRLVLS {
-            core::ptr::copy_nonoverlapping(
-                (*l_tccp).prch as *const u8,
-                (*l_tccp_info).prch.as_mut_ptr() as *mut u8,
-                (*l_tccp).numresolutions as usize,
+            .tccp_info_storage
+            .resize(
+                (*cstr_info_ptr).nbcomps as usize,
+                openjpeg::opj_tccp_info::default(),
             );
-            core::ptr::copy_nonoverlapping(
-                (*l_tccp).prcw as *const u8,
-                (*l_tccp_info).prcw.as_mut_ptr() as *mut u8,
-                (*l_tccp).numresolutions as usize,
-            );
-        }
+        (*cstr_info_ptr).m_default_tile_info.tccp_info = (*cstr_info_ptr)
+            .m_default_tile_info
+            .tccp_info_storage
+            .as_mut_ptr();
 
-        (*l_tccp_info).qntsty = (*l_tccp).qntsty;
-        (*l_tccp_info).numgbits = (*l_tccp).numgbits;
+        for compno in 0..numcomps {
+            let l_tccp = (*l_default_tile).tccps.add(compno as usize);
+            let l_tccp_info = (*cstr_info_ptr)
+                .m_default_tile_info
+                .tccp_info
+                .add(compno as usize);
 
-        let numbands = if (*l_tccp).qntsty == J2K_CCP_QNTSTY_SIQNT {
-            1
-        } else {
-            (*l_tccp).numresolutions as i32 * 3 - 2
-        };
-        if numbands < OPJ_J2K_MAXBANDS as i32 {
-            for bandno in 0..numbands {
-                let l_stepsize = ((*l_tccp).stepsizes).add(bandno as usize);
-                (*l_tccp_info).stepsizes_mant[bandno as usize] = (*l_stepsize).mant as u32;
-                (*l_tccp_info).stepsizes_expn[bandno as usize] = (*l_stepsize).expn as u32;
+            (*l_tccp_info).csty = (*l_tccp).csty;
+            (*l_tccp_info).numresolutions = (*l_tccp).numresolutions;
+            (*l_tccp_info).cblkw = (*l_tccp).cblkw;
+            (*l_tccp_info).cblkh = (*l_tccp).cblkh;
+            (*l_tccp_info).cblksty = (*l_tccp).cblksty;
+            (*l_tccp_info).qmfbid = (*l_tccp).qmfbid;
+            if (*l_tccp).numresolutions < OPJ_J2K_MAXRLVLS {
+                core::ptr::copy_nonoverlapping(
+                    (*l_tccp).prch as *const u8,
+                    (*l_tccp_info).prch.as_mut_ptr() as *mut u8,
+                    (*l_tccp).numresolutions as usize,
+                );
+                core::ptr::copy_nonoverlapping(
+                    (*l_tccp).prcw as *const u8,
+                    (*l_tccp_info).prcw.as_mut_ptr() as *mut u8,
+                    (*l_tccp).numresolutions as usize,
+                );
             }
+
+            (*l_tccp_info).qntsty = (*l_tccp).qntsty;
+            (*l_tccp_info).numgbits = (*l_tccp).numgbits;
+
+            let numbands = if (*l_tccp).qntsty == J2K_CCP_QNTSTY_SIQNT {
+                1
+            } else {
+                (*l_tccp).numresolutions as i32 * 3 - 2
+            };
+            if numbands < OPJ_J2K_MAXBANDS as i32 {
+                for bandno in 0..numbands {
+                    let l_stepsize = ((*l_tccp).stepsizes).add(bandno as usize);
+                    (*l_tccp_info).stepsizes_mant[bandno as usize] = (*l_stepsize).mant as u32;
+                    (*l_tccp_info).stepsizes_expn[bandno as usize] = (*l_stepsize).expn as u32;
+                }
+            }
+
+            (*l_tccp_info).roishift = (*l_tccp).roishift;
         }
 
-        (*l_tccp_info).roishift = (*l_tccp).roishift;
+        cstr_info
     }
-
-    cstr_info
-}}
+}
 
 /// Original C function: `j2k_get_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11763).
-pub unsafe fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_index> { unsafe {
-    let src_cstr_index = p_j2k.cstr_index;
-    let mut l_cstr_index = Box::new(openjpeg::opj_codestream_index::default());
-    let l_cstr_index_ptr = &mut *l_cstr_index as *mut openjpeg::opj_codestream_index;
+pub unsafe fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_index> {
+    unsafe {
+        let src_cstr_index = p_j2k.cstr_index;
+        let mut l_cstr_index = Box::new(openjpeg::opj_codestream_index::default());
+        let l_cstr_index_ptr = &mut *l_cstr_index as *mut openjpeg::opj_codestream_index;
 
-    (*l_cstr_index_ptr).main_head_start = (*src_cstr_index).main_head_start;
-    (*l_cstr_index_ptr).main_head_end = (*src_cstr_index).main_head_end;
-    (*l_cstr_index_ptr).codestream_size = (*src_cstr_index).codestream_size;
+        (*l_cstr_index_ptr).main_head_start = (*src_cstr_index).main_head_start;
+        (*l_cstr_index_ptr).main_head_end = (*src_cstr_index).main_head_end;
+        (*l_cstr_index_ptr).codestream_size = (*src_cstr_index).codestream_size;
 
-    (*l_cstr_index_ptr).marknum = (*src_cstr_index).marknum;
-    (*l_cstr_index_ptr).maxmarknum = (*src_cstr_index).maxmarknum;
+        (*l_cstr_index_ptr).marknum = (*src_cstr_index).marknum;
+        (*l_cstr_index_ptr).maxmarknum = (*src_cstr_index).maxmarknum;
 
-    if !(*src_cstr_index).marker.is_null() {
-        (*l_cstr_index_ptr).marker_storage.resize(
-            (*l_cstr_index_ptr).marknum as usize,
-            openjpeg::opj_marker_info::default(),
-        );
-        (*l_cstr_index_ptr).marker = (*l_cstr_index_ptr).marker_storage.as_mut_ptr();
-        core::ptr::copy_nonoverlapping(
-            (*src_cstr_index).marker,
-            (*l_cstr_index_ptr).marker,
-            (*l_cstr_index_ptr).marknum as usize,
-        );
-    } else {
-        (*l_cstr_index_ptr).marker = core::ptr::null_mut();
-    }
-
-    (*l_cstr_index_ptr).nb_of_tiles = (*src_cstr_index).nb_of_tiles;
-
-    if (*src_cstr_index).tile_index.is_null() {
-        (*l_cstr_index_ptr).tile_index = core::ptr::null_mut();
-    } else {
-        (*l_cstr_index_ptr).tile_index_storage.resize(
-            (*l_cstr_index_ptr).nb_of_tiles as usize,
-            openjpeg::opj_tile_index::default(),
-        );
-        (*l_cstr_index_ptr).tile_index = (*l_cstr_index_ptr).tile_index_storage.as_mut_ptr();
-        for it_tile in 0..(*l_cstr_index_ptr).nb_of_tiles {
-            let dst_tile = (*l_cstr_index_ptr).tile_index.add(it_tile as usize);
-            let src_tile = (*src_cstr_index).tile_index.add(it_tile as usize);
-
-            (*dst_tile).marknum = (*src_tile).marknum;
-            if !(*src_tile).marker.is_null() {
-                (*dst_tile).marker_storage.resize(
-                    (*dst_tile).marknum as usize,
-                    openjpeg::opj_marker_info::default(),
-                );
-                (*dst_tile).marker = (*dst_tile).marker_storage.as_mut_ptr();
-                core::ptr::copy_nonoverlapping(
-                    (*src_tile).marker,
-                    (*dst_tile).marker,
-                    (*dst_tile).marknum as usize,
-                );
-            } else {
-                (*dst_tile).marker = core::ptr::null_mut();
-            }
-
-            (*dst_tile).nb_tps = (*src_tile).nb_tps;
-            if !(*src_tile).tp_index.is_null() {
-                (*dst_tile).tp_index_storage.resize(
-                    (*dst_tile).nb_tps as usize,
-                    openjpeg::opj_tp_index::default(),
-                );
-                (*dst_tile).tp_index = (*dst_tile).tp_index_storage.as_mut_ptr();
-                core::ptr::copy_nonoverlapping(
-                    (*src_tile).tp_index,
-                    (*dst_tile).tp_index,
-                    (*dst_tile).nb_tps as usize,
-                );
-            } else {
-                (*dst_tile).tp_index = core::ptr::null_mut();
-            }
-
-            (*dst_tile).nb_packet = 0;
-            (*dst_tile).packet_index = core::ptr::null_mut();
+        if !(*src_cstr_index).marker.is_null() {
+            (*l_cstr_index_ptr).marker_storage.resize(
+                (*l_cstr_index_ptr).marknum as usize,
+                openjpeg::opj_marker_info::default(),
+            );
+            (*l_cstr_index_ptr).marker = (*l_cstr_index_ptr).marker_storage.as_mut_ptr();
+            core::ptr::copy_nonoverlapping(
+                (*src_cstr_index).marker,
+                (*l_cstr_index_ptr).marker,
+                (*l_cstr_index_ptr).marknum as usize,
+            );
+        } else {
+            (*l_cstr_index_ptr).marker = core::ptr::null_mut();
         }
-    }
 
-    l_cstr_index
-}}
+        (*l_cstr_index_ptr).nb_of_tiles = (*src_cstr_index).nb_of_tiles;
+
+        if (*src_cstr_index).tile_index.is_null() {
+            (*l_cstr_index_ptr).tile_index = core::ptr::null_mut();
+        } else {
+            (*l_cstr_index_ptr).tile_index_storage.resize(
+                (*l_cstr_index_ptr).nb_of_tiles as usize,
+                openjpeg::opj_tile_index::default(),
+            );
+            (*l_cstr_index_ptr).tile_index = (*l_cstr_index_ptr).tile_index_storage.as_mut_ptr();
+            for it_tile in 0..(*l_cstr_index_ptr).nb_of_tiles {
+                let dst_tile = (*l_cstr_index_ptr).tile_index.add(it_tile as usize);
+                let src_tile = (*src_cstr_index).tile_index.add(it_tile as usize);
+
+                (*dst_tile).marknum = (*src_tile).marknum;
+                if !(*src_tile).marker.is_null() {
+                    (*dst_tile).marker_storage.resize(
+                        (*dst_tile).marknum as usize,
+                        openjpeg::opj_marker_info::default(),
+                    );
+                    (*dst_tile).marker = (*dst_tile).marker_storage.as_mut_ptr();
+                    core::ptr::copy_nonoverlapping(
+                        (*src_tile).marker,
+                        (*dst_tile).marker,
+                        (*dst_tile).marknum as usize,
+                    );
+                } else {
+                    (*dst_tile).marker = core::ptr::null_mut();
+                }
+
+                (*dst_tile).nb_tps = (*src_tile).nb_tps;
+                if !(*src_tile).tp_index.is_null() {
+                    (*dst_tile).tp_index_storage.resize(
+                        (*dst_tile).nb_tps as usize,
+                        openjpeg::opj_tp_index::default(),
+                    );
+                    (*dst_tile).tp_index = (*dst_tile).tp_index_storage.as_mut_ptr();
+                    core::ptr::copy_nonoverlapping(
+                        (*src_tile).tp_index,
+                        (*dst_tile).tp_index,
+                        (*dst_tile).nb_tps as usize,
+                    );
+                } else {
+                    (*dst_tile).tp_index = core::ptr::null_mut();
+                }
+
+                (*dst_tile).nb_packet = 0;
+                (*dst_tile).packet_index = core::ptr::null_mut();
+            }
+        }
+
+        l_cstr_index
+    }
+}
 
 /// Original C function: `opj_j2k_allocate_tile_element_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11878).
-pub unsafe fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) { unsafe {
-    let cstr_index = p_j2k.cstr_index;
-    let mut it_tile = 0;
+pub unsafe fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
+    unsafe {
+        let cstr_index = p_j2k.cstr_index;
+        let mut it_tile = 0;
 
-    (*cstr_index).nb_of_tiles = p_j2k.m_cp.tw * p_j2k.m_cp.th;
-    (*cstr_index).tile_index_storage.resize(
-        (*cstr_index).nb_of_tiles as usize,
-        openjpeg::opj_tile_index::default(),
-    );
-    (*cstr_index).tile_index = (*cstr_index).tile_index_storage.as_mut_ptr();
-
-    while it_tile < (*cstr_index).nb_of_tiles {
-        let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
-        (*tile_index).maxmarknum = 100;
-        (*tile_index).marknum = 0;
-        (*tile_index).marker_storage.resize(
-            (*tile_index).maxmarknum as usize,
-            openjpeg::opj_marker_info::default(),
+        (*cstr_index).nb_of_tiles = p_j2k.m_cp.tw * p_j2k.m_cp.th;
+        (*cstr_index).tile_index_storage.resize(
+            (*cstr_index).nb_of_tiles as usize,
+            openjpeg::opj_tile_index::default(),
         );
-        (*tile_index).marker = (*tile_index).marker_storage.as_mut_ptr();
-        it_tile += 1;
+        (*cstr_index).tile_index = (*cstr_index).tile_index_storage.as_mut_ptr();
+
+        while it_tile < (*cstr_index).nb_of_tiles {
+            let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
+            (*tile_index).maxmarknum = 100;
+            (*tile_index).marknum = 0;
+            (*tile_index).marker_storage.resize(
+                (*tile_index).maxmarknum as usize,
+                openjpeg::opj_marker_info::default(),
+            );
+            (*tile_index).marker = (*tile_index).marker_storage.as_mut_ptr();
+            it_tile += 1;
+        }
     }
-}}
+}
 
 /// Original C function: `opj_j2k_are_all_used_components_decoded` (openjpeg/src/lib/openjp2/j2k.c:11903).
 pub unsafe fn opj_j2k_are_all_used_components_decoded(
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let mut decoded_all_used_components = true;
+) -> bool {
+    unsafe {
+        let mut decoded_all_used_components = true;
 
-    let output_image =
-        p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-    if p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode != 0 {
-        let comps_indices = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
-        for compno in 0..p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode {
-            let dec_compno = *comps_indices.add(compno as usize);
-            let comp = (*output_image).comps.add(dec_compno as usize);
-            if (*comp).data.is_null() {
-                p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
-                decoded_all_used_components = false;
+        let output_image =
+            p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
+        if p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode != 0 {
+            let comps_indices = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
+            for compno in 0..p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode {
+                let dec_compno = *comps_indices.add(compno as usize);
+                let comp = (*output_image).comps.add(dec_compno as usize);
+                if (*comp).data.is_null() {
+                    p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
+                    decoded_all_used_components = false;
+                }
+            }
+        } else {
+            for compno in 0..(*output_image).numcomps {
+                let comp = (*output_image).comps.add(compno as usize);
+                if (*comp).data.is_null() {
+                    p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
+                    decoded_all_used_components = false;
+                }
             }
         }
-    } else {
-        for compno in 0..(*output_image).numcomps {
-            let comp = (*output_image).comps.add(compno as usize);
-            if (*comp).data.is_null() {
-                p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
-                decoded_all_used_components = false;
-            }
+
+        if !decoded_all_used_components {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Failed to decode all used components\n",
+            );
+            return false;
         }
-    }
 
-    if !decoded_all_used_components {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Failed to decode all used components\n",
-        );
-        return false;
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `CompareOffT` (openjpeg/src/lib/openjp2/j2k.c:11938).
 pub fn compare_off_t(a: &i64, b: &i64) -> i32 {
@@ -9445,268 +9655,274 @@ pub unsafe fn opj_j2k_decode_tiles(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let mut nr_tiles = 0u32;
-    let mut end_pos = 0i64;
+) -> bool {
+    unsafe {
+        let mut nr_tiles = 0u32;
+        let mut end_pos = 0i64;
 
-    let l_output_image =
-        p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-    if p_j2k.m_cp.tw == 1
-        && p_j2k.m_cp.th == 1
-        && p_j2k.m_cp.tx0 == 0
-        && p_j2k.m_cp.ty0 == 0
-        && (*l_output_image).x0 == 0
-        && (*l_output_image).y0 == 0
-        && (*l_output_image).x1 == p_j2k.m_cp.tdx
-        && (*l_output_image).y1 == p_j2k.m_cp.tdy
-    {
-        let tile_header = match opj_j2k_read_tile_header(p_j2k, false, p_stream, p_manager) {
-            Ok(tile_header) => tile_header,
-            Err(()) => return false,
-        };
-        let l_current_tile_no = tile_header.tile_index;
-
-        if !tile_header.should_go_on
-            || !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager)
+        let l_output_image =
+            p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
+        if p_j2k.m_cp.tw == 1
+            && p_j2k.m_cp.th == 1
+            && p_j2k.m_cp.tx0 == 0
+            && p_j2k.m_cp.ty0 == 0
+            && (*l_output_image).x0 == 0
+            && (*l_output_image).y0 == 0
+            && (*l_output_image).x1 == p_j2k.m_cp.tdx
+            && (*l_output_image).y1 == p_j2k.m_cp.tdy
         {
-            p_manager.emit(event::EventKind::Error, c"Failed to decode tile 1/1\n");
-            return false;
-        }
-
-        let l_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
-        let mut i = 0u32;
-        while i < (*l_output_image).numcomps {
-            let l_output_comp = (*l_output_image).comps.add(i as usize);
-            let l_tile_comp = (*(*l_tcd.tcd_image).tiles)
-                .comps
-                .as_mut_ptr()
-                .add(i as usize);
-            let l_tcd_comp = (*l_tcd.image).comps.add(i as usize);
-
-            (*l_output_comp).data_storage.clear();
-            (*l_output_comp).data_storage = core::mem::take(&mut (*l_tile_comp).data_storage);
-            if (*l_output_comp).data_storage.is_empty() && !(*l_tile_comp).data.is_null() {
-                let sample_count =
-                    ((*l_output_comp).w as usize).wrapping_mul((*l_output_comp).h as usize);
-                (*l_output_comp).data_storage =
-                    core::slice::from_raw_parts((*l_tile_comp).data, sample_count).to_vec();
-            }
-            (*l_output_comp).data = if (*l_output_comp).data_storage.is_empty() {
-                core::ptr::null_mut()
-            } else {
-                (*l_output_comp).data_storage.as_mut_ptr()
+            let tile_header = match opj_j2k_read_tile_header(p_j2k, false, p_stream, p_manager) {
+                Ok(tile_header) => tile_header,
+                Err(()) => return false,
             };
-            (*l_output_comp).resno_decoded = (*l_tcd_comp).resno_decoded;
-            (*l_tile_comp).data = core::ptr::null_mut();
-            (*l_tile_comp).owns_data = false;
-            (*l_tile_comp).data_size = 0;
-            (*l_tile_comp).data_size_needed = 0;
-            i += 1;
-        }
+            let l_current_tile_no = tile_header.tile_index;
 
-        return true;
-    }
-
-    p_j2k
-        .m_specific_param
-        .m_decoder
-        .m_num_intersecting_tile_parts = 0;
-    p_j2k
-        .m_specific_param
-        .m_decoder
-        .m_idx_intersecting_tile_parts = 0;
-    p_j2k
-        .m_specific_param
-        .m_decoder
-        .m_intersecting_tile_parts_offset_storage
-        .clear();
-    p_j2k
-        .m_specific_param
-        .m_decoder
-        .m_intersecting_tile_parts_offset = core::ptr::null_mut();
-
-    if !(p_j2k.m_specific_param.m_decoder.m_start_tile_x == 0
-        && p_j2k.m_specific_param.m_decoder.m_start_tile_y == 0
-        && p_j2k.m_specific_param.m_decoder.m_end_tile_x == p_j2k.m_cp.tw
-        && p_j2k.m_specific_param.m_decoder.m_end_tile_y == p_j2k.m_cp.th)
-        && !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid
-        && p_stream.has_seek()
-    {
-        let mut m_num_intersecting_tile_parts = 0u32;
-        let cstr_index = p_j2k.cstr_index;
-
-        let mut j = 0u32;
-        while j < p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
-            let tile_index = (*cstr_index).tile_index.add(j as usize);
-            if (*tile_index).nb_tps > 0 {
-                let last_tp = (*tile_index)
-                    .tp_index
-                    .add((*tile_index).nb_tps.wrapping_sub(1) as usize);
-                if (*last_tp).end_pos > end_pos {
-                    end_pos = (*last_tp).end_pos;
-                }
+            if !tile_header.should_go_on
+                || !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager)
+            {
+                p_manager.emit(event::EventKind::Error, c"Failed to decode tile 1/1\n");
+                return false;
             }
-            j += 1;
-        }
 
-        j = p_j2k.m_specific_param.m_decoder.m_start_tile_y;
-        while j < p_j2k.m_specific_param.m_decoder.m_end_tile_y {
-            let mut i = p_j2k.m_specific_param.m_decoder.m_start_tile_x;
-            while i < p_j2k.m_specific_param.m_decoder.m_end_tile_x {
-                let tile_number = j.wrapping_mul(p_j2k.m_cp.tw).wrapping_add(i);
-                m_num_intersecting_tile_parts = m_num_intersecting_tile_parts
-                    .wrapping_add((*(*cstr_index).tile_index.add(tile_number as usize)).nb_tps);
+            let l_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
+            let mut i = 0u32;
+            while i < (*l_output_image).numcomps {
+                let l_output_comp = (*l_output_image).comps.add(i as usize);
+                let l_tile_comp = (*(*l_tcd.tcd_image).tiles)
+                    .comps
+                    .as_mut_ptr()
+                    .add(i as usize);
+                let l_tcd_comp = (*l_tcd.image).comps.add(i as usize);
+
+                (*l_output_comp).data_storage.clear();
+                (*l_output_comp).data_storage = core::mem::take(&mut (*l_tile_comp).data_storage);
+                if (*l_output_comp).data_storage.is_empty() && !(*l_tile_comp).data.is_null() {
+                    let sample_count =
+                        ((*l_output_comp).w as usize).wrapping_mul((*l_output_comp).h as usize);
+                    (*l_output_comp).data_storage =
+                        core::slice::from_raw_parts((*l_tile_comp).data, sample_count).to_vec();
+                }
+                (*l_output_comp).data = if (*l_output_comp).data_storage.is_empty() {
+                    core::ptr::null_mut()
+                } else {
+                    (*l_output_comp).data_storage.as_mut_ptr()
+                };
+                (*l_output_comp).resno_decoded = (*l_tcd_comp).resno_decoded;
+                (*l_tile_comp).data = core::ptr::null_mut();
+                (*l_tile_comp).owns_data = false;
+                (*l_tile_comp).data_size = 0;
+                (*l_tile_comp).data_size_needed = 0;
                 i += 1;
             }
-            j += 1;
+
+            return true;
         }
 
-        if m_num_intersecting_tile_parts > 0 {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_intersecting_tile_parts_offset_storage
-                .resize(m_num_intersecting_tile_parts as usize, 0);
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_intersecting_tile_parts_offset = p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_intersecting_tile_parts_offset_storage
-                .as_mut_ptr();
-            let mut idx = 0u32;
+        p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_num_intersecting_tile_parts = 0;
+        p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_idx_intersecting_tile_parts = 0;
+        p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_intersecting_tile_parts_offset_storage
+            .clear();
+        p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_intersecting_tile_parts_offset = core::ptr::null_mut();
+
+        if !(p_j2k.m_specific_param.m_decoder.m_start_tile_x == 0
+            && p_j2k.m_specific_param.m_decoder.m_start_tile_y == 0
+            && p_j2k.m_specific_param.m_decoder.m_end_tile_x == p_j2k.m_cp.tw
+            && p_j2k.m_specific_param.m_decoder.m_end_tile_y == p_j2k.m_cp.th)
+            && !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid
+            && p_stream.has_seek()
+        {
+            let mut m_num_intersecting_tile_parts = 0u32;
+            let cstr_index = p_j2k.cstr_index;
+
+            let mut j = 0u32;
+            while j < p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
+                let tile_index = (*cstr_index).tile_index.add(j as usize);
+                if (*tile_index).nb_tps > 0 {
+                    let last_tp = (*tile_index)
+                        .tp_index
+                        .add((*tile_index).nb_tps.wrapping_sub(1) as usize);
+                    if (*last_tp).end_pos > end_pos {
+                        end_pos = (*last_tp).end_pos;
+                    }
+                }
+                j += 1;
+            }
+
             j = p_j2k.m_specific_param.m_decoder.m_start_tile_y;
             while j < p_j2k.m_specific_param.m_decoder.m_end_tile_y {
                 let mut i = p_j2k.m_specific_param.m_decoder.m_start_tile_x;
                 while i < p_j2k.m_specific_param.m_decoder.m_end_tile_x {
                     let tile_number = j.wrapping_mul(p_j2k.m_cp.tw).wrapping_add(i);
-                    let tile_index = (*cstr_index).tile_index.add(tile_number as usize);
-                    let mut k = 0u32;
-                    while k < (*tile_index).nb_tps {
-                        let next_tp_sot_pos = (*(*tile_index).tp_index.add(k as usize)).start_pos;
-                        *p_j2k
-                            .m_specific_param
-                            .m_decoder
-                            .m_intersecting_tile_parts_offset
-                            .add(idx as usize) = next_tp_sot_pos;
-                        idx += 1;
-                        k += 1;
-                    }
+                    m_num_intersecting_tile_parts = m_num_intersecting_tile_parts
+                        .wrapping_add((*(*cstr_index).tile_index.add(tile_number as usize)).nb_tps);
                     i += 1;
                 }
                 j += 1;
             }
 
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_num_intersecting_tile_parts = idx;
+            if m_num_intersecting_tile_parts > 0 {
+                p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_intersecting_tile_parts_offset_storage
+                    .resize(m_num_intersecting_tile_parts as usize, 0);
+                p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_intersecting_tile_parts_offset = p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_intersecting_tile_parts_offset_storage
+                    .as_mut_ptr();
+                let mut idx = 0u32;
+                j = p_j2k.m_specific_param.m_decoder.m_start_tile_y;
+                while j < p_j2k.m_specific_param.m_decoder.m_end_tile_y {
+                    let mut i = p_j2k.m_specific_param.m_decoder.m_start_tile_x;
+                    while i < p_j2k.m_specific_param.m_decoder.m_end_tile_x {
+                        let tile_number = j.wrapping_mul(p_j2k.m_cp.tw).wrapping_add(i);
+                        let tile_index = (*cstr_index).tile_index.add(tile_number as usize);
+                        let mut k = 0u32;
+                        while k < (*tile_index).nb_tps {
+                            let next_tp_sot_pos =
+                                (*(*tile_index).tp_index.add(k as usize)).start_pos;
+                            *p_j2k
+                                .m_specific_param
+                                .m_decoder
+                                .m_intersecting_tile_parts_offset
+                                .add(idx as usize) = next_tp_sot_pos;
+                            idx += 1;
+                            k += 1;
+                        }
+                        i += 1;
+                    }
+                    j += 1;
+                }
 
-            let offsets = core::slice::from_raw_parts_mut(
                 p_j2k
                     .m_specific_param
                     .m_decoder
-                    .m_intersecting_tile_parts_offset,
-                p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_num_intersecting_tile_parts as usize,
-            );
-            offsets.sort_by(|a, b| match compare_off_t(a, b) {
-                x if x < 0 => core::cmp::Ordering::Less,
-                0 => core::cmp::Ordering::Equal,
-                _ => core::cmp::Ordering::Greater,
-            });
+                    .m_num_intersecting_tile_parts = idx;
+
+                let offsets = core::slice::from_raw_parts_mut(
+                    p_j2k
+                        .m_specific_param
+                        .m_decoder
+                        .m_intersecting_tile_parts_offset,
+                    p_j2k
+                        .m_specific_param
+                        .m_decoder
+                        .m_num_intersecting_tile_parts as usize,
+                );
+                offsets.sort_by(|a, b| match compare_off_t(a, b) {
+                    x if x < 0 => core::cmp::Ordering::Less,
+                    0 => core::cmp::Ordering::Equal,
+                    _ => core::cmp::Ordering::Greater,
+                });
+            }
         }
-    }
 
-    loop {
-        let l_current_tile_no =
-            if p_j2k.m_cp.tw == 1 && p_j2k.m_cp.th == 1 && !(*p_j2k.m_cp.tcps).m_data.is_null() {
-                p_j2k.m_current_tile_number = 0;
-                p_j2k.m_specific_param.m_decoder.m_state |= J2K_STATE_DATA;
-                0
-            } else {
-                let tile_header = match opj_j2k_read_tile_header(p_j2k, false, p_stream, p_manager)
+        loop {
+            let l_current_tile_no =
+                if p_j2k.m_cp.tw == 1 && p_j2k.m_cp.th == 1 && !(*p_j2k.m_cp.tcps).m_data.is_null()
                 {
-                    Ok(tile_header) => tile_header,
-                    Err(()) => return false,
+                    p_j2k.m_current_tile_number = 0;
+                    p_j2k.m_specific_param.m_decoder.m_state |= J2K_STATE_DATA;
+                    0
+                } else {
+                    let tile_header =
+                        match opj_j2k_read_tile_header(p_j2k, false, p_stream, p_manager) {
+                            Ok(tile_header) => tile_header,
+                            Err(()) => return false,
+                        };
+
+                    if !tile_header.should_go_on {
+                        break;
+                    }
+                    tile_header.tile_index
                 };
 
-                if !tile_header.should_go_on {
-                    break;
-                }
-                tile_header.tile_index
-            };
+            if !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager) {
+                p_manager.emit(event::EventKind::Error, c"Failed to decode tile\n");
+                return false;
+            }
 
-        if !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager) {
-            p_manager.emit(event::EventKind::Error, c"Failed to decode tile\n");
-            return false;
-        }
+            p_manager.emit(event::EventKind::Info, c"Tile has been decoded.\n");
 
-        p_manager.emit(event::EventKind::Info, c"Tile has been decoded.\n");
+            if !opj_j2k_update_image_data(
+                p_j2k.m_tcd_storage.as_deref().unwrap(),
+                p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
+            ) {
+                return false;
+            }
 
-        if !opj_j2k_update_image_data(
-            p_j2k.m_tcd_storage.as_deref().unwrap(),
-            p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
-        ) {
-            return false;
-        }
+            let l_private_image =
+                p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
+            if p_j2k.m_cp.tw == 1
+                && p_j2k.m_cp.th == 1
+                && !((*l_output_image).x0 == (*l_private_image).x0
+                    && (*l_output_image).y0 == (*l_private_image).y0
+                    && (*l_output_image).x1 == (*l_private_image).x1
+                    && (*l_output_image).y1 == (*l_private_image).y1)
+            {
+            } else {
+                let l_tcp = p_j2k.m_cp.tcps.add(l_current_tile_no as usize);
+                (*l_tcp).m_data_storage.clear();
+                (*l_tcp).m_data = core::ptr::null_mut();
+                (*l_tcp).m_data_size = 0;
+            }
 
-        let l_private_image =
-            p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
-        if p_j2k.m_cp.tw == 1
-            && p_j2k.m_cp.th == 1
-            && !((*l_output_image).x0 == (*l_private_image).x0
-                && (*l_output_image).y0 == (*l_private_image).y0
-                && (*l_output_image).x1 == (*l_private_image).x1
-                && (*l_output_image).y1 == (*l_private_image).y1)
-        {
-        } else {
-            let l_tcp = p_j2k.m_cp.tcps.add(l_current_tile_no as usize);
-            (*l_tcp).m_data_storage.clear();
-            (*l_tcp).m_data = core::ptr::null_mut();
-            (*l_tcp).m_data_size = 0;
-        }
+            p_manager.emit(
+                event::EventKind::Info,
+                c"Image data has been updated with tile.\n\n",
+            );
 
-        p_manager.emit(
-            event::EventKind::Info,
-            c"Image data has been updated with tile.\n\n",
-        );
-
-        if p_stream.remaining() == 0 && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC {
-            break;
-        }
-        nr_tiles += 1;
-        if nr_tiles == p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw) {
-            break;
-        }
-        if p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_num_intersecting_tile_parts
-            > 0
-            && p_j2k
+            if p_stream.remaining() == 0
+                && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC
+            {
+                break;
+            }
+            nr_tiles += 1;
+            if nr_tiles == p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw) {
+                break;
+            }
+            if p_j2k
                 .m_specific_param
                 .m_decoder
-                .m_idx_intersecting_tile_parts
-                == p_j2k
+                .m_num_intersecting_tile_parts
+                > 0
+                && p_j2k
                     .m_specific_param
                     .m_decoder
-                    .m_num_intersecting_tile_parts
-        {
-            let _ = p_stream.seek(end_pos + 2, p_manager);
-            break;
+                    .m_idx_intersecting_tile_parts
+                    == p_j2k
+                        .m_specific_param
+                        .m_decoder
+                        .m_num_intersecting_tile_parts
+            {
+                let _ = p_stream.seek(end_pos + 2, p_manager);
+                break;
+            }
         }
-    }
 
-    if !opj_j2k_are_all_used_components_decoded(p_j2k, p_manager) {
-        return false;
-    }
+        if !opj_j2k_are_all_used_components_decoded(p_j2k, p_manager) {
+            return false;
+        }
 
-    true
-}}
+        true
+    }
+}
 
 /// Original C function: `opj_j2k_setup_decoding` (openjpeg/src/lib/openjp2/j2k.c:12151).
 pub fn opj_j2k_setup_decoding(p_j2k: &mut opj_j2k) {
@@ -9718,118 +9934,123 @@ pub unsafe fn opj_j2k_decode_one_tile(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let l_tile_no_to_dec = p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32;
+) -> bool {
+    unsafe {
+        let l_tile_no_to_dec = p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32;
 
-    let cstr_index = p_j2k.cstr_index;
-    if !(*cstr_index).tile_index.is_null() && !(*(*cstr_index).tile_index).tp_index.is_null() {
-        let tile_index = (*cstr_index).tile_index.add(l_tile_no_to_dec as usize);
-        if (*tile_index).nb_tps == 0 {
-            if p_stream
-                .seek((*cstr_index).main_head_end + 2, p_manager)
-                .is_err()
-            {
-                p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
-                return false;
-            }
-        } else {
-            let sot_pos = (*(*tile_index).tp_index).start_pos;
-            let l_marker;
-            if p_stream.seek(sot_pos, p_manager).is_err() {
-                p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
-                return false;
-            }
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-                p_manager,
-            ) != Ok(2)
-            {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
-                return false;
-            }
-            l_marker = cio::opj_read_bytes_be_buf(
-                core::slice::from_raw_parts(
-                    p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
+        let cstr_index = p_j2k.cstr_index;
+        if !(*cstr_index).tile_index.is_null() && !(*(*cstr_index).tile_index).tp_index.is_null() {
+            let tile_index = (*cstr_index).tile_index.add(l_tile_no_to_dec as usize);
+            if (*tile_index).nb_tps == 0 {
+                if p_stream
+                    .seek((*cstr_index).main_head_end + 2, p_manager)
+                    .is_err()
+                {
+                    p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+                    return false;
+                }
+            } else {
+                let sot_pos = (*(*tile_index).tp_index).start_pos;
+                let l_marker;
+                if p_stream.seek(sot_pos, p_manager).is_err() {
+                    p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+                    return false;
+                }
+                if p_stream.read(
+                    core::slice::from_raw_parts_mut(
+                        p_j2k.m_specific_param.m_decoder.m_header_data,
+                        2,
+                    ),
+                    p_manager,
+                ) != Ok(2)
+                {
+                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    return false;
+                }
+                l_marker = cio::opj_read_bytes_be_buf(
+                    core::slice::from_raw_parts(
+                        p_j2k.m_specific_param.m_decoder.m_header_data as *const u8,
+                        2,
+                    ),
                     2,
-                ),
-                2,
-            );
-            if l_marker != J2K_MS_SOT {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Did not get expected SOT marker\n",
                 );
-                return false;
+                if l_marker != J2K_MS_SOT {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        c"Did not get expected SOT marker\n",
+                    );
+                    return false;
+                }
+            }
+
+            if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_EOC {
+                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
             }
         }
 
-        if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_EOC {
-            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
-        }
-    }
-
-    let l_nb_tiles = p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th);
-    let mut i = 0u32;
-    while i < l_nb_tiles {
-        (*p_j2k.m_cp.tcps.add(i as usize)).m_current_tile_part_number = -1;
-        i += 1;
-    }
-
-    loop {
-        let tile_header = match opj_j2k_read_tile_header(p_j2k, false, p_stream, p_manager) {
-            Ok(tile_header) => tile_header,
-            Err(()) => return false,
-        };
-        let l_current_tile_no = tile_header.tile_index;
-
-        if !tile_header.should_go_on {
-            break;
+        let l_nb_tiles = p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th);
+        let mut i = 0u32;
+        while i < l_nb_tiles {
+            (*p_j2k.m_cp.tcps.add(i as usize)).m_current_tile_part_number = -1;
+            i += 1;
         }
 
-        if !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager) {
-            return false;
-        }
-        p_manager.emit(event::EventKind::Info, c"Tile has been decoded.\n");
+        loop {
+            let tile_header = match opj_j2k_read_tile_header(p_j2k, false, p_stream, p_manager) {
+                Ok(tile_header) => tile_header,
+                Err(()) => return false,
+            };
+            let l_current_tile_no = tile_header.tile_index;
 
-        if !opj_j2k_update_image_data(
-            p_j2k.m_tcd_storage.as_deref().unwrap(),
-            p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
-        ) {
-            return false;
-        }
-        let l_tcp = p_j2k.m_cp.tcps.add(l_current_tile_no as usize);
-        (*l_tcp).m_data_storage.clear();
-        (*l_tcp).m_data = core::ptr::null_mut();
-        (*l_tcp).m_data_size = 0;
+            if !tile_header.should_go_on {
+                break;
+            }
 
-        p_manager.emit(
-            event::EventKind::Info,
-            c"Image data has been updated with tile.\n\n",
-        );
-
-        if l_current_tile_no == l_tile_no_to_dec {
-            if p_stream
-                .seek((*cstr_index).main_head_end + 2, p_manager)
-                .is_err()
-            {
-                p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+            if !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager) {
                 return false;
             }
-            break;
-        } else {
+            p_manager.emit(event::EventKind::Info, c"Tile has been decoded.\n");
+
+            if !opj_j2k_update_image_data(
+                p_j2k.m_tcd_storage.as_deref().unwrap(),
+                p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
+            ) {
+                return false;
+            }
+            let l_tcp = p_j2k.m_cp.tcps.add(l_current_tile_no as usize);
+            (*l_tcp).m_data_storage.clear();
+            (*l_tcp).m_data = core::ptr::null_mut();
+            (*l_tcp).m_data_size = 0;
+
             p_manager.emit(
-                event::EventKind::Warning,
-                c"Tile read, decoded and updated is not the desired one.\n",
+                event::EventKind::Info,
+                c"Image data has been updated with tile.\n\n",
             );
+
+            if l_current_tile_no == l_tile_no_to_dec {
+                if p_stream
+                    .seek((*cstr_index).main_head_end + 2, p_manager)
+                    .is_err()
+                {
+                    p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+                    return false;
+                }
+                break;
+            } else {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    c"Tile read, decoded and updated is not the desired one.\n",
+                );
+            }
         }
-    }
 
-    if !opj_j2k_are_all_used_components_decoded(p_j2k, p_manager) {
-        return false;
-    }
+        if !opj_j2k_are_all_used_components_decoded(p_j2k, p_manager) {
+            return false;
+        }
 
-    true
-}}
+        true
+    }
+}
 
 /// Original C function: `opj_j2k_setup_decoding_tile` (openjpeg/src/lib/openjp2/j2k.c:12310).
 pub fn opj_j2k_setup_decoding_tile(p_j2k: &mut opj_j2k) {
@@ -9844,77 +10065,79 @@ pub fn opj_j2k_setup_decoding_tile(p_j2k: &mut opj_j2k) {
 pub unsafe fn opj_j2k_move_data_from_codec_to_output_image(
     p_j2k: &mut opj_j2k,
     p_image: &mut openjpeg::opj_image,
-) -> bool { unsafe {
-    let p_output_image =
-        p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-    let p_image = p_image as *mut openjpeg::opj_image;
-    let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
-    let comps_indices_to_decode = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
+) -> bool {
+    unsafe {
+        let p_output_image =
+            p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
+        let p_image = p_image as *mut openjpeg::opj_image;
+        let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
+        let comps_indices_to_decode = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
 
-    if numcomps_to_decode > 0 {
-        let p_image_comps = (*p_image).comps;
-        let output_comps = (*p_output_image).comps;
-        let mut new_components = Vec::with_capacity(numcomps_to_decode as usize);
+        if numcomps_to_decode > 0 {
+            let p_image_comps = (*p_image).comps;
+            let output_comps = (*p_output_image).comps;
+            let mut new_components = Vec::with_capacity(numcomps_to_decode as usize);
 
-        let mut compno = 0;
-        while compno < (*p_image).numcomps {
-            let comp = p_image_comps.add(compno as usize);
-            (*comp).data = core::ptr::null_mut();
-            (*comp).data_storage.clear();
-            compno += 1;
+            let mut compno = 0;
+            while compno < (*p_image).numcomps {
+                let comp = p_image_comps.add(compno as usize);
+                (*comp).data = core::ptr::null_mut();
+                (*comp).data_storage.clear();
+                compno += 1;
+            }
+
+            compno = 0;
+            while compno < numcomps_to_decode {
+                let src_compno = *comps_indices_to_decode.add(compno as usize);
+                let src_comp = output_comps.add(src_compno as usize);
+                let mut dst_comp = (*src_comp).clone();
+                dst_comp.resno_decoded = (*src_comp).resno_decoded;
+                dst_comp.data_storage = core::mem::take(&mut (*src_comp).data_storage);
+                dst_comp.data = if dst_comp.data_storage.is_empty() {
+                    (*src_comp).data
+                } else {
+                    dst_comp.data_storage.as_mut_ptr()
+                };
+                (*src_comp).data = core::ptr::null_mut();
+                new_components.push(dst_comp);
+                compno += 1;
+            }
+
+            compno = 0;
+            while compno < (*p_image).numcomps {
+                let comp = output_comps.add(compno as usize);
+                debug_assert!((*comp).data.is_null());
+                (*comp).data = core::ptr::null_mut();
+                (*comp).data_storage.clear();
+                compno += 1;
+            }
+
+            (*p_image).numcomps = numcomps_to_decode;
+            (*p_image).comps_storage = new_components;
+            (*p_image).comps = (*p_image).comps_storage.as_mut_ptr();
+        } else {
+            let p_image_comps = (*p_image).comps;
+            let output_comps = (*p_output_image).comps;
+            let mut compno = 0;
+            while compno < (*p_image).numcomps {
+                let dst_comp = p_image_comps.add(compno as usize);
+                let src_comp = output_comps.add(compno as usize);
+                (*dst_comp).resno_decoded = (*src_comp).resno_decoded;
+                (*dst_comp).data_storage.clear();
+                (*dst_comp).data_storage = core::mem::take(&mut (*src_comp).data_storage);
+                (*dst_comp).data = if (*dst_comp).data_storage.is_empty() {
+                    (*src_comp).data
+                } else {
+                    (*dst_comp).data_storage.as_mut_ptr()
+                };
+                (*src_comp).data = core::ptr::null_mut();
+                compno += 1;
+            }
         }
 
-        compno = 0;
-        while compno < numcomps_to_decode {
-            let src_compno = *comps_indices_to_decode.add(compno as usize);
-            let src_comp = output_comps.add(src_compno as usize);
-            let mut dst_comp = (*src_comp).clone();
-            dst_comp.resno_decoded = (*src_comp).resno_decoded;
-            dst_comp.data_storage = core::mem::take(&mut (*src_comp).data_storage);
-            dst_comp.data = if dst_comp.data_storage.is_empty() {
-                (*src_comp).data
-            } else {
-                dst_comp.data_storage.as_mut_ptr()
-            };
-            (*src_comp).data = core::ptr::null_mut();
-            new_components.push(dst_comp);
-            compno += 1;
-        }
-
-        compno = 0;
-        while compno < (*p_image).numcomps {
-            let comp = output_comps.add(compno as usize);
-            debug_assert!((*comp).data.is_null());
-            (*comp).data = core::ptr::null_mut();
-            (*comp).data_storage.clear();
-            compno += 1;
-        }
-
-        (*p_image).numcomps = numcomps_to_decode;
-        (*p_image).comps_storage = new_components;
-        (*p_image).comps = (*p_image).comps_storage.as_mut_ptr();
-    } else {
-        let p_image_comps = (*p_image).comps;
-        let output_comps = (*p_output_image).comps;
-        let mut compno = 0;
-        while compno < (*p_image).numcomps {
-            let dst_comp = p_image_comps.add(compno as usize);
-            let src_comp = output_comps.add(compno as usize);
-            (*dst_comp).resno_decoded = (*src_comp).resno_decoded;
-            (*dst_comp).data_storage.clear();
-            (*dst_comp).data_storage = core::mem::take(&mut (*src_comp).data_storage);
-            (*dst_comp).data = if (*dst_comp).data_storage.is_empty() {
-                (*src_comp).data
-            } else {
-                (*dst_comp).data_storage.as_mut_ptr()
-            };
-            (*src_comp).data = core::ptr::null_mut();
-            compno += 1;
-        }
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_decode` (openjpeg/src/lib/openjp2/j2k.c:12386).
 pub unsafe fn opj_j2k_decode(
@@ -9922,55 +10145,57 @@ pub unsafe fn opj_j2k_decode(
     p_stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let p_image = p_image as *mut openjpeg::opj_image;
+) -> bool {
+    unsafe {
+        let p_image = p_image as *mut openjpeg::opj_image;
 
-    if p_j2k.m_cp.m_specific_param.m_dec.m_reduce > 0
-        && p_j2k.m_private_image_storage.is_some()
-        && p_j2k.m_private_image_storage.as_deref().unwrap().numcomps > 0
-        && !p_j2k
-            .m_private_image_storage
-            .as_deref()
-            .unwrap()
-            .comps
-            .is_null()
-        && (*p_j2k.m_private_image_storage.as_deref().unwrap().comps).factor
-            == p_j2k.m_cp.m_specific_param.m_dec.m_reduce
-        && (*p_image).numcomps > 0
-        && !(*p_image).comps.is_null()
-        && (*(*p_image).comps).factor == 0
-        && (*(*p_image).comps).data.is_null()
-    {
-        let mut it_comp = 0;
-        while it_comp < (*p_image).numcomps {
-            (*(*p_image).comps.add(it_comp as usize)).factor =
-                p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
-            it_comp += 1;
+        if p_j2k.m_cp.m_specific_param.m_dec.m_reduce > 0
+            && p_j2k.m_private_image_storage.is_some()
+            && p_j2k.m_private_image_storage.as_deref().unwrap().numcomps > 0
+            && !p_j2k
+                .m_private_image_storage
+                .as_deref()
+                .unwrap()
+                .comps
+                .is_null()
+            && (*p_j2k.m_private_image_storage.as_deref().unwrap().comps).factor
+                == p_j2k.m_cp.m_specific_param.m_dec.m_reduce
+            && (*p_image).numcomps > 0
+            && !(*p_image).comps.is_null()
+            && (*(*p_image).comps).factor == 0
+            && (*(*p_image).comps).data.is_null()
+        {
+            let mut it_comp = 0;
+            while it_comp < (*p_image).numcomps {
+                (*(*p_image).comps.add(it_comp as usize)).factor =
+                    p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
+                it_comp += 1;
+            }
+            if !opj_j2k_update_image_dimensions(&mut *p_image, p_manager) {
+                return false;
+            }
         }
-        if !opj_j2k_update_image_dimensions(&mut *p_image, p_manager) {
+
+        if p_j2k.m_output_image_storage.is_none() {
+            p_j2k.m_output_image_storage = Some(image::opj_image_create0());
+        }
+        image::opj_copy_image_header(
+            &*p_image,
+            p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
+        );
+
+        opj_j2k_setup_decoding(p_j2k);
+
+        let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
+        let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
+        p_j2k.m_procedure_list = Some(procedure_list);
+        if procedure_result.is_err() {
             return false;
         }
+
+        opj_j2k_move_data_from_codec_to_output_image(p_j2k, &mut *p_image)
     }
-
-    if p_j2k.m_output_image_storage.is_none() {
-        p_j2k.m_output_image_storage = Some(image::opj_image_create0());
-    }
-    image::opj_copy_image_header(
-        &*p_image,
-        p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
-    );
-
-    opj_j2k_setup_decoding(p_j2k);
-
-    let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
-    let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
-    p_j2k.m_procedure_list = Some(procedure_list);
-    if procedure_result.is_err() {
-        return false;
-    }
-
-    opj_j2k_move_data_from_codec_to_output_image(p_j2k, &mut *p_image)
-}}
+}
 
 /// Original C function: `opj_j2k_get_tile` (openjpeg/src/lib/openjp2/j2k.c:12444).
 pub unsafe fn opj_j2k_get_tile(
@@ -9979,335 +10204,349 @@ pub unsafe fn opj_j2k_get_tile(
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
     tile_index: u32,
-) -> bool { unsafe {
-    let private_image =
-        p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
-    let p_image = p_image as *mut openjpeg::opj_image;
+) -> bool {
+    unsafe {
+        let private_image =
+            p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
+        let p_image = p_image as *mut openjpeg::opj_image;
 
-    if (*p_image).numcomps < (*private_image).numcomps {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Image has less components than codestream.\n",
-        );
-        return false;
-    }
+        if (*p_image).numcomps < (*private_image).numcomps {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Image has less components than codestream.\n",
+            );
+            return false;
+        }
 
-    if tile_index >= p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Tile index provided by the user is incorrect.\n",
-        );
-        return false;
-    }
+        if tile_index >= p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Tile index provided by the user is incorrect.\n",
+            );
+            return false;
+        }
 
-    let l_tile_x = tile_index % p_j2k.m_cp.tw;
-    let l_tile_y = tile_index / p_j2k.m_cp.tw;
+        let l_tile_x = tile_index % p_j2k.m_cp.tw;
+        let l_tile_y = tile_index / p_j2k.m_cp.tw;
 
-    (*p_image).x0 = l_tile_x
-        .wrapping_mul(p_j2k.m_cp.tdx)
-        .wrapping_add(p_j2k.m_cp.tx0);
-    if (*p_image).x0 < (*private_image).x0 {
-        (*p_image).x0 = (*private_image).x0;
-    }
-    (*p_image).x1 = l_tile_x
-        .wrapping_add(1)
-        .wrapping_mul(p_j2k.m_cp.tdx)
-        .wrapping_add(p_j2k.m_cp.tx0);
-    if (*p_image).x1 > (*private_image).x1 {
-        (*p_image).x1 = (*private_image).x1;
-    }
+        (*p_image).x0 = l_tile_x
+            .wrapping_mul(p_j2k.m_cp.tdx)
+            .wrapping_add(p_j2k.m_cp.tx0);
+        if (*p_image).x0 < (*private_image).x0 {
+            (*p_image).x0 = (*private_image).x0;
+        }
+        (*p_image).x1 = l_tile_x
+            .wrapping_add(1)
+            .wrapping_mul(p_j2k.m_cp.tdx)
+            .wrapping_add(p_j2k.m_cp.tx0);
+        if (*p_image).x1 > (*private_image).x1 {
+            (*p_image).x1 = (*private_image).x1;
+        }
 
-    (*p_image).y0 = l_tile_y
-        .wrapping_mul(p_j2k.m_cp.tdy)
-        .wrapping_add(p_j2k.m_cp.ty0);
-    if (*p_image).y0 < (*private_image).y0 {
-        (*p_image).y0 = (*private_image).y0;
-    }
-    (*p_image).y1 = l_tile_y
-        .wrapping_add(1)
-        .wrapping_mul(p_j2k.m_cp.tdy)
-        .wrapping_add(p_j2k.m_cp.ty0);
-    if (*p_image).y1 > (*private_image).y1 {
-        (*p_image).y1 = (*private_image).y1;
-    }
+        (*p_image).y0 = l_tile_y
+            .wrapping_mul(p_j2k.m_cp.tdy)
+            .wrapping_add(p_j2k.m_cp.ty0);
+        if (*p_image).y0 < (*private_image).y0 {
+            (*p_image).y0 = (*private_image).y0;
+        }
+        (*p_image).y1 = l_tile_y
+            .wrapping_add(1)
+            .wrapping_mul(p_j2k.m_cp.tdy)
+            .wrapping_add(p_j2k.m_cp.ty0);
+        if (*p_image).y1 > (*private_image).y1 {
+            (*p_image).y1 = (*private_image).y1;
+        }
 
-    let mut l_img_comp = (*p_image).comps;
-    let private_comps = (*private_image).comps;
-    let mut compno = 0;
-    while compno < (*private_image).numcomps {
-        (*l_img_comp).factor = (*private_comps.add(compno as usize)).factor;
+        let mut l_img_comp = (*p_image).comps;
+        let private_comps = (*private_image).comps;
+        let mut compno = 0;
+        while compno < (*private_image).numcomps {
+            (*l_img_comp).factor = (*private_comps.add(compno as usize)).factor;
 
-        (*l_img_comp).x0 = (*p_image).x0.div_ceil((*l_img_comp).dx);
-        (*l_img_comp).y0 = (*p_image).y0.div_ceil((*l_img_comp).dy);
-        let l_comp_x1 = ((i64::from((*p_image).x1) + i64::from((*l_img_comp).dx) - 1)
-            / i64::from((*l_img_comp).dx)) as i32;
-        let l_comp_y1 = ((i64::from((*p_image).y1) + i64::from((*l_img_comp).dy) - 1)
-            / i64::from((*l_img_comp).dy)) as i32;
+            (*l_img_comp).x0 = (*p_image).x0.div_ceil((*l_img_comp).dx);
+            (*l_img_comp).y0 = (*p_image).y0.div_ceil((*l_img_comp).dy);
+            let l_comp_x1 = ((i64::from((*p_image).x1) + i64::from((*l_img_comp).dx) - 1)
+                / i64::from((*l_img_comp).dx)) as i32;
+            let l_comp_y1 = ((i64::from((*p_image).y1) + i64::from((*l_img_comp).dy) - 1)
+                / i64::from((*l_img_comp).dy)) as i32;
 
-        let scale = 1i64 << (*l_img_comp).factor;
-        (*l_img_comp).w = (((i64::from(l_comp_x1) + scale - 1) / scale) as i32
-            - ((i64::from((*l_img_comp).x0) + scale - 1) / scale) as i32)
-            as u32;
-        (*l_img_comp).h = (((i64::from(l_comp_y1) + scale - 1) / scale) as i32
-            - ((i64::from((*l_img_comp).y0) + scale - 1) / scale) as i32)
-            as u32;
+            let scale = 1i64 << (*l_img_comp).factor;
+            (*l_img_comp).w = (((i64::from(l_comp_x1) + scale - 1) / scale) as i32
+                - ((i64::from((*l_img_comp).x0) + scale - 1) / scale) as i32)
+                as u32;
+            (*l_img_comp).h = (((i64::from(l_comp_y1) + scale - 1) / scale) as i32
+                - ((i64::from((*l_img_comp).y0) + scale - 1) / scale) as i32)
+                as u32;
 
-        l_img_comp = l_img_comp.add(1);
-        compno += 1;
-    }
-
-    if (*p_image).numcomps > (*private_image).numcomps {
-        compno = (*private_image).numcomps;
-        while compno < (*p_image).numcomps {
-            let comp = (*p_image).comps.add(compno as usize);
-            (*comp).data = core::ptr::null_mut();
-            (*comp).data_storage.clear();
+            l_img_comp = l_img_comp.add(1);
             compno += 1;
         }
-        (*p_image).numcomps = (*private_image).numcomps;
+
+        if (*p_image).numcomps > (*private_image).numcomps {
+            compno = (*private_image).numcomps;
+            while compno < (*p_image).numcomps {
+                let comp = (*p_image).comps.add(compno as usize);
+                (*comp).data = core::ptr::null_mut();
+                (*comp).data_storage.clear();
+                compno += 1;
+            }
+            (*p_image).numcomps = (*private_image).numcomps;
+        }
+
+        p_j2k.m_output_image_storage = Some(image::opj_image_create0());
+        image::opj_copy_image_header(
+            &*p_image,
+            p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
+        );
+
+        p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec = tile_index as i32;
+
+        opj_j2k_setup_decoding_tile(p_j2k);
+
+        let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
+        let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
+        p_j2k.m_procedure_list = Some(procedure_list);
+        if procedure_result.is_err() {
+            return false;
+        }
+
+        opj_j2k_move_data_from_codec_to_output_image(p_j2k, &mut *p_image)
     }
-
-    p_j2k.m_output_image_storage = Some(image::opj_image_create0());
-    image::opj_copy_image_header(
-        &*p_image,
-        p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
-    );
-
-    p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec = tile_index as i32;
-
-    opj_j2k_setup_decoding_tile(p_j2k);
-
-    let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
-    let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
-    p_j2k.m_procedure_list = Some(procedure_list);
-    if procedure_result.is_err() {
-        return false;
-    }
-
-    opj_j2k_move_data_from_codec_to_output_image(p_j2k, &mut *p_image)
-}}
+}
 
 /// Original C function: `opj_j2k_set_decoded_resolution_factor` (openjpeg/src/lib/openjp2/j2k.c:12557).
 pub unsafe fn opj_j2k_set_decoded_resolution_factor(
     p_j2k: &mut opj_j2k,
     res_factor: u32,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    p_j2k.m_cp.m_specific_param.m_dec.m_reduce = res_factor;
+) -> bool {
+    unsafe {
+        p_j2k.m_cp.m_specific_param.m_dec.m_reduce = res_factor;
 
-    if p_j2k.m_private_image_storage.is_some()
-        && !p_j2k
-            .m_private_image_storage
-            .as_deref()
-            .unwrap()
-            .comps
-            .is_null()
-        && p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref()
-            .is_some_and(|tcp| !tcp.tccps.is_null())
-    {
-        let l_image =
-            p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-        let l_default_tcp = p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref()
-            .unwrap() as *const opj_tcp as *mut opj_tcp;
-        let l_tccps = (*l_default_tcp).tccps;
-        let l_comps = (*l_image).comps;
+        if p_j2k.m_private_image_storage.is_some()
+            && !p_j2k
+                .m_private_image_storage
+                .as_deref()
+                .unwrap()
+                .comps
+                .is_null()
+            && p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref()
+                .is_some_and(|tcp| !tcp.tccps.is_null())
+        {
+            let l_image =
+                p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
+            let l_default_tcp = p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref()
+                .unwrap() as *const opj_tcp as *mut opj_tcp;
+            let l_tccps = (*l_default_tcp).tccps;
+            let l_comps = (*l_image).comps;
 
-        for it_comp in 0..(*l_image).numcomps {
-            let max_res = (*l_tccps.add(it_comp as usize)).numresolutions;
-            if res_factor >= max_res {
-                p_manager.emit(
+            for it_comp in 0..(*l_image).numcomps {
+                let max_res = (*l_tccps.add(it_comp as usize)).numresolutions;
+                if res_factor >= max_res {
+                    p_manager.emit(
                     event::EventKind::Error,
                     c"Resolution factor is greater than the maximum resolution in the component.\n",
                 );
-                return false;
+                    return false;
+                }
+                (*l_comps.add(it_comp as usize)).factor = res_factor;
             }
-            (*l_comps.add(it_comp as usize)).factor = res_factor;
+            return true;
         }
-        return true;
-    }
 
-    false
-}}
+        false
+    }
+}
 
 /// Original C function: `opj_j2k_encoder_set_extra_options` (openjpeg/src/lib/openjp2/j2k.c:12590).
 pub unsafe fn opj_j2k_encoder_set_extra_options(
     p_j2k: &mut opj_j2k,
     p_options: &[&CStr],
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    if p_options.is_empty() {
-        return true;
-    }
-
-    for option in p_options {
-        let option_bytes = option.to_bytes();
-
-        if option_bytes.starts_with(b"PLT=") {
-            if option_bytes == b"PLT=YES" {
-                p_j2k.m_specific_param.m_encoder.m_plt = true;
-            } else if option_bytes == b"PLT=NO" {
-                p_j2k.m_specific_param.m_encoder.m_plt = false;
-            } else {
-                p_manager.emit(event::EventKind::Error, c"Invalid value for option.\n");
-                return false;
-            }
-        } else if option_bytes.starts_with(b"TLM=") {
-            if option_bytes == b"TLM=YES" {
-                p_j2k.m_specific_param.m_encoder.m_tlm = true;
-            } else if option_bytes == b"TLM=NO" {
-                p_j2k.m_specific_param.m_encoder.m_tlm = false;
-            } else {
-                p_manager.emit(event::EventKind::Error, c"Invalid value for option.\n");
-                return false;
-            }
-        } else if option_bytes.starts_with(b"GUARD_BITS=") {
-            let mut idx = b"GUARD_BITS=".len();
-            while idx < option_bytes.len() && option_bytes[idx].is_ascii_whitespace() {
-                idx += 1;
-            }
-            let mut sign = 1i32;
-            if idx < option_bytes.len() && (option_bytes[idx] == b'+' || option_bytes[idx] == b'-')
-            {
-                if option_bytes[idx] == b'-' {
-                    sign = -1;
-                }
-                idx += 1;
-            }
-            let mut numgbits = 0i32;
-            while idx < option_bytes.len() && option_bytes[idx].is_ascii_digit() {
-                numgbits = numgbits
-                    .wrapping_mul(10)
-                    .wrapping_add((option_bytes[idx] - b'0') as i32);
-                idx += 1;
-            }
-            numgbits = numgbits.wrapping_mul(sign);
-
-            if !(0..=7).contains(&numgbits) {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Invalid value for option. Should be in [0,7]\n",
-                );
-                return false;
-            }
-
-            let cp = &mut p_j2k.m_cp as *mut opj_cp;
-            for tileno in 0..((*cp).tw * (*cp).th) {
-                let tcp = (*cp).tcps.add(tileno as usize);
-                for i in 0..p_j2k.m_specific_param.m_encoder.m_nb_comps {
-                    let tccp = (*tcp).tccps.add(i as usize);
-                    (*tccp).numgbits = numgbits as u32;
-                }
-            }
-        } else {
-            p_manager.emit(event::EventKind::Error, c"Invalid option.\n");
-            return false;
+) -> bool {
+    unsafe {
+        if p_options.is_empty() {
+            return true;
         }
-    }
 
-    true
-}}
+        for option in p_options {
+            let option_bytes = option.to_bytes();
+
+            if option_bytes.starts_with(b"PLT=") {
+                if option_bytes == b"PLT=YES" {
+                    p_j2k.m_specific_param.m_encoder.m_plt = true;
+                } else if option_bytes == b"PLT=NO" {
+                    p_j2k.m_specific_param.m_encoder.m_plt = false;
+                } else {
+                    p_manager.emit(event::EventKind::Error, c"Invalid value for option.\n");
+                    return false;
+                }
+            } else if option_bytes.starts_with(b"TLM=") {
+                if option_bytes == b"TLM=YES" {
+                    p_j2k.m_specific_param.m_encoder.m_tlm = true;
+                } else if option_bytes == b"TLM=NO" {
+                    p_j2k.m_specific_param.m_encoder.m_tlm = false;
+                } else {
+                    p_manager.emit(event::EventKind::Error, c"Invalid value for option.\n");
+                    return false;
+                }
+            } else if option_bytes.starts_with(b"GUARD_BITS=") {
+                let mut idx = b"GUARD_BITS=".len();
+                while idx < option_bytes.len() && option_bytes[idx].is_ascii_whitespace() {
+                    idx += 1;
+                }
+                let mut sign = 1i32;
+                if idx < option_bytes.len()
+                    && (option_bytes[idx] == b'+' || option_bytes[idx] == b'-')
+                {
+                    if option_bytes[idx] == b'-' {
+                        sign = -1;
+                    }
+                    idx += 1;
+                }
+                let mut numgbits = 0i32;
+                while idx < option_bytes.len() && option_bytes[idx].is_ascii_digit() {
+                    numgbits = numgbits
+                        .wrapping_mul(10)
+                        .wrapping_add((option_bytes[idx] - b'0') as i32);
+                    idx += 1;
+                }
+                numgbits = numgbits.wrapping_mul(sign);
+
+                if !(0..=7).contains(&numgbits) {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        c"Invalid value for option. Should be in [0,7]\n",
+                    );
+                    return false;
+                }
+
+                let cp = &mut p_j2k.m_cp as *mut opj_cp;
+                for tileno in 0..((*cp).tw * (*cp).th) {
+                    let tcp = (*cp).tcps.add(tileno as usize);
+                    for i in 0..p_j2k.m_specific_param.m_encoder.m_nb_comps {
+                        let tccp = (*tcp).tccps.add(i as usize);
+                        (*tccp).numgbits = numgbits as u32;
+                    }
+                }
+            } else {
+                p_manager.emit(event::EventKind::Error, c"Invalid option.\n");
+                return false;
+            }
+        }
+
+        true
+    }
+}
 
 /// Original C function: `opj_j2k_encode` (openjpeg/src/lib/openjp2/j2k.c:12653).
 pub unsafe fn opj_j2k_encode(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let mut l_max_tile_size = 0usize;
-    let mut l_current_data_storage = Vec::<u8>::new();
-    let mut l_reuse_data = 0;
+) -> bool {
+    unsafe {
+        let mut l_max_tile_size = 0usize;
+        let mut l_current_data_storage = Vec::<u8>::new();
+        let mut l_reuse_data = 0;
 
-    let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
-    if l_nb_tiles == 1 {
-        l_reuse_data = 1;
-    }
-
-    let mut i = 0;
-    while i < l_nb_tiles {
-        if !opj_j2k_pre_write_tile(p_j2k, i, p_stream, p_manager) {
-            return false;
+        let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
+        if l_nb_tiles == 1 {
+            l_reuse_data = 1;
         }
 
-        {
-            let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
-            let mut j = 0;
-            while j < (*p_tcd.image).numcomps {
-                let l_tilec = (*(*p_tcd.tcd_image).tiles)
-                    .comps
-                    .as_mut_ptr()
-                    .add(j as usize);
-                if l_reuse_data != 0 {
-                    let l_img_comp = (*p_tcd.image).comps.add(j as usize);
-                    (*l_tilec).data = (*l_img_comp).data;
-                    (*l_tilec).owns_data = false;
-                } else {
-                    tcd::opj_alloc_tile_component_data(&mut *l_tilec);
-                }
-                j += 1;
+        let mut i = 0;
+        while i < l_nb_tiles {
+            if !opj_j2k_pre_write_tile(p_j2k, i, p_stream, p_manager) {
+                return false;
             }
 
-            let l_current_tile_size = tcd::opj_tcd_get_encoder_input_buffer_size(p_tcd);
-            if l_reuse_data == 0 {
-                if l_current_tile_size > l_max_tile_size {
-                    l_current_data_storage.resize(l_current_tile_size, 0);
-                    l_max_tile_size = l_current_tile_size;
-                }
-                if l_current_data_storage.is_empty() && l_current_tile_size != 0 {
-                    debug_assert!(false);
-                    return false;
+            {
+                let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
+                let mut j = 0;
+                while j < (*p_tcd.image).numcomps {
+                    let l_tilec = (*(*p_tcd.tcd_image).tiles)
+                        .comps
+                        .as_mut_ptr()
+                        .add(j as usize);
+                    if l_reuse_data != 0 {
+                        let l_img_comp = (*p_tcd.image).comps.add(j as usize);
+                        (*l_tilec).data = (*l_img_comp).data;
+                        (*l_tilec).owns_data = false;
+                    } else {
+                        tcd::opj_alloc_tile_component_data(&mut *l_tilec);
+                    }
+                    j += 1;
                 }
 
-                opj_j2k_get_tile_data(p_tcd, &mut l_current_data_storage[..l_current_tile_size]);
+                let l_current_tile_size = tcd::opj_tcd_get_encoder_input_buffer_size(p_tcd);
+                if l_reuse_data == 0 {
+                    if l_current_tile_size > l_max_tile_size {
+                        l_current_data_storage.resize(l_current_tile_size, 0);
+                        l_max_tile_size = l_current_tile_size;
+                    }
+                    if l_current_data_storage.is_empty() && l_current_tile_size != 0 {
+                        debug_assert!(false);
+                        return false;
+                    }
 
-                if tcd::opj_tcd_copy_tile_data(
-                    p_tcd,
-                    &l_current_data_storage[..l_current_tile_size],
-                )
-                .is_err()
-                {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        c"Size mismatch between tile data and sent data.",
+                    opj_j2k_get_tile_data(
+                        p_tcd,
+                        &mut l_current_data_storage[..l_current_tile_size],
                     );
-                    return false;
+
+                    if tcd::opj_tcd_copy_tile_data(
+                        p_tcd,
+                        &l_current_data_storage[..l_current_tile_size],
+                    )
+                    .is_err()
+                    {
+                        p_manager.emit(
+                            event::EventKind::Error,
+                            c"Size mismatch between tile data and sent data.",
+                        );
+                        return false;
+                    }
                 }
             }
+
+            if !opj_j2k_post_write_tile(p_j2k, p_stream, p_manager) {
+                return false;
+            }
+            i += 1;
         }
 
-        if !opj_j2k_post_write_tile(p_j2k, p_stream, p_manager) {
-            return false;
-        }
-        i += 1;
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_end_compress` (openjpeg/src/lib/openjp2/j2k.c:12761).
 pub unsafe fn opj_j2k_end_compress(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    opj_j2k_setup_end_compress(p_j2k);
+) -> bool {
+    unsafe {
+        opj_j2k_setup_end_compress(p_j2k);
 
-    let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
-    let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
-    p_j2k.m_procedure_list = Some(procedure_list);
-    if procedure_result.is_err() {
-        return false;
+        let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
+        let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
+        p_j2k.m_procedure_list = Some(procedure_list);
+        if procedure_result.is_err() {
+            return false;
+        }
+
+        true
     }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_start_compress` (openjpeg/src/lib/openjp2/j2k.c:12777).
 pub unsafe fn opj_j2k_start_compress(
@@ -10315,57 +10554,59 @@ pub unsafe fn opj_j2k_start_compress(
     p_stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let p_image = p_image as *mut openjpeg::opj_image;
+) -> bool {
+    unsafe {
+        let p_image = p_image as *mut openjpeg::opj_image;
 
-    p_j2k.m_private_image_storage = Some(image::opj_image_create0());
-    image::opj_copy_image_header(
-        &*p_image,
-        p_j2k.m_private_image_storage.as_deref_mut().unwrap(),
-    );
+        p_j2k.m_private_image_storage = Some(image::opj_image_create0());
+        image::opj_copy_image_header(
+            &*p_image,
+            p_j2k.m_private_image_storage.as_deref_mut().unwrap(),
+        );
 
-    if !(*p_image).comps.is_null() {
-        let image_comps = (*p_image).comps;
-        let private_comps = p_j2k.m_private_image_storage.as_deref_mut().unwrap().comps;
-        for it_comp in 0..(*p_image).numcomps {
-            let image_comp = image_comps.add(it_comp as usize);
-            if !(*image_comp).data.is_null() {
-                (*private_comps.add(it_comp as usize)).data = (*image_comp).data;
-                (*image_comp).data = core::ptr::null_mut();
+        if !(*p_image).comps.is_null() {
+            let image_comps = (*p_image).comps;
+            let private_comps = p_j2k.m_private_image_storage.as_deref_mut().unwrap().comps;
+            for it_comp in 0..(*p_image).numcomps {
+                let image_comp = image_comps.add(it_comp as usize);
+                if !(*image_comp).data.is_null() {
+                    (*private_comps.add(it_comp as usize)).data = (*image_comp).data;
+                    (*image_comp).data = core::ptr::null_mut();
+                }
             }
         }
+
+        opj_j2k_setup_encoding_validation(p_j2k);
+
+        // Leave an empty placeholder (not None) so validators that inspect the list
+        // fields during execution still see `Some` (see opj_j2k_read_header).
+        let mut validation_list = core::mem::replace(
+            &mut p_j2k.m_validation_list,
+            Some(function_list::ProcedureList::default()),
+        )
+        .unwrap();
+        let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
+        p_j2k.m_validation_list = Some(validation_list);
+        if validation_result.is_err() {
+            return false;
+        }
+
+        opj_j2k_setup_header_writing(p_j2k);
+
+        let mut procedure_list = core::mem::replace(
+            &mut p_j2k.m_procedure_list,
+            Some(function_list::ProcedureList::default()),
+        )
+        .unwrap();
+        let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
+        p_j2k.m_procedure_list = Some(procedure_list);
+        if procedure_result.is_err() {
+            return false;
+        }
+
+        true
     }
-
-    opj_j2k_setup_encoding_validation(p_j2k);
-
-    // Leave an empty placeholder (not None) so validators that inspect the list
-    // fields during execution still see `Some` (see opj_j2k_read_header).
-    let mut validation_list = core::mem::replace(
-        &mut p_j2k.m_validation_list,
-        Some(function_list::ProcedureList::default()),
-    )
-    .unwrap();
-    let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
-    p_j2k.m_validation_list = Some(validation_list);
-    if validation_result.is_err() {
-        return false;
-    }
-
-    opj_j2k_setup_header_writing(p_j2k);
-
-    let mut procedure_list = core::mem::replace(
-        &mut p_j2k.m_procedure_list,
-        Some(function_list::ProcedureList::default()),
-    )
-    .unwrap();
-    let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
-    p_j2k.m_procedure_list = Some(procedure_list);
-    if procedure_result.is_err() {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_pre_write_tile` (openjpeg/src/lib/openjp2/j2k.c:12829).
 pub unsafe fn opj_j2k_pre_write_tile(
@@ -10373,33 +10614,35 @@ pub unsafe fn opj_j2k_pre_write_tile(
     p_tile_index: u32,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let _ = p_stream;
+) -> bool {
+    unsafe {
+        let _ = p_stream;
 
-    if p_tile_index != p_j2k.m_current_tile_number {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"The given tile index does not match.",
-        );
-        return false;
+        if p_tile_index != p_j2k.m_current_tile_number {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"The given tile index does not match.",
+            );
+            return false;
+        }
+
+        p_manager.emit(event::EventKind::Info, c"tile number\n");
+
+        p_j2k.m_specific_param.m_encoder.m_current_tile_part_number = 0;
+        let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
+        p_tcd.cur_totnum_tp = (*p_j2k.m_cp.tcps.add(p_tile_index as usize)).m_nb_tile_parts;
+        p_j2k
+            .m_specific_param
+            .m_encoder
+            .m_current_poc_tile_part_number = 0;
+
+        if !tcd::opj_tcd_init_encode_tile(p_tcd, p_j2k.m_current_tile_number, p_manager) {
+            return false;
+        }
+
+        true
     }
-
-    p_manager.emit(event::EventKind::Info, c"tile number\n");
-
-    p_j2k.m_specific_param.m_encoder.m_current_tile_part_number = 0;
-    let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
-    p_tcd.cur_totnum_tp = (*p_j2k.m_cp.tcps.add(p_tile_index as usize)).m_nb_tile_parts;
-    p_j2k
-        .m_specific_param
-        .m_encoder
-        .m_current_poc_tile_part_number = 0;
-
-    if !tcd::opj_tcd_init_encode_tile(p_tcd, p_j2k.m_current_tile_number, p_manager) {
-        return false;
-    }
-
-    true
-}}
+}
 
 /// Original C function: `opj_get_tile_dimensions` (openjpeg/src/lib/openjp2/j2k.c:12856).
 pub unsafe fn opj_get_tile_dimensions(
@@ -10442,61 +10685,91 @@ pub unsafe fn opj_get_tile_dimensions(
 }
 
 /// Original C function: `opj_j2k_get_tile_data` (openjpeg/src/lib/openjp2/j2k.c:12889).
-pub unsafe fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8]) { unsafe {
-    let mut p_data = p_data.as_mut_ptr();
-    let mut i = 0;
+pub unsafe fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8]) {
+    unsafe {
+        let mut p_data = p_data.as_mut_ptr();
+        let mut i = 0;
 
-    while i < (*p_tcd.image).numcomps {
-        let l_image = p_tcd.image;
-        let l_tilec = (*(*(p_tcd.tcd_image)).tiles)
-            .comps
-            .as_mut_ptr()
-            .add(i as usize);
-        let l_img_comp = (*l_image).comps.add(i as usize);
+        while i < (*p_tcd.image).numcomps {
+            let l_image = p_tcd.image;
+            let l_tilec = (*(*(p_tcd.tcd_image)).tiles)
+                .comps
+                .as_mut_ptr()
+                .add(i as usize);
+            let l_img_comp = (*l_image).comps.add(i as usize);
 
-        let dimensions = opj_get_tile_dimensions(&*l_image, &*l_tilec, &*l_img_comp);
+            let dimensions = opj_get_tile_dimensions(&*l_image, &*l_tilec, &*l_img_comp);
 
-        let mut l_src_ptr = (*l_img_comp).data.add(dimensions.tile_offset as usize);
+            let mut l_src_ptr = (*l_img_comp).data.add(dimensions.tile_offset as usize);
 
-        match dimensions.size_comp {
-            1 => {
-                let mut l_dest_ptr = p_data as *mut i8;
-                let mut j = 0;
-                if (*l_img_comp).sgnd != 0 {
-                    while j < dimensions.height {
-                        let mut k = 0;
-                        while k < dimensions.width {
-                            *l_dest_ptr = *l_src_ptr as i8;
-                            l_dest_ptr = l_dest_ptr.add(1);
-                            l_src_ptr = l_src_ptr.add(1);
-                            k += 1;
+            match dimensions.size_comp {
+                1 => {
+                    let mut l_dest_ptr = p_data as *mut i8;
+                    let mut j = 0;
+                    if (*l_img_comp).sgnd != 0 {
+                        while j < dimensions.height {
+                            let mut k = 0;
+                            while k < dimensions.width {
+                                *l_dest_ptr = *l_src_ptr as i8;
+                                l_dest_ptr = l_dest_ptr.add(1);
+                                l_src_ptr = l_src_ptr.add(1);
+                                k += 1;
+                            }
+                            l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
+                            j += 1;
                         }
-                        l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                        j += 1;
-                    }
-                } else {
-                    while j < dimensions.height {
-                        let mut k = 0;
-                        while k < dimensions.width {
-                            *l_dest_ptr = (*l_src_ptr & 0xff) as i8;
-                            l_dest_ptr = l_dest_ptr.add(1);
-                            l_src_ptr = l_src_ptr.add(1);
-                            k += 1;
+                    } else {
+                        while j < dimensions.height {
+                            let mut k = 0;
+                            while k < dimensions.width {
+                                *l_dest_ptr = (*l_src_ptr & 0xff) as i8;
+                                l_dest_ptr = l_dest_ptr.add(1);
+                                l_src_ptr = l_src_ptr.add(1);
+                                k += 1;
+                            }
+                            l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
+                            j += 1;
                         }
-                        l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                        j += 1;
                     }
+                    p_data = l_dest_ptr as *mut u8;
                 }
-                p_data = l_dest_ptr as *mut u8;
-            }
-            2 => {
-                let mut l_dest_ptr = p_data as *mut i16;
-                let mut j = 0;
-                if (*l_img_comp).sgnd != 0 {
+                2 => {
+                    let mut l_dest_ptr = p_data as *mut i16;
+                    let mut j = 0;
+                    if (*l_img_comp).sgnd != 0 {
+                        while j < dimensions.height {
+                            let mut k = 0;
+                            while k < dimensions.width {
+                                *l_dest_ptr = *l_src_ptr as i16;
+                                l_dest_ptr = l_dest_ptr.add(1);
+                                l_src_ptr = l_src_ptr.add(1);
+                                k += 1;
+                            }
+                            l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
+                            j += 1;
+                        }
+                    } else {
+                        while j < dimensions.height {
+                            let mut k = 0;
+                            while k < dimensions.width {
+                                *l_dest_ptr = (*l_src_ptr & 0xffff) as i16;
+                                l_dest_ptr = l_dest_ptr.add(1);
+                                l_src_ptr = l_src_ptr.add(1);
+                                k += 1;
+                            }
+                            l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
+                            j += 1;
+                        }
+                    }
+                    p_data = l_dest_ptr as *mut u8;
+                }
+                4 => {
+                    let mut l_dest_ptr = p_data as *mut i32;
+                    let mut j = 0;
                     while j < dimensions.height {
                         let mut k = 0;
                         while k < dimensions.width {
-                            *l_dest_ptr = *l_src_ptr as i16;
+                            *l_dest_ptr = *l_src_ptr;
                             l_dest_ptr = l_dest_ptr.add(1);
                             l_src_ptr = l_src_ptr.add(1);
                             k += 1;
@@ -10504,91 +10777,66 @@ pub unsafe fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8])
                         l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
                         j += 1;
                     }
-                } else {
-                    while j < dimensions.height {
-                        let mut k = 0;
-                        while k < dimensions.width {
-                            *l_dest_ptr = (*l_src_ptr & 0xffff) as i16;
-                            l_dest_ptr = l_dest_ptr.add(1);
-                            l_src_ptr = l_src_ptr.add(1);
-                            k += 1;
-                        }
-                        l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                        j += 1;
-                    }
+                    p_data = l_dest_ptr as *mut u8;
                 }
-                p_data = l_dest_ptr as *mut u8;
+                _ => {}
             }
-            4 => {
-                let mut l_dest_ptr = p_data as *mut i32;
-                let mut j = 0;
-                while j < dimensions.height {
-                    let mut k = 0;
-                    while k < dimensions.width {
-                        *l_dest_ptr = *l_src_ptr;
-                        l_dest_ptr = l_dest_ptr.add(1);
-                        l_src_ptr = l_src_ptr.add(1);
-                        k += 1;
-                    }
-                    l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                    j += 1;
-                }
-                p_data = l_dest_ptr as *mut u8;
-            }
-            _ => {}
+
+            i += 1;
         }
-
-        i += 1;
     }
-}}
+}
 
 /// Original C function: `opj_j2k_post_write_tile` (openjpeg/src/lib/openjp2/j2k.c:12978).
 pub unsafe fn opj_j2k_post_write_tile(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    debug_assert!(!p_j2k
-        .m_specific_param
-        .m_encoder
-        .m_encoded_tile_data
-        .is_null());
+) -> bool {
+    unsafe {
+        debug_assert!(!p_j2k
+            .m_specific_param
+            .m_encoder
+            .m_encoded_tile_data
+            .is_null());
 
-    let l_tile_size = p_j2k.m_specific_param.m_encoder.m_encoded_tile_size;
-    let encoded_tile = core::slice::from_raw_parts_mut(
-        p_j2k.m_specific_param.m_encoder.m_encoded_tile_data,
-        l_tile_size as usize,
-    );
-    let mut l_available_data = l_tile_size as usize;
+        let l_tile_size = p_j2k.m_specific_param.m_encoder.m_encoded_tile_size;
+        let encoded_tile = core::slice::from_raw_parts_mut(
+            p_j2k.m_specific_param.m_encoder.m_encoded_tile_data,
+            l_tile_size as usize,
+        );
+        let mut l_available_data = l_tile_size as usize;
 
-    let mut l_nb_bytes_written =
-        match opj_j2k_write_first_tile_part(p_j2k, encoded_tile, p_stream, p_manager) {
+        let mut l_nb_bytes_written =
+            match opj_j2k_write_first_tile_part(p_j2k, encoded_tile, p_stream, p_manager) {
+                Ok(bytes_written) => bytes_written,
+                Err(_) => return false,
+            } as usize;
+        l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
+
+        l_nb_bytes_written = match opj_j2k_write_all_tile_parts(
+            p_j2k,
+            &mut encoded_tile[l_nb_bytes_written..],
+            p_stream,
+            p_manager,
+        ) {
             Ok(bytes_written) => bytes_written,
             Err(_) => return false,
         } as usize;
-    l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
 
-    l_nb_bytes_written = match opj_j2k_write_all_tile_parts(
-        p_j2k,
-        &mut encoded_tile[l_nb_bytes_written..],
-        p_stream,
-        p_manager,
-    ) {
-        Ok(bytes_written) => bytes_written,
-        Err(_) => return false,
-    } as usize;
+        l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
+        l_nb_bytes_written = l_tile_size as usize - l_available_data;
 
-    l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
-    l_nb_bytes_written = l_tile_size as usize - l_available_data;
+        if p_stream.write(&encoded_tile[..l_nb_bytes_written], p_manager) != Ok(l_nb_bytes_written)
+        {
+            return false;
+        }
 
-    if p_stream.write(&encoded_tile[..l_nb_bytes_written], p_manager) != Ok(l_nb_bytes_written) {
-        return false;
+        p_j2k.m_current_tile_number = p_j2k.m_current_tile_number.wrapping_add(1);
+
+        true
     }
-
-    p_j2k.m_current_tile_number = p_j2k.m_current_tile_number.wrapping_add(1);
-
-    true
-}}
+}
 
 /// Original C function: `opj_j2k_setup_end_compress` (openjpeg/src/lib/openjp2/j2k.c:13022).
 pub fn opj_j2k_setup_end_compress(p_j2k: &mut opj_j2k) {
@@ -10680,96 +10928,18 @@ pub unsafe fn opj_j2k_write_first_tile_part(
     p_data: &mut [u8],
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, J2kTilePartError> { unsafe {
-    let mut l_nb_bytes_written = 0u32;
-    let mut data_offset = 0usize;
+) -> Result<u32, J2kTilePartError> {
+    unsafe {
+        let mut l_nb_bytes_written = 0u32;
+        let mut data_offset = 0usize;
 
-    p_j2k.m_tcd_storage.as_deref_mut().unwrap().cur_pino = 0;
-    p_j2k
-        .m_specific_param
-        .m_encoder
-        .m_current_poc_tile_part_number = 0;
-
-    let mut l_current_nb_bytes_written = 0u32;
-    if !opj_j2k_write_sot(
-        p_j2k,
-        &mut p_data[data_offset..],
-        &mut l_current_nb_bytes_written,
-        p_stream,
-        p_manager,
-    ) {
-        return Err(J2kTilePartError::SotWriteFailed);
-    }
-
-    l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
-    data_offset += l_current_nb_bytes_written as usize;
-
-    if !(u32::from(p_j2k.m_cp.rsiz) >= u32::from(OPJ_PROFILE_CINEMA_2K)
-        && u32::from(p_j2k.m_cp.rsiz) <= u32::from(OPJ_PROFILE_CINEMA_S4K))
-    {
-        let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-        if (*l_tcp).poc {
-            l_current_nb_bytes_written =
-                opj_j2k_write_poc_in_memory(p_j2k, &mut p_data[data_offset..]);
-            l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
-            data_offset += l_current_nb_bytes_written as usize;
-        }
-    }
-
-    let mut tcd_storage = p_j2k.m_tcd_storage.take().unwrap();
-    let write_sod_result = opj_j2k_write_sod(
-        p_j2k,
-        tcd_storage.as_mut(),
-        &mut p_data[data_offset..],
-        p_stream,
-        p_manager,
-    );
-    p_j2k.m_tcd_storage = Some(tcd_storage);
-    let l_current_nb_bytes_written = match write_sod_result {
-        Ok(bytes_written) => bytes_written,
-        Err(_) => return Err(J2kTilePartError::SodWriteFailed),
-    };
-
-    l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
-
-    cio::opj_write_bytes_be_buf(&mut p_data[6..], l_nb_bytes_written, 4);
-
-    if p_j2k.m_specific_param.m_encoder.m_tlm {
-        opj_j2k_update_tlm(p_j2k, l_nb_bytes_written);
-    }
-
-    Ok(l_nb_bytes_written)
-}}
-
-/// Original C function: `opj_j2k_write_all_tile_parts` (openjpeg/src/lib/openjp2/j2k.c:13258).
-pub unsafe fn opj_j2k_write_all_tile_parts(
-    p_j2k: &mut opj_j2k,
-    p_data: &mut [u8],
-    p_stream: &mut dyn cio::CodecStream,
-    p_manager: &mut dyn event::EventReporter,
-) -> Result<u32, J2kTilePartError> { unsafe {
-    let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    let mut l_nb_bytes_written = 0u32;
-    let mut data_offset = 0usize;
-
-    let mut tot_num_tp = opj_j2k_get_num_tp(&mut p_j2k.m_cp, 0, p_j2k.m_current_tile_number);
-
-    p_j2k.m_specific_param.m_encoder.m_current_tile_part_number = p_j2k
-        .m_specific_param
-        .m_encoder
-        .m_current_tile_part_number
-        .wrapping_add(1);
-
-    let mut tilepartno = 1u32;
-    while tilepartno < tot_num_tp {
+        p_j2k.m_tcd_storage.as_deref_mut().unwrap().cur_pino = 0;
         p_j2k
             .m_specific_param
             .m_encoder
-            .m_current_poc_tile_part_number = tilepartno;
-        let mut l_current_nb_bytes_written = 0u32;
-        let mut l_part_tile_size = 0u32;
-        let l_begin_data = data_offset;
+            .m_current_poc_tile_part_number = 0;
 
+        let mut l_current_nb_bytes_written = 0u32;
         if !opj_j2k_write_sot(
             p_j2k,
             &mut p_data[data_offset..],
@@ -10782,7 +10952,18 @@ pub unsafe fn opj_j2k_write_all_tile_parts(
 
         l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
         data_offset += l_current_nb_bytes_written as usize;
-        l_part_tile_size = l_part_tile_size.wrapping_add(l_current_nb_bytes_written);
+
+        if !(u32::from(p_j2k.m_cp.rsiz) >= u32::from(OPJ_PROFILE_CINEMA_2K)
+            && u32::from(p_j2k.m_cp.rsiz) <= u32::from(OPJ_PROFILE_CINEMA_S4K))
+        {
+            let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+            if (*l_tcp).poc {
+                l_current_nb_bytes_written =
+                    opj_j2k_write_poc_in_memory(p_j2k, &mut p_data[data_offset..]);
+                l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
+                data_offset += l_current_nb_bytes_written as usize;
+            }
+        }
 
         let mut tcd_storage = p_j2k.m_tcd_storage.take().unwrap();
         let write_sod_result = opj_j2k_write_sod(
@@ -10798,30 +10979,39 @@ pub unsafe fn opj_j2k_write_all_tile_parts(
             Err(_) => return Err(J2kTilePartError::SodWriteFailed),
         };
 
-        data_offset += l_current_nb_bytes_written as usize;
         l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
-        l_part_tile_size = l_part_tile_size.wrapping_add(l_current_nb_bytes_written);
 
-        cio::opj_write_bytes_be_buf(&mut p_data[l_begin_data + 6..], l_part_tile_size, 4);
+        cio::opj_write_bytes_be_buf(&mut p_data[6..], l_nb_bytes_written, 4);
 
         if p_j2k.m_specific_param.m_encoder.m_tlm {
-            opj_j2k_update_tlm(p_j2k, l_part_tile_size);
+            opj_j2k_update_tlm(p_j2k, l_nb_bytes_written);
         }
+
+        Ok(l_nb_bytes_written)
+    }
+}
+
+/// Original C function: `opj_j2k_write_all_tile_parts` (openjpeg/src/lib/openjp2/j2k.c:13258).
+pub unsafe fn opj_j2k_write_all_tile_parts(
+    p_j2k: &mut opj_j2k,
+    p_data: &mut [u8],
+    p_stream: &mut dyn cio::CodecStream,
+    p_manager: &mut dyn event::EventReporter,
+) -> Result<u32, J2kTilePartError> {
+    unsafe {
+        let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        let mut l_nb_bytes_written = 0u32;
+        let mut data_offset = 0usize;
+
+        let mut tot_num_tp = opj_j2k_get_num_tp(&mut p_j2k.m_cp, 0, p_j2k.m_current_tile_number);
 
         p_j2k.m_specific_param.m_encoder.m_current_tile_part_number = p_j2k
             .m_specific_param
             .m_encoder
             .m_current_tile_part_number
             .wrapping_add(1);
-        tilepartno = tilepartno.wrapping_add(1);
-    }
 
-    let mut pino = 1u32;
-    while pino <= (*l_tcp).numpocs {
-        p_j2k.m_tcd_storage.as_deref_mut().unwrap().cur_pino = pino;
-
-        tot_num_tp = opj_j2k_get_num_tp(&mut p_j2k.m_cp, pino, p_j2k.m_current_tile_number);
-        tilepartno = 0;
+        let mut tilepartno = 1u32;
         while tilepartno < tot_num_tp {
             p_j2k
                 .m_specific_param
@@ -10859,8 +11049,8 @@ pub unsafe fn opj_j2k_write_all_tile_parts(
                 Err(_) => return Err(J2kTilePartError::SodWriteFailed),
             };
 
-            l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
             data_offset += l_current_nb_bytes_written as usize;
+            l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
             l_part_tile_size = l_part_tile_size.wrapping_add(l_current_nb_bytes_written);
 
             cio::opj_write_bytes_be_buf(&mut p_data[l_begin_data + 6..], l_part_tile_size, 4);
@@ -10877,11 +11067,73 @@ pub unsafe fn opj_j2k_write_all_tile_parts(
             tilepartno = tilepartno.wrapping_add(1);
         }
 
-        pino = pino.wrapping_add(1);
-    }
+        let mut pino = 1u32;
+        while pino <= (*l_tcp).numpocs {
+            p_j2k.m_tcd_storage.as_deref_mut().unwrap().cur_pino = pino;
 
-    Ok(l_nb_bytes_written)
-}}
+            tot_num_tp = opj_j2k_get_num_tp(&mut p_j2k.m_cp, pino, p_j2k.m_current_tile_number);
+            tilepartno = 0;
+            while tilepartno < tot_num_tp {
+                p_j2k
+                    .m_specific_param
+                    .m_encoder
+                    .m_current_poc_tile_part_number = tilepartno;
+                let mut l_current_nb_bytes_written = 0u32;
+                let mut l_part_tile_size = 0u32;
+                let l_begin_data = data_offset;
+
+                if !opj_j2k_write_sot(
+                    p_j2k,
+                    &mut p_data[data_offset..],
+                    &mut l_current_nb_bytes_written,
+                    p_stream,
+                    p_manager,
+                ) {
+                    return Err(J2kTilePartError::SotWriteFailed);
+                }
+
+                l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
+                data_offset += l_current_nb_bytes_written as usize;
+                l_part_tile_size = l_part_tile_size.wrapping_add(l_current_nb_bytes_written);
+
+                let mut tcd_storage = p_j2k.m_tcd_storage.take().unwrap();
+                let write_sod_result = opj_j2k_write_sod(
+                    p_j2k,
+                    tcd_storage.as_mut(),
+                    &mut p_data[data_offset..],
+                    p_stream,
+                    p_manager,
+                );
+                p_j2k.m_tcd_storage = Some(tcd_storage);
+                let l_current_nb_bytes_written = match write_sod_result {
+                    Ok(bytes_written) => bytes_written,
+                    Err(_) => return Err(J2kTilePartError::SodWriteFailed),
+                };
+
+                l_nb_bytes_written = l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
+                data_offset += l_current_nb_bytes_written as usize;
+                l_part_tile_size = l_part_tile_size.wrapping_add(l_current_nb_bytes_written);
+
+                cio::opj_write_bytes_be_buf(&mut p_data[l_begin_data + 6..], l_part_tile_size, 4);
+
+                if p_j2k.m_specific_param.m_encoder.m_tlm {
+                    opj_j2k_update_tlm(p_j2k, l_part_tile_size);
+                }
+
+                p_j2k.m_specific_param.m_encoder.m_current_tile_part_number = p_j2k
+                    .m_specific_param
+                    .m_encoder
+                    .m_current_tile_part_number
+                    .wrapping_add(1);
+                tilepartno = tilepartno.wrapping_add(1);
+            }
+
+            pino = pino.wrapping_add(1);
+        }
+
+        Ok(l_nb_bytes_written)
+    }
+}
 
 /// Original C function: `opj_j2k_write_updated_tlm` (openjpeg/src/lib/openjp2/j2k.c:13380).
 pub unsafe fn opj_j2k_write_updated_tlm(
@@ -10923,42 +11175,46 @@ pub unsafe fn opj_j2k_init_info(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let _ = p_stream;
+) -> bool {
+    unsafe {
+        let _ = p_stream;
 
-    opj_j2k_calculate_tp(
-        &mut p_j2k.m_cp,
-        &mut p_j2k.m_specific_param.m_encoder.m_total_tile_parts,
-        p_j2k.m_private_image_storage.as_deref().unwrap(),
-    )
-}}
+        opj_j2k_calculate_tp(
+            &mut p_j2k.m_cp,
+            &mut p_j2k.m_specific_param.m_encoder.m_total_tile_parts,
+            p_j2k.m_private_image_storage.as_deref().unwrap(),
+        )
+    }
+}
 
 /// Original C function: `opj_j2k_create_tcd` (openjpeg/src/lib/openjp2/j2k.c:13538).
 pub unsafe fn opj_j2k_create_tcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     _p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    let _ = p_stream;
-    let opj_j2k {
-        m_tcd_storage,
-        m_private_image_storage,
-        m_cp,
-        m_tp,
-        ..
-    } = p_j2k;
+) -> bool {
+    unsafe {
+        let _ = p_stream;
+        let opj_j2k {
+            m_tcd_storage,
+            m_private_image_storage,
+            m_cp,
+            m_tp,
+            ..
+        } = p_j2k;
 
-    *m_tcd_storage = Some(tcd::opj_tcd_create(false));
+        *m_tcd_storage = Some(tcd::opj_tcd_create(false));
 
-    tcd::opj_tcd_init(
-        m_tcd_storage.as_deref_mut().unwrap(),
-        m_private_image_storage.as_deref_mut().unwrap(),
-        m_cp,
-        m_tp.as_deref_mut(),
-    );
+        tcd::opj_tcd_init(
+            m_tcd_storage.as_deref_mut().unwrap(),
+            m_private_image_storage.as_deref_mut().unwrap(),
+            m_cp,
+            m_tp.as_deref_mut(),
+        );
 
-    true
-}}
+        true
+    }
+}
 
 /// Original C function: `opj_j2k_write_tile` (openjpeg/src/lib/openjp2/j2k.c:13567).
 pub unsafe fn opj_j2k_write_tile(
@@ -10967,41 +11223,43 @@ pub unsafe fn opj_j2k_write_tile(
     p_data: &[u8],
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
-) -> bool { unsafe {
-    if !opj_j2k_pre_write_tile(p_j2k, p_tile_index, p_stream, p_manager) {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error while opj_j2k_pre_write_tile with tile index\n",
-        );
-        return false;
-    }
+) -> bool {
+    unsafe {
+        if !opj_j2k_pre_write_tile(p_j2k, p_tile_index, p_stream, p_manager) {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error while opj_j2k_pre_write_tile with tile index\n",
+            );
+            return false;
+        }
 
-    let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
-    let mut j = 0;
-    while j < (*p_tcd.image).numcomps {
-        let l_tilec = (*(*p_tcd.tcd_image).tiles)
-            .comps
-            .as_mut_ptr()
-            .add(j as usize);
-        tcd::opj_alloc_tile_component_data(&mut *l_tilec);
-        j += 1;
-    }
+        let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
+        let mut j = 0;
+        while j < (*p_tcd.image).numcomps {
+            let l_tilec = (*(*p_tcd.tcd_image).tiles)
+                .comps
+                .as_mut_ptr()
+                .add(j as usize);
+            tcd::opj_alloc_tile_component_data(&mut *l_tilec);
+            j += 1;
+        }
 
-    if tcd::opj_tcd_copy_tile_data(p_tcd, p_data).is_err() {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Size mismatch between tile data and sent data.",
-        );
-        return false;
-    }
+        if tcd::opj_tcd_copy_tile_data(p_tcd, p_data).is_err() {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Size mismatch between tile data and sent data.",
+            );
+            return false;
+        }
 
-    if !opj_j2k_post_write_tile(p_j2k, p_stream, p_manager) {
-        p_manager.emit(
-            event::EventKind::Error,
-            c"Error while opj_j2k_post_write_tile with tile index\n",
-        );
-        return false;
-    }
+        if !opj_j2k_post_write_tile(p_j2k, p_stream, p_manager) {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error while opj_j2k_post_write_tile with tile index\n",
+            );
+            return false;
+        }
 
-    true
-}}
+        true
+    }
+}
