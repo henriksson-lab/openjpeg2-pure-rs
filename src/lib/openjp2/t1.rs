@@ -2720,13 +2720,16 @@ pub fn opj_t1_cblk_encode_processor(
 }
 
 /// Original C function: `opj_t1_encode_cblks` (openjpeg/src/lib/openjp2/t1.c:2452).
-pub unsafe fn opj_t1_encode_cblks(
+pub fn opj_t1_encode_cblks(
     tp: Option<NonNull<thread::RustThreadPool>>,
     tile: &mut tcd::opj_tcd_tile,
     tcp: &j2k::opj_tcp,
-    mct_norms: *const f64,
+    mct_norms: &[f64],
     mct_numcomps: u32,
 ) -> bool {
+    // `mct_norms` is stored in the (thread-shared) job as a raw ptr + count and
+    // reconstructed at the processor; it outlives the pool wait below.
+    let mct_norms_ptr = mct_norms.as_ptr();
     unsafe {
         let mut ret = true;
         let tile_distortion = NonNull::from(&mut tile.distotile);
@@ -2774,7 +2777,7 @@ pub unsafe fn opj_t1_encode_cblks(
                                 tilec,
                                 qmfbid: tccp.qmfbid,
                                 cblksty: tccp.cblksty,
-                                mct_norms,
+                                mct_norms: mct_norms_ptr,
                                 mct_numcomps,
                                 pret: NonNull::from(&mut ret),
                                 mutex: mutex_handle,

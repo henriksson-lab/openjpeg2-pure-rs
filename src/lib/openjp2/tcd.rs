@@ -2553,16 +2553,19 @@ pub fn opj_tcd_t1_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
     let image_ptr = p_tcd.image;
 
     // Safety: p_tcd.tcp / p_tcd.image are borrowed views into the live cp / image.
-    let (l_mct_norms, l_mct_numcomps): (*const f64, u32) = unsafe {
+    let (l_mct_norms, l_mct_numcomps): (&[f64], u32) = unsafe {
         let tcp = &*tcp_ptr;
         if tcp.mct == 1 {
             if tcp.tccps_storage[0].qmfbid == 0 {
-                (mct::opj_mct_get_mct_norms_real().as_ptr(), 3)
+                (&mct::opj_mct_get_mct_norms_real()[..], 3)
             } else {
-                (mct::opj_mct_get_mct_norms().as_ptr(), 3)
+                (&mct::opj_mct_get_mct_norms()[..], 3)
             }
         } else {
-            (tcp.mct_norms as *const f64, (*image_ptr).numcomps)
+            (
+                core::slice::from_raw_parts(tcp.mct_norms, (*image_ptr).numcomps as usize),
+                (*image_ptr).numcomps,
+            )
         }
     };
 
@@ -2574,9 +2577,10 @@ pub fn opj_tcd_t1_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
         .as_mut()
         .unwrap();
 
-    // Safety: opj_t1_encode_cblks is still an unsafe function; tcp_ptr is the borrowed
-    // cp tcp (disjoint from the tile taken from tcd_image_storage).
-    let ok = unsafe { t1::opj_t1_encode_cblks(tp, tile, &*tcp_ptr, l_mct_norms, l_mct_numcomps) };
+    // Safety: tcp_ptr is the borrowed cp tcp (disjoint from the tile taken from
+    // tcd_image_storage).
+    let tcp = unsafe { &*tcp_ptr };
+    let ok = t1::opj_t1_encode_cblks(tp, tile, tcp, l_mct_norms, l_mct_numcomps);
     if ok {
         Ok(())
     } else {
