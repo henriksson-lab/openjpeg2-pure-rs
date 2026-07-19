@@ -1182,7 +1182,7 @@ pub fn opj_jp2_decode(
 ) -> bool {
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_decode is still an unsafe function.
-    let ok = unsafe { j2k::opj_j2k_decode(j2k, p_stream, p_image, p_manager) };
+    let ok = { j2k::opj_j2k_decode(j2k, p_stream, p_image, p_manager) };
     if !ok {
         p_manager.emit(
             event::EventKind::Error,
@@ -1554,7 +1554,7 @@ pub fn opj_jp2_encode(
 ) -> bool {
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_encode is still an unsafe function.
-    unsafe { j2k::opj_j2k_encode(j2k, stream, p_manager) }
+    j2k::opj_j2k_encode(j2k, stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_end_decompress` (openjpeg/src/lib/openjp2/jp2.c:2108).
@@ -1857,7 +1857,7 @@ pub fn opj_jp2_start_compress(
 
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_start_compress is still an unsafe function.
-    unsafe { j2k::opj_j2k_start_compress(j2k, stream, p_image, p_manager) }
+    j2k::opj_j2k_start_compress(j2k, stream, p_image, p_manager)
 }
 
 /// Original C function: `opj_jp2_find_handler` (openjpeg/src/lib/openjp2/jp2.c:2493).
@@ -2258,7 +2258,7 @@ pub fn opj_jp2_read_tile_header(
 ) -> Result<openjpeg::TileHeader, ()> {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_read_tile_header is still an unsafe function.
-    unsafe { j2k::opj_j2k_read_tile_header(j2k, true, p_stream, p_manager) }
+    j2k::opj_j2k_read_tile_header(j2k, true, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_write_tile` (openjpeg/src/lib/openjp2/jp2.c:3014).
@@ -2271,7 +2271,7 @@ pub fn opj_jp2_write_tile(
 ) -> bool {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_write_tile is still an unsafe function.
-    unsafe { j2k::opj_j2k_write_tile(j2k, p_tile_index, p_data, p_stream, p_manager) }
+    j2k::opj_j2k_write_tile(j2k, p_tile_index, p_data, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_decode_tile` (openjpeg/src/lib/openjp2/jp2.c:3027).
@@ -2284,7 +2284,7 @@ pub fn opj_jp2_decode_tile(
 ) -> bool {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_decode_tile is still an unsafe function.
-    unsafe { j2k::opj_j2k_decode_tile(j2k, p_tile_index, p_data, p_stream, p_manager) }
+    j2k::opj_j2k_decode_tile(j2k, p_tile_index, p_data, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_set_decoded_components` (openjpeg/src/lib/openjp2/jp2.c:3107).
@@ -2309,7 +2309,7 @@ pub fn opj_jp2_set_decode_area(
 ) -> bool {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_set_decode_area is still an unsafe function.
-    unsafe {
+    {
         j2k::opj_j2k_set_decode_area(
             j2k, p_image, p_start_x, p_start_y, p_end_x, p_end_y, p_manager,
         )
@@ -2330,7 +2330,7 @@ pub fn opj_jp2_get_tile(
     );
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_get_tile is still an unsafe function.
-    let ok = unsafe { j2k::opj_j2k_get_tile(j2k, p_stream, p_image, p_manager, tile_index) };
+    let ok = { j2k::opj_j2k_get_tile(j2k, p_stream, p_image, p_manager, tile_index) };
     if !ok {
         p_manager.emit(
             event::EventKind::Error,
@@ -2380,7 +2380,7 @@ pub fn jp2_get_cstr_index(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_i
 pub fn jp2_get_cstr_info(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_info_v2> {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: j2k_get_cstr_info is still an unsafe function.
-    unsafe { j2k::j2k_get_cstr_info(j2k) }
+    j2k::j2k_get_cstr_info(j2k)
 }
 
 /// Original C function: `opj_jp2_set_decoded_resolution_factor` (openjpeg/src/lib/openjp2/jp2.c:3217).
@@ -2401,7 +2401,7 @@ pub fn opj_jp2_encoder_set_extra_options(
 ) -> bool {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_encoder_set_extra_options is still an unsafe function.
-    unsafe { j2k::opj_j2k_encoder_set_extra_options(j2k, p_options, p_manager) }
+    j2k::opj_j2k_encoder_set_extra_options(j2k, p_options, p_manager)
 }
 
 /// Original C function: `opj_jpip_write_iptr` (openjpeg/src/lib/openjp2/jp2.c:3239).

@@ -1028,7 +1028,7 @@ pub fn opj_decode(
     }
 
     let decoded = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; stream/image references are
             // converted only for the remaining translated J2K boundary.
@@ -1072,7 +1072,7 @@ pub fn opj_set_decode_area(
     }
 
     let set = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; the image reference is
             // converted only for the remaining translated J2K boundary.
@@ -1118,7 +1118,7 @@ pub fn opj_read_tile_header(
     }
 
     match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             j2k::opj_j2k_read_tile_header(
                 j2k.as_mut(),
                 true,
@@ -1148,7 +1148,7 @@ pub fn opj_decode_tile_data(
         return Err(OpenJpegError::NotADecompressor);
     }
     let decoded = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
             j2k::opj_j2k_decode_tile(
@@ -1190,7 +1190,7 @@ pub fn opj_get_decoded_tile(
     }
 
     let decoded = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; stream/image references are
             // converted only for the remaining translated J2K boundary.
@@ -1316,7 +1316,7 @@ pub fn opj_setup_encoder(
     }
 
     let encoder_setup_succeeded = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private` until destruction.
             j2k::opj_j2k_setup_encoder(
@@ -1356,7 +1356,7 @@ pub fn opj_encoder_set_extra_options(
     }
 
     let applied = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
             j2k::opj_j2k_encoder_set_extra_options(
@@ -1395,7 +1395,7 @@ pub fn opj_start_compress(
     }
 
     let started = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; references are converted to raw
             // pointers only for the remaining translated J2K boundary.
@@ -1432,7 +1432,7 @@ pub fn opj_encode(
     }
 
     let encoded = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; the stream reference is converted
             // only for the remaining translated J2K boundary.
@@ -1562,7 +1562,7 @@ pub fn opj_write_tile(
         return Err(OpenJpegError::NotACompressor);
     }
     let written = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
+        CodecPayload::J2k(j2k) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
             j2k::opj_j2k_write_tile(
@@ -1609,7 +1609,7 @@ pub fn opj_dump_codec(
 pub fn opj_get_cstr_info(p_codec: &mut opj_codec_private) -> Option<Box<opj_codestream_info_v2>> {
     let l_codec = p_codec;
 
-    unsafe {
+    {
         // Safety: codec payloads are created by the OpenJPEG constructors and
         // remain owned by `opj_codec_private`; the returned codestream-info
         // value, when present, is owned by the caller.
