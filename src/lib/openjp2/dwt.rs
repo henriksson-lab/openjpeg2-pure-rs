@@ -762,9 +762,9 @@ pub unsafe fn opj_dwt_fetch_cols_vertical_pass(
 }
 
 /// Original C function: `opj_dwt_deinterleave_v_cols` (openjpeg/src/lib/openjp2/dwt.c:1505).
-pub unsafe fn opj_dwt_deinterleave_v_cols(
-    src: *const i32,
-    dst: *mut i32,
+pub fn opj_dwt_deinterleave_v_cols(
+    src: &[i32],
+    dst: &mut [i32],
     dn: i32,
     sn: i32,
     stride_width: u32,
@@ -772,26 +772,24 @@ pub unsafe fn opj_dwt_deinterleave_v_cols(
     cols: u32,
 ) {
     let mut i = sn;
-    let mut l_dest = dst;
-    let mut l_src = src.add(cas as usize * NB_ELTS_V8);
+    let mut dest = 0usize;
+    let mut s = cas as usize * NB_ELTS_V8;
 
     for _ in 0..2 {
         while i != 0 {
             if cols == NB_ELTS_V8 as u32 {
-                core::ptr::copy_nonoverlapping(l_src, l_dest, NB_ELTS_V8);
+                dst[dest..dest + NB_ELTS_V8].copy_from_slice(&src[s..s + NB_ELTS_V8]);
             } else {
-                let mut c = 0;
-                while c < cols {
-                    *l_dest.add(c as usize) = *l_src.add(c as usize);
-                    c += 1;
+                for c in 0..cols as usize {
+                    dst[dest + c] = src[s + c];
                 }
             }
-            l_dest = l_dest.add(stride_width as usize);
-            l_src = l_src.add(2 * NB_ELTS_V8);
+            dest += stride_width as usize;
+            s += 2 * NB_ELTS_V8;
             i -= 1;
         }
-        l_dest = dst.add(sn as usize * stride_width as usize);
-        l_src = src.add((1 - cas) as usize * NB_ELTS_V8);
+        dest = sn as usize * stride_width as usize;
+        s = (1 - cas) as usize * NB_ELTS_V8;
         i = dn;
     }
 }
@@ -900,8 +898,11 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v(
     }
 
     opj_dwt_deinterleave_v_cols(
-        tmp,
-        array,
+        core::slice::from_raw_parts(tmp, height as usize * NB_ELTS_V8),
+        core::slice::from_raw_parts_mut(
+            array,
+            (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
+        ),
         dn as i32,
         sn as i32,
         stride_width,
@@ -1006,8 +1007,11 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
     opj_v8dwt_encode_step1(tmpw, a * NB_ELTS_V8, sn as u32, OPJ_INVK);
 
     opj_dwt_deinterleave_v_cols(
-        tmp as *const i32,
-        array as *mut i32,
+        core::slice::from_raw_parts(tmp as *const i32, height as usize * NB_ELTS_V8),
+        core::slice::from_raw_parts_mut(
+            array as *mut i32,
+            (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
+        ),
         dn,
         sn,
         stride_width,
