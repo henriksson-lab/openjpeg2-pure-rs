@@ -1411,26 +1411,20 @@ pub fn opj_j2k_calculate_tp(
 }
 
 /// Original C function: `opj_j2k_write_soc` (openjpeg/src/lib/openjp2/j2k.c:1887).
-pub unsafe fn opj_j2k_write_soc(
+pub fn opj_j2k_write_soc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_start_stream = p_j2k.m_specific_param.m_encoder.m_header_tile_data;
+    let encoder = &mut p_j2k.m_specific_param.m_encoder;
 
-        cio::opj_write_bytes_be_buf(
-            core::slice::from_raw_parts_mut(l_start_stream, 2),
-            J2K_MS_SOC,
-            2,
-        );
+    cio::opj_write_bytes_be_buf(&mut encoder.m_header_tile_data_storage[..2], J2K_MS_SOC, 2);
 
-        if p_stream.write(core::slice::from_raw_parts(l_start_stream, 2), p_manager) != Ok(2) {
-            return false;
-        }
-
-        true
+    if p_stream.write(&encoder.m_header_tile_data_storage[..2], p_manager) != Ok(2) {
+        return false;
     }
+
+    true
 }
 
 /// Original C function: `opj_j2k_read_soc` (openjpeg/src/lib/openjp2/j2k.c:1927).
