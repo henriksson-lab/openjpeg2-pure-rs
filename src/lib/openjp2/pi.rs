@@ -952,56 +952,49 @@ pub unsafe fn opj_pi_update_encode_not_poc(
 }
 
 /// Original C function: `opj_pi_update_decode_poc` (openjpeg/src/lib/openjp2/pi.c:1215).
-pub unsafe fn opj_pi_update_decode_poc(
-    p_pi: *mut PiIterator<'_>,
-    p_tcp: *mut j2k::opj_tcp,
+pub fn opj_pi_update_decode_poc(
+    p_pi: &mut [PiIterator<'_>],
+    p_tcp: &j2k::opj_tcp,
     p_max_precision: u32,
     _p_max_res: u32,
 ) {
-    let l_bound = (*p_tcp).numpocs + 1;
-    let mut l_current_pi = p_pi;
-    let mut l_current_poc = (*p_tcp).pocs.as_mut_ptr();
-    let mut pino = 0;
-    while pino < l_bound {
-        (*l_current_pi).poc.prg = (*l_current_poc).prg;
-        (*l_current_pi).first = true;
-        (*l_current_pi).poc.resno0 = (*l_current_poc).resno0;
-        (*l_current_pi).poc.compno0 = (*l_current_poc).compno0;
-        (*l_current_pi).poc.layno0 = 0;
-        (*l_current_pi).poc.precno0 = 0;
-        (*l_current_pi).poc.resno1 = (*l_current_poc).resno1;
-        (*l_current_pi).poc.compno1 = (*l_current_poc).compno1;
-        (*l_current_pi).poc.layno1 = (*l_current_poc).layno1.min((*p_tcp).numlayers);
-        (*l_current_pi).poc.precno1 = p_max_precision;
-        l_current_pi = l_current_pi.add(1);
-        l_current_poc = l_current_poc.add(1);
-        pino += 1;
+    let l_bound = (p_tcp.numpocs + 1) as usize;
+    for pino in 0..l_bound {
+        let l_current_pi = &mut p_pi[pino];
+        let l_current_poc = &p_tcp.pocs[pino];
+        l_current_pi.poc.prg = l_current_poc.prg;
+        l_current_pi.first = true;
+        l_current_pi.poc.resno0 = l_current_poc.resno0;
+        l_current_pi.poc.compno0 = l_current_poc.compno0;
+        l_current_pi.poc.layno0 = 0;
+        l_current_pi.poc.precno0 = 0;
+        l_current_pi.poc.resno1 = l_current_poc.resno1;
+        l_current_pi.poc.compno1 = l_current_poc.compno1;
+        l_current_pi.poc.layno1 = l_current_poc.layno1.min(p_tcp.numlayers);
+        l_current_pi.poc.precno1 = p_max_precision;
     }
 }
 
 /// Original C function: `opj_pi_update_decode_not_poc` (openjpeg/src/lib/openjp2/pi.c:1262).
-pub unsafe fn opj_pi_update_decode_not_poc(
-    p_pi: *mut PiIterator<'_>,
-    p_tcp: *mut j2k::opj_tcp,
+pub fn opj_pi_update_decode_not_poc(
+    p_pi: &mut [PiIterator<'_>],
+    p_tcp: &j2k::opj_tcp,
     p_max_precision: u32,
     p_max_res: u32,
 ) {
-    let l_bound = (*p_tcp).numpocs + 1;
-    let mut l_current_pi = p_pi;
-    let mut pino = 0;
-    while pino < l_bound {
-        (*l_current_pi).poc.prg = (*p_tcp).prg;
-        (*l_current_pi).first = true;
-        (*l_current_pi).poc.resno0 = 0;
-        (*l_current_pi).poc.compno0 = 0;
-        (*l_current_pi).poc.layno0 = 0;
-        (*l_current_pi).poc.precno0 = 0;
-        (*l_current_pi).poc.resno1 = p_max_res;
-        (*l_current_pi).poc.compno1 = (*l_current_pi).numcomps;
-        (*l_current_pi).poc.layno1 = (*p_tcp).numlayers;
-        (*l_current_pi).poc.precno1 = p_max_precision;
-        l_current_pi = l_current_pi.add(1);
-        pino += 1;
+    let l_bound = (p_tcp.numpocs + 1) as usize;
+    for pino in 0..l_bound {
+        let l_current_pi = &mut p_pi[pino];
+        l_current_pi.poc.prg = p_tcp.prg;
+        l_current_pi.first = true;
+        l_current_pi.poc.resno0 = 0;
+        l_current_pi.poc.compno0 = 0;
+        l_current_pi.poc.layno0 = 0;
+        l_current_pi.poc.precno0 = 0;
+        l_current_pi.poc.resno1 = p_max_res;
+        l_current_pi.poc.compno1 = l_current_pi.numcomps;
+        l_current_pi.poc.layno1 = p_tcp.numlayers;
+        l_current_pi.poc.precno1 = p_max_precision;
     }
 }
 
@@ -1136,9 +1129,19 @@ pub unsafe fn opj_pi_create_decode<'a>(
         pino += 1;
     }
     if (*l_tcp).poc {
-        opj_pi_update_decode_poc(l_pi_ptr, l_tcp, encoding.max_prec, encoding.max_res);
+        opj_pi_update_decode_poc(
+            &mut l_pi,
+            &p_cp.tcps_storage[p_tile_no as usize],
+            encoding.max_prec,
+            encoding.max_res,
+        );
     } else {
-        opj_pi_update_decode_not_poc(l_pi_ptr, l_tcp, encoding.max_prec, encoding.max_res);
+        opj_pi_update_decode_not_poc(
+            &mut l_pi,
+            &p_cp.tcps_storage[p_tile_no as usize],
+            encoding.max_prec,
+            encoding.max_res,
+        );
     }
     Some(l_pi)
 }
