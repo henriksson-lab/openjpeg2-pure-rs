@@ -1975,7 +1975,7 @@ pub fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Result<()
 }
 
 /// Original C function: `opj_tcd_t2_decode` (openjpeg/src/lib/openjp2/tcd.c:2009).
-pub unsafe fn opj_tcd_t2_decode(
+pub fn opj_tcd_t2_decode(
     p_tcd: &mut opj_tcd,
     p_image: &mut openjpeg::opj_image,
     p_cp: &mut j2k::opj_cp,
