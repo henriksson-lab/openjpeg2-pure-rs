@@ -1544,49 +1544,42 @@ pub unsafe fn opj_jp2_encode(
 }
 
 /// Original C function: `opj_jp2_end_decompress` (openjpeg/src/lib/openjp2/jp2.c:2108).
-pub unsafe fn opj_jp2_end_decompress(
+pub fn opj_jp2_end_decompress(
     jp2: &mut opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let jp2_ptr = jp2 as *mut opj_jp2;
-        opj_jp2_setup_end_header_reading(&mut *jp2_ptr);
-        if opj_jp2_exec(
-            jp2_ptr,
-            (*jp2_ptr).m_procedure_list.as_mut().unwrap(),
-            cio,
-            p_manager,
-        )
-        .is_err()
-        {
-            return false;
-        }
-        j2k::opj_j2k_end_decompress()
+    opj_jp2_setup_end_header_reading(jp2);
+    let mut procedure_list = jp2
+        .m_procedure_list
+        .replace(function_list::ProcedureList::default())
+        .unwrap();
+    let procedure_result = opj_jp2_exec(jp2, &mut procedure_list, cio, p_manager);
+    jp2.m_procedure_list = Some(procedure_list);
+    if procedure_result.is_err() {
+        return false;
     }
+    j2k::opj_j2k_end_decompress()
 }
 
 /// Original C function: `opj_jp2_end_compress` (openjpeg/src/lib/openjp2/jp2.c:2131).
-pub unsafe fn opj_jp2_end_compress(
+pub fn opj_jp2_end_compress(
     jp2: &mut opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let jp2_ptr = jp2 as *mut opj_jp2;
-        opj_jp2_setup_end_header_writing(&mut *jp2_ptr);
-        let j2k = (*jp2_ptr).j2k.as_mut().unwrap().as_mut();
-        if !j2k::opj_j2k_end_compress(j2k, cio, p_manager) {
-            return false;
-        }
-        opj_jp2_exec(
-            jp2_ptr,
-            (*jp2_ptr).m_procedure_list.as_mut().unwrap(),
-            cio,
-            p_manager,
-        )
-        .is_ok()
+    opj_jp2_setup_end_header_writing(jp2);
+    let j2k = jp2.j2k.as_mut().unwrap().as_mut();
+    if !j2k::opj_j2k_end_compress(j2k, cio, p_manager) {
+        return false;
     }
+    let mut procedure_list = jp2
+        .m_procedure_list
+        .replace(function_list::ProcedureList::default())
+        .unwrap();
+    let ok = opj_jp2_exec(jp2, &mut procedure_list, cio, p_manager).is_ok();
+    jp2.m_procedure_list = Some(procedure_list);
+    ok
 }
 
 /// Original C function: `opj_jp2_setup_end_header_writing` (openjpeg/src/lib/openjp2/jp2.c:2154).
@@ -1809,60 +1802,55 @@ pub unsafe fn opj_jp2_read_header_procedure(
 }
 
 /// Original C function: `opj_jp2_exec` (openjpeg/src/lib/openjp2/jp2.c:2427).
-pub unsafe fn opj_jp2_exec(
-    jp2: *mut opj_jp2,
+pub fn opj_jp2_exec(
+    jp2: &mut opj_jp2,
     p_procedure_list: &mut function_list::ProcedureList<opj_jp2>,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<(), Jp2ProcedureError> {
-    unsafe {
-        assert!(!jp2.is_null());
-        let mut result = Ok(());
+    let mut result = Ok(());
 
-        for mut procedure in p_procedure_list.procedures.drain(..) {
-            if procedure.run(&mut *jp2, stream, p_manager).is_err() {
-                result = Err(Jp2ProcedureError::ProcedureFailed);
-            }
+    for mut procedure in p_procedure_list.procedures.drain(..) {
+        if procedure.run(jp2, stream, p_manager).is_err() {
+            result = Err(Jp2ProcedureError::ProcedureFailed);
         }
-
-        result
     }
+
+    result
 }
 
 /// Original C function: `opj_jp2_start_compress` (openjpeg/src/lib/openjp2/jp2.c:2459).
-pub unsafe fn opj_jp2_start_compress(
+pub fn opj_jp2_start_compress(
     jp2: &mut opj_jp2,
     stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let jp2_ptr = jp2 as *mut opj_jp2;
-        opj_jp2_setup_encoding_validation(&mut *jp2_ptr);
-        if opj_jp2_exec(
-            jp2_ptr,
-            (*jp2_ptr).m_validation_list.as_mut().unwrap(),
-            stream,
-            p_manager,
-        )
-        .is_err()
-        {
-            return false;
-        }
-        opj_jp2_setup_header_writing(&mut *jp2_ptr);
-        if opj_jp2_exec(
-            jp2_ptr,
-            (*jp2_ptr).m_procedure_list.as_mut().unwrap(),
-            stream,
-            p_manager,
-        )
-        .is_err()
-        {
-            return false;
-        }
-        let j2k = (*jp2_ptr).j2k.as_mut().unwrap().as_mut();
-        j2k::opj_j2k_start_compress(j2k, stream, p_image, p_manager)
+    opj_jp2_setup_encoding_validation(jp2);
+    let mut validation_list = jp2
+        .m_validation_list
+        .replace(function_list::ProcedureList::default())
+        .unwrap();
+    let validation_result = opj_jp2_exec(jp2, &mut validation_list, stream, p_manager);
+    jp2.m_validation_list = Some(validation_list);
+    if validation_result.is_err() {
+        return false;
     }
+
+    opj_jp2_setup_header_writing(jp2);
+    let mut procedure_list = jp2
+        .m_procedure_list
+        .replace(function_list::ProcedureList::default())
+        .unwrap();
+    let procedure_result = opj_jp2_exec(jp2, &mut procedure_list, stream, p_manager);
+    jp2.m_procedure_list = Some(procedure_list);
+    if procedure_result.is_err() {
+        return false;
+    }
+
+    let j2k = jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: opj_j2k_start_compress is still an unsafe function.
+    unsafe { j2k::opj_j2k_start_compress(j2k, stream, p_image, p_manager) }
 }
 
 /// Original C function: `opj_jp2_find_handler` (openjpeg/src/lib/openjp2/jp2.c:2493).
@@ -2160,68 +2148,63 @@ pub fn opj_jp2_read_boxhdr_char(
 }
 
 /// Original C function: `opj_jp2_read_header` (openjpeg/src/lib/openjp2/jp2.c:2836).
-pub unsafe fn opj_jp2_read_header(
+pub fn opj_jp2_read_header(
     p_stream: &mut dyn cio::CodecStream,
     jp2: &mut opj_jp2,
     p_manager: &mut dyn event::EventReporter,
 ) -> Option<Box<openjpeg::opj_image>> {
-    unsafe {
-        let jp2_ptr = jp2 as *mut opj_jp2;
-        opj_jp2_setup_decoding_validation(&mut *jp2_ptr);
-        opj_jp2_setup_header_reading(&mut *jp2_ptr);
-        if opj_jp2_exec(
-            jp2_ptr,
-            (*jp2_ptr).m_validation_list.as_mut().unwrap(),
-            p_stream,
-            p_manager,
-        )
-        .is_err()
-        {
-            return None;
-        }
-        if opj_jp2_exec(
-            jp2_ptr,
-            (*jp2_ptr).m_procedure_list.as_mut().unwrap(),
-            p_stream,
-            p_manager,
-        )
-        .is_err()
-        {
-            return None;
-        }
-        if (*jp2_ptr).has_jp2h == 0 {
-            p_manager.emit(event::EventKind::Error, c"JP2H box missing. Required.\n");
-            return None;
-        }
-        if (*jp2_ptr).has_ihdr == 0 {
-            p_manager.emit(event::EventKind::Error, c"IHDR box_missing. Required.\n");
-            return None;
-        }
+    opj_jp2_setup_decoding_validation(jp2);
+    opj_jp2_setup_header_reading(jp2);
 
-        let j2k = (*jp2_ptr).j2k.as_mut().unwrap().as_mut();
-        let mut image = j2k::opj_j2k_read_header(p_stream, j2k, p_manager)?;
-        image.color_space = if (*jp2_ptr).enumcs == 16 {
-            openjpeg::opj_color_space::Srgb
-        } else if (*jp2_ptr).enumcs == 17 {
-            openjpeg::opj_color_space::Gray
-        } else if (*jp2_ptr).enumcs == 18 {
-            openjpeg::opj_color_space::Sycc
-        } else if (*jp2_ptr).enumcs == 24 {
-            openjpeg::opj_color_space::EycC
-        } else if (*jp2_ptr).enumcs == 12 {
-            openjpeg::opj_color_space::Cmyk
-        } else {
-            openjpeg::opj_color_space::Unknown
-        };
-        if !(*jp2_ptr).color.icc_profile_buf.is_null() {
-            image.icc_profile_len = (*jp2_ptr).color.icc_profile_len;
-            image.icc_profile_storage = core::mem::take(&mut (*jp2_ptr).color.icc_profile_storage);
-            image.icc_profile_buf = image.icc_profile_storage.as_mut_ptr();
-            (*jp2_ptr).color.icc_profile_buf = ptr::null_mut();
-            (*jp2_ptr).color.icc_profile_len = 0;
-        }
-        Some(image)
+    // Move each list out so exec can take &mut jp2 without aliasing the list.
+    let mut validation_list = jp2
+        .m_validation_list
+        .replace(function_list::ProcedureList::default())
+        .unwrap();
+    let validation_result = opj_jp2_exec(jp2, &mut validation_list, p_stream, p_manager);
+    jp2.m_validation_list = Some(validation_list);
+    if validation_result.is_err() {
+        return None;
     }
+
+    let mut procedure_list = jp2
+        .m_procedure_list
+        .replace(function_list::ProcedureList::default())
+        .unwrap();
+    let procedure_result = opj_jp2_exec(jp2, &mut procedure_list, p_stream, p_manager);
+    jp2.m_procedure_list = Some(procedure_list);
+    if procedure_result.is_err() {
+        return None;
+    }
+
+    if jp2.has_jp2h == 0 {
+        p_manager.emit(event::EventKind::Error, c"JP2H box missing. Required.\n");
+        return None;
+    }
+    if jp2.has_ihdr == 0 {
+        p_manager.emit(event::EventKind::Error, c"IHDR box_missing. Required.\n");
+        return None;
+    }
+
+    let enumcs = jp2.enumcs;
+    let j2k = jp2.j2k.as_mut().unwrap().as_mut();
+    let mut image = j2k::opj_j2k_read_header(p_stream, j2k, p_manager)?;
+    image.color_space = match enumcs {
+        16 => openjpeg::opj_color_space::Srgb,
+        17 => openjpeg::opj_color_space::Gray,
+        18 => openjpeg::opj_color_space::Sycc,
+        24 => openjpeg::opj_color_space::EycC,
+        12 => openjpeg::opj_color_space::Cmyk,
+        _ => openjpeg::opj_color_space::Unknown,
+    };
+    if !jp2.color.icc_profile_buf.is_null() {
+        image.icc_profile_len = jp2.color.icc_profile_len;
+        image.icc_profile_storage = core::mem::take(&mut jp2.color.icc_profile_storage);
+        image.icc_profile_buf = image.icc_profile_storage.as_mut_ptr();
+        jp2.color.icc_profile_buf = ptr::null_mut();
+        jp2.color.icc_profile_len = 0;
+    }
+    Some(image)
 }
 
 /// Original C function: `opj_jp2_setup_encoding_validation` (openjpeg/src/lib/openjp2/jp2.c:2907).
