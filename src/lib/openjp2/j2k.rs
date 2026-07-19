@@ -1103,7 +1103,7 @@ impl function_list::Procedure<opj_j2k> for J2kUpdateRates {
         stream: &mut dyn cio::CodecStream,
         _events: &mut dyn event::EventReporter,
     ) -> Result<(), function_list::ProcedureError> {
-        if unsafe { opj_j2k_update_rates(codec, stream) } {
+        if opj_j2k_update_rates(codec, stream) {
             Ok(())
         } else {
             Err(function_list::ProcedureError)
@@ -3760,166 +3760,156 @@ pub fn opj_j2k_get_default_stride(p_tcp: &opj_tcp) -> f32 {
 }
 
 /// Original C function: `opj_j2k_update_rates` (openjpeg/src/lib/openjp2/j2k.c:5322).
-pub unsafe fn opj_j2k_update_rates(
-    p_j2k: &mut opj_j2k,
-    p_stream: &mut dyn cio::CodecStream,
-) -> bool {
-    unsafe {
-        let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
-        let l_image =
-            p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
-        let mut l_tcp = (*l_cp).tcps;
-        let l_first_comp = (*l_image).comps;
+pub fn opj_j2k_update_rates(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStream) -> bool {
+    // Copy the codestream/image scalars up front so the rate loops below can
+    // mutate m_cp.tcps_storage without holding a borrow of the rest of m_cp.
+    let (tx0, ty0, tdx, tdy, th, tw, tp_on) = {
+        let cp = &p_j2k.m_cp;
+        (
+            cp.tx0,
+            cp.ty0,
+            cp.tdx,
+            cp.tdy,
+            cp.th,
+            cp.tw,
+            cp.m_specific_param.m_enc.m_tp_on,
+        )
+    };
+    let (img_x0, img_y0, img_x1, img_y1, numcomps, l_bits_empty, l_size_pixel) = {
+        let image = p_j2k.m_private_image_storage.as_deref().unwrap();
+        let first_comp = &image.comps_storage[0];
+        (
+            image.x0,
+            image.y0,
+            image.x1,
+            image.y1,
+            image.numcomps,
+            8u32.wrapping_mul(first_comp.dx).wrapping_mul(first_comp.dy),
+            image.numcomps.wrapping_mul(first_comp.prec),
+        )
+    };
 
-        let l_bits_empty = 8u32
-            .wrapping_mul((*l_first_comp).dx)
-            .wrapping_mul((*l_first_comp).dy);
-        let l_size_pixel = (*l_image).numcomps.wrapping_mul((*l_first_comp).prec);
-        let l_sot_remove = p_stream.tell() as f32 / ((*l_cp).th.wrapping_mul((*l_cp).tw)) as f32;
+    let l_sot_remove = p_stream.tell() as f32 / (th.wrapping_mul(tw)) as f32;
 
-        let l_tp_stride_func: fn(&opj_tcp) -> f32 = if (*l_cp).m_specific_param.m_enc.m_tp_on {
-            opj_j2k_get_tp_stride
-        } else {
-            opj_j2k_get_default_stride
-        };
+    let l_tp_stride_func: fn(&opj_tcp) -> f32 = if tp_on {
+        opj_j2k_get_tp_stride
+    } else {
+        opj_j2k_get_default_stride
+    };
 
-        let mut i = 0;
-        while i < (*l_cp).th {
-            let mut j = 0;
-            while j < (*l_cp).tw {
-                let l_offset = l_tp_stride_func(&*l_tcp) / (*l_tcp).numlayers as f32;
+    for i in 0..th {
+        for j in 0..tw {
+            let l_tcp = &mut p_j2k.m_cp.tcps_storage[(i * tw + j) as usize];
+            let l_offset = l_tp_stride_func(l_tcp) / l_tcp.numlayers as f32;
 
-                let l_x0 = ((*l_cp).tx0.wrapping_add(j.wrapping_mul((*l_cp).tdx)) as i32)
-                    .max((*l_image).x0 as i32);
-                let l_y0 = ((*l_cp).ty0.wrapping_add(i.wrapping_mul((*l_cp).tdy)) as i32)
-                    .max((*l_image).y0 as i32);
-                let l_x1 = ((*l_cp)
-                    .tx0
-                    .wrapping_add(j.wrapping_add(1).wrapping_mul((*l_cp).tdx))
-                    as i32)
-                    .min((*l_image).x1 as i32);
-                let l_y1 = ((*l_cp)
-                    .ty0
-                    .wrapping_add(i.wrapping_add(1).wrapping_mul((*l_cp).tdy))
-                    as i32)
-                    .min((*l_image).y1 as i32);
+            let l_x0 = (tx0.wrapping_add(j.wrapping_mul(tdx)) as i32).max(img_x0 as i32);
+            let l_y0 = (ty0.wrapping_add(i.wrapping_mul(tdy)) as i32).max(img_y0 as i32);
+            let l_x1 =
+                (tx0.wrapping_add(j.wrapping_add(1).wrapping_mul(tdx)) as i32).min(img_x1 as i32);
+            let l_y1 =
+                (ty0.wrapping_add(i.wrapping_add(1).wrapping_mul(tdy)) as i32).min(img_y1 as i32);
 
-                let mut k = 0;
-                while k < (*l_tcp).numlayers {
-                    let l_rate = &mut (*l_tcp).rates[k as usize] as *mut f32;
-                    if *l_rate > 0.0 {
-                        *l_rate = ((l_size_pixel as f64
-                            * (l_x1 - l_x0) as u32 as f64
-                            * (l_y1 - l_y0) as u32 as f64)
-                            / (*l_rate as f64 * l_bits_empty as f64))
-                            as f32
-                            - l_offset;
-                    }
-                    k += 1;
+            for k in 0..l_tcp.numlayers as usize {
+                let l_rate = l_tcp.rates[k];
+                if l_rate > 0.0 {
+                    l_tcp.rates[k] = ((l_size_pixel as f64
+                        * (l_x1 - l_x0) as u32 as f64
+                        * (l_y1 - l_y0) as u32 as f64)
+                        / (l_rate as f64 * l_bits_empty as f64))
+                        as f32
+                        - l_offset;
                 }
-
-                l_tcp = l_tcp.add(1);
-                j += 1;
             }
-            i += 1;
         }
+    }
 
-        l_tcp = (*l_cp).tcps;
-        i = 0;
-        while i < (*l_cp).th {
-            let mut j = 0;
-            while j < (*l_cp).tw {
-                let mut k = 0;
-                if (*l_tcp).rates[0] > 0.0 {
-                    (*l_tcp).rates[0] -= l_sot_remove;
-                    if (*l_tcp).rates[0] < 30.0 {
-                        (*l_tcp).rates[0] = 30.0;
+    for i in 0..th {
+        for j in 0..tw {
+            let l_tcp = &mut p_j2k.m_cp.tcps_storage[(i * tw + j) as usize];
+            if l_tcp.rates[0] > 0.0 {
+                l_tcp.rates[0] -= l_sot_remove;
+                if l_tcp.rates[0] < 30.0 {
+                    l_tcp.rates[0] = 30.0;
+                }
+            }
+
+            let l_last_res = l_tcp.numlayers - 1;
+            let mut k = 1u32;
+            while k < l_last_res {
+                if l_tcp.rates[k as usize] > 0.0 {
+                    l_tcp.rates[k as usize] -= l_sot_remove;
+                    if l_tcp.rates[k as usize] < l_tcp.rates[(k - 1) as usize] + 10.0 {
+                        l_tcp.rates[k as usize] = l_tcp.rates[(k - 1) as usize] + 20.0;
                     }
                 }
-
-                let l_last_res = (*l_tcp).numlayers - 1;
                 k += 1;
-                while k < l_last_res {
-                    if (*l_tcp).rates[k as usize] > 0.0 {
-                        (*l_tcp).rates[k as usize] -= l_sot_remove;
-                        if (*l_tcp).rates[k as usize] < (*l_tcp).rates[(k - 1) as usize] + 10.0 {
-                            (*l_tcp).rates[k as usize] = (*l_tcp).rates[(k - 1) as usize] + 20.0;
-                        }
-                    }
-                    k += 1;
-                }
-
-                if (*l_tcp).rates[k as usize] > 0.0 {
-                    (*l_tcp).rates[k as usize] -= l_sot_remove + 2.0;
-                    if (*l_tcp).rates[k as usize] < (*l_tcp).rates[(k - 1) as usize] + 10.0 {
-                        (*l_tcp).rates[k as usize] = (*l_tcp).rates[(k - 1) as usize] + 20.0;
-                    }
-                }
-
-                l_tcp = l_tcp.add(1);
-                j += 1;
             }
-            i += 1;
-        }
 
-        let mut l_img_comp = (*l_image).comps;
-        let mut l_tile_size = 0u64;
-        i = 0;
-        while i < (*l_image).numcomps {
-            l_tile_size = l_tile_size.wrapping_add(
-                (*l_cp).tdx.div_ceil((*l_img_comp).dx) as u64
-                    * (*l_cp).tdy.div_ceil((*l_img_comp).dy) as u64
-                    * (*l_img_comp).prec as u64,
+            if l_tcp.rates[k as usize] > 0.0 {
+                l_tcp.rates[k as usize] -= l_sot_remove + 2.0;
+                if l_tcp.rates[k as usize] < l_tcp.rates[(k - 1) as usize] + 10.0 {
+                    l_tcp.rates[k as usize] = l_tcp.rates[(k - 1) as usize] + 20.0;
+                }
+            }
+        }
+    }
+
+    let mut l_tile_size = {
+        let image = p_j2k.m_private_image_storage.as_deref().unwrap();
+        let mut size = 0u64;
+        for l_img_comp in &image.comps_storage[..numcomps as usize] {
+            size = size.wrapping_add(
+                tdx.div_ceil(l_img_comp.dx) as u64
+                    * tdy.div_ceil(l_img_comp.dy) as u64
+                    * l_img_comp.prec as u64,
             );
-            l_img_comp = l_img_comp.add(1);
-            i += 1;
         }
+        size
+    };
 
-        l_tile_size = (l_tile_size as f64 * 1.4 / 8.0) as u64;
-        l_tile_size = l_tile_size.wrapping_add(500);
-        l_tile_size = l_tile_size.wrapping_add(opj_j2k_get_specific_header_sizes(p_j2k) as u64);
+    l_tile_size = (l_tile_size as f64 * 1.4 / 8.0) as u64;
+    l_tile_size = l_tile_size.wrapping_add(500);
+    l_tile_size = l_tile_size.wrapping_add(opj_j2k_get_specific_header_sizes(p_j2k) as u64);
 
-        if l_tile_size > u32::MAX as u64 {
-            l_tile_size = u32::MAX as u64;
-        }
+    if l_tile_size > u32::MAX as u64 {
+        l_tile_size = u32::MAX as u64;
+    }
 
-        p_j2k.m_specific_param.m_encoder.m_encoded_tile_size = l_tile_size as u32;
+    p_j2k.m_specific_param.m_encoder.m_encoded_tile_size = l_tile_size as u32;
+    p_j2k
+        .m_specific_param
+        .m_encoder
+        .m_encoded_tile_data_storage
+        .resize(
+            p_j2k.m_specific_param.m_encoder.m_encoded_tile_size as usize,
+            0,
+        );
+    p_j2k.m_specific_param.m_encoder.m_encoded_tile_data = p_j2k
+        .m_specific_param
+        .m_encoder
+        .m_encoded_tile_data_storage
+        .as_mut_ptr();
+
+    if p_j2k.m_specific_param.m_encoder.m_tlm {
         p_j2k
             .m_specific_param
             .m_encoder
-            .m_encoded_tile_data_storage
+            .m_tlm_sot_offsets_storage
             .resize(
-                p_j2k.m_specific_param.m_encoder.m_encoded_tile_size as usize,
+                6usize.wrapping_mul(p_j2k.m_specific_param.m_encoder.m_total_tile_parts as usize),
                 0,
             );
-        p_j2k.m_specific_param.m_encoder.m_encoded_tile_data = p_j2k
+        p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer = p_j2k
             .m_specific_param
             .m_encoder
-            .m_encoded_tile_data_storage
+            .m_tlm_sot_offsets_storage
             .as_mut_ptr();
 
-        if p_j2k.m_specific_param.m_encoder.m_tlm {
-            p_j2k
-                .m_specific_param
-                .m_encoder
-                .m_tlm_sot_offsets_storage
-                .resize(
-                    6usize
-                        .wrapping_mul(p_j2k.m_specific_param.m_encoder.m_total_tile_parts as usize),
-                    0,
-                );
-            p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer = p_j2k
-                .m_specific_param
-                .m_encoder
-                .m_tlm_sot_offsets_storage
-                .as_mut_ptr();
-
-            p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_current =
-                p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer;
-        }
-
-        true
+        p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_current =
+            p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer;
     }
+
+    true
 }
 
 /// Original C function: `opj_j2k_read_eoc` (openjpeg/src/lib/openjp2/j2k.c:5498).
