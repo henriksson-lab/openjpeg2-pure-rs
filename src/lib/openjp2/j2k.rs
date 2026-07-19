@@ -1929,48 +1929,49 @@ pub unsafe fn opj_j2k_write_cod(
 }
 
 /// Original C function: `opj_j2k_read_cod` (openjpeg/src/lib/openjp2/j2k.c:2665).
-pub unsafe fn opj_j2k_read_cod(
+pub fn opj_j2k_read_cod(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
-        let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-        let l_cp = &mut p_j2k.m_cp;
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
+    let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+    let m_layer = p_j2k.m_cp.m_specific_param.m_dec.m_layer;
+    let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
+    let mut p_header_size = p_header_data.len() as u32;
+    let mut offset = 0usize;
+
+    // Write the COD scalars into the in-use tcp, scoped so p_j2k is free again for
+    // the read_sp_cod_sp_coc delegation below.
+    {
+        let l_tcp: &mut opj_tcp = if is_tph {
+            let tile = p_j2k.m_current_tile_number as usize;
+            &mut p_j2k.m_cp.tcps_storage[tile]
         } else {
             p_j2k
                 .m_specific_param
                 .m_decoder
                 .m_default_tcp_storage
                 .as_deref_mut()
-                .unwrap() as *mut opj_tcp
+                .unwrap()
         };
-        let mut p_header_size = p_header_size;
 
-        (*l_tcp).cod = true;
+        l_tcp.cod = true;
 
         if p_header_size < 5 {
             p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
             return 0;
         }
 
-        let mut offset = 0usize;
-        (*l_tcp).csty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        l_tcp.csty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
-        if ((*l_tcp).csty & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH)) != 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Unknown Scod value in COD marker\n",
-            );
+        if (l_tcp.csty & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH)) != 0 {
+            p_manager.emit(event::EventKind::Error, c"Unknown Scod value in COD marker\n");
             return 0;
         }
 
         let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
-        (*l_tcp).prg = match l_tmp {
+        l_tcp.prg = match l_tmp {
             0 => Lrcp,
             1 => Rlcp,
             2 => Rpcl,
@@ -1978,17 +1979,17 @@ pub unsafe fn opj_j2k_read_cod(
             4 => Cprl,
             _ => Unknown,
         };
-        if (*l_tcp).prg == Unknown {
+        if l_tcp.prg == Unknown {
             p_manager.emit(
                 event::EventKind::Error,
                 c"Unknown progression order in COD marker\n",
             );
-            (*l_tcp).prg = Unknown;
+            l_tcp.prg = Unknown;
         }
 
-        (*l_tcp).numlayers = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        l_tcp.numlayers = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
         offset += 2;
-        if (*l_tcp).numlayers < 1 || (*l_tcp).numlayers > 65535 {
+        if l_tcp.numlayers < 1 || l_tcp.numlayers > 65535 {
             p_manager.emit(
                 event::EventKind::Error,
                 c"Invalid number of layers in COD marker\n",
@@ -1996,15 +1997,11 @@ pub unsafe fn opj_j2k_read_cod(
             return 0;
         }
 
-        if l_cp.m_specific_param.m_dec.m_layer != 0 {
-            (*l_tcp).num_layers_to_decode = l_cp.m_specific_param.m_dec.m_layer;
-        } else {
-            (*l_tcp).num_layers_to_decode = (*l_tcp).numlayers;
-        }
+        l_tcp.num_layers_to_decode = if m_layer != 0 { m_layer } else { l_tcp.numlayers };
 
-        (*l_tcp).mct = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        l_tcp.mct = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
-        if (*l_tcp).mct > 1 {
+        if l_tcp.mct > 1 {
             p_manager.emit(
                 event::EventKind::Error,
                 c"Invalid multiple component transformation\n",
@@ -2013,31 +2010,35 @@ pub unsafe fn opj_j2k_read_cod(
         }
 
         p_header_size -= 5;
-        let l_tccps = (*l_tcp).tccps;
-        for i in 0..l_nb_comp {
-            (*l_tccps.add(i as usize)).csty = (*l_tcp).csty & J2K_CCP_CSTY_PRT;
+        let csty = l_tcp.csty;
+        for i in 0..l_nb_comp as usize {
+            l_tcp.tccps_storage[i].csty = csty & J2K_CCP_CSTY_PRT;
         }
+    }
 
-        if opj_j2k_read_sp_cod_sp_coc(
+    // Safety: opj_j2k_read_sp_cod_sp_coc is still an unsafe function; the tcp borrow
+    // above has ended, so p_j2k is exclusively borrowed here.
+    let ok = unsafe {
+        opj_j2k_read_sp_cod_sp_coc(
             p_j2k,
             0,
             &p_header_data[offset..],
             &mut p_header_size,
             p_manager,
-        ) == 0
-        {
-            p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
-            return 0;
-        }
-
-        if p_header_size != 0 {
-            p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
-            return 0;
-        }
-
-        opj_j2k_copy_tile_component_parameters(&mut *p_j2k);
-        1
+        )
+    };
+    if ok == 0 {
+        p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
+        return 0;
     }
+
+    if p_header_size != 0 {
+        p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
+        return 0;
+    }
+
+    opj_j2k_copy_tile_component_parameters(p_j2k);
+    1
 }
 
 /// Original C function: `opj_j2k_write_coc` (openjpeg/src/lib/openjp2/j2k.c:2792).
