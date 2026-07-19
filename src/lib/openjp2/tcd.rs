@@ -2025,7 +2025,7 @@ pub fn opj_tcd_t1_decode(
             t1::opj_t1_decode_cblks(
                 p_tcd,
                 &mut decode_ok,
-                l_tile_comp,
+                compno,
                 (*l_tccp).cblksty,
                 (*l_tccp).roishift,
                 (*l_tccp).qmfbid,

@@ -2282,10 +2282,17 @@ pub fn opj_t1_clbl_decode_processor(
 }
 
 /// Original C function: `opj_t1_decode_cblks` (openjpeg/src/lib/openjp2/t1.c:1872).
-pub unsafe fn opj_t1_decode_cblks(
+/// # Safety
+///
+/// `tilec` is derived internally as a raw pointer into `tcd`'s owned tile-
+/// component array (`tcd.tcd_image.tiles.comps[compno]`); it aliases `tcd`, so
+/// the body accesses it and the other `tcd` sub-objects (tcp, thread pool)
+/// through raw pointers rather than overlapping `&mut` borrows. `compno` must be
+/// a valid component index for the current tile — guaranteed by the caller loop.
+pub fn opj_t1_decode_cblks(
     tcd: &mut tcd::opj_tcd,
     pret: &mut bool,
-    tilec: *mut tcd::opj_tcd_tilecomp,
+    compno: u32,
     cblksty: u32,
     roishift: i32,
     qmfbid: u32,
@@ -2294,6 +2301,10 @@ pub unsafe fn opj_t1_decode_cblks(
     check_pterm: bool,
 ) {
     unsafe {
+        // `tilec` points into tcd-owned data (see # Safety); disjoint from the
+        // tcd.tcp / thread_pool sub-objects the body also touches.
+        let tilec: *mut tcd::opj_tcd_tilecomp =
+            (*(*tcd.tcd_image).tiles).comps.as_mut_ptr().add(compno as usize);
         // Queued T1 decode jobs are waited on by the enclosing TCD decode loop
         // before the borrowed reporter can go out of scope. Keep this bridge
         // local until thread jobs carry scoped borrows directly.
