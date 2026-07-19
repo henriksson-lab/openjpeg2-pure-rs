@@ -158,12 +158,22 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     `panicking_overflow_checks` in `t2::skip_packet_data` (`a+b < a` C overflow test
     panics in Rust debug → `checked_add`); `self_assignment` no-op in the cstr_info
     packet-index path. Zero deny-level clippy errors remain.
-  - [ ] remaining P6 (lower value): ~75 cosmetic default-clippy style warnings
-    (`needless_range_loop`, `collapsible_if`, `uninlined_format_args`, …) — several
-    resist `cargo fix` because the loop index feeds the `dd__off` bit-buffer macro
-    (auto-fix produced non-compiling code, reverted); full clippy-pedantic is
-    dominated by 364 `cast_possible_truncation` (inherent c2rust C-truncation casts,
-    should be `#![allow]`'d, not rewritten); per-fn doc coverage.
+  - [x] **`cargo clippy --all-targets` is clean (0 warnings).** All mechanically-safe
+    default lints fixed in isolated per-lint passes (`assign_op_pattern`,
+    `mem_replace_option_with_some`, `needless_late_init`, `manual_div_ceil`,
+    `collapsible_if/else`, `question_mark`, `needless_if`, `unnecessary_mut_passed`,
+    …), each avoiding the `dd__off` bit-buffer macro (whose loop index breaks
+    `cargo fix`). The lints inherent to a faithful byte-exact translation are behind a
+    **documented, individually-reviewed** crate-level allow-list (macro-bound
+    `int_plus_one`/`needless_range_loop`; faithful C flow `if_same_then_else`,
+    `float_equality_without_abs`, `nonminimal_bool`, `manual_memcpy`; conventions
+    `result_unit_err`, `type_complexity`). Test/bench targets carry local allows.
+  - [ ] remaining P6 (lower value): full **clippy-pedantic** (`-W clippy::pedantic`) is
+    dominated by 364 `cast_possible_truncation` — inherent c2rust C-truncation casts,
+    which should be `#![allow]`'d, not rewritten. Per-fn doc coverage: functions carry
+    `/// Original C function:` docs and all 22 modules have `//!` docs, but
+    `#![warn(missing_docs)]` still flags ~279 public **fields/variants** (each already
+    has a `/// C type:` context comment) — pure boilerplate, deferred.
 
 ## Working rules
 
