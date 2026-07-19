@@ -215,18 +215,18 @@ pub struct dec_mel<'a> {
 }
 
 /// Reverse bit-reader state used by HT cleanup pass decoding.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct rev_struct {
-    /// C type: `u8 *`
-    pub data: *mut u8,
-    /// C type: `u64`
-    pub tmp: u64,
-    /// C type: `u32`
-    pub bits: u32,
-    /// C type: `int`
-    pub size: i32,
-    /// C type: `OPJ_BOOL`
-    pub unstuff: i32,
+///
+/// Reads backward through a borrowed codeblock buffer; `pos` is the index of the
+/// next byte to read and decreases as bytes are consumed (signed, since it may
+/// pass below the buffer start once `size` is exhausted, matching the C).
+#[derive(Clone, Copy, Debug)]
+pub struct rev_struct<'a> {
+    data: &'a [u8],
+    pos: isize,
+    tmp: u64,
+    bits: u32,
+    size: i32,
+    unstuff: i32,
 }
 
 /// Forward bit-reader state used by HT cleanup pass decoding.
@@ -398,12 +398,12 @@ impl<'a> dec_mel<'a> {
     }
 }
 
-impl rev_struct {
+impl<'a> rev_struct<'a> {
     /// Original C function: `rev_read` (openjpeg/src/lib/openjp2/ht_dec.c:407).
     ///
     /// # Safety
     /// `self.data` must point inside the reverse-readable VLC byte buffer described by `self.size`.
-    pub unsafe fn read(&mut self) {
+    pub fn read(&mut self) {
         let mut val = 0u32;
         let mut tmp;
         let mut bits;
@@ -413,14 +413,14 @@ impl rev_struct {
             return;
         }
         if self.size > 3 {
-            val = read_le_uint32(core::slice::from_raw_parts(self.data.offset(-3), 4));
-            self.data = self.data.offset(-4);
+            val = read_le_uint32(&self.data[(self.pos - 3) as usize..(self.pos + 1) as usize]);
+            self.pos -= 4;
             self.size -= 4;
         } else if self.size > 0 {
             let mut i = 24;
             while self.size > 0 {
-                let v = *self.data as u32;
-                self.data = self.data.offset(-1);
+                let v = self.data[self.pos as usize] as u32;
+                self.pos -= 1;
                 val |= v << i;
                 self.size -= 1;
                 i -= 8;
@@ -450,21 +450,22 @@ impl rev_struct {
 
     /// Original C function: `rev_init` (openjpeg/src/lib/openjp2/ht_dec.c:475).
     ///
-    unsafe fn init(&mut self, data: &[u8], lcup: i32, scup: i32) {
-        self.data = (data.as_ptr() as *mut u8).add((lcup - 2) as usize);
+    fn init(&mut self, data: &'a [u8], lcup: i32, scup: i32) {
+        self.data = data;
+        self.pos = (lcup - 2) as isize;
         self.size = scup - 2;
 
-        let d = *self.data as u32;
-        self.data = self.data.offset(-1);
+        let d = self.data[self.pos as usize] as u32;
+        self.pos -= 1;
         self.tmp = (d >> 4) as u64;
         self.bits = 4 - ((self.tmp & 7) == 7) as u32;
         self.unstuff = ((d | 0xF) > 0x8F) as i32;
 
-        let num = 1 + ((self.data as isize) & 0x3) as i32;
+        let num = 1 + ((self.data.as_ptr() as isize + self.pos) & 0x3) as i32;
         let tnum = if num < self.size { num } else { self.size };
         for _ in 0..tnum {
-            let d = *self.data as u64;
-            self.data = self.data.offset(-1);
+            let d = self.data[self.pos as usize] as u64;
+            self.pos -= 1;
             let d_bits = 8 - ((self.unstuff != 0 && ((d & 0x7F) == 0x7F)) as u32);
             self.tmp |= d << self.bits;
             self.bits += d_bits;
@@ -478,7 +479,7 @@ impl rev_struct {
     ///
     /// # Safety
     /// The cursor must satisfy the same byte-buffer validity requirements as `rev_read`.
-    pub unsafe fn fetch(&mut self) -> u32 {
+    pub fn fetch(&mut self) -> u32 {
         if self.bits < 32 {
             self.read();
             if self.bits < 32 {
@@ -500,7 +501,7 @@ impl rev_struct {
     ///
     /// # Safety
     /// `self.data` must point inside the reverse-readable MRP byte buffer described by `self.size`.
-    pub unsafe fn read_mrp(&mut self) {
+    pub fn read_mrp(&mut self) {
         let mut val = 0u32;
         let mut tmp;
         let mut bits;
@@ -510,14 +511,14 @@ impl rev_struct {
             return;
         }
         if self.size > 3 {
-            val = read_le_uint32(core::slice::from_raw_parts(self.data.offset(-3), 4));
-            self.data = self.data.offset(-4);
+            val = read_le_uint32(&self.data[(self.pos - 3) as usize..(self.pos + 1) as usize]);
+            self.pos -= 4;
             self.size -= 4;
         } else if self.size > 0 {
             let mut i = 24;
             while self.size > 0 {
-                let v = *self.data as u32;
-                self.data = self.data.offset(-1);
+                let v = self.data[self.pos as usize] as u32;
+                self.pos -= 1;
                 val |= v << i;
                 self.size -= 1;
                 i -= 8;
@@ -547,18 +548,19 @@ impl rev_struct {
 
     /// Original C function: `rev_init_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:627).
     ///
-    unsafe fn init_mrp(&mut self, data: &[u8], lcup: i32, len2: i32) {
-        self.data = (data.as_ptr() as *mut u8).add((lcup + len2 - 1) as usize);
+    fn init_mrp(&mut self, data: &'a [u8], lcup: i32, len2: i32) {
+        self.data = data;
+        self.pos = (lcup + len2 - 1) as isize;
         self.size = len2;
         self.unstuff = 1;
         self.bits = 0;
         self.tmp = 0;
 
-        let num = 1 + ((self.data as isize) & 0x3) as i32;
+        let num = 1 + ((self.data.as_ptr() as isize + self.pos) & 0x3) as i32;
         for _ in 0..num {
             let d = if self.size > 0 {
-                let d = *self.data as u64;
-                self.data = self.data.offset(-1);
+                let d = self.data[self.pos as usize] as u64;
+                self.pos -= 1;
                 d
             } else {
                 0
@@ -576,7 +578,7 @@ impl rev_struct {
     ///
     /// # Safety
     /// The cursor must satisfy the same byte-buffer validity requirements as `rev_read_mrp`.
-    pub unsafe fn fetch_mrp(&mut self) -> u32 {
+    pub fn fetch_mrp(&mut self) -> u32 {
         if self.bits < 32 {
             self.read_mrp();
             if self.bits < 32 {
@@ -897,7 +899,8 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let _ = check_pterm;
 
     let mut vlc: rev_struct = rev_struct {
-        data: ::core::ptr::null_mut::<u8>(),
+        data: &[],
+        pos: 0,
         tmp: 0,
         bits: 0,
         size: 0,
@@ -920,7 +923,8 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         x: 0,
     };
     let mut magref: rev_struct = rev_struct {
-        data: ::core::ptr::null_mut::<u8>(),
+        data: &[],
+        pos: 0,
         tmp: 0,
         bits: 0,
         size: 0,
