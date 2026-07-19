@@ -7724,8 +7724,6 @@ pub unsafe fn opj_j2k_decode_tile(
             |image| image as *const openjpeg::opj_image,
         );
         let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
-        let comps_indices_to_decode = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
-        let cstr_index = p_j2k.cstr_index;
 
         if tcd::opj_tcd_decode_tile(
             p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
@@ -7734,7 +7732,10 @@ pub unsafe fn opj_j2k_decode_tile(
             (*l_image_for_bounds).x1,
             (*l_image_for_bounds).y1,
             numcomps_to_decode,
-            comps_indices_to_decode,
+            &p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_comps_indices_to_decode_storage,
             core::slice::from_raw_parts((*l_tcp).m_data, (*l_tcp).m_data_size as usize),
             p_tile_index,
             p_manager,

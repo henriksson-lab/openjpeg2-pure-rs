@@ -1664,18 +1664,21 @@ pub unsafe fn opj_tcd_encode_tile(
 }
 
 /// Original C function: `opj_tcd_decode_tile` (openjpeg/src/lib/openjp2/tcd.c:1545).
-pub unsafe fn opj_tcd_decode_tile(
+pub fn opj_tcd_decode_tile(
     p_tcd: &mut opj_tcd,
     win_x0: u32,
     win_y0: u32,
     win_x1: u32,
     win_y1: u32,
     numcomps_to_decode: u32,
-    comps_indices: *const u32,
+    comps_indices: &[u32],
     p_src: &[u8],
     p_tile_no: u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<(), TcdError> {
+    // Borrowed p_tcd.image / p_tcd.cp / p_tcd.tcd_image are live views for the
+    // duration of a tcd operation; the still-unsafe t2/t1 decode entry points
+    // are called below within this block.
     unsafe {
         p_tcd.tcd_tileno = p_tile_no;
         p_tcd.tcp = (*p_tcd.cp).tcps.add(p_tile_no as usize);
@@ -1691,7 +1694,7 @@ pub unsafe fn opj_tcd_decode_tile(
             p_tcd.used_component = vec![false; (*p_tcd.image).numcomps as usize];
             let mut compno = 0;
             while compno < numcomps_to_decode {
-                p_tcd.used_component[*comps_indices.add(compno as usize) as usize] = true;
+                p_tcd.used_component[comps_indices[compno as usize] as usize] = true;
                 compno += 1;
             }
         }
