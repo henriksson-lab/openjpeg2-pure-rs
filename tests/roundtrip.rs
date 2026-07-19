@@ -1,0 +1,150 @@
+//! Encode -> decode round-trip tests.
+//!
+//! Lossless (reversible) encoding is exactly invertible, so `decode(encode(x))`
+//! must reproduce `x` sample-for-sample. This guards the encode path (which the
+//! decode-only parity gate does not cover) during refactoring.
+
+use openjp2::openjp2::openjpeg::*;
+use openjp2::openjp2::{cio, event, image as img_mod, j2k, openjpeg};
+
+/// Deterministic per-pixel sample pattern within `[0, 2^prec)`.
+fn pattern(x: u32, y: u32, c: u32, prec: u32) -> i32 {
+    let m = 1u32 << prec;
+    ((x.wrapping_mul(7) ^ y.wrapping_mul(13)).wrapping_add(c.wrapping_mul(101)) % m) as i32
+}
+
+fn make_image(w: u32, h: u32, ncomp: u32, prec: u32) -> Box<opj_image> {
+    let parms: Vec<opj_image_comptparm> = (0..ncomp)
+        .map(|_| opj_image_comptparm {
+            dx: 1,
+            dy: 1,
+            w,
+            h,
+            x0: 0,
+            y0: 0,
+            prec,
+            bpp: prec,
+            sgnd: 0,
+        })
+        .collect();
+    let clrspc = if ncomp >= 3 {
+        opj_color_space::Srgb
+    } else {
+        opj_color_space::Gray
+    };
+    let mut image = img_mod::opj_image_create(&parms, clrspc).expect("create image");
+    image.x0 = 0;
+    image.y0 = 0;
+    image.x1 = w;
+    image.y1 = h;
+    for c in 0..ncomp as usize {
+        let comp = &mut image.comps_storage[c];
+        let data: Vec<i32> = (0..w * h)
+            .map(|i| pattern(i % w, i / w, c as u32, prec))
+            .collect();
+        comp.data_storage = data;
+        comp.data = comp.data_storage.as_mut_ptr();
+    }
+    image.comps = image.comps_storage.as_mut_ptr();
+    image
+}
+
+fn originals(image: &opj_image) -> Vec<Vec<i32>> {
+    (0..image.numcomps as usize)
+        .map(|c| image.comps_storage[c].data_storage.clone())
+        .collect()
+}
+
+fn encode(image: &mut opj_image, irreversible: bool, use_mct: bool) -> Vec<u8> {
+    let mut params = opj_cparameters::default();
+    openjpeg::opj_set_default_encoder_parameters(&mut params);
+    params.tcp_numlayers = 1;
+    params.tcp_rates[0] = 0.0; // rate 0 => lossless allocation
+    params.cp_disto_alloc = true;
+    params.irreversible = irreversible;
+    params.tcp_mct = i8::from(use_mct); // 1 => apply the RGB->YCC transform
+    // Keep resolution levels within what the (single) tile can hold.
+    let min_dim = image.x1.min(image.y1).max(1);
+    params.numresolution = (min_dim.ilog2() as i32 + 1).clamp(1, 6);
+
+    let mut codec = opj_codec_private {
+        codec: CodecPayload::J2k(unsafe { j2k::opj_j2k_create_compress() }),
+        m_event_reporter: Box::new(event::CallbackEventReporter {
+            callback: |kind, message| {
+                if matches!(kind, event::EventKind::Error) {
+                    eprintln!("[encode error] {message}");
+                }
+            },
+        }),
+        is_decompressor: false,
+    };
+    openjpeg::opj_setup_encoder(&mut codec, &mut params, image).expect("setup_encoder");
+
+    let mut stream = cio::MemoryOutputStream::new();
+    openjpeg::opj_start_compress(&mut codec, image, &mut stream).expect("start_compress");
+    openjpeg::opj_encode(&mut codec, &mut stream).expect("encode");
+    openjpeg::opj_end_compress(&mut codec, &mut stream).expect("end_compress");
+    stream
+        .into_inner(&mut event::NoopEventReporter)
+        .expect("into_inner")
+}
+
+fn decode(bytes: Vec<u8>) -> Box<opj_image> {
+    let mut codec = opj_codec_private {
+        codec: CodecPayload::J2k(unsafe { j2k::opj_j2k_create_decompress() }.expect("decoder")),
+        m_event_reporter: Box::new(event::NoopEventReporter),
+        is_decompressor: true,
+    };
+    let mut params = opj_dparameters::default();
+    openjpeg::opj_set_default_decoder_parameters(&mut params);
+    openjpeg::opj_setup_decoder(&mut codec, &params).expect("setup_decoder");
+
+    let mut stream = cio::MemoryInputStream::new(bytes);
+    let mut image = openjpeg::opj_read_header(&mut stream, &mut codec)
+        .expect("read_header")
+        .expect("image");
+    openjpeg::opj_decode(&mut codec, &mut stream, &mut image).expect("decode");
+    image
+}
+
+fn roundtrip_lossless(w: u32, h: u32, ncomp: u32, prec: u32, use_mct: bool) {
+    let mut image = make_image(w, h, ncomp, prec);
+    let orig = originals(&image);
+    let bytes = encode(&mut image, false, use_mct);
+    assert!(!bytes.is_empty(), "empty codestream");
+    let decoded = decode(bytes);
+    assert_eq!(decoded.numcomps, ncomp);
+    for c in 0..ncomp as usize {
+        let got = &decoded.comps_storage[c].data_storage;
+        assert_eq!(
+            got.len(),
+            orig[c].len(),
+            "comp {c} length ({w}x{h} ncomp={ncomp} prec={prec} mct={use_mct})"
+        );
+        let diff = orig[c].iter().zip(got).filter(|(a, b)| a != b).count();
+        assert_eq!(
+            diff, 0,
+            "comp {c}: {diff} lossless mismatches ({w}x{h} ncomp={ncomp} prec={prec} mct={use_mct})"
+        );
+    }
+}
+
+#[test]
+fn lossless_gray_8bit() {
+    roundtrip_lossless(37, 29, 1, 8, false);
+}
+
+#[test]
+fn lossless_gray_12bit() {
+    roundtrip_lossless(64, 48, 1, 12, false);
+}
+
+#[test]
+fn lossless_rgb_8bit_no_mct() {
+    roundtrip_lossless(40, 40, 3, 8, false);
+}
+
+#[test]
+fn lossless_rgb_8bit_mct() {
+    roundtrip_lossless(40, 40, 3, 8, true);
+}

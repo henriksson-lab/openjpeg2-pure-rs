@@ -10346,7 +10346,13 @@ pub unsafe fn opj_j2k_start_compress(
 
     opj_j2k_setup_encoding_validation(p_j2k);
 
-    let mut validation_list = p_j2k.m_validation_list.take().unwrap();
+    // Leave an empty placeholder (not None) so validators that inspect the list
+    // fields during execution still see `Some` (see opj_j2k_read_header).
+    let mut validation_list = core::mem::replace(
+        &mut p_j2k.m_validation_list,
+        Some(function_list::ProcedureList::default()),
+    )
+    .unwrap();
     let validation_result = opj_j2k_exec(p_j2k, &mut validation_list, p_stream, p_manager);
     p_j2k.m_validation_list = Some(validation_list);
     if validation_result.is_err() {
@@ -10355,7 +10361,11 @@ pub unsafe fn opj_j2k_start_compress(
 
     opj_j2k_setup_header_writing(p_j2k);
 
-    let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
+    let mut procedure_list = core::mem::replace(
+        &mut p_j2k.m_procedure_list,
+        Some(function_list::ProcedureList::default()),
+    )
+    .unwrap();
     let procedure_result = opj_j2k_exec(p_j2k, &mut procedure_list, p_stream, p_manager);
     p_j2k.m_procedure_list = Some(procedure_list);
     if procedure_result.is_err() {
