@@ -1,6 +1,63 @@
 # libopenjp2-pure-rs
 
-Pure Rust translation scaffold for the core `libopenjp2` library from OpenJPEG.
+Pure Rust translation of the core `libopenjp2` library from OpenJPEG (JPEG 2000 /
+HTJ2K). Started as a mechanical c2rust translation; being progressively refactored
+into safe, idiomatic Rust **without regressing byte-exact parity** with the C
+reference.
+
+## Status
+
+- **Decode and encode work** for J2K codestreams and JP2/JPH files, covering the
+  5/3 reversible and 9/7 irreversible DWT, RCT/ICT multi-component transforms, the
+  MQ arithmetic coder, tier-1/tier-2 coding, and HTJ2K (Part 15) block decoding.
+- **Byte-exact against OpenJPEG C:** the decoder reproduces the C reference output
+  bit-for-bit on the fixture set (the one known deviation is a ±1 rounding
+  difference on some 9/7 lossy images — the same cross-platform float-association
+  difference OpenJPEG's own CI documents).
+- **Refactor in progress:** crate-wide `unsafe fn` count reduced ~34% from the
+  c2rust baseline; `#![deny(unsafe_op_in_unsafe_fn)]` is enforced. See
+  `REFACTOR_ROADMAP.md` for the phased plan and current state.
+
+## Building and testing
+
+```sh
+cargo build --release              # library + `openjp2` CLI
+cargo test                         # unit + integration tests, incl. both gates below
+bash tools/parity_check.sh         # 13-fixture byte-exact md5 gate vs the C reference
+```
+
+Two safety nets run under `cargo test` and must stay green after every change:
+
+- **Decode parity** (`tests/parity.rs` + `tools/parity_check.sh`): decodes each
+  fixture with the CLI and compares the md5 of the output PGM to a baseline
+  captured while byte-exact with C.
+- **Encode round-trip** (`tests/roundtrip.rs`, 9 configs): lossless
+  encode→decode must be bit-exact; covers grayscale/RGB, 8/12/16-bit, ±MCT, and
+  irreversible paths.
+
+## Usage
+
+CLI (`openjp2`) exposes the decode side:
+
+```sh
+target/release/openjp2 info   input.j2k                 # codestream / image info
+target/release/openjp2 decode input.j2k  output.pgm     # .pgm (gray) or .ppm (RGB)
+target/release/openjp2 decode input.jp2  output.ppm  --threads 4
+```
+
+The encode path is driven through the library API (and exercised by
+`tests/roundtrip.rs`). Library entry points live in
+`src/lib/openjp2/openjpeg.rs` (`opj_setup_decoder`, `opj_read_header`,
+`opj_decode`, `opj_setup_encoder`, `opj_encode`, …), retaining the upstream C API
+shape during the translation.
+
+## Architecture
+
+One Rust module per upstream `.c`/`.h` basename under `src/lib/openjp2/`: `j2k`
+(codestream), `jp2` (file format), `dwt` (wavelet), `mct` (color transform), `mqc`
+(arithmetic coder), `t1`/`t2` (tier-1/tier-2), `ht_dec` (HTJ2K), `tcd` (tile
+coder/decoder), `pi` (packet iterator), `tgt` (tag tree), `cio`/`bio` (I/O),
+`thread` (worker pool). The `openjp2` module is re-exported from `src/lib.rs`.
 
 ## Translation Source
 
