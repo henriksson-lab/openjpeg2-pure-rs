@@ -1387,38 +1387,30 @@ pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
 }
 
 /// Original C function: `opj_j2k_calculate_tp` (openjpeg/src/lib/openjp2/j2k.c:1806).
-pub unsafe fn opj_j2k_calculate_tp(
+pub fn opj_j2k_calculate_tp(
     cp: &mut opj_cp,
     p_nb_tiles: &mut u32,
     image: &openjpeg::opj_image,
 ) -> bool {
-    unsafe {
-        let l_nb_tiles = cp.tw * cp.th;
-        let mut tcp = cp.tcps;
+    let l_nb_tiles = cp.tw * cp.th;
 
-        *p_nb_tiles = 0;
+    *p_nb_tiles = 0;
 
-        let mut tileno = 0;
-        while tileno < l_nb_tiles {
-            let mut cur_totnum_tp = 0u32;
+    for tileno in 0..l_nb_tiles {
+        let mut cur_totnum_tp = 0u32;
 
-            pi::opj_pi_update_encoding_parameters(image, cp, tileno);
+        pi::opj_pi_update_encoding_parameters(image, cp, tileno);
 
-            let mut pino = 0;
-            while pino <= (*tcp).numpocs {
-                let tp_num = opj_j2k_get_num_tp(cp, pino, tileno);
-                *p_nb_tiles = (*p_nb_tiles).wrapping_add(tp_num);
-                cur_totnum_tp = cur_totnum_tp.wrapping_add(tp_num);
-                pino += 1;
-            }
-            (*tcp).m_nb_tile_parts = cur_totnum_tp;
-
-            tcp = tcp.add(1);
-            tileno += 1;
+        let numpocs = cp.tcps_storage[tileno as usize].numpocs;
+        for pino in 0..=numpocs {
+            let tp_num = opj_j2k_get_num_tp(cp, pino, tileno);
+            *p_nb_tiles = (*p_nb_tiles).wrapping_add(tp_num);
+            cur_totnum_tp = cur_totnum_tp.wrapping_add(tp_num);
         }
-
-        true
+        cp.tcps_storage[tileno as usize].m_nb_tile_parts = cur_totnum_tp;
     }
+
+    true
 }
 
 /// Original C function: `opj_j2k_write_soc` (openjpeg/src/lib/openjp2/j2k.c:1887).
@@ -11121,20 +11113,19 @@ pub unsafe fn opj_j2k_write_updated_tlm(
 }
 
 /// Original C function: `opj_j2k_init_info` (openjpeg/src/lib/openjp2/j2k.c:13473).
-pub unsafe fn opj_j2k_init_info(
+pub fn opj_j2k_init_info(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let _ = p_stream;
+    let _ = p_stream;
+    let _ = p_manager;
 
-        opj_j2k_calculate_tp(
-            &mut p_j2k.m_cp,
-            &mut p_j2k.m_specific_param.m_encoder.m_total_tile_parts,
-            p_j2k.m_private_image_storage.as_deref().unwrap(),
-        )
-    }
+    opj_j2k_calculate_tp(
+        &mut p_j2k.m_cp,
+        &mut p_j2k.m_specific_param.m_encoder.m_total_tile_parts,
+        p_j2k.m_private_image_storage.as_deref().unwrap(),
+    )
 }
 
 /// Original C function: `opj_j2k_create_tcd` (openjpeg/src/lib/openjp2/j2k.c:13538).
