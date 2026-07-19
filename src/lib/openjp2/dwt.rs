@@ -2377,13 +2377,14 @@ pub unsafe fn opj_v8dwt_interleave_h(
 }
 
 /// Original C function: `opj_v8dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:3174).
-pub unsafe fn opj_v8dwt_interleave_partial_h(
-    dwt: *mut V8DwtLocal,
+pub fn opj_v8dwt_interleave_partial_h(
+    dwt: &mut V8DwtLocal,
     sa: &mut sparse_array::SparseArrayInt32,
     sa_line: u32,
     remaining_height: u32,
 ) {
     unsafe {
+        let dwt: *mut V8DwtLocal = dwt;
         let mut i = 0;
         while i < remaining_height {
             let win_l_width = (*dwt).win_l_x1 - (*dwt).win_l_x0;
@@ -2476,13 +2477,14 @@ pub unsafe fn opj_v8dwt_interleave_v(
 }
 
 /// Original C function: `opj_v8dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:3222).
-pub unsafe fn opj_v8dwt_interleave_partial_v(
-    dwt: *mut V8DwtLocal,
+pub fn opj_v8dwt_interleave_partial_v(
+    dwt: &mut V8DwtLocal,
     sa: &mut sparse_array::SparseArrayInt32,
     sa_col: u32,
     nb_elts_read: u32,
 ) {
     unsafe {
+        let dwt: *mut V8DwtLocal = dwt;
         let win_l_height = (*dwt).win_l_x1 - (*dwt).win_l_x0;
         let win_h_height = (*dwt).win_h_x1 - (*dwt).win_h_x0;
         let dest_l_len = if win_l_height == 0 || nb_elts_read == 0 {
@@ -2588,8 +2590,9 @@ pub fn opj_v8dwt_decode_step2(
 }
 
 /// Original C function: `opj_v8dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:3432).
-pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
+pub fn opj_v8dwt_decode(dwt: &mut V8DwtLocal) {
     unsafe {
+        let dwt: *mut V8DwtLocal = dwt;
         let two_inv_k = 1.625_732_4_f32;
         let (dn, sn, cas) = ((*dwt).dn, (*dwt).sn, (*dwt).cas);
         let (win_l_x0, win_l_x1) = ((*dwt).win_l_x0, (*dwt).win_l_x1);
