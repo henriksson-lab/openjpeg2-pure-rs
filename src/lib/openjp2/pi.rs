@@ -1145,14 +1145,14 @@ pub unsafe fn opj_pi_create_decode<'a>(
 }
 
 /// Original C function: `opj_get_encoding_packet_count` (openjpeg/src/lib/openjp2/pi.c:1582).
-pub unsafe fn opj_get_encoding_packet_count(
+pub fn opj_get_encoding_packet_count(
     p_image: &openjpeg::opj_image,
     p_cp: &j2k::opj_cp,
     p_tile_no: u32,
 ) -> u32 {
     let encoding = opj_get_all_encoding_parameters(p_image, p_cp, p_tile_no, None);
-    let tcp = (p_cp.tcps as *const j2k::opj_tcp).add(p_tile_no as usize);
-    (*tcp).numlayers * encoding.max_prec * p_image.numcomps * encoding.max_res
+    let l_numlayers = p_cp.tcps_storage[p_tile_no as usize].numlayers;
+    l_numlayers * encoding.max_prec * p_image.numcomps * encoding.max_res
 }
 
 /// Original C function: `opj_pi_initialise_encode` (openjpeg/src/lib/openjp2/pi.c:1605).
