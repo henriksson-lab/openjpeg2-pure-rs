@@ -1133,7 +1133,7 @@ pub fn opj_dwt_encode_procedure(
                     let mut job = Box::new(DwtEncodeVJob {
                         v: DwtLocal {
                             mem: core::ptr::null_mut(),
-                            mem_storage: vec![0; l_data_size / size_of::<i32>()],
+                            mem_storage: vec![0; l_data_size],
                             dn,
                             sn,
                             cas: cas_col,
@@ -1183,7 +1183,7 @@ pub fn opj_dwt_encode_procedure(
                     let mut job = Box::new(DwtEncodeHJob {
                         h: DwtLocal {
                             mem: core::ptr::null_mut(),
-                            mem_storage: vec![0; l_data_size / size_of::<i32>()],
+                            mem_storage: vec![0; l_data_size],
                             dn,
                             sn,
                             cas: cas_row,
@@ -1442,7 +1442,7 @@ pub fn opj_dwt_decode_tile(
                     let mut job = Box::new(DwtDecodeHJob {
                         h: DwtLocal {
                             mem: core::ptr::null_mut(),
-                            mem_storage: vec![0; h_mem_size / size_of::<i32>()],
+                            mem_storage: vec![0; h_mem_size],
                             dn: h.dn,
                             sn: h.sn,
                             cas: h.cas,
@@ -1493,7 +1493,7 @@ pub fn opj_dwt_decode_tile(
                     let mut job = Box::new(DwtDecodeVJob {
                         v: DwtLocal {
                             mem: core::ptr::null_mut(),
-                            mem_storage: vec![0; h_mem_size / size_of::<i32>()],
+                            mem_storage: vec![0; h_mem_size],
                             dn: v.dn,
                             sn: v.sn,
                             cas: v.cas,
