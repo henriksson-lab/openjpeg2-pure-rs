@@ -1665,8 +1665,8 @@ pub unsafe fn opj_dwt_interleave_partial_v(
 }
 
 /// Original C function: `opj_dwt_decode_partial_1` (openjpeg/src/lib/openjp2/dwt.c:2508).
-pub unsafe fn opj_dwt_decode_partial_1(
-    a: *mut i32,
+pub fn opj_dwt_decode_partial_1(
+    a: &mut [i32],
     dn: i32,
     sn: i32,
     cas: i32,
@@ -1675,58 +1675,58 @@ pub unsafe fn opj_dwt_decode_partial_1(
     win_h_x0: i32,
     win_h_x1: i32,
 ) {
-    unsafe {
+    {
         macro_rules! s {
             ($i:expr) => {
-                *a.add(($i as usize) * 2)
+                a[($i as usize) * 2]
             };
         }
         macro_rules! d {
             ($i:expr) => {
-                *a.add((1 + ($i as usize) * 2) as usize)
+                a[1 + ($i as usize) * 2]
             };
         }
         macro_rules! s_ {
             ($i:expr) => {
                 if $i < 0 {
-                    *a
+                    a[0]
                 } else if $i >= sn {
-                    *a.add(((sn - 1) as usize) * 2)
+                    a[((sn - 1) as usize) * 2]
                 } else {
-                    *a.add(($i as usize) * 2)
+                    a[($i as usize) * 2]
                 }
             };
         }
         macro_rules! d_ {
             ($i:expr) => {
                 if $i < 0 {
-                    *a.add(1)
+                    a[1]
                 } else if $i >= dn {
-                    *a.add(1 + ((dn - 1) as usize) * 2)
+                    a[1 + ((dn - 1) as usize) * 2]
                 } else {
-                    *a.add(1 + ($i as usize) * 2)
+                    a[1 + ($i as usize) * 2]
                 }
             };
         }
         macro_rules! ss_ {
             ($i:expr) => {
                 if $i < 0 {
-                    *a
+                    a[0]
                 } else if $i >= dn {
-                    *a.add(((dn - 1) as usize) * 2)
+                    a[((dn - 1) as usize) * 2]
                 } else {
-                    *a.add(($i as usize) * 2)
+                    a[($i as usize) * 2]
                 }
             };
         }
         macro_rules! dd_ {
             ($i:expr) => {
                 if $i < 0 {
-                    *a.add(1)
+                    a[1]
                 } else if $i >= sn {
-                    *a.add(1 + ((sn - 1) as usize) * 2)
+                    a[1 + ((sn - 1) as usize) * 2]
                 } else {
-                    *a.add(1 + ($i as usize) * 2)
+                    a[1 + ($i as usize) * 2]
                 }
             };
         }
@@ -2240,7 +2240,7 @@ pub fn opj_dwt_decode_partial_tile(
                         win_hl_x1,
                     );
                     opj_dwt_decode_partial_1(
-                        h.mem,
+                        &mut h.mem_storage,
                         h.dn,
                         h.sn,
                         h.cas,
