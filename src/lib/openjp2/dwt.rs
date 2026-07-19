@@ -187,7 +187,6 @@ pub fn opj_dwt_deinterleave_h(a: &[i32], b: &mut [i32], dn: i32, sn: i32, cas: i
 // opj_dwt_decode_1/_1_) was dead in this translation (superseded by the idwt53
 // and v8 SIMD paths) and has been removed.
 
-
 /// Original C function: `opj_idwt53_h_cas0` (openjpeg/src/lib/openjp2/dwt.c:386).
 pub fn opj_idwt53_h_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
     // in_even = tiledp[k]; in_odd = tiledp[sn + k]
@@ -287,7 +286,6 @@ pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
         );
     }
 }
-
 
 /// Original C function: `opj_idwt53_v_cas0_mcols_SIMD` (openjpeg/src/lib/openjp2/dwt.c:773).
 pub unsafe fn opj_idwt53_v_cas0_mcols_simd(
@@ -616,7 +614,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row(
                     - ((*row.add((2 * i) as usize) + *row.add((2 * (i + 1)) as usize)) >> 1);
                 i += 1;
             }
-            if (width % 2) == 0 {
+            if width.is_multiple_of(2) {
                 *tmp.add((sn + i) as usize) =
                     *row.add((2 * i + 1) as usize) - *row.add((2 * i) as usize);
             }
@@ -655,7 +653,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row(
                 + ((*tmp.add((sn + i) as usize) + *tmp.add((sn + i + 1) as usize) + 2) >> 2);
             i += 1;
         }
-        if (width % 2) == 0 {
+        if width.is_multiple_of(2) {
             *row.add(i as usize) = *row.add((2 * i + 1) as usize)
                 + ((*tmp.add((sn + i) as usize) + *tmp.add((sn + i) as usize) + 2) >> 2);
         }
@@ -833,7 +831,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v(
                 }
                 i += 1;
             }
-            if (height % 2) == 0 {
+            if height.is_multiple_of(2) {
                 for c in 0..NB_ELTS_V8 {
                     let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
                     *d -= *tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
@@ -899,7 +897,7 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v(
             }
             i += 1;
         }
-        if (height % 2) == 0 {
+        if height.is_multiple_of(2) {
             for c in 0..NB_ELTS_V8 {
                 let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
                 *d += (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
@@ -2811,7 +2809,7 @@ pub unsafe fn opj_dwt_decode_tile_97(
                 j -= NB_ELTS_V8 as u32;
             }
         } else {
-            let mut num_jobs = (num_threads as u32) / 2.max(2);
+            let mut num_jobs = (num_threads as u32) / 2;
             if (rw / NB_ELTS_V8 as u32) < num_jobs {
                 num_jobs = rw / NB_ELTS_V8 as u32;
             }

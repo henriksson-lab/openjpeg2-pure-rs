@@ -1152,7 +1152,7 @@ pub fn opj_j2k_read_int32_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
 
 /// Original C function: `opj_j2k_read_float32_to_float` (openjpeg/src/lib/openjp2/j2k.c:1481).
 pub fn opj_j2k_read_float32_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
-    assert!(p_src_data.len() >= p_dest_data.len() * core::mem::size_of::<f32>());
+    assert!(p_src_data.len() >= std::mem::size_of_val(p_dest_data));
     for (src, dest) in p_src_data
         .chunks_exact(core::mem::size_of::<f32>())
         .zip(p_dest_data)
@@ -1185,7 +1185,7 @@ pub fn opj_j2k_read_int16_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32]) {
 
 /// Original C function: `opj_j2k_read_int32_to_int32` (openjpeg/src/lib/openjp2/j2k.c:1532).
 pub fn opj_j2k_read_int32_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32]) {
-    assert!(p_src_data.len() >= p_dest_data.len() * core::mem::size_of::<i32>());
+    assert!(p_src_data.len() >= std::mem::size_of_val(p_dest_data));
     for (src, dest) in p_src_data
         .chunks_exact(core::mem::size_of::<i32>())
         .zip(p_dest_data)
@@ -1240,7 +1240,7 @@ pub fn opj_j2k_write_float_to_int32(p_src_data: &[f32], p_dest_data: &mut [u8]) 
 
 /// Original C function: `opj_j2k_write_float_to_float` (openjpeg/src/lib/openjp2/j2k.c:1617).
 pub fn opj_j2k_write_float_to_float(p_src_data: &[f32], p_dest_data: &mut [u8]) {
-    assert!(p_dest_data.len() >= p_src_data.len() * core::mem::size_of::<f32>());
+    assert!(p_dest_data.len() >= std::mem::size_of_val(p_src_data));
     for (src, dest) in p_src_data
         .iter()
         .zip(p_dest_data.chunks_exact_mut(core::mem::size_of::<f32>()))
@@ -2726,7 +2726,7 @@ pub unsafe fn opj_j2k_read_tlm(
     let l_ptlm_size = l_sp.wrapping_add(1).wrapping_mul(2);
     let l_entry_size = l_ptlm_size.wrapping_add(l_st);
 
-    if p_header_size % l_entry_size != 0 {
+    if !p_header_size.is_multiple_of(l_entry_size) {
         l_tlm.m_is_invalid = true;
         p_manager.emit(
             event::EventKind::Warning,
@@ -5607,7 +5607,7 @@ pub unsafe fn opj_j2k_is_imf_compliant(
 
     match profile {
         OPJ_PROFILE_IMF_2K => {
-            if !(nl >= 1 && nl <= 5) {
+            if !(1..=5).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     c"IMF 2K profile requires 1 <= NL <= 5.\n",
@@ -5616,7 +5616,7 @@ pub unsafe fn opj_j2k_is_imf_compliant(
             }
         }
         OPJ_PROFILE_IMF_4K => {
-            if !(nl >= 1 && nl <= 6) {
+            if !(1..=6).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     c"IMF 4K profile requires 1 <= NL <= 6.\n",
@@ -5625,7 +5625,7 @@ pub unsafe fn opj_j2k_is_imf_compliant(
             }
         }
         OPJ_PROFILE_IMF_8K => {
-            if !(nl >= 1 && nl <= 7) {
+            if !(1..=7).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     c"IMF 8K profile requires 1 <= NL <= 7.\n",
@@ -5635,14 +5635,14 @@ pub unsafe fn opj_j2k_is_imf_compliant(
         }
         OPJ_PROFILE_IMF_2K_R => {
             if xtsiz >= 2048 {
-                if !(nl >= 1 && nl <= 5) {
+                if !(1..=5).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
                         c"IMF 2K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.\n",
                     );
                     ret = false;
                 }
-            } else if xtsiz >= 1024 && !(nl >= 1 && nl <= 4) {
+            } else if xtsiz >= 1024 && !(1..=4).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     c"IMF 2K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.\n",
@@ -5652,7 +5652,7 @@ pub unsafe fn opj_j2k_is_imf_compliant(
         }
         OPJ_PROFILE_IMF_4K_R => {
             if xtsiz >= 4096 {
-                if !(nl >= 1 && nl <= 6) {
+                if !(1..=6).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
                         c"IMF 4K_R profile requires 1 <= NL <= 6 for XTsiz >= 4096.\n",
@@ -5660,14 +5660,14 @@ pub unsafe fn opj_j2k_is_imf_compliant(
                     ret = false;
                 }
             } else if xtsiz >= 2048 {
-                if !(nl >= 1 && nl <= 5) {
+                if !(1..=5).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
                         c"IMF 4K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.\n",
                     );
                     ret = false;
                 }
-            } else if xtsiz >= 1024 && !(nl >= 1 && nl <= 4) {
+            } else if xtsiz >= 1024 && !(1..=4).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     c"IMF 4K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.\n",
@@ -5677,7 +5677,7 @@ pub unsafe fn opj_j2k_is_imf_compliant(
         }
         OPJ_PROFILE_IMF_8K_R => {
             if xtsiz >= 8192 {
-                if !(nl >= 1 && nl <= 7) {
+                if !(1..=7).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
                         c"IMF 8K_R profile requires 1 <= NL <= 7 for XTsiz >= 8192.\n",
@@ -5685,7 +5685,7 @@ pub unsafe fn opj_j2k_is_imf_compliant(
                     ret = false;
                 }
             } else if xtsiz >= 4096 {
-                if !(nl >= 1 && nl <= 6) {
+                if !(1..=6).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
                         c"IMF 8K_R profile requires 1 <= NL <= 6 for XTsiz >= 4096.\n",
@@ -5693,14 +5693,14 @@ pub unsafe fn opj_j2k_is_imf_compliant(
                     ret = false;
                 }
             } else if xtsiz >= 2048 {
-                if !(nl >= 1 && nl <= 5) {
+                if !(1..=5).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
                         c"IMF 8K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.\n",
                     );
                     ret = false;
                 }
-            } else if xtsiz >= 1024 && !(nl >= 1 && nl <= 4) {
+            } else if xtsiz >= 1024 && !(1..=4).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     c"IMF 8K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.\n",

@@ -116,7 +116,7 @@ pub struct EncodingParameters {
 pub unsafe fn opj_pi_next_lrcp(pi: &mut PiIterator<'_>) -> bool {
     let mut index: u32;
 
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         let mut manager = pi.manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -184,7 +184,7 @@ pub unsafe fn opj_pi_next_lrcp(pi: &mut PiIterator<'_>) -> bool {
 pub unsafe fn opj_pi_next_rlcp(pi: &mut PiIterator<'_>) -> bool {
     let mut index: u32;
 
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         let mut manager = pi.manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -252,7 +252,7 @@ pub unsafe fn opj_pi_next_rlcp(pi: &mut PiIterator<'_>) -> bool {
 pub unsafe fn opj_pi_next_rpcl(pi: &mut PiIterator<'_>) -> bool {
     let mut index: u32;
 
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         let mut manager = pi.manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -331,14 +331,16 @@ pub unsafe fn opj_pi_next_rpcl(pi: &mut PiIterator<'_>) -> bool {
                         pi.compno = pi.compno.wrapping_add(1);
                         continue;
                     }
-                    if !((pi.y as u64 % (((*comp).dy as u64) << rpy) == 0)
-                        || (pi.y == pi.ty0 && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
+                    if !((pi.y as u64).is_multiple_of(((*comp).dy as u64) << rpy)
+                        || (pi.y == pi.ty0
+                            && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
                     {
                         pi.compno = pi.compno.wrapping_add(1);
                         continue;
                     }
-                    if !((pi.x as u64 % (((*comp).dx as u64) << rpx) == 0)
-                        || (pi.x == pi.tx0 && (((trx0 as u64) << levelno) % (1u64 << rpx)) != 0))
+                    if !((pi.x as u64).is_multiple_of(((*comp).dx as u64) << rpx)
+                        || (pi.x == pi.tx0
+                            && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
                     {
                         pi.compno = pi.compno.wrapping_add(1);
                         continue;
@@ -399,7 +401,7 @@ pub unsafe fn opj_pi_next_pcrl(pi: &mut PiIterator<'_>) -> bool {
     let mut index: u32;
     let mut skip_current = 0;
 
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         let mut manager = pi.manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -479,14 +481,16 @@ pub unsafe fn opj_pi_next_pcrl(pi: &mut PiIterator<'_>) -> bool {
                         continue;
                     }
 
-                    if !((pi.y as u64 % (((*comp).dy as u64) << rpy) == 0)
-                        || (pi.y == pi.ty0 && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
+                    if !((pi.y as u64).is_multiple_of(((*comp).dy as u64) << rpy)
+                        || (pi.y == pi.ty0
+                            && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
                     {
                         pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
-                    if !((pi.x as u64 % (((*comp).dx as u64) << rpx) == 0)
-                        || (pi.x == pi.tx0 && (((trx0 as u64) << levelno) % (1u64 << rpx)) != 0))
+                    if !((pi.x as u64).is_multiple_of(((*comp).dx as u64) << rpx)
+                        || (pi.x == pi.tx0
+                            && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
                     {
                         pi.resno = pi.resno.wrapping_add(1);
                         continue;
@@ -552,7 +556,7 @@ pub unsafe fn opj_pi_next_pcrl(pi: &mut PiIterator<'_>) -> bool {
 pub unsafe fn opj_pi_next_cprl(pi: &mut PiIterator<'_>) -> bool {
     let mut index: u32;
 
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 >= pi.numcomps + 1 {
+    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         let mut manager = pi.manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -620,11 +624,12 @@ pub unsafe fn opj_pi_next_cprl(pi: &mut PiIterator<'_>) -> bool {
                         pi.resno = pi.resno.wrapping_add(1);
                         continue;
                     }
-                    if !((pi.y as u64 % (((*comp).dy as u64) << rpy) == 0)
-                        || (pi.y == pi.ty0 && (((try0 as u64) << levelno) % (1u64 << rpy)) != 0))
-                        || !((pi.x as u64 % (((*comp).dx as u64) << rpx) == 0)
+                    if !((pi.y as u64).is_multiple_of(((*comp).dy as u64) << rpy)
+                        || (pi.y == pi.ty0
+                            && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
+                        || !((pi.x as u64).is_multiple_of(((*comp).dx as u64) << rpx)
                             || (pi.x == pi.tx0
-                                && (((trx0 as u64) << levelno) % (1u64 << rpx)) != 0))
+                                && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
                         || (*res).pw == 0
                         || (*res).ph == 0
                         || trx0 == trx1

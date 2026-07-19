@@ -63,7 +63,7 @@ fn encode(image: &mut opj_image, irreversible: bool, use_mct: bool) -> Vec<u8> {
     params.cp_disto_alloc = true;
     params.irreversible = irreversible;
     params.tcp_mct = i8::from(use_mct); // 1 => apply the RGB->YCC transform
-    // Keep resolution levels within what the (single) tile can hold.
+                                        // Keep resolution levels within what the (single) tile can hold.
     let min_dim = image.x1.min(image.y1).max(1);
     params.numresolution = (min_dim.ilog2() as i32 + 1).clamp(1, 6);
 

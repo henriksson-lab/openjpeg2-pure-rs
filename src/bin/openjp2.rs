@@ -117,7 +117,11 @@ fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
             for x in 0..width {
                 let idx = y * width + x;
                 for (c, comp) in chans.iter().enumerate() {
-                    let adjust = if comp.sgnd != 0 { 1i32 << (prec - 1) } else { 0 };
+                    let adjust = if comp.sgnd != 0 {
+                        1i32 << (prec - 1)
+                    } else {
+                        0
+                    };
                     let v = (data[c][idx] + adjust).clamp(0, max);
                     if two_bytes {
                         row.push((v >> 8) as u8);
@@ -134,7 +138,11 @@ fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
         let comp = &comps[0];
         let prec = comp.prec;
         let max = ((1u32 << prec) - 1) as i32;
-        let adjust = if comp.sgnd != 0 { 1i32 << (prec - 1) } else { 0 };
+        let adjust = if comp.sgnd != 0 {
+            1i32 << (prec - 1)
+        } else {
+            0
+        };
         let gray = component_data(comp);
         let pixels = width * height;
         if gray.len() < pixels {

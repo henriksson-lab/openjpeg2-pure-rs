@@ -13,10 +13,12 @@ use std::process::Command;
 #[test]
 fn decode_parity_against_baseline() {
     let root = env!("CARGO_MANIFEST_DIR");
-    let testdata = std::env::var("OPJ_TESTDATA")
-        .unwrap_or_else(|_| format!("{root}/testdata/htj2k"));
+    let testdata =
+        std::env::var("OPJ_TESTDATA").unwrap_or_else(|_| format!("{root}/testdata/htj2k"));
     if !Path::new(&testdata).is_dir() {
-        eprintln!("skipping parity test: no fixtures at {testdata} (run tools/fetch_htj2k_testdata.sh)");
+        eprintln!(
+            "skipping parity test: no fixtures at {testdata} (run tools/fetch_htj2k_testdata.sh)"
+        );
         return;
     }
 
@@ -26,5 +28,8 @@ fn decode_parity_against_baseline() {
         .status()
         .expect("failed to run tools/parity_check.sh");
 
-    assert!(status.success(), "decode parity gate failed (see output above)");
+    assert!(
+        status.success(),
+        "decode parity gate failed (see output above)"
+    );
 }

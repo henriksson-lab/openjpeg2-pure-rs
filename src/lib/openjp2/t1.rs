@@ -1875,7 +1875,7 @@ pub fn opj_t1_allocate_buffers_line_1451(t1: &mut T1, w: u32, h: u32) {
     let bottom_row = (flags_height + 1) * flags_stride;
     t1.flags_storage[bottom_row..bottom_row + flags_stride].fill(border);
 
-    if h % 4 != 0 {
+    if !h.is_multiple_of(4) {
         let mut v = 0;
         if h % 4 == 1 {
             v |= T1_PI_1 | T1_PI_2 | T1_PI_3;
@@ -2460,16 +2460,14 @@ pub unsafe fn opj_t1_decode_cblk(
 
     if check_pterm {
         if pterm_has_remaining_bytes {
-            let _manager_guard =
-                thread::lock_manager(p_manager_mutex);
+            let _manager_guard = thread::lock_manager(p_manager_mutex);
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Warning,
                 c"PTERM check failure: remaining bytes in code block\n",
             );
         } else if t1.mqc.end_of_byte_stream_counter > 2 {
-            let _manager_guard =
-                thread::lock_manager(p_manager_mutex);
+            let _manager_guard = thread::lock_manager(p_manager_mutex);
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Warning,
