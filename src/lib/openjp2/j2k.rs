@@ -1760,12 +1760,7 @@ pub fn opj_j2k_read_siz(
     }
 
     image::opj_image_comp_header_update(l_image, l_cp);
-    // Safety: opj_j2k_allocate_tile_element_cstr_index still builds the
-    // cstr_index via raw pointers; the l_image/l_cp/l_default_tcp field
-    // borrows above have all ended here.
-    unsafe {
-        opj_j2k_allocate_tile_element_cstr_index(p_j2k);
-    }
+    opj_j2k_allocate_tile_element_cstr_index(p_j2k);
 
     p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MH;
 
@@ -9344,29 +9339,24 @@ pub fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_i
 }
 
 /// Original C function: `opj_j2k_allocate_tile_element_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11878).
-pub unsafe fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
-    unsafe {
-        let cstr_index = p_j2k.cstr_index;
-        let mut it_tile = 0;
+pub fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
+    let nb_of_tiles = p_j2k.m_cp.tw * p_j2k.m_cp.th;
+    let cstr_index = p_j2k.cstr_index_storage.as_deref_mut().unwrap();
 
-        (*cstr_index).nb_of_tiles = p_j2k.m_cp.tw * p_j2k.m_cp.th;
-        (*cstr_index).tile_index_storage.resize(
-            (*cstr_index).nb_of_tiles as usize,
-            openjpeg::opj_tile_index::default(),
-        );
-        (*cstr_index).tile_index = (*cstr_index).tile_index_storage.as_mut_ptr();
+    cstr_index.nb_of_tiles = nb_of_tiles;
+    cstr_index
+        .tile_index_storage
+        .resize(nb_of_tiles as usize, openjpeg::opj_tile_index::default());
+    cstr_index.tile_index = cstr_index.tile_index_storage.as_mut_ptr();
 
-        while it_tile < (*cstr_index).nb_of_tiles {
-            let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
-            (*tile_index).maxmarknum = 100;
-            (*tile_index).marknum = 0;
-            (*tile_index).marker_storage.resize(
-                (*tile_index).maxmarknum as usize,
-                openjpeg::opj_marker_info::default(),
-            );
-            (*tile_index).marker = (*tile_index).marker_storage.as_mut_ptr();
-            it_tile += 1;
-        }
+    for it_tile in 0..nb_of_tiles as usize {
+        let tile_index = &mut cstr_index.tile_index_storage[it_tile];
+        tile_index.maxmarknum = 100;
+        tile_index.marknum = 0;
+        tile_index
+            .marker_storage
+            .resize(tile_index.maxmarknum as usize, openjpeg::opj_marker_info::default());
+        tile_index.marker = tile_index.marker_storage.as_mut_ptr();
     }
 }
 
