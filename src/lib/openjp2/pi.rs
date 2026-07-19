@@ -793,7 +793,7 @@ pub fn opj_get_all_encoding_parameters(
 }
 
 /// Original C function: `opj_pi_create` (openjpeg/src/lib/openjp2/pi.c:1014).
-pub unsafe fn opj_pi_create<'a>(
+pub fn opj_pi_create<'a>(
     image: &openjpeg::opj_image,
     cp: &j2k::opj_cp,
     tileno: u32,
@@ -1051,7 +1051,7 @@ pub fn opj_pi_check_next_level(
 }
 
 /// Original C function: `opj_pi_create_decode` (openjpeg/src/lib/openjp2/pi.c:1388).
-pub unsafe fn opj_pi_create_decode<'a>(
+pub fn opj_pi_create_decode<'a>(
     p_image: &openjpeg::opj_image,
     p_cp: &j2k::opj_cp,
     p_tile_no: u32,
@@ -1160,7 +1160,7 @@ pub fn opj_get_encoding_packet_count(
 }
 
 /// Original C function: `opj_pi_initialise_encode` (openjpeg/src/lib/openjp2/pi.c:1605).
-pub unsafe fn opj_pi_initialise_encode<'a>(
+pub fn opj_pi_initialise_encode<'a>(
     p_image: &openjpeg::opj_image,
     p_cp: &mut j2k::opj_cp,
     p_tile_no: u32,
