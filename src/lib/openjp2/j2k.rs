@@ -1888,17 +1888,14 @@ pub fn opj_j2k_write_cod(
     offset += 1;
 
     l_remaining_size -= 9;
-    // Safety: opj_j2k_write_sp_cod_sp_coc is still an unsafe function.
-    let ok = unsafe {
-        opj_j2k_write_sp_cod_sp_coc(
-            p_j2k,
-            p_j2k.m_current_tile_number,
-            0,
-            &mut l_header_data[offset..],
-            &mut l_remaining_size,
-            p_manager,
-        )
-    };
+    let ok = opj_j2k_write_sp_cod_sp_coc(
+        p_j2k,
+        p_j2k.m_current_tile_number,
+        0,
+        &mut l_header_data[offset..],
+        &mut l_remaining_size,
+        p_manager,
+    );
     if !ok {
         p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
         return false;
@@ -2128,18 +2125,14 @@ pub fn opj_j2k_write_coc_in_memory(
     offset += 1;
 
     l_remaining_size -= 5 + l_comp_room;
-    // Safety: forwards p_j2k to the still-unsafe body writer; no aliasing since
-    // every earlier p_j2k read was copied into a local above.
-    let ok = unsafe {
-        opj_j2k_write_sp_cod_sp_coc(
-            p_j2k,
-            p_j2k.m_current_tile_number,
-            0,
-            &mut p_data[offset..],
-            &mut l_remaining_size,
-            p_manager,
-        )
-    };
+    let ok = opj_j2k_write_sp_cod_sp_coc(
+        p_j2k,
+        p_j2k.m_current_tile_number,
+        0,
+        &mut p_data[offset..],
+        &mut l_remaining_size,
+        p_manager,
+    );
     if !ok {
         return Err(J2kMarkerWriteError::CocBodyWriteFailed);
     }
@@ -8519,7 +8512,7 @@ pub fn opj_j2k_compare_sp_cod_sp_coc(
 }
 
 /// Original C function: `opj_j2k_write_SPCod_SPCoc` (openjpeg/src/lib/openjp2/j2k.c:10864).
-pub unsafe fn opj_j2k_write_sp_cod_sp_coc(
+pub fn opj_j2k_write_sp_cod_sp_coc(
     p_j2k: &mut opj_j2k,
     p_tile_no: u32,
     p_comp_no: u32,
@@ -8527,12 +8520,9 @@ pub unsafe fn opj_j2k_write_sp_cod_sp_coc(
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_cp = &mut p_j2k.m_cp;
-        let l_tcp = l_cp.tcps.add(p_tile_no as usize);
-        let l_tcp = &*l_tcp;
-        let l_tccp = &l_tcp.tccps_storage[p_comp_no as usize];
-        let mut offset = 0usize;
+    let l_tccp =
+        &p_j2k.m_cp.tcps_storage[p_tile_no as usize].tccps_storage[p_comp_no as usize];
+    let mut offset = 0usize;
 
         if *p_header_size < 5 || p_data.len() < 5 {
             p_manager.emit(
@@ -8578,8 +8568,7 @@ pub unsafe fn opj_j2k_write_sp_cod_sp_coc(
             *p_header_size -= l_tccp.numresolutions;
         }
 
-        true
-    }
+    true
 }
 
 /// Original C function: `opj_j2k_read_SPCod_SPCoc` (openjpeg/src/lib/openjp2/j2k.c:10933).
