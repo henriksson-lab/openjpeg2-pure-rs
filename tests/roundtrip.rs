@@ -1,4 +1,6 @@
 //! Encode -> decode round-trip tests.
+// Parallel-array index loops (orig vs decoded) read clearest as range loops here.
+#![allow(clippy::needless_range_loop)]
 //!
 //! Lossless (reversible) encoding is exactly invertible, so `decode(encode(x))`
 //! must reproduce `x` sample-for-sample. This guards the encode path (which the

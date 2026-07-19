@@ -1,3 +1,13 @@
+// Standalone DWT micro-benchmark (dev tool): it drives the library exactly as the
+// translated C harness does (passing &mut where the fn takes &, staged Default init)
+// and is not part of the library API surface.
+#![allow(
+    clippy::needless_pass_by_ref_mut,
+    clippy::needless_range_loop,
+    clippy::unnecessary_mut_passed,
+    clippy::field_reassign_with_default
+)]
+
 use openjp2::openjp2::{dwt, openjpeg, tcd, thread};
 use std::env;
 use std::ptr;
@@ -41,8 +51,8 @@ impl Args {
                 "-check" => args.check = true,
                 "-size" if i + 1 < argv.len() => {
                     args.size = argv[i + 1].parse().expect("invalid -size");
-                    args.offset_x = ((args.size as u32 + 1) / 2).wrapping_sub(1);
-                    args.offset_y = ((args.size as u32 + 1) / 2).wrapping_sub(1);
+                    args.offset_x = (args.size as u32).div_ceil(2).wrapping_sub(1);
+                    args.offset_y = (args.size as u32).div_ceil(2).wrapping_sub(1);
                     i += 1;
                 }
                 "-num_threads" if i + 1 < argv.len() => {
