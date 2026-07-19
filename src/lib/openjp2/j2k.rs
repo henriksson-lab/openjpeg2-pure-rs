@@ -3644,7 +3644,7 @@ pub unsafe fn opj_j2k_read_sod(
 
         opj_j2k_add_tlmarker(
             p_j2k.m_current_tile_number,
-            l_cstr_index,
+            &mut *l_cstr_index,
             J2K_MS_SOD,
             l_current_pos,
             p_j2k
@@ -6501,33 +6501,29 @@ pub fn opj_j2k_add_mhmarker(
 }
 
 /// Original C function: `opj_j2k_add_tlmarker` (openjpeg/src/lib/openjp2/j2k.c:8425).
-pub unsafe fn opj_j2k_add_tlmarker(
+pub fn opj_j2k_add_tlmarker(
     tileno: u32,
-    cstr_index: *mut openjpeg::opj_codestream_index,
+    cstr_index: &mut openjpeg::opj_codestream_index,
     type_: u32,
     pos: i64,
     len: u32,
 ) {
-    unsafe {
-        debug_assert!(!cstr_index.is_null());
-        debug_assert!(!(*cstr_index).tile_index.is_null());
-
-        let tile_index = (*cstr_index).tile_index.add(tileno as usize);
-        if ((*tile_index).marknum + 1) > (*tile_index).maxmarknum {
-            (*tile_index).maxmarknum += 100;
-            (*tile_index).marker_storage.resize(
-                (*tile_index).maxmarknum as usize,
-                openjpeg::opj_marker_info::default(),
-            );
-            (*tile_index).marker = (*tile_index).marker_storage.as_mut_ptr();
-        }
-
-        let marker = (*tile_index).marker.add((*tile_index).marknum as usize);
-        (*marker).type_ = type_ as u16;
-        (*marker).pos = pos;
-        (*marker).len = len as i32;
-        (*tile_index).marknum += 1;
+    let tile_index = &mut cstr_index.tile_index_storage[tileno as usize];
+    if (tile_index.marknum + 1) > tile_index.maxmarknum {
+        tile_index.maxmarknum += 100;
+        tile_index.marker_storage.resize(
+            tile_index.maxmarknum as usize,
+            openjpeg::opj_marker_info::default(),
+        );
+        tile_index.marker = tile_index.marker_storage.as_mut_ptr();
     }
+
+    let marknum = tile_index.marknum as usize;
+    let marker = &mut tile_index.marker_storage[marknum];
+    marker.type_ = type_ as u16;
+    marker.pos = pos;
+    marker.len = len as i32;
+    tile_index.marknum += 1;
 }
 
 /// Original C function: `opj_j2k_end_decompress` (openjpeg/src/lib/openjp2/j2k.c:8479).
@@ -7572,7 +7568,7 @@ pub unsafe fn opj_j2k_read_tile_header(
 
                 opj_j2k_add_tlmarker(
                     p_j2k.m_current_tile_number,
-                    p_j2k.cstr_index,
+                    &mut *p_j2k.cstr_index,
                     l_marker_handler.id,
                     p_stream.tell() - l_marker_size as i64 - 4,
                     l_marker_size + 4,
