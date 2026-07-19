@@ -1,4 +1,4 @@
-use openjp2::openjp2::{cio, event, j2k, jp2, openjpeg};
+use openjp2::openjp2::{api, openjpeg};
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -31,37 +31,6 @@ fn detect_format(path: &Path, data: &[u8]) -> Result<CodecFormat, String> {
             path.display()
         )),
     }
-}
-
-fn create_decoder(format: CodecFormat) -> Result<Box<openjpeg::opj_codec_private>, String> {
-    let payload = match format {
-        CodecFormat::J2k => {
-            let j2k = j2k::opj_j2k_create_decompress()
-                .ok_or("failed to create J2K decoder".to_string())?;
-            openjpeg::CodecPayload::J2k(j2k)
-        }
-        CodecFormat::Jp2 => {
-            let jp2 =
-                jp2::opj_jp2_create(true).ok_or("failed to create JP2 decoder".to_string())?;
-            openjpeg::CodecPayload::Jp2(jp2)
-        }
-    };
-
-    Ok(Box::new(openjpeg::opj_codec_private {
-        codec: payload,
-        m_event_reporter: Box::new(event::CallbackEventReporter {
-            callback: |kind, message| {
-                if matches!(kind, event::EventKind::Error | event::EventKind::Warning) {
-                    eprint!("{message}");
-                }
-            },
-        }),
-        is_decompressor: true,
-    }))
-}
-
-fn create_input_stream(data: Vec<u8>) -> Box<dyn cio::CodecStream> {
-    Box::new(cio::MemoryInputStream::new(data))
 }
 
 fn component_data(comp: &openjpeg::opj_image_comp) -> &[i32] {
@@ -173,23 +142,17 @@ fn decode(input_path: &Path, output_path: Option<&Path>, threads: i32) -> Result
     let data = fs::read(input_path)
         .map_err(|err| format!("failed to read {}: {err}", input_path.display()))?;
     let format = detect_format(input_path, &data)?;
-    let mut stream = create_input_stream(data);
-    let mut codec = create_decoder(format)?;
-    let mut parameters = openjpeg::opj_dparameters::default();
-    openjpeg::opj_set_default_decoder_parameters(&mut parameters);
-    openjpeg::opj_setup_decoder(&mut codec, &parameters).map_err(|err| format!("{err:?}"))?;
-    if threads != 0 {
-        openjpeg::opj_codec_set_threads(&mut codec, threads).map_err(|err| format!("{err:?}"))?;
-    }
 
-    let mut image = openjpeg::opj_read_header(stream.as_mut(), &mut codec)
-        .map_err(|err| format!("header read failed: {err:?}"))?
-        .ok_or_else(|| "decoder returned no image".to_string())?;
-
-    openjpeg::opj_decode(&mut codec, stream.as_mut(), &mut image)
-        .map_err(|err| format!("decode failed: {err:?}"))?;
-    openjpeg::opj_end_decompress(&mut codec, stream.as_mut())
-        .map_err(|err| format!("end decompress failed: {err:?}"))?;
+    // Thin client of the safe facade (roadmap P5).
+    let api_format = match format {
+        CodecFormat::J2k => api::Format::J2k,
+        CodecFormat::Jp2 => api::Format::Jp2,
+    };
+    let image = api::Decoder::new(api_format)
+        .map_err(|err| err.to_string())?
+        .with_threads(threads)
+        .decode(data)
+        .map_err(|err| format!("decode failed: {err}"))?;
 
     if let Some(output_path) = output_path {
         write_pnm(&image, output_path)?;
