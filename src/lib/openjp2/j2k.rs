@@ -3664,22 +3664,16 @@ pub unsafe fn opj_j2k_write_rgn(
 }
 
 /// Original C function: `opj_j2k_write_eoc` (openjpeg/src/lib/openjp2/j2k.c:5196).
-pub unsafe fn opj_j2k_write_eoc(
+pub fn opj_j2k_write_eoc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    cio::opj_write_bytes_be_buf(
-        core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_encoder.m_header_tile_data, 2),
-        J2K_MS_EOC,
-        2,
-    );
+    // The encoder header scratch always holds >= 2 bytes (SOC wrote into it first).
+    let buf = &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage;
+    cio::opj_write_bytes_be_buf(&mut buf[..2], J2K_MS_EOC, 2);
 
-    if p_stream.write(
-        core::slice::from_raw_parts(p_j2k.m_specific_param.m_encoder.m_header_tile_data, 2),
-        p_manager,
-    ) != Ok(2)
-    {
+    if p_stream.write(&buf[..2], p_manager) != Ok(2) {
         return false;
     }
 
