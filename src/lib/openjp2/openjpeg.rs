@@ -1049,7 +1049,7 @@ pub fn opj_decode(
                 p_image,
                 &mut *l_codec.m_event_reporter,
             )
-        },
+        }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1099,7 +1099,7 @@ pub fn opj_set_decode_area(
                 p_end_y,
                 &mut *l_codec.m_event_reporter,
             )
-        },
+        }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1169,7 +1169,7 @@ pub fn opj_decode_tile_data(
                 p_stream,
                 &mut *l_codec.m_event_reporter,
             )
-        },
+        }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1213,7 +1213,7 @@ pub fn opj_get_decoded_tile(
                 &mut *l_codec.m_event_reporter,
                 tile_index,
             )
-        },
+        }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1245,7 +1245,7 @@ pub fn opj_set_decoded_resolution_factor(
                 res_factor,
                 &mut *l_codec.m_event_reporter,
             )
-        },
+        }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1377,7 +1377,7 @@ pub fn opj_encoder_set_extra_options(
                 options,
                 &mut *l_codec.m_event_reporter,
             )
-        },
+        }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1410,14 +1410,12 @@ pub fn opj_start_compress(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => {
-            jp2::opj_jp2_start_compress(
-                jp2.as_mut(),
-                p_stream,
-                p_image,
-                &mut *l_codec.m_event_reporter,
-            )
-        },
+        CodecPayload::Jp2(jp2) => jp2::opj_jp2_start_compress(
+            jp2.as_mut(),
+            p_stream,
+            p_image,
+            &mut *l_codec.m_event_reporter,
+        ),
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1449,7 +1447,7 @@ pub fn opj_encode(
             // remain owned by `opj_codec_private`; the stream reference is converted
             // only for the remaining translated JP2 boundary.
             jp2::opj_jp2_encode(jp2.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
-        },
+        }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
@@ -1589,7 +1587,7 @@ pub fn opj_write_tile(
                 p_stream,
                 &mut *l_codec.m_event_reporter,
             )
-        },
+        }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 

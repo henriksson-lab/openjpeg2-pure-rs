@@ -587,7 +587,10 @@ pub fn opj_jp2_check_color(
         while nr_channels > 0 {
             let found = (0..n as usize).any(|i| cdef.info_storage[i].cn as u32 == nr_channels - 1);
             if !found {
-                p_manager.emit(event::EventKind::Error, c"Incomplete channel definitions.\n");
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Incomplete channel definitions.\n",
+                );
                 return false;
             }
             nr_channels -= 1;
@@ -641,7 +644,10 @@ pub fn opj_jp2_check_color(
 
         for i in 0..nr_channels {
             if !pcol_usage[i] && pclr.cmap_storage[i].mtyp != 0 {
-                p_manager.emit(event::EventKind::Error, c"Component doesn't have a mapping.\n");
+                p_manager.emit(
+                    event::EventKind::Error,
+                    c"Component doesn't have a mapping.\n",
+                );
                 is_sane = false;
             }
         }
@@ -827,8 +833,12 @@ pub fn opj_jp2_read_pclr(
     jp2_pclr
         .entries_storage
         .resize(nr_channels as usize * nr_entries as usize, 0);
-    jp2_pclr.channel_size_storage.resize(nr_channels as usize, 0);
-    jp2_pclr.channel_sign_storage.resize(nr_channels as usize, 0);
+    jp2_pclr
+        .channel_size_storage
+        .resize(nr_channels as usize, 0);
+    jp2_pclr
+        .channel_sign_storage
+        .resize(nr_channels as usize, 0);
     jp2_pclr.entries = jp2_pclr.entries_storage.as_mut_ptr();
     jp2_pclr.channel_size = jp2_pclr.channel_size_storage.as_mut_ptr();
     jp2_pclr.channel_sign = jp2_pclr.channel_sign_storage.as_mut_ptr();
@@ -884,7 +894,10 @@ pub fn opj_jp2_read_cmap(
 
     let nr_channels = pclr.nr_channels;
     if p_cmap_header_size < nr_channels as u32 * 4 {
-        p_manager.emit(event::EventKind::Error, c"Insufficient data for CMAP box.\n");
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Insufficient data for CMAP box.\n",
+        );
         return false;
     }
 
@@ -1596,77 +1609,73 @@ pub fn opj_jp2_setup_end_header_reading(jp2: &mut opj_jp2) {
 }
 
 /// Original C function: `opj_jp2_default_validation` (openjpeg/src/lib/openjp2/jp2.c:2205).
-pub unsafe fn opj_jp2_default_validation(
+pub fn opj_jp2_default_validation(
     jp2: &mut opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let mut l_is_valid = true;
+    let mut l_is_valid = true;
 
-        if jp2.jp2_state != JP2_STATE_NONE {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid JP2 codec state for validation\n",
-            );
-            l_is_valid = false;
-        }
-        if jp2.jp2_img_state != JP2_IMG_STATE_NONE {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid JP2 image state for validation\n",
-            );
-            l_is_valid = false;
-        }
-        if jp2.j2k.is_none() {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Missing J2K codec in JP2 validation\n",
-            );
-            l_is_valid = false;
-        }
-        if jp2.m_procedure_list.is_none() {
-            p_manager.emit(event::EventKind::Error, c"Missing JP2 procedure list\n");
-            l_is_valid = false;
-        }
-        if jp2.m_validation_list.is_none() {
-            p_manager.emit(event::EventKind::Error, c"Missing JP2 validation list\n");
-            l_is_valid = false;
-        }
-        if jp2.numcl == 0 || jp2.h == 0 || jp2.w == 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid JP2 image dimensions or component count\n",
-            );
-            l_is_valid = false;
-        }
-        let mut i = 0u32;
-        while i < jp2.numcomps {
-            if ((*jp2.comps.add(i as usize)).bpcc & 0x7f) >= 38 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Invalid JP2 component precision\n",
-                );
-                l_is_valid = false;
-            }
-            i += 1;
-        }
-        if jp2.meth == 0 || jp2.meth >= 3 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid JP2 colour specification method\n",
-            );
-            l_is_valid = false;
-        }
-        if !cio.has_seek() {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"JP2 validation requires a seekable stream\n",
-            );
-            l_is_valid = false;
-        }
-        l_is_valid
+    if jp2.jp2_state != JP2_STATE_NONE {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Invalid JP2 codec state for validation\n",
+        );
+        l_is_valid = false;
     }
+    if jp2.jp2_img_state != JP2_IMG_STATE_NONE {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Invalid JP2 image state for validation\n",
+        );
+        l_is_valid = false;
+    }
+    if jp2.j2k.is_none() {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Missing J2K codec in JP2 validation\n",
+        );
+        l_is_valid = false;
+    }
+    if jp2.m_procedure_list.is_none() {
+        p_manager.emit(event::EventKind::Error, c"Missing JP2 procedure list\n");
+        l_is_valid = false;
+    }
+    if jp2.m_validation_list.is_none() {
+        p_manager.emit(event::EventKind::Error, c"Missing JP2 validation list\n");
+        l_is_valid = false;
+    }
+    if jp2.numcl == 0 || jp2.h == 0 || jp2.w == 0 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Invalid JP2 image dimensions or component count\n",
+        );
+        l_is_valid = false;
+    }
+    for i in 0..jp2.numcomps as usize {
+        if (jp2.comps_storage[i].bpcc & 0x7f) >= 38 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Invalid JP2 component precision\n",
+            );
+            l_is_valid = false;
+        }
+    }
+    if jp2.meth == 0 || jp2.meth >= 3 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Invalid JP2 colour specification method\n",
+        );
+        l_is_valid = false;
+    }
+    if !cio.has_seek() {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"JP2 validation requires a seekable stream\n",
+        );
+        l_is_valid = false;
+    }
+    l_is_valid
 }
 
 /// Original C function: `opj_jp2_read_header_procedure` (openjpeg/src/lib/openjp2/jp2.c:2262).
@@ -1955,7 +1964,10 @@ pub fn opj_jp2_read_ftyp(
         return false;
     }
     if p_header_size < 8 {
-        p_manager.emit(event::EventKind::Error, c"Error with FTYP signature Box size\n");
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error with FTYP signature Box size\n",
+        );
         return false;
     }
 
@@ -1967,7 +1979,10 @@ pub fn opj_jp2_read_ftyp(
 
     let l_remaining_bytes = p_header_size - 8;
     if (l_remaining_bytes & 0x3) != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error with FTYP signature Box size\n");
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error with FTYP signature Box size\n",
+        );
         return false;
     }
 
@@ -2356,18 +2371,24 @@ pub unsafe fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
 }
 
 /// Original C function: `jp2_dump` (openjpeg/src/lib/openjp2/jp2.c:3197).
-pub unsafe fn jp2_dump(p_jp2: &mut opj_jp2, flag: i32, out_stream: &mut dyn Write) {
-    unsafe { j2k::j2k_dump(p_jp2.j2k.as_mut().unwrap().as_mut(), flag, out_stream) }
+pub fn jp2_dump(p_jp2: &mut opj_jp2, flag: i32, out_stream: &mut dyn Write) {
+    let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: j2k_dump is still an unsafe function.
+    unsafe { j2k::j2k_dump(j2k, flag, out_stream) }
 }
 
 /// Original C function: `jp2_get_cstr_index` (openjpeg/src/lib/openjp2/jp2.c:3207).
-pub unsafe fn jp2_get_cstr_index(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_index> {
-    unsafe { j2k::j2k_get_cstr_index(p_jp2.j2k.as_mut().unwrap().as_mut()) }
+pub fn jp2_get_cstr_index(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_index> {
+    let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: j2k_get_cstr_index is still an unsafe function.
+    unsafe { j2k::j2k_get_cstr_index(j2k) }
 }
 
 /// Original C function: `jp2_get_cstr_info` (openjpeg/src/lib/openjp2/jp2.c:3212).
-pub unsafe fn jp2_get_cstr_info(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_info_v2> {
-    unsafe { j2k::j2k_get_cstr_info(p_jp2.j2k.as_mut().unwrap().as_mut()) }
+pub fn jp2_get_cstr_info(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_info_v2> {
+    let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: j2k_get_cstr_info is still an unsafe function.
+    unsafe { j2k::j2k_get_cstr_info(j2k) }
 }
 
 /// Original C function: `opj_jp2_set_decoded_resolution_factor` (openjpeg/src/lib/openjp2/jp2.c:3217).
