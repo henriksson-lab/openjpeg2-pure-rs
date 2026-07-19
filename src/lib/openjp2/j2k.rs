@@ -2408,52 +2408,52 @@ pub fn opj_j2k_get_max_qcc_size(p_j2k: &mut opj_j2k) -> u32 {
 }
 
 /// Original C function: `opj_j2k_read_qcc` (openjpeg/src/lib/openjp2/j2k.c:3211).
-pub unsafe fn opj_j2k_read_qcc(
+pub fn opj_j2k_read_qcc(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
-        let l_num_comp = l_image.numcomps;
-        let mut p_header_size = p_header_data.len() as u32;
-        let mut offset = 0usize;
-        let comp_room = if l_num_comp <= 256 { 1 } else { 2 };
+    let l_num_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+    let mut p_header_size = p_header_data.len() as u32;
+    let mut offset = 0usize;
+    let comp_room = if l_num_comp <= 256 { 1 } else { 2 };
 
-        if p_header_size < comp_room {
-            p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
-            return 0;
-        }
-        let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], comp_room);
-        offset += comp_room as usize;
-        p_header_size -= comp_room;
-        if l_comp_no >= l_image.numcomps {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid component number regarding the number of components\n",
-            );
-            return 0;
-        }
+    if p_header_size < comp_room {
+        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+        return 0;
+    }
+    let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], comp_room);
+    offset += comp_room as usize;
+    p_header_size -= comp_room;
+    if l_comp_no >= l_num_comp {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Invalid component number regarding the number of components\n",
+        );
+        return 0;
+    }
 
-        if opj_j2k_read_s_qcd_s_qcc(
+    // Safety: opj_j2k_read_s_qcd_s_qcc is still an unsafe function.
+    let ok = unsafe {
+        opj_j2k_read_s_qcd_s_qcc(
             p_j2k,
             l_comp_no,
             &p_header_data[offset..],
             &mut p_header_size,
             p_manager,
-        ) == 0
-        {
-            p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
-            return 0;
-        }
-
-        if p_header_size != 0 {
-            p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
-            return 0;
-        }
-
-        1
+        )
+    };
+    if ok == 0 {
+        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+        return 0;
     }
+
+    if p_header_size != 0 {
+        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+        return 0;
+    }
+
+    1
 }
 
 /// Original C function: `opj_j2k_write_poc` (openjpeg/src/lib/openjp2/j2k.c:3291).
