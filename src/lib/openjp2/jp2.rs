@@ -1159,23 +1159,24 @@ pub unsafe fn opj_jp2_apply_color_postprocessing(
 }
 
 /// Original C function: `opj_jp2_decode` (openjpeg/src/lib/openjp2/jp2.c:1631).
-pub unsafe fn opj_jp2_decode(
+pub fn opj_jp2_decode(
     jp2: &mut opj_jp2,
     p_stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let j2k = jp2.j2k.as_mut().unwrap().as_mut();
-        if !j2k::opj_j2k_decode(j2k, p_stream, p_image, p_manager) {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Failed to decode the codestream in the JP2 file\n",
-            );
-            return false;
-        }
-        opj_jp2_apply_color_postprocessing(jp2, p_image, p_manager)
+    let j2k = jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: opj_j2k_decode is still an unsafe function.
+    let ok = unsafe { j2k::opj_j2k_decode(j2k, p_stream, p_image, p_manager) };
+    if !ok {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Failed to decode the codestream in the JP2 file\n",
+        );
+        return false;
     }
+    // Safety: opj_jp2_apply_color_postprocessing is still an unsafe function.
+    unsafe { opj_jp2_apply_color_postprocessing(jp2, p_image, p_manager) }
 }
 
 /// Original C function: `opj_jp2_write_jp2h` (openjpeg/src/lib/openjp2/jp2.c:1650).
@@ -2240,19 +2241,14 @@ pub fn opj_jp2_setup_header_reading(jp2: &mut opj_jp2) {
 }
 
 /// Original C function: `opj_jp2_read_tile_header` (openjpeg/src/lib/openjp2/jp2.c:2990).
-pub unsafe fn opj_jp2_read_tile_header(
+pub fn opj_jp2_read_tile_header(
     p_jp2: &mut opj_jp2,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<openjpeg::TileHeader, ()> {
-    unsafe {
-        j2k::opj_j2k_read_tile_header(
-            p_jp2.j2k.as_mut().unwrap().as_mut(),
-            true,
-            p_stream,
-            p_manager,
-        )
-    }
+    let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: opj_j2k_read_tile_header is still an unsafe function.
+    unsafe { j2k::opj_j2k_read_tile_header(j2k, true, p_stream, p_manager) }
 }
 
 /// Original C function: `opj_jp2_write_tile` (openjpeg/src/lib/openjp2/jp2.c:3014).
@@ -2270,17 +2266,16 @@ pub unsafe fn opj_jp2_write_tile(
 }
 
 /// Original C function: `opj_jp2_decode_tile` (openjpeg/src/lib/openjp2/jp2.c:3027).
-pub unsafe fn opj_jp2_decode_tile(
+pub fn opj_jp2_decode_tile(
     p_jp2: &mut opj_jp2,
     p_tile_index: u32,
     p_data: Option<&mut [u8]>,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        j2k::opj_j2k_decode_tile(j2k, p_tile_index, p_data, p_stream, p_manager)
-    }
+    let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: opj_j2k_decode_tile is still an unsafe function.
+    unsafe { j2k::opj_j2k_decode_tile(j2k, p_tile_index, p_data, p_stream, p_manager) }
 }
 
 /// Original C function: `opj_jp2_set_decoded_components` (openjpeg/src/lib/openjp2/jp2.c:3107).
@@ -2294,7 +2289,7 @@ pub fn opj_jp2_set_decoded_components(
 }
 
 /// Original C function: `opj_jp2_set_decode_area` (openjpeg/src/lib/openjp2/jp2.c:3117).
-pub unsafe fn opj_jp2_set_decode_area(
+pub fn opj_jp2_set_decode_area(
     p_jp2: &mut opj_jp2,
     p_image: &mut openjpeg::opj_image,
     p_start_x: i32,
@@ -2303,8 +2298,9 @@ pub unsafe fn opj_jp2_set_decode_area(
     p_end_y: i32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: opj_j2k_set_decode_area is still an unsafe function.
     unsafe {
-        let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
         j2k::opj_j2k_set_decode_area(
             j2k, p_image, p_start_x, p_start_y, p_end_x, p_end_y, p_manager,
         )
@@ -2312,28 +2308,29 @@ pub unsafe fn opj_jp2_set_decode_area(
 }
 
 /// Original C function: `opj_jp2_get_tile` (openjpeg/src/lib/openjp2/jp2.c:3128).
-pub unsafe fn opj_jp2_get_tile(
+pub fn opj_jp2_get_tile(
     p_jp2: &mut opj_jp2,
     p_stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
     tile_index: u32,
 ) -> bool {
-    unsafe {
+    p_manager.emit(
+        event::EventKind::Warning,
+        c"JP2 boxes after the codestream will not be read by this function.\n",
+    );
+    let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+    // Safety: opj_j2k_get_tile is still an unsafe function.
+    let ok = unsafe { j2k::opj_j2k_get_tile(j2k, p_stream, p_image, p_manager, tile_index) };
+    if !ok {
         p_manager.emit(
-            event::EventKind::Warning,
-            c"JP2 boxes after the codestream will not be read by this function.\n",
+            event::EventKind::Error,
+            c"Failed to decode the codestream in the JP2 file\n",
         );
-        let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        if !j2k::opj_j2k_get_tile(j2k, p_stream, p_image, p_manager, tile_index) {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Failed to decode the codestream in the JP2 file\n",
-            );
-            return false;
-        }
-        opj_jp2_apply_color_postprocessing(p_jp2, p_image, p_manager)
+        return false;
     }
+    // Safety: opj_jp2_apply_color_postprocessing is still an unsafe function.
+    unsafe { opj_jp2_apply_color_postprocessing(p_jp2, p_image, p_manager) }
 }
 
 /// Original C function: `opj_jp2_create` (openjpeg/src/lib/openjp2/jp2.c:3155).

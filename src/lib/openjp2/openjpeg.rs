@@ -1039,7 +1039,7 @@ pub fn opj_decode(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; stream/image references are
             // converted only for the remaining translated JP2 boundary.
@@ -1086,7 +1086,7 @@ pub fn opj_set_decode_area(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; the image reference is
             // converted only for the remaining translated JP2 boundary.
@@ -1127,7 +1127,7 @@ pub fn opj_read_tile_header(
             )
         }
         .map_err(|()| OpenJpegError::TileHeaderReadFailed),
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             jp2::opj_jp2_read_tile_header(jp2.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
         }
         .map_err(|()| OpenJpegError::TileHeaderReadFailed),
@@ -1159,7 +1159,7 @@ pub fn opj_decode_tile_data(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
             jp2::opj_jp2_decode_tile(
@@ -1202,7 +1202,7 @@ pub fn opj_get_decoded_tile(
                 tile_index,
             )
         },
-        CodecPayload::Jp2(jp2) => unsafe {
+        CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; stream/image references are
             // converted only for the remaining translated JP2 boundary.
