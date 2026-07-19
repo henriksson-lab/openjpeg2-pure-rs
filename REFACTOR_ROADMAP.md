@@ -79,6 +79,15 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       dwt/t1 dispatchers) must keep using `data`/`data_win` until `opj_tcd` gets a real
       owned-buffer model — do **not** blind-swap them to `data_storage[..]` (a naive
       attempt failed round-trip 9/9 and was reverted).
+    - **Root cause diagnosed (instrumented, not guessed):** on the **encode** path
+      `j2k.rs:10482` does `(*l_tilec).data = (*l_img_comp).data; owns_data = false` —
+      the tile component **aliases the source image component's buffer** (zero-copy),
+      so at `dc_level_shift_encode` time `data_storage.len() == 0` and `data` points
+      into `image.comps[c].data_storage`. On **decode**, `data` is the tile's own
+      `data_storage` (via `opj_alloc_tile_component_data`). So the owned-buffer model
+      must branch on `owns_data`: encode walks `image_comp.data_storage`, decode walks
+      `tilec.data_storage`. That is the concrete, verified fix path — a real refactor
+      of the buffer ownership, not a mechanical index swap.
     **Refined understanding of the c2rust `*mut T` + `Vec` storage pattern:**
     - When the raw `field` is just a cached `field_storage.as_mut_ptr()`, code that
       does `(*field.add(i)).x` can be rewritten as `field_storage[i].x` — **safe,
