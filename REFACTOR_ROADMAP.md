@@ -162,15 +162,29 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       `move_data_from_codec_to_output_image`, `update_rates` (rate tables via
       tcps_storage), the SPCod/SQcd **read** body parsers
       (`read_sp_cod_sp_coc`/`read_s_qcd_s_qcc`) via the scoped `&mut tccp`
-      select, and the whole **SIZ** path (`read_siz` — 278 lines, disjoint
+      select, the whole **SIZ** path (`read_siz` — 278 lines, disjoint
       `&mut` field borrows + storage indexing — plus
-      `allocate_tile_element_cstr_index`)). **Crate-wide `unsafe fn` count
-      435 → 154 (~65%), spurious sweep at a fixpoint (re-scanned crate-wide).**
-      Remaining j2k unsafe is the harder tier: raw C-string fields
-      (`m_cp.comment` in `write_com`), thinly gate-covered marker writers
-      (tlm/rgn/mct-mcc-mco/cbd records), the `read_*` markers that alias `default_tcp`,
-      the tlm-offset **raw cursor** users (`update_tlm`/`write_sot`), and the
-      structural lifetime cases (borrowed `image`/stream). `j2k_get_cstr_info` is
+      `allocate_tile_element_cstr_index`), `set_decoded_resolution_factor`,
+      the **TLM SOT-offset cursor** converted from a raw pointer to a `usize`
+      index (unblocking `update_tlm`/`write_tlm`/`write_rgn`), `write_com`
+      (comment_storage slice), `read_unk`, and **`build_tp_index_from_tlm`**
+      (probed: 12/14 fixtures exercise it). **Crate-wide `unsafe fn` count
+      435 → 147 (~66%), spurious sweep at a fixpoint (re-scanned crate-wide).**
+      Remaining j2k unsafe is the harder tier: the **MCT / Part-2 marker
+      family** (read/write mct-mcc-mco/cbd records, `add_mct`,
+      `setup_mct_encoding`) — none of which any fixture exercises, so they are
+      **unverifiable** and deliberately left; the **raw-ptr-arg orchestrators**
+      (`decode`/`encode`/`get_tile`/`write_tile`/`pre_write_tile`/
+      `post_write_tile`/`write_first_tile_part`/`write_all_tile_parts`/
+      `read_tile_header`/`decode_tile`/`decode_tiles`/`decode_one_tile`/
+      `read_header_procedure`/`write_sod`) that forward a raw `*mut cstr_index`/
+      `cstr_info` to the tcd encode/decode entry points — these need the tcd API
+      arg retyped (`*mut` → `Option<&mut>`) first (P4); the encode sample-buffer
+      data-walk (`get_tile_data`); `setup_encoder` (large); `create_tcd` /
+      `copy_default_tcp_and_create_tcd` (the latter genuinely needs its block);
+      and `write_sot` (still uses the header buffer + tlm bookkeeping). `write_com`
+      and the tlm-offset cursor users (`update_tlm`/`write_tlm`/`write_rgn`) are
+      now DONE. `j2k_get_cstr_info` is
       left unsafe on purpose: it faithfully reproduces a C byte-count quirk
       (`memcpy(dst, tccp->prch, numresolutions)` — copies `numresolutions` *bytes*
       out of a `Vec<u32>`), which is fiddly to re-express safely and sits on a
