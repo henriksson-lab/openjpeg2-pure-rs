@@ -2561,6 +2561,9 @@ pub fn opj_tcd_t1_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
             } else {
                 (&mct::opj_mct_get_mct_norms()[..], 3)
             }
+        } else if tcp.mct_norms.is_null() {
+            // No MCT norms (null in C) → empty slice; getwmsedec treats it as absent.
+            (&[][..], (*image_ptr).numcomps)
         } else {
             (
                 core::slice::from_raw_parts(tcp.mct_norms, (*image_ptr).numcomps as usize),

@@ -2729,7 +2729,13 @@ pub fn opj_t1_encode_cblks(
 ) -> bool {
     // `mct_norms` is stored in the (thread-shared) job as a raw ptr + count and
     // reconstructed at the processor; it outlives the pool wait below.
-    let mct_norms_ptr = mct_norms.as_ptr();
+    // Store NULL for an empty (no-MCT) slice so the thread processor's is_null()
+    // check matches C — an empty slice's as_ptr() is dangling-but-non-null.
+    let mct_norms_ptr = if mct_norms.is_empty() {
+        core::ptr::null()
+    } else {
+        mct_norms.as_ptr()
+    };
     unsafe {
         let mut ret = true;
         let tile_distortion = NonNull::from(&mut tile.distotile);
