@@ -972,7 +972,11 @@ macro_rules! j2k_procedure {
                 stream: &mut dyn cio::CodecStream,
                 events: &mut dyn event::EventReporter,
             ) -> Result<(), function_list::ProcedureError> {
-                if unsafe { $function(codec, stream, events) } {
+                // Some wrapped procedures are safe fns, others are still `unsafe fn`;
+                // the block covers both, so unused_unsafe is expected for the safe ones.
+                #[allow(unused_unsafe)]
+                let ok = unsafe { $function(codec, stream, events) };
+                if ok {
                     Ok(())
                 } else {
                     Err(function_list::ProcedureError)
@@ -2435,14 +2439,14 @@ pub unsafe fn opj_j2k_read_qcc(
 }
 
 /// Original C function: `opj_j2k_write_poc` (openjpeg/src/lib/openjp2/j2k.c:3291).
-pub unsafe fn opj_j2k_write_poc(
+pub fn opj_j2k_write_poc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+    let tile = p_j2k.m_current_tile_number as usize;
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-    let l_nb_poc = 1u32.wrapping_add((*l_tcp).numpocs);
+    let l_nb_poc = 1u32.wrapping_add(p_j2k.m_cp.tcps_storage[tile].numpocs);
     let l_poc_room = if l_nb_comp <= 256 { 1 } else { 2 };
     let l_poc_size = 4u32
         .wrapping_add((5u32.wrapping_add(2u32.wrapping_mul(l_poc_room))).wrapping_mul(l_nb_poc));
@@ -2460,26 +2464,16 @@ pub unsafe fn opj_j2k_write_poc(
         p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_poc_size;
     }
 
-    let _l_written_size = opj_j2k_write_poc_in_memory(
-        p_j2k,
-        core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_poc_size as usize,
-        ),
-    );
+    // Move the header scratch out so write_poc_in_memory can take &mut p_j2k
+    // without aliasing it; the heap buffer (and m_header_tile_data) is preserved
+    // across the move and restored below.
+    let mut buf = core::mem::take(&mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage);
+    let _l_written_size = opj_j2k_write_poc_in_memory(p_j2k, &mut buf[..l_poc_size as usize]);
+    let write_ok =
+        p_stream.write(&buf[..l_poc_size as usize], p_manager) == Ok(l_poc_size as usize);
+    p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage = buf;
 
-    if p_stream.write(
-        core::slice::from_raw_parts(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_poc_size as usize,
-        ),
-        p_manager,
-    ) != Ok(l_poc_size as usize)
-    {
-        return false;
-    }
-
-    true
+    write_ok
 }
 
 /// Original C function: `opj_j2k_write_poc_in_memory` (openjpeg/src/lib/openjp2/j2k.c:3346).
