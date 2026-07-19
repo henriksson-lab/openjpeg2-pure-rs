@@ -2078,20 +2078,32 @@ mod tests {
                     ] {
                         for &p in &[1u32, 8, 16, 30] {
                             // Learn ms_val via an independent fetch on a fresh cursor.
-                            let mut probe = frwd_struct { data: &[], pos: 0, tmp: 0, bits: 0, unstuff: 0, size: 0, x: 0 };
-                            let mut b1 = buf.to_vec();
-                            let ms_val = unsafe {
-                                probe.init(&b1, 0);
-                                probe.fetch()
+                            let mut probe = frwd_struct {
+                                data: &[],
+                                pos: 0,
+                                tmp: 0,
+                                bits: 0,
+                                unstuff: 0,
+                                size: 0,
+                                x: 0,
                             };
+                            let b1 = buf.to_vec();
+                            probe.init(&b1, 0);
+                            let ms_val = probe.fetch();
                             let expected = ref_mag(ms_val, u_q, qinf, k, p);
 
-                            let mut msp = frwd_struct { data: &[], pos: 0, tmp: 0, bits: 0, unstuff: 0, size: 0, x: 0 };
-                            let mut b2 = buf.to_vec();
-                            let got = unsafe {
-                                msp.init(&b2, 0);
-                                msp.decode_mag_sample(u_q, qinf, k, p)
+                            let mut msp = frwd_struct {
+                                data: &[],
+                                pos: 0,
+                                tmp: 0,
+                                bits: 0,
+                                unstuff: 0,
+                                size: 0,
+                                x: 0,
                             };
+                            let b2 = buf.to_vec();
+                            msp.init(&b2, 0);
+                            let got = msp.decode_mag_sample(u_q, qinf, k, p);
                             assert_eq!(
                                 got, expected,
                                 "k={k} u_q={u_q} qinf={qinf:#x} p={p} ms_val={ms_val:#x}"
