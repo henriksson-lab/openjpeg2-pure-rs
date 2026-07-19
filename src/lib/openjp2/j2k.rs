@@ -878,11 +878,10 @@ pub struct opj_j2k_enc {
     pub m_ttlmi_is_byte: bool,
     /// C type: `i64`
     pub m_tlm_start: i64,
-    /// C type: `u8 *`
-    pub m_tlm_sot_offsets_buffer: *mut u8,
     pub m_tlm_sot_offsets_storage: Vec<u8>,
-    /// C type: `u8 *`
-    pub m_tlm_sot_offsets_current: *mut u8,
+    /// Byte offset of the write cursor into `m_tlm_sot_offsets_storage`
+    /// (was `u8 *` in C; the base pointer + `offset_from` collapse to this index).
+    pub m_tlm_sot_offsets_current: usize,
     /// C type: `u32`
     pub m_total_tile_parts: u32,
     /// C type: `u8 *`
@@ -1112,30 +1111,27 @@ impl function_list::Procedure<opj_j2k> for J2kUpdateRates {
 }
 
 /// Original C function: `opj_j2k_update_tlm` (openjpeg/src/lib/openjp2/j2k.c:911).
-pub unsafe fn opj_j2k_update_tlm(p_j2k: &mut opj_j2k, p_tile_part_size: u32) {
-    unsafe {
-        let encoder = &mut p_j2k.m_specific_param.m_encoder;
-        let tile_index_bytes = if encoder.m_ttlmi_is_byte { 1 } else { 2 };
-        let mut offset = encoder
-            .m_tlm_sot_offsets_current
-            .offset_from(encoder.m_tlm_sot_offsets_buffer) as usize;
+pub fn opj_j2k_update_tlm(p_j2k: &mut opj_j2k, p_tile_part_size: u32) {
+    let tile_number = p_j2k.m_current_tile_number;
+    let encoder = &mut p_j2k.m_specific_param.m_encoder;
+    let tile_index_bytes = if encoder.m_ttlmi_is_byte { 1 } else { 2 };
+    let mut offset = encoder.m_tlm_sot_offsets_current;
 
-        cio::opj_write_bytes_be_buf(
-            &mut encoder.m_tlm_sot_offsets_storage[offset..],
-            p_j2k.m_current_tile_number,
-            tile_index_bytes,
-        );
-        offset += tile_index_bytes as usize;
+    cio::opj_write_bytes_be_buf(
+        &mut encoder.m_tlm_sot_offsets_storage[offset..],
+        tile_number,
+        tile_index_bytes,
+    );
+    offset += tile_index_bytes as usize;
 
-        cio::opj_write_bytes_be_buf(
-            &mut encoder.m_tlm_sot_offsets_storage[offset..],
-            p_tile_part_size,
-            4,
-        );
-        offset += 4;
+    cio::opj_write_bytes_be_buf(
+        &mut encoder.m_tlm_sot_offsets_storage[offset..],
+        p_tile_part_size,
+        4,
+    );
+    offset += 4;
 
-        encoder.m_tlm_sot_offsets_current = encoder.m_tlm_sot_offsets_buffer.add(offset);
-    }
+    encoder.m_tlm_sot_offsets_current = offset;
 }
 
 /// Original C function: `opj_j2k_read_int16_to_float` (openjpeg/src/lib/openjp2/j2k.c:1447).
@@ -3858,14 +3854,7 @@ pub fn opj_j2k_update_rates(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecSt
                 6usize.wrapping_mul(p_j2k.m_specific_param.m_encoder.m_total_tile_parts as usize),
                 0,
             );
-        p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer = p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_tlm_sot_offsets_storage
-            .as_mut_ptr();
-
-        p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_current =
-            p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_buffer;
+        p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_current = 0;
     }
 
     true
