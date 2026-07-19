@@ -22,7 +22,7 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
 
 ## Phases (ordered: safest/highest-leverage first)
 
-- [ ] **P1 — Kill trivially-unsafe globals.** `static mut` → atomics; audit other
+- [x] **P1 — Kill trivially-unsafe globals.** `static mut` → atomics; audit other
   process-global state. Small, mechanical, removes real UB risk.
 - [ ] **P2 — Slice-ify buffers, module by module.** Replace `*mut u8/u32` + `.offset`
   with slices + indexing, starting with self-contained hot modules

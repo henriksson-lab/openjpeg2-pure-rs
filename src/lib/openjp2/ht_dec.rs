@@ -2,9 +2,13 @@ use super::{event, t1, tcd, thread};
 use core::mem::size_of;
 use core::ptr;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const J2K_CCP_CBLKSTY_VSC: u32 = 0x08;
-static mut ONLY_CLEANUP_PASS_IS_DECODED: bool = false;
+/// Set once the "only cleanup pass is decoded" warning has been emitted, so it
+/// is reported a single time across all threads (replaces the C double-checked
+/// `static` flag).
+static ONLY_CLEANUP_PASS_IS_DECODED: AtomicBool = AtomicBool::new(false);
 
 /// Errors returned by high-throughput code-block cleanup decoding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1066,18 +1070,17 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         );
         return false;
     } else if zero_bplanes == (*cblk).mb && num_passes > 1 {
-        if !ONLY_CLEANUP_PASS_IS_DECODED {
+        // Emit the warning exactly once, process-wide. `swap` returning false
+        // means this is the first thread to reach here.
+        if !ONLY_CLEANUP_PASS_IS_DECODED.swap(true, Ordering::Relaxed) {
             let _manager_guard =
                 p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
-            if !ONLY_CLEANUP_PASS_IS_DECODED {
-                ONLY_CLEANUP_PASS_IS_DECODED = true;
-                let mut manager = p_manager;
-                manager.as_mut().emit(
-                    event::EventKind::Warning,
-                    c"Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
+            let mut manager = p_manager;
+            manager.as_mut().emit(
+                event::EventKind::Warning,
+                c"Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
 ",
-                );
-            }
+            );
         }
         num_passes = 1;
     }
