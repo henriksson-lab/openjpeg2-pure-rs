@@ -3017,69 +3017,64 @@ pub fn opj_j2k_merge_ppt(tcp: &mut opj_tcp, p_manager: &mut dyn event::EventRepo
 }
 
 /// Original C function: `opj_j2k_write_tlm` (openjpeg/src/lib/openjp2/j2k.c:4270).
-pub unsafe fn opj_j2k_write_tlm(
+pub fn opj_j2k_write_tlm(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let size_per_tile_part;
-        let encoder = &mut p_j2k.m_specific_param.m_encoder;
+    let size_per_tile_part;
+    let encoder = &mut p_j2k.m_specific_param.m_encoder;
 
-        if encoder.m_total_tile_parts > 10921 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"A maximum of 10921 tile-parts are supported currently when writing TLM marker\n",
-            );
-            return false;
-        }
-
-        if encoder.m_total_tile_parts <= 255 {
-            size_per_tile_part = 5u32;
-            encoder.m_ttlmi_is_byte = true;
-        } else {
-            size_per_tile_part = 6u32;
-            encoder.m_ttlmi_is_byte = false;
-        }
-
-        let l_tlm_size = 2u32
-            .wrapping_add(4)
-            .wrapping_add(size_per_tile_part.wrapping_mul(encoder.m_total_tile_parts));
-
-        if l_tlm_size > encoder.m_header_tile_data_size {
-            encoder
-                .m_header_tile_data_storage
-                .resize(l_tlm_size as usize, 0);
-            encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
-            encoder.m_header_tile_data_size = l_tlm_size;
-        }
-
-        let l_header_data =
-            core::slice::from_raw_parts_mut(encoder.m_header_tile_data, l_tlm_size as usize);
-        l_header_data.fill(0);
-        let mut offset = 0usize;
-        encoder.m_tlm_start = p_stream.tell();
-
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_TLM, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_tlm_size.wrapping_sub(2), 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 0, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(
-            &mut l_header_data[offset..],
-            if size_per_tile_part == 5 { 0x50 } else { 0x60 },
-            1,
+    if encoder.m_total_tile_parts > 10921 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"A maximum of 10921 tile-parts are supported currently when writing TLM marker\n",
         );
-
-        if p_stream.write(&l_header_data[..l_tlm_size as usize], p_manager)
-            != Ok(l_tlm_size as usize)
-        {
-            return false;
-        }
-
-        true
+        return false;
     }
+
+    if encoder.m_total_tile_parts <= 255 {
+        size_per_tile_part = 5u32;
+        encoder.m_ttlmi_is_byte = true;
+    } else {
+        size_per_tile_part = 6u32;
+        encoder.m_ttlmi_is_byte = false;
+    }
+
+    let l_tlm_size = 2u32
+        .wrapping_add(4)
+        .wrapping_add(size_per_tile_part.wrapping_mul(encoder.m_total_tile_parts));
+
+    if l_tlm_size > encoder.m_header_tile_data_size {
+        encoder
+            .m_header_tile_data_storage
+            .resize(l_tlm_size as usize, 0);
+        encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
+        encoder.m_header_tile_data_size = l_tlm_size;
+    }
+
+    encoder.m_tlm_start = p_stream.tell();
+    let l_header_data = &mut encoder.m_header_tile_data_storage[..l_tlm_size as usize];
+    l_header_data.fill(0);
+    let mut offset = 0usize;
+
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_TLM, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_tlm_size.wrapping_sub(2), 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 0, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(
+        &mut l_header_data[offset..],
+        if size_per_tile_part == 5 { 0x50 } else { 0x60 },
+        1,
+    );
+
+    if p_stream.write(&l_header_data[..l_tlm_size as usize], p_manager) != Ok(l_tlm_size as usize) {
+        return false;
+    }
+
+    true
 }
 
 /// Original C function: `opj_j2k_write_sot` (openjpeg/src/lib/openjp2/j2k.c:4355).
@@ -9342,9 +9337,10 @@ pub fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
         let tile_index = &mut cstr_index.tile_index_storage[it_tile];
         tile_index.maxmarknum = 100;
         tile_index.marknum = 0;
-        tile_index
-            .marker_storage
-            .resize(tile_index.maxmarknum as usize, openjpeg::opj_marker_info::default());
+        tile_index.marker_storage.resize(
+            tile_index.maxmarknum as usize,
+            openjpeg::opj_marker_info::default(),
+        );
         tile_index.marker = tile_index.marker_storage.as_mut_ptr();
     }
 }
