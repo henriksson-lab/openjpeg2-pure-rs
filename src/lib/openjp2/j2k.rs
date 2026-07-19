@@ -9009,75 +9009,62 @@ pub fn opj_j2k_copy_tile_quantization_parameters(p_j2k: &mut opj_j2k) {
 }
 
 /// Original C function: `opj_j2k_dump_tile_info` (openjpeg/src/lib/openjp2/j2k.c:11429).
-pub unsafe fn opj_j2k_dump_tile_info(
-    l_default_tile: *mut opj_tcp,
-    numcomps: i32,
-    out_stream: &mut dyn Write,
-) {
-    unsafe {
-        if !l_default_tile.is_null() {
-            let _ = writeln!(out_stream, "\t default tile {{");
-            let _ = writeln!(out_stream, "\t\t csty={:#x}", (*l_default_tile).csty);
-            let _ = writeln!(out_stream, "\t\t prg={:#x}", (*l_default_tile).prg as u32);
-            let _ = writeln!(
+pub fn opj_j2k_dump_tile_info(l_default_tile: &opj_tcp, numcomps: i32, out_stream: &mut dyn Write) {
+    let _ = writeln!(out_stream, "\t default tile {{");
+    let _ = writeln!(out_stream, "\t\t csty={:#x}", l_default_tile.csty);
+    let _ = writeln!(out_stream, "\t\t prg={:#x}", l_default_tile.prg as u32);
+    let _ = writeln!(
+        out_stream,
+        "\t\t numlayers={}",
+        l_default_tile.numlayers as i32
+    );
+    let _ = writeln!(out_stream, "\t\t mct={:x}", l_default_tile.mct);
+
+    for compno in 0..numcomps {
+        let l_tccp = &l_default_tile.tccps_storage[compno as usize];
+
+        let _ = writeln!(out_stream, "\t\t comp {} {{", compno);
+        let _ = writeln!(out_stream, "\t\t\t csty={:#x}", l_tccp.csty);
+        let _ = writeln!(
+            out_stream,
+            "\t\t\t numresolutions={}",
+            l_tccp.numresolutions as i32
+        );
+        let _ = writeln!(out_stream, "\t\t\t cblkw=2^{}", l_tccp.cblkw as i32);
+        let _ = writeln!(out_stream, "\t\t\t cblkh=2^{}", l_tccp.cblkh as i32);
+        let _ = writeln!(out_stream, "\t\t\t cblksty={:#x}", l_tccp.cblksty);
+        let _ = writeln!(out_stream, "\t\t\t qmfbid={}", l_tccp.qmfbid as i32);
+
+        let _ = write!(out_stream, "\t\t\t preccintsize (w,h)=");
+        for resno in 0..l_tccp.numresolutions as usize {
+            let _ = write!(
                 out_stream,
-                "\t\t numlayers={}",
-                (*l_default_tile).numlayers as i32
+                "({},{}) ",
+                l_tccp.prcw_storage[resno] as i32,
+                l_tccp.prch_storage[resno] as i32,
             );
-            let _ = writeln!(out_stream, "\t\t mct={:x}", (*l_default_tile).mct);
-
-            for compno in 0..numcomps {
-                let l_tccp = (*l_default_tile).tccps.add(compno as usize);
-
-                let _ = writeln!(out_stream, "\t\t comp {} {{", compno);
-                let _ = writeln!(out_stream, "\t\t\t csty={:#x}", (*l_tccp).csty);
-                let _ = writeln!(
-                    out_stream,
-                    "\t\t\t numresolutions={}",
-                    (*l_tccp).numresolutions as i32
-                );
-                let _ = writeln!(out_stream, "\t\t\t cblkw=2^{}", (*l_tccp).cblkw as i32);
-                let _ = writeln!(out_stream, "\t\t\t cblkh=2^{}", (*l_tccp).cblkh as i32);
-                let _ = writeln!(out_stream, "\t\t\t cblksty={:#x}", (*l_tccp).cblksty);
-                let _ = writeln!(out_stream, "\t\t\t qmfbid={}", (*l_tccp).qmfbid as i32);
-
-                let _ = write!(out_stream, "\t\t\t preccintsize (w,h)=");
-                for resno in 0..(*l_tccp).numresolutions {
-                    let _ = write!(
-                        out_stream,
-                        "({},{}) ",
-                        *((*l_tccp).prcw).add(resno as usize) as i32,
-                        *((*l_tccp).prch).add(resno as usize) as i32,
-                    );
-                }
-                let _ = writeln!(out_stream);
-
-                let _ = writeln!(out_stream, "\t\t\t qntsty={}", (*l_tccp).qntsty as i32);
-                let _ = writeln!(out_stream, "\t\t\t numgbits={}", (*l_tccp).numgbits as i32);
-                let _ = write!(out_stream, "\t\t\t stepsizes (m,e)=");
-                let numbands = if (*l_tccp).qntsty == J2K_CCP_QNTSTY_SIQNT {
-                    1
-                } else {
-                    (*l_tccp).numresolutions as i32 * 3 - 2
-                };
-                for bandno in 0..numbands {
-                    let l_stepsize = ((*l_tccp).stepsizes).add(bandno as usize);
-                    let _ = write!(
-                        out_stream,
-                        "({},{}) ",
-                        (*l_stepsize).mant,
-                        (*l_stepsize).expn,
-                    );
-                }
-                let _ = writeln!(out_stream);
-
-                let _ = writeln!(out_stream, "\t\t\t roishift={}", (*l_tccp).roishift);
-
-                let _ = writeln!(out_stream, "\t\t }}");
-            }
-            let _ = writeln!(out_stream, "\t }}");
         }
+        let _ = writeln!(out_stream);
+
+        let _ = writeln!(out_stream, "\t\t\t qntsty={}", l_tccp.qntsty as i32);
+        let _ = writeln!(out_stream, "\t\t\t numgbits={}", l_tccp.numgbits as i32);
+        let _ = write!(out_stream, "\t\t\t stepsizes (m,e)=");
+        let numbands = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+            1
+        } else {
+            l_tccp.numresolutions as i32 * 3 - 2
+        };
+        for bandno in 0..numbands as usize {
+            let l_stepsize = &l_tccp.stepsizes_storage[bandno];
+            let _ = write!(out_stream, "({},{}) ", l_stepsize.mant, l_stepsize.expn,);
+        }
+        let _ = writeln!(out_stream);
+
+        let _ = writeln!(out_stream, "\t\t\t roishift={}", l_tccp.roishift);
+
+        let _ = writeln!(out_stream, "\t\t }}");
     }
+    let _ = writeln!(out_stream, "\t }}");
 }
 
 /// Original C function: `j2k_dump` (openjpeg/src/lib/openjp2/j2k.c:11482).
@@ -9103,7 +9090,7 @@ pub unsafe fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Writ
             let mut l_tcp = p_j2k.m_cp.tcps;
             if let Some(private_image) = p_j2k.m_private_image_storage.as_deref() {
                 for _i in 0..l_nb_tiles {
-                    opj_j2k_dump_tile_info(l_tcp, private_image.numcomps as i32, out_stream);
+                    opj_j2k_dump_tile_info(&*l_tcp, private_image.numcomps as i32, out_stream);
                     l_tcp = l_tcp.add(1);
                 }
             }
@@ -9215,33 +9202,31 @@ pub unsafe fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write)
 }
 
 /// Original C function: `opj_j2k_dump_MH_info` (openjpeg/src/lib/openjp2/j2k.c:11616).
-pub unsafe fn opj_j2k_dump_mh_info(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
-    unsafe {
-        let _ = writeln!(out_stream, "Codestream info from main header: {{");
+pub fn opj_j2k_dump_mh_info(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
+    let _ = writeln!(out_stream, "Codestream info from main header: {{");
 
-        let _ = writeln!(
-            out_stream,
-            "\t tx0={}, ty0={}",
-            p_j2k.m_cp.tx0, p_j2k.m_cp.ty0,
-        );
-        let _ = writeln!(
-            out_stream,
-            "\t tdx={}, tdy={}",
-            p_j2k.m_cp.tdx, p_j2k.m_cp.tdy,
-        );
-        let _ = writeln!(out_stream, "\t tw={}, th={}", p_j2k.m_cp.tw, p_j2k.m_cp.th,);
-        opj_j2k_dump_tile_info(
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref()
-                .unwrap() as *const opj_tcp as *mut opj_tcp,
-            p_j2k.m_private_image_storage.as_deref().unwrap().numcomps as i32,
-            out_stream,
-        );
-        let _ = writeln!(out_stream, "}}");
-    }
+    let _ = writeln!(
+        out_stream,
+        "\t tx0={}, ty0={}",
+        p_j2k.m_cp.tx0, p_j2k.m_cp.ty0,
+    );
+    let _ = writeln!(
+        out_stream,
+        "\t tdx={}, tdy={}",
+        p_j2k.m_cp.tdx, p_j2k.m_cp.tdy,
+    );
+    let _ = writeln!(out_stream, "\t tw={}, th={}", p_j2k.m_cp.tw, p_j2k.m_cp.th,);
+    opj_j2k_dump_tile_info(
+        p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref()
+            .unwrap(),
+        p_j2k.m_private_image_storage.as_deref().unwrap().numcomps as i32,
+        out_stream,
+    );
+    let _ = writeln!(out_stream, "}}");
 }
 
 /// Original C function: `j2k_dump_image_header` (openjpeg/src/lib/openjp2/j2k.c:11632).
