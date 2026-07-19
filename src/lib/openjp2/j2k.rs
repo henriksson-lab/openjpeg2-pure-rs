@@ -2858,12 +2858,12 @@ pub fn opj_j2k_read_plt(
 }
 
 /// Original C function: `opj_j2k_read_ppm` (openjpeg/src/lib/openjp2/j2k.c:3911).
-pub unsafe fn opj_j2k_read_ppm(
+pub fn opj_j2k_read_ppm(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
+    {
         let p_header_size = p_header_data.len() as u32;
         if p_header_size < 2 {
             p_manager.emit(event::EventKind::Error, c"Error reading PPM marker\n");
@@ -2896,17 +2896,16 @@ pub unsafe fn opj_j2k_read_ppm(
             l_cp.ppm_markers_count = l_new_count;
         }
 
-        let l_ppm_markers = l_cp.ppm_markers;
-        let l_current_ppm_marker = l_ppm_markers.add(l_z_ppm as usize);
-        if !(*l_current_ppm_marker).m_data.is_null() {
+        if !l_cp.ppm_markers_storage[l_z_ppm as usize].m_data.is_null() {
             p_manager.emit(event::EventKind::Error, c"Zppm already read\n");
             return 0;
         }
 
         l_cp.ppm_marker_data_storage[l_z_ppm as usize] = p_header_data[offset..].to_vec();
-        (*l_current_ppm_marker).m_data =
-            l_cp.ppm_marker_data_storage[l_z_ppm as usize].as_mut_ptr();
-        (*l_current_ppm_marker).m_data_size = marker_payload_size;
+        let data_ptr = l_cp.ppm_marker_data_storage[l_z_ppm as usize].as_mut_ptr();
+        let marker = &mut l_cp.ppm_markers_storage[l_z_ppm as usize];
+        marker.m_data = data_ptr;
+        marker.m_data_size = marker_payload_size;
 
         1
     }
