@@ -1345,43 +1345,39 @@ pub fn opj_jp2_write_jp2h(
 }
 
 /// Original C function: `opj_jp2_write_ftyp` (openjpeg/src/lib/openjp2/jp2.c:1757).
-pub unsafe fn opj_jp2_write_ftyp(
+pub fn opj_jp2_write_ftyp(
     jp2: &mut opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_ftyp_size = 16 + 4 * jp2.numcl;
-        let mut l_ftyp_data = vec![0u8; l_ftyp_size as usize];
+    let l_ftyp_size = 16 + 4 * jp2.numcl;
+    let mut l_ftyp_data = vec![0u8; l_ftyp_size as usize];
 
-        let mut offset = 0usize;
-        cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], l_ftyp_size, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], JP2_FTYP, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], jp2.brand, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], jp2.minversion, 4);
-        offset += 4;
+    let mut offset = 0usize;
+    cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], l_ftyp_size, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], JP2_FTYP, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], jp2.brand, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], jp2.minversion, 4);
+    offset += 4;
 
-        let mut i = 0u32;
-        while i < jp2.numcl {
-            cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], *jp2.cl.add(i as usize), 4);
-            offset += 4;
-            i += 1;
-        }
-
-        let l_result =
-            cio.write(&l_ftyp_data[..l_ftyp_size as usize], p_manager) == Ok(l_ftyp_size as usize);
-        if !l_result {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error while writing ftyp data to stream\n",
-            );
-        }
-
-        l_result
+    for i in 0..jp2.numcl as usize {
+        cio::opj_write_bytes_be_buf(&mut l_ftyp_data[offset..], jp2.cl_storage[i], 4);
+        offset += 4;
     }
+
+    let l_result =
+        cio.write(&l_ftyp_data[..l_ftyp_size as usize], p_manager) == Ok(l_ftyp_size as usize);
+    if !l_result {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error while writing ftyp data to stream\n",
+        );
+    }
+
+    l_result
 }
 
 /// Original C function: `opj_jp2_write_jp2c` (openjpeg/src/lib/openjp2/jp2.c:1809).
