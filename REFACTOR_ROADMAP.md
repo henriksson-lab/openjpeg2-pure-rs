@@ -20,9 +20,21 @@ alters output (should be rare — most refactors must be output-preserving).
 Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add`,
 1 `static mut`.** Target: drive these toward zero, module by module.
 
-**STATUS: `unsafe fn` count 435 → 28 (−94%).** Fully-safe modules (0 `unsafe fn`):
-`j2k`, `tcd`, `mqc`, `jp2`, `ht_dec`, `bio`, `tgt`, `image`, `invert`, `cio`,
-`mct`, `sparse_array`, `thread` — i.e. everything except the tier-1/DWT hot core.
+**STATUS: `unsafe fn` count 435 → 21 (−95%).** Fully-safe modules (0 `unsafe fn`):
+`j2k`, `tcd`, `mqc`, `jp2`, `t2`, `pi`, `ht_dec`, `bio`, `tgt`, `image`, `invert`,
+`cio`, `mct`, `sparse_array`, `thread` — everything except the tier-1/DWT hot core.
+The **21 remaining** are `t1` (7) + `dwt` (14): all take a **data-buffer** raw
+pointer arg (`flagsp`/`datap` flag & sample planes; `tmp`/`tiledp`/`array`/`row`/
+`dest`/`a` DWT scratch & tile buffers). These are the true irreducible core — the
+`cstr_info`/`Option<&mut>`, whole-struct (`tilec`/`cblk`/`V8DwtLocal`) and
+slice-array (`mct_norms`/`pi`) arg retypes are all done; what's left needs the
+buffer arg retyped to a **slice with a determined length** (the v8 interleave
+functions have the documented uncertain-input-length hazard) and, for the t1
+pass-steps, the **double-buffered flag-plane aliasing** restructured with
+`split_at_mut` — plus fn-pointer-type coordination for the
+`encode_and_deinterleave_*` callbacks. This is the deepest P2 work; a mistake is
+UB/silent corruption in the hot loops, so it is done case-by-case, gate-verified.
+
 The final relabel wave used the key lever: with `#![deny(unsafe_op_in_unsafe_fn)]`
 every unsafe op already sits in an explicit block, so **any `unsafe fn` with no
 raw-pointer argument** relabels to a safe `pub fn` behaviour-neutrally — its
@@ -30,28 +42,23 @@ borrowed-struct-pointer derefs stay in localized, `# Safety`-documented blocks
 whose invariants are upheld by codec construction (verified byte-exact by the
 gates after every wave).
 
-The **28 remaining** all take a genuine raw-pointer *argument* and form the
-irreducible buffer core:
-- `dwt` (17): `idwt53_h/v` (+ SIMD), `encode_and_deinterleave_*`, `interleave_*`,
-  `v8dwt_*`, `decode_partial_1*`. These take scratch (`tmp`/`mem`) and data
-  (`tiledp`/`array`) buffer pointers; many are invoked through **fn-pointer
-  types** (`opj_encode_and_deinterleave_*_fnptr_type`), so retyping a signature
-  cascades to the type alias and all siblings. The v8 interleave functions also
-  have the documented uncertain-input-length hazard.
-- `t1` (8): `update_flags` + the sig/ref/cln **pass-step** fns take `flagsp`/
+The **21 remaining** all take a **data-buffer** raw-pointer *argument*:
+- `dwt` (14): `idwt53_h/v` (+ SIMD `_mcols_simd`), `encode_and_deinterleave_*`
+  (fn-pointer-typed via `opj_encode_and_deinterleave_*_fnptr_type`),
+  `interleave_partial_*`, `decode_partial_1*`, `v8dwt_interleave_h/v`. Scratch
+  (`tmp`) + tile-data (`tiledp`/`array`/`row`/`dest`/`a`) buffers; the v8
+  interleave functions have the uncertain-input-length hazard. (`v8dwt_decode`
+  and `interleave_partial_h/v` — whose only raw arg was the `V8DwtLocal` scratch
+  struct — are DONE via the shadow transform.)
+- `t1` (7): `update_flags` + the sig/ref/cln **pass-step** fns take `flagsp`/
   `datap` into the flag/data planes with deliberate **double-buffered aliasing**
-  (`cur_sig`/`nxt_sig` by `y&4`); `decode_cblks` is the `tilec ⊂ tcd` self-alias;
-  `encode_cblks` threads `mct_norms` into thread jobs.
-- `t2` (2): `encode_packets`/`encode_packet` — `cstr_info`/`marker_info` raw
-  optional-output pointers, dereferenced only on the **gate-uncovered**
-  packet-info-recording / PLT paths.
-- `pi` (1): `create_encode` — the `*mut PiIterator` iterator-array arg.
+  (`cur_sig`/`nxt_sig` by `y&4`); `decode_cblks` is the `tilec ⊂ tcd` self-alias.
+  (`encode_cblks`'s `mct_norms` is DONE via the `&[f64]` retype.)
 
-Retyping these to slices/`Option<&mut>` is the genuine deep P2 work: it must
-restructure the aliasing (split_at_mut for the disjoint flag planes; explicit
-index math where buffers legitimately overlap), coordinate fn-pointer type
-changes, and be done case-by-case with gate verification — not a mechanical
-relabel.
+DONE across the earlier waves: the whole j2k/tcd/mqc/jp2/t2/pi surface, incl. the
+`cstr_info`/`marker_info` → `Option<&mut>` retypes (t2 encode cluster), the
+`comps_indices`/`mct_norms`/`pi` slice-arg retypes, and every no-raw-arg relabel.
+What's left is the pure buffer core described in the STATUS block above.
 
 ## Phases (ordered: safest/highest-leverage first)
 
