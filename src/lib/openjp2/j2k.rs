@@ -8125,62 +8125,58 @@ pub unsafe fn opj_j2k_update_image_data(
 }
 
 /// Original C function: `opj_j2k_update_image_dimensions` (openjpeg/src/lib/openjp2/j2k.c:10430).
-pub unsafe fn opj_j2k_update_image_dimensions(
+pub fn opj_j2k_update_image_dimensions(
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let p_image = p_image as *mut openjpeg::opj_image;
-        let mut l_img_comp = (*p_image).comps;
+    let (x0, y0, x1, y1) = (p_image.x0, p_image.y0, p_image.x1, p_image.y1);
 
-        for _it_comp in 0..(*p_image).numcomps {
-            if (*p_image).x0 > i32::MAX as u32
-                || (*p_image).y0 > i32::MAX as u32
-                || (*p_image).x1 > i32::MAX as u32
-                || (*p_image).y1 > i32::MAX as u32
-            {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Image coordinates above INT_MAX are not supported\n",
-                );
-                return false;
-            }
-
-            (*l_img_comp).x0 = (*p_image).x0.div_ceil((*l_img_comp).dx);
-            (*l_img_comp).y0 = (*p_image).y0.div_ceil((*l_img_comp).dy);
-            let l_comp_x1 = ((i64::from((*p_image).x1) + i64::from((*l_img_comp).dx) - 1)
-                / i64::from((*l_img_comp).dx)) as i32;
-            let l_comp_y1 = ((i64::from((*p_image).y1) + i64::from((*l_img_comp).dy) - 1)
-                / i64::from((*l_img_comp).dy)) as i32;
-
-            let scale = 1i64 << (*l_img_comp).factor;
-            let l_w = ((i64::from(l_comp_x1) + scale - 1) / scale) as i32
-                - ((i64::from((*l_img_comp).x0) + scale - 1) / scale) as i32;
-            if l_w < 0 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Size x of the decoded component image is incorrect.\n",
-                );
-                return false;
-            }
-            (*l_img_comp).w = l_w as u32;
-
-            let l_h = ((i64::from(l_comp_y1) + scale - 1) / scale) as i32
-                - ((i64::from((*l_img_comp).y0) + scale - 1) / scale) as i32;
-            if l_h < 0 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Size y of the decoded component image is incorrect.\n",
-                );
-                return false;
-            }
-            (*l_img_comp).h = l_h as u32;
-
-            l_img_comp = l_img_comp.add(1);
+    for it_comp in 0..p_image.numcomps as usize {
+        if x0 > i32::MAX as u32
+            || y0 > i32::MAX as u32
+            || x1 > i32::MAX as u32
+            || y1 > i32::MAX as u32
+        {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Image coordinates above INT_MAX are not supported\n",
+            );
+            return false;
         }
 
-        true
+        let l_img_comp = &mut p_image.comps_storage[it_comp];
+        l_img_comp.x0 = x0.div_ceil(l_img_comp.dx);
+        l_img_comp.y0 = y0.div_ceil(l_img_comp.dy);
+        let l_comp_x1 =
+            ((i64::from(x1) + i64::from(l_img_comp.dx) - 1) / i64::from(l_img_comp.dx)) as i32;
+        let l_comp_y1 =
+            ((i64::from(y1) + i64::from(l_img_comp.dy) - 1) / i64::from(l_img_comp.dy)) as i32;
+
+        let scale = 1i64 << l_img_comp.factor;
+        let l_w = ((i64::from(l_comp_x1) + scale - 1) / scale) as i32
+            - ((i64::from(l_img_comp.x0) + scale - 1) / scale) as i32;
+        if l_w < 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Size x of the decoded component image is incorrect.\n",
+            );
+            return false;
+        }
+        l_img_comp.w = l_w as u32;
+
+        let l_h = ((i64::from(l_comp_y1) + scale - 1) / scale) as i32
+            - ((i64::from(l_img_comp.y0) + scale - 1) / scale) as i32;
+        if l_h < 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Size y of the decoded component image is incorrect.\n",
+            );
+            return false;
+        }
+        l_img_comp.h = l_h as u32;
     }
+
+    true
 }
 
 /// Original C function: `opj_j2k_set_decoded_components` (openjpeg/src/lib/openjp2/j2k.c:10480).
