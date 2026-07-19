@@ -2950,18 +2950,18 @@ pub unsafe fn opj_t1_encode_cblk(
                     mqc::opj_mqc_flush(&mut t1.mqc);
                 }
                 (*pass).term = 1;
-                (*pass).rate = mqc::opj_mqc_numbytes(&mut t1.mqc);
+                (*pass).rate = mqc::opj_mqc_numbytes(&t1.mqc);
             } else {
                 let rate_extra_bytes = if type_ == T1_TYPE_RAW {
                     mqc::opj_mqc_bypass_get_extra_bytes(
-                        &mut t1.mqc,
+                        &t1.mqc,
                         (cblksty & J2K_CCP_CBLKSTY_PTERM) != 0,
                     )
                 } else {
                     3
                 };
                 (*pass).term = 0;
-                (*pass).rate = mqc::opj_mqc_numbytes(&mut t1.mqc).wrapping_add(rate_extra_bytes);
+                (*pass).rate = mqc::opj_mqc_numbytes(&t1.mqc).wrapping_add(rate_extra_bytes);
             }
 
             passtype += 1;
@@ -2980,7 +2980,7 @@ pub unsafe fn opj_t1_encode_cblk(
         (*cblk).totalpasses = passno;
 
         if (*cblk).totalpasses != 0 {
-            let mut last_pass_rate = mqc::opj_mqc_numbytes(&mut t1.mqc);
+            let mut last_pass_rate = mqc::opj_mqc_numbytes(&t1.mqc);
             passno = (*cblk).totalpasses;
             while passno > 0 {
                 passno -= 1;
