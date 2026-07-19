@@ -69,6 +69,20 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       need a lifetime on the containing struct, or the function should take the leaf
       struct (`image`/`tile`/`tccp`) as a parameter instead of dereferencing it.
     - Convert one function/struct at a time, gate-verified.
+    - **`mem::take` self-alias pattern** (new): the encode-path `write_*` markers
+      build the marker in `p_j2k.…m_header_tile_data` (a cached `as_mut_ptr()` of the
+      encoder scratch `Vec`) and pass `&mut p_j2k` to a `*_in_memory` helper at the
+      same time — a self-alias c2rust papered over with `from_raw_parts`. Fix: copy
+      any needed scalars into locals, `let mut buf = mem::take(&mut …scratch_storage)`,
+      fill+stream `buf`, then restore `…scratch_storage = buf`. The heap allocation
+      (and the cached raw ptr) survive the move, so it stays bit-exact. Applied to
+      `write_poc/coc/qcc/eoc` and their `*_in_memory` helpers.
+    - **j2k progress:** unsafe fns 134 → 117 via the two patterns above (all size/
+      compare helpers, `get_num_tp`, and the poc/coc/qcc/eoc writer pairs). Crate-wide
+      `unsafe fn` count 435 → ~301 (~31%). Remaining j2k unsafe is now the harder tier:
+      raw C-string fields (`m_cp.comment` in `write_com`), thinly gate-covered marker
+      writers (tlm/rgn/mct-mcc-mco/cbd records), the `read_*` markers that alias
+      `default_tcp`, and the structural lifetime cases (borrowed `image`/stream).
 - [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
   and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
   and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
