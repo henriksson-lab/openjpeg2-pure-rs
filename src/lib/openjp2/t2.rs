@@ -628,7 +628,8 @@ pub unsafe fn opj_t2_encode_packet(
                         {
                             return Err(T2Error::PacketHeader);
                         }
-                    } else if bio::opj_bio_putbit(&mut bio, ((*layer).numpasses != 0) as u32).is_err()
+                    } else if bio::opj_bio_putbit(&mut bio, ((*layer).numpasses != 0) as u32)
+                        .is_err()
                     {
                         return Err(T2Error::PacketHeader);
                     }
@@ -864,7 +865,8 @@ pub unsafe fn opj_t2_read_packet_header(
             let mut bandno = 0;
             while bandno < (*l_res).numbands {
                 if !tcd::opj_tcd_is_band_empty(&*l_band) {
-                    if p_pi.precno >= ((*l_band).precincts_data_size as usize
+                    if p_pi.precno
+                        >= ((*l_band).precincts_data_size as usize
                             / size_of::<tcd::opj_tcd_precinct>()) as u32
                     {
                         manager

@@ -2080,7 +2080,11 @@ pub fn opj_tcd_mct_decode(p_tcd: &mut opj_tcd, p_manager: &mut dyn event::EventR
     // image; read the tcp scalars we need up front.
     let (mct, matrix_ptr, qmfbid) = unsafe {
         let tcp = &*tcp_ptr;
-        (tcp.mct, tcp.m_mct_decoding_matrix, tcp.tccps_storage[0].qmfbid)
+        (
+            tcp.mct,
+            tcp.m_mct_decoding_matrix,
+            tcp.tccps_storage[0].qmfbid,
+        )
     };
     let image = unsafe { &*image_ptr };
     let resno = |c: usize| image.comps_storage[c].resno_decoded;
@@ -2165,8 +2169,9 @@ pub fn opj_tcd_mct_decode(p_tcd: &mut opj_tcd, p_manager: &mut dyn event::EventR
                 return true;
             }
             // Safety: m_mct_decoding_matrix is a borrowed numcomps*numcomps f32 matrix.
-            let l_decoding_matrix =
-                unsafe { core::slice::from_raw_parts(matrix_ptr as *const f32, numcomps * numcomps) };
+            let l_decoding_matrix = unsafe {
+                core::slice::from_raw_parts(matrix_ptr as *const f32, numcomps * numcomps)
+            };
             let mut l_data: Vec<&mut [f32]> = tile
                 .comps
                 .iter_mut()
@@ -2255,8 +2260,8 @@ pub fn opj_tcd_dc_level_shift_decode(p_tcd: &mut opj_tcd) {
                 true,
             )
         } else {
-            let full_res =
-                &l_tile_comp.resolutions_storage[(l_tile_comp.minimum_num_resolutions - 1) as usize];
+            let full_res = &l_tile_comp.resolutions_storage
+                [(l_tile_comp.minimum_num_resolutions - 1) as usize];
             let width = (l_res.x1 - l_res.x0) as u32;
             (
                 width,
@@ -2292,7 +2297,8 @@ pub fn opj_tcd_dc_level_shift_decode(p_tcd: &mut opj_tcd) {
                             l_min
                         } else {
                             (opj_includes::opj_lrintf(l_value) as i64 + shift as i64)
-                                .clamp(l_min as i64, l_max as i64) as i32
+                                .clamp(l_min as i64, l_max as i64)
+                                as i32
                         };
                     }
                     idx += 1;

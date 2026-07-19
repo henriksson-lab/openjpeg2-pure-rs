@@ -1046,7 +1046,10 @@ pub fn opj_jp2_read_cdef(
     }
 
     if p_cdef_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, c"Insufficient data for CDEF box.\n");
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Insufficient data for CDEF box.\n",
+        );
         return false;
     }
 
@@ -1064,7 +1067,10 @@ pub fn opj_jp2_read_cdef(
     }
 
     if p_cdef_header_size < 2 + (l_value as u16 as u32) * 6 {
-        p_manager.emit(event::EventKind::Error, c"Insufficient data for CDEF box.\n");
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Insufficient data for CDEF box.\n",
+        );
         return false;
     }
 
@@ -1091,112 +1097,109 @@ pub fn opj_jp2_read_cdef(
 }
 
 /// Original C function: `opj_jp2_read_colr` (openjpeg/src/lib/openjp2/jp2.c:1464).
-pub unsafe fn opj_jp2_read_colr(
+pub fn opj_jp2_read_colr(
     jp2: &mut opj_jp2,
     p_colr_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let jp2 = jp2 as *mut opj_jp2;
-        let p_colr_header_size = p_colr_header_data.len() as u32;
+    let p_colr_header_size = p_colr_header_data.len() as u32;
 
-        if p_colr_header_size < 3 {
+    if p_colr_header_size < 3 {
+        p_manager.emit(event::EventKind::Error, c"Bad COLR header box (bad size)\n");
+        return false;
+    }
+
+    if jp2.color.jp2_has_colr != 0 {
+        p_manager.emit(
+            event::EventKind::Info,
+            c"Ignoring Colour Specification boxes after the first.\n",
+        );
+        return true;
+    }
+
+    let mut offset = 0usize;
+
+    jp2.meth = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
+    offset += 1;
+    jp2.precedence = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
+    offset += 1;
+    jp2.approx = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
+    offset += 1;
+
+    if jp2.meth == 1 {
+        if p_colr_header_size < 7 {
             p_manager.emit(event::EventKind::Error, c"Bad COLR header box (bad size)\n");
             return false;
         }
-
-        if (*jp2).color.jp2_has_colr != 0 {
+        jp2.enumcs = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+        offset += 4;
+        if p_colr_header_size > 7 && jp2.enumcs != 14 {
             p_manager.emit(
-                event::EventKind::Info,
-                c"Ignoring Colour Specification boxes after the first.\n",
+                event::EventKind::Warning,
+                c"Bad COLR header box (bad size)\n",
             );
-            return true;
         }
 
-        let mut offset = 0usize;
+        if jp2.enumcs == 14 {
+            let mut rl = 0u32;
+            let mut ol = 0u32;
+            let mut ra = 0u32;
+            let mut oa = 0u32;
+            let mut rb = 0u32;
+            let mut ob = 0u32;
+            let mut il = 0x0044_3530u32;
 
-        (*jp2).meth = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
-        offset += 1;
-        (*jp2).precedence = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
-        offset += 1;
-        (*jp2).approx = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 1);
-        offset += 1;
-
-        if (*jp2).meth == 1 {
-            if p_colr_header_size < 7 {
-                p_manager.emit(event::EventKind::Error, c"Bad COLR header box (bad size)\n");
-                return false;
-            }
-            (*jp2).enumcs = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
-            offset += 4;
-            if p_colr_header_size > 7 && (*jp2).enumcs != 14 {
+            if p_colr_header_size == 35 {
+                rl = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                ol = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                ra = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                oa = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                rb = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                ob = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+                offset += 4;
+                il = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
+            } else if p_colr_header_size != 7 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Bad COLR header box (bad size)\n",
+                    c"Bad COLR header box (CIELab, bad size)\n",
                 );
             }
-
-            if (*jp2).enumcs == 14 {
-                let mut rl = 0u32;
-                let mut ol = 0u32;
-                let mut ra = 0u32;
-                let mut oa = 0u32;
-                let mut rb = 0u32;
-                let mut ob = 0u32;
-                let mut il = 0x0044_3530u32;
-
-                if p_colr_header_size == 35 {
-                    rl = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
-                    offset += 4;
-                    ol = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
-                    offset += 4;
-                    ra = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
-                    offset += 4;
-                    oa = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
-                    offset += 4;
-                    rb = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
-                    offset += 4;
-                    ob = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
-                    offset += 4;
-                    il = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
-                } else if p_colr_header_size != 7 {
-                    p_manager.emit(
-                        event::EventKind::Warning,
-                        c"Bad COLR header box (CIELab, bad size)\n",
-                    );
-                }
-                let def = if p_colr_header_size == 35 {
-                    0
-                } else {
-                    0x4445_4600
-                };
-                let cielab = [14, def, rl, ol, ra, oa, rb, ob, il];
-                let mut icc_profile_storage =
-                    Vec::with_capacity(cielab.len() * core::mem::size_of::<u32>());
-                for value in cielab {
-                    icc_profile_storage.extend_from_slice(&value.to_ne_bytes());
-                }
-                (*jp2).color.icc_profile_storage = icc_profile_storage;
-                (*jp2).color.icc_profile_buf = (*jp2).color.icc_profile_storage.as_mut_ptr();
-                (*jp2).color.icc_profile_len = 0;
+            let def = if p_colr_header_size == 35 {
+                0
+            } else {
+                0x4445_4600
+            };
+            let cielab = [14, def, rl, ol, ra, oa, rb, ob, il];
+            let mut icc_profile_storage =
+                Vec::with_capacity(cielab.len() * core::mem::size_of::<u32>());
+            for value in cielab {
+                icc_profile_storage.extend_from_slice(&value.to_ne_bytes());
             }
-            (*jp2).color.jp2_has_colr = 1;
-        } else if (*jp2).meth == 2 {
-            let icc_len = p_colr_header_size - 3;
-            (*jp2).color.icc_profile_len = icc_len;
-            (*jp2).color.icc_profile_storage =
-                p_colr_header_data[offset..offset + icc_len as usize].to_vec();
-            (*jp2).color.icc_profile_buf = (*jp2).color.icc_profile_storage.as_mut_ptr();
-            (*jp2).color.jp2_has_colr = 1;
-        } else if (*jp2).meth > 2 {
-            p_manager.emit(
-                event::EventKind::Info,
-                c"COLR BOX meth value is not regular; ignoring Colour Specification box.\n",
-            );
+            jp2.color.icc_profile_storage = icc_profile_storage;
+            jp2.color.icc_profile_buf = jp2.color.icc_profile_storage.as_mut_ptr();
+            jp2.color.icc_profile_len = 0;
         }
-
-        true
+        jp2.color.jp2_has_colr = 1;
+    } else if jp2.meth == 2 {
+        let icc_len = p_colr_header_size - 3;
+        jp2.color.icc_profile_len = icc_len;
+        jp2.color.icc_profile_storage =
+            p_colr_header_data[offset..offset + icc_len as usize].to_vec();
+        jp2.color.icc_profile_buf = jp2.color.icc_profile_storage.as_mut_ptr();
+        jp2.color.jp2_has_colr = 1;
+    } else if jp2.meth > 2 {
+        p_manager.emit(
+            event::EventKind::Info,
+            c"COLR BOX meth value is not regular; ignoring Colour Specification box.\n",
+        );
     }
+
+    true
 }
 
 /// Original C function: `opj_jp2_apply_color_postprocessing` (openjpeg/src/lib/openjp2/jp2.c:1597).

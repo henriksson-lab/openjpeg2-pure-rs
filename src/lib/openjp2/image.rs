@@ -59,8 +59,7 @@ pub fn opj_image_create(
 pub fn opj_image_comp_header_update(p_image_header: &mut openjpeg::opj_image, p_cp: &j2k::opj_cp) {
     let mut l_width: u32;
     let mut l_height: u32;
-    
-    
+
     let mut l_x1: u32;
     let mut l_y1: u32;
     let mut l_comp_x0: u32;
