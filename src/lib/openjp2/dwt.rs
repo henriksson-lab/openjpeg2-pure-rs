@@ -2606,99 +2606,54 @@ pub unsafe fn opj_v8dwt_interleave_partial_v(
     assert!(ret.is_ok());
 }
 
-/// Original C function: `opj_v8dwt_decode_step1_sse` (openjpeg/src/lib/openjp2/dwt.c:3245).
-pub unsafe fn opj_v8dwt_decode_step1_sse(w: *mut V8, start: u32, end: u32, c: f32) {
-    opj_v8dwt_decode_step1(w, start, end, c);
-}
-
-/// Original C function: `opj_v8dwt_decode_step2_sse` (openjpeg/src/lib/openjp2/dwt.c:3261).
-pub unsafe fn opj_v8dwt_decode_step2_sse(
-    l: *mut V8,
-    w: *mut V8,
-    start: u32,
-    end: u32,
-    m: u32,
-    c: f32,
-) {
-    opj_v8dwt_decode_step2(l, w, start, end, m, c);
-}
-
-/// Original C function: `opj_v8dwt_decode_step1_neon` (openjpeg/src/lib/openjp2/dwt.c:3300).
-pub unsafe fn opj_v8dwt_decode_step1_neon(w: *mut V8, start: u32, end: u32, c: f32) {
-    let fw = w as *mut f32;
-    let mut i = start;
-    while i < end {
-        let base = i as usize * 2 * NB_ELTS_V8;
-        let mut j = 0;
-        while j < NB_ELTS_V8 {
-            *fw.add(base + j) *= c;
-            j += 1;
-        }
-        i += 1;
-    }
-}
-
-/// Original C function: `opj_v8dwt_decode_step2_neon` (openjpeg/src/lib/openjp2/dwt.c:3318).
-pub unsafe fn opj_v8dwt_decode_step2_neon(
-    l: *mut V8,
-    w: *mut V8,
-    start: u32,
-    end: u32,
-    m: u32,
-    c: f32,
-) {
-    opj_v8dwt_decode_step2(l, w, start, end, m, c);
-}
+// The C SSE/NEON `opj_v8dwt_decode_step{1,2}_{sse,neon}` variants were unused
+// scalar-delegating stubs in this translation and have been removed.
 
 /// Original C function: `opj_v8dwt_decode_step1` (openjpeg/src/lib/openjp2/dwt.c:3366).
-pub unsafe fn opj_v8dwt_decode_step1(w: *mut V8, start: u32, end: u32, c: f32) {
-    let fw = w as *mut f32;
+pub fn opj_v8dwt_decode_step1(w: &mut [V8], off: usize, start: u32, end: u32, c: f32) {
     let mut i = start;
     while i < end {
-        let base = i as usize * 2 * NB_ELTS_V8;
-        let mut j = 0;
-        while j < NB_ELTS_V8 {
-            *fw.add(base + j) *= c;
-            j += 1;
+        let v = &mut w[off + i as usize * 2];
+        for j in 0..NB_ELTS_V8 {
+            v.f[j] *= c;
         }
         i += 1;
     }
 }
 
 /// Original C function: `opj_v8dwt_decode_step2` (openjpeg/src/lib/openjp2/dwt.c:3386).
-pub unsafe fn opj_v8dwt_decode_step2(
-    l: *mut V8,
-    w: *mut V8,
+pub fn opj_v8dwt_decode_step2(
+    w: &mut [V8],
+    l_off: usize,
+    w_off: usize,
     start: u32,
     end: u32,
     m: u32,
     mut c: f32,
 ) {
-    let mut fl = l as *mut f32;
-    let mut fw = w as *mut f32;
+    // Indices are in V8 units: each `*mut f32` step of 2*NB_ELTS_V8 == 2 V8s,
+    // and `.sub(NB_ELTS_V8)` == the previous V8.
+    let mut fl = l_off;
+    let mut fw = w_off;
     let imax = end.min(m);
     if start > 0 {
-        fw = fw.add(2 * NB_ELTS_V8 * start as usize);
-        fl = fw.sub(2 * NB_ELTS_V8);
+        fw += 2 * start as usize;
+        fl = fw - 2;
     }
     let mut i = start;
     while i < imax {
-        let mut j = 0;
-        while j < NB_ELTS_V8 {
-            *fw.sub(NB_ELTS_V8).add(j) += (*fl.add(j) + *fw.add(j)) * c;
-            j += 1;
+        for j in 0..NB_ELTS_V8 {
+            w[fw - 1].f[j] += (w[fl].f[j] + w[fw].f[j]) * c;
         }
         fl = fw;
-        fw = fw.add(2 * NB_ELTS_V8);
+        fw += 2;
         i += 1;
     }
     if m < end {
         assert!(m + 1 == end);
         c += c;
-        let mut j = 0;
-        while j < NB_ELTS_V8 {
-            *fw.sub(NB_ELTS_V8).add(j) += *fl.add(j) * c;
-            j += 1;
+        for j in 0..NB_ELTS_V8 {
+            w[fw - 1].f[j] += w[fl].f[j] * c;
         }
     }
 }
@@ -2706,60 +2661,61 @@ pub unsafe fn opj_v8dwt_decode_step2(
 /// Original C function: `opj_v8dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:3432).
 pub unsafe fn opj_v8dwt_decode(dwt: *mut V8DwtLocal) {
     let two_inv_k = 1.625_732_4_f32;
-    let (a, b) = if (*dwt).cas == 0 {
-        if !((*dwt).dn > 0 || (*dwt).sn > 1) {
+    let (dn, sn, cas) = ((*dwt).dn, (*dwt).sn, (*dwt).cas);
+    let (win_l_x0, win_l_x1) = ((*dwt).win_l_x0, (*dwt).win_l_x1);
+    let (win_h_x0, win_h_x1) = ((*dwt).win_h_x0, (*dwt).win_h_x1);
+    let (a, b): (usize, usize) = if cas == 0 {
+        if !(dn > 0 || sn > 1) {
             return;
         }
-        (0isize, 1isize)
+        (0, 1)
     } else {
-        if !((*dwt).sn > 0 || (*dwt).dn > 1) {
+        if !(sn > 0 || dn > 1) {
             return;
         }
-        (1isize, 0isize)
+        (1, 0)
     };
 
-    opj_v8dwt_decode_step1(
-        (*dwt).wavelet.offset(a),
-        (*dwt).win_l_x0,
-        (*dwt).win_l_x1,
-        OPJ_K,
-    );
-    opj_v8dwt_decode_step1(
-        (*dwt).wavelet.offset(b),
-        (*dwt).win_h_x0,
-        (*dwt).win_h_x1,
-        two_inv_k,
-    );
+    // `wavelet` may alias another local's buffer (e.g. the vertical pass reuses
+    // the horizontal buffer), so slice the pointer directly. The interleaved
+    // 1-D transform touches indices 0..(dn+sn).
+    let w = core::slice::from_raw_parts_mut((*dwt).wavelet, (dn + sn) as usize);
+    opj_v8dwt_decode_step1(w, a, win_l_x0, win_l_x1, OPJ_K);
+    opj_v8dwt_decode_step1(w, b, win_h_x0, win_h_x1, two_inv_k);
     opj_v8dwt_decode_step2(
-        (*dwt).wavelet.offset(b),
-        (*dwt).wavelet.offset(a + 1),
-        (*dwt).win_l_x0,
-        (*dwt).win_l_x1,
-        (*dwt).sn.min((*dwt).dn - a as i32) as u32,
+        w,
+        b,
+        a + 1,
+        win_l_x0,
+        win_l_x1,
+        sn.min(dn - a as i32) as u32,
         -OPJ_DWT_DELTA,
     );
     opj_v8dwt_decode_step2(
-        (*dwt).wavelet.offset(a),
-        (*dwt).wavelet.offset(b + 1),
-        (*dwt).win_h_x0,
-        (*dwt).win_h_x1,
-        (*dwt).dn.min((*dwt).sn - b as i32) as u32,
+        w,
+        a,
+        b + 1,
+        win_h_x0,
+        win_h_x1,
+        dn.min(sn - b as i32) as u32,
         -OPJ_DWT_GAMMA,
     );
     opj_v8dwt_decode_step2(
-        (*dwt).wavelet.offset(b),
-        (*dwt).wavelet.offset(a + 1),
-        (*dwt).win_l_x0,
-        (*dwt).win_l_x1,
-        (*dwt).sn.min((*dwt).dn - a as i32) as u32,
+        w,
+        b,
+        a + 1,
+        win_l_x0,
+        win_l_x1,
+        sn.min(dn - a as i32) as u32,
         -OPJ_DWT_BETA,
     );
     opj_v8dwt_decode_step2(
-        (*dwt).wavelet.offset(a),
-        (*dwt).wavelet.offset(b + 1),
-        (*dwt).win_h_x0,
-        (*dwt).win_h_x1,
-        (*dwt).dn.min((*dwt).sn - b as i32) as u32,
+        w,
+        a,
+        b + 1,
+        win_h_x0,
+        win_h_x1,
+        dn.min(sn - b as i32) as u32,
         -OPJ_DWT_ALPHA,
     );
 }
