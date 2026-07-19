@@ -2581,30 +2581,29 @@ pub unsafe fn opj_tcd_t2_encode(
 }
 
 /// Original C function: `opj_tcd_rate_allocate_encode` (openjpeg/src/lib/openjp2/tcd.c:2657).
-pub unsafe fn opj_tcd_rate_allocate_encode(
+pub fn opj_tcd_rate_allocate_encode(
     p_tcd: &mut opj_tcd,
     p_dest_data: &mut [u8],
     p_cstr_info: Option<&mut openjpeg::opj_codestream_info>,
     p_manager: &mut dyn event::EventReporter,
 ) {
-    unsafe {
-        let l_cp = p_tcd.cp;
+    let cp_ptr = p_tcd.cp;
 
-        let mut p_cstr_info = p_cstr_info;
-        if let Some(cstr_info) = p_cstr_info.as_deref_mut() {
-            cstr_info.index_write = 0;
-        }
+    let mut p_cstr_info = p_cstr_info;
+    if let Some(cstr_info) = p_cstr_info.as_deref_mut() {
+        cstr_info.index_write = 0;
+    }
 
-        let l_enc = &raw const (*l_cp).m_specific_param.m_enc;
-        if (*l_enc).m_quality_layer_alloc_strategy
-            == j2k::QualityLayerAllocationStrategy::RateDistortionRatio
-            || (*l_enc).m_quality_layer_alloc_strategy
-                == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio
-        {
-            opj_tcd_rateallocate(p_tcd, p_dest_data, p_cstr_info, p_manager);
-        } else {
-            opj_tcd_rateallocate_fixed(p_tcd);
-        }
+    // Safety: p_tcd.cp is a borrowed view of the live cp.
+    let strategy = unsafe { (*cp_ptr).m_specific_param.m_enc.m_quality_layer_alloc_strategy };
+    if strategy == j2k::QualityLayerAllocationStrategy::RateDistortionRatio
+        || strategy == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio
+    {
+        // Safety: opj_tcd_rateallocate is still an unsafe function.
+        unsafe { opj_tcd_rateallocate(p_tcd, p_dest_data, p_cstr_info, p_manager) };
+    } else {
+        // Safety: opj_tcd_rateallocate_fixed is still an unsafe function.
+        unsafe { opj_tcd_rateallocate_fixed(p_tcd) };
     }
 }
 
