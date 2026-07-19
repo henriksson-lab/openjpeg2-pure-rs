@@ -1232,12 +1232,12 @@ pub unsafe fn opj_dwt_encode_procedure(
 
 /// Original C function: `opj_dwt_encode` (openjpeg/src/lib/openjp2/dwt.c:2125).
 pub unsafe fn opj_dwt_encode(
-    p_tcd: &tcd::opj_tcd,
+    thread_pool: Option<NonNull<thread::RustThreadPool>>,
     tilec: *mut tcd::opj_tcd_tilecomp,
 ) -> Result<(), DwtError> {
     unsafe {
         opj_dwt_encode_procedure(
-            p_tcd.thread_pool,
+            thread_pool,
             tilec,
             opj_dwt_encode_and_deinterleave_v,
             opj_dwt_encode_and_deinterleave_h_one_row,
@@ -1274,12 +1274,12 @@ pub fn opj_dwt_getnorm(mut level: u32, orient: u32) -> f64 {
 
 /// Original C function: `opj_dwt_encode_real` (openjpeg/src/lib/openjp2/dwt.c:2165).
 pub unsafe fn opj_dwt_encode_real(
-    p_tcd: &tcd::opj_tcd,
+    thread_pool: Option<NonNull<thread::RustThreadPool>>,
     tilec: *mut tcd::opj_tcd_tilecomp,
 ) -> Result<(), DwtError> {
     unsafe {
         opj_dwt_encode_procedure(
-            p_tcd.thread_pool,
+            thread_pool,
             tilec,
             opj_dwt_encode_and_deinterleave_v_real,
             opj_dwt_encode_and_deinterleave_h_one_row_real,

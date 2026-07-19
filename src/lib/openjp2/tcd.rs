@@ -2470,30 +2470,42 @@ pub unsafe fn opj_tcd_mct_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
 ///
 /// `p_tcd` must contain valid TCP/TCD tile pointers, and each tile component
 /// must satisfy the raw-buffer invariants required by the lower DWT routines.
-pub unsafe fn opj_tcd_dwt_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
-    unsafe {
-        let l_tile = (*p_tcd.tcd_image).tiles;
-        let mut l_tile_comp = (*(*p_tcd.tcd_image).tiles).comps.as_mut_ptr();
-        let mut l_tccp = (*p_tcd.tcp).tccps;
+pub fn opj_tcd_dwt_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
+    let tp = p_tcd.thread_pool;
+    let tcp_ptr = p_tcd.tcp;
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_mut()
+        .unwrap()
+        .tile_storage
+        .as_mut()
+        .unwrap();
+    let numcomps = tile.numcomps as usize;
 
-        let mut compno = 0;
-        while compno < (*l_tile).numcomps {
-            if (*l_tccp).qmfbid == 1 {
-                if dwt::opj_dwt_encode(p_tcd, l_tile_comp).is_err() {
-                    return Err(TcdError::DwtEncodeFailed);
-                }
-            } else if (*l_tccp).qmfbid == 0 && dwt::opj_dwt_encode_real(p_tcd, l_tile_comp).is_err()
-            {
-                return Err(TcdError::DwtEncodeFailed);
+    for compno in 0..numcomps {
+        // Safety: p_tcd.tcp is a borrowed view into the live cp's tcps.
+        let qmfbid = unsafe {
+            let tcp = &*tcp_ptr;
+            tcp.tccps_storage[compno].qmfbid
+        };
+        let tilec: *mut opj_tcd_tilecomp = &mut tile.comps[compno];
+        // Safety: the dwt encode entry points are still unsafe functions that walk
+        // `tilec`; the p_tcd self-alias is gone now that dwt takes thread_pool by value.
+        let res = unsafe {
+            if qmfbid == 1 {
+                dwt::opj_dwt_encode(tp, tilec)
+            } else if qmfbid == 0 {
+                dwt::opj_dwt_encode_real(tp, tilec)
+            } else {
+                Ok(())
             }
-
-            l_tile_comp = l_tile_comp.add(1);
-            l_tccp = l_tccp.add(1);
-            compno += 1;
+        };
+        if res.is_err() {
+            return Err(TcdError::DwtEncodeFailed);
         }
-
-        Ok(())
     }
+
+    Ok(())
 }
 
 /// Original C function: `opj_tcd_t1_encode` (openjpeg/src/lib/openjp2/tcd.c:2590).

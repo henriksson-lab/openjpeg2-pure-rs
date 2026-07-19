@@ -191,15 +191,15 @@ fn main() {
                 )
             }
         } else if args.irreversible {
-            dwt::opj_dwt_encode_real(&mut tcd, tilec)
+            dwt::opj_dwt_encode_real(tcd.thread_pool, tilec)
         } else {
-            dwt::opj_dwt_encode(&mut tcd, tilec)
+            dwt::opj_dwt_encode(tcd.thread_pool, tilec)
         };
         result.expect("DWT failed");
 
         if args.check && !args.irreversible {
             if args.decode {
-                dwt::opj_dwt_encode(&mut tcd, tilec).expect("check encode failed");
+                dwt::opj_dwt_encode(tcd.thread_pool, tilec).expect("check encode failed");
             } else {
                 dwt::opj_dwt_decode(
                     tcd.whole_tile_decoding,
