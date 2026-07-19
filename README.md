@@ -14,10 +14,13 @@ reference.
   bit-for-bit on the fixture set (the one known deviation is a ±1 rounding
   difference on some 9/7 lossy images — the same cross-platform float-association
   difference OpenJPEG's own CI documents).
-- **Zero `unsafe fn`:** the crate-wide `unsafe fn` count is down from 435
-  (c2rust baseline) to **0** — every entry point is a safe `pub fn`, with only
-  localized, `# Safety`-documented `unsafe` blocks over codec-owned raw buffers.
-  `#![deny(unsafe_op_in_unsafe_fn)]` is enforced. See `REFACTOR_ROADMAP.md`.
+- **Near-zero `unsafe fn`:** the crate-wide `unsafe fn` count is down from 435
+  (c2rust baseline) to a handful of `#[target_feature]` SIMD kernels (which *must*
+  be `unsafe fn` on stable Rust) — every other entry point is a safe `pub fn`,
+  with only localized, `# Safety`-documented `unsafe` blocks over codec-owned raw
+  buffers. `#![deny(unsafe_op_in_unsafe_fn)]` is enforced. See `REFACTOR_ROADMAP.md`.
+- **SSE/SSE2 SIMD** for MCT, DWT, and T1 dequant, runtime-dispatched with a scalar
+  fallback and proven bit-exact by equivalence tests (see Benchmarks).
 - **Multi-threaded decode/encode** via a portable pure-`std` thread pool
   (`--threads N` or `OPJ_NUM_THREADS`); byte-exact regardless of thread count.
 
@@ -60,25 +63,38 @@ for Rust). **Timing only runs after the decoded raster is verified byte-identica
 between C, Rust-1-thread, and Rust-N-thread** — so every row compares the same
 work.
 
-Machine: Intel Xeon Gold 6138 (40 cores) @ 2.0 GHz, rustc 1.92, gcc -O3.
+Machine: Intel Xeon Gold 6138 (40 cores) @ 2.0 GHz, rustc 1.92, gcc -O3. Rust
+numbers are with the SSE/SSE2 SIMD kernels enabled (see below).
 
 | Fixture (decoded size) | C 1-thr | C 8-thr | Rust 1-thr | Rust 8-thr | Peak RSS (C / Rust-8) |
 |---|---:|---:|---:|---:|---:|
-| `ojph-ht.jhc` (2717×3701, HTJ2K) | 439 ± 32 ms | 442 ± 13 ms | 553 ± 21 ms | **389 ± 6 ms** | 122 / 124 MB |
-| `oht-ht.jhc` (~10 MP, HTJ2K)      | 412 ± 9 ms  | 440 ± 14 ms | 530 ± 8 ms  | **397 ± 7 ms** | 122 / 124 MB |
-| `Bretagne1_ht.j2k` (640×480)      | 32 ± 7 ms   | 36 ± 3 ms   | 57 ± 4 ms   | **29 ± 2 ms**  | 6.9 / 5.9 MB |
+| `ojph-ht.jhc` (2717×3701, HTJ2K) | 409 ± 7 ms | 425 ± 12 ms | 523 ± 12 ms | **387 ± 9 ms** | 122 / 124 MB |
+| `oht-ht.jhc` (~10 MP, HTJ2K)      | 403 ± 5 ms | 422 ± 9 ms  | 504 ± 8 ms  | **384 ± 11 ms** | 122 / 124 MB |
+| `Bretagne1_ht.j2k` (640×480)      | 31 ± 8 ms  | 36 ± 3 ms   | 49 ± 3 ms   | **28 ± 1 ms**  | 6.9 / 6.3 MB |
 
 **Parity:** byte-exact — the decoded raster is identical to the C reference for
-all fixtures at every thread count (only the PGM header differs: the C tool emits
-an `#OpenJPEG` comment line, this CLI does not).
+all fixtures at every thread count, and identical with or without SIMD (only the
+PGM header differs: the C tool emits an `#OpenJPEG` comment line, this CLI does
+not).
+
+**SIMD:** the MCT (RCT/ICT), the 5/3 vertical inverse DWT (`mcols`), the 9/7
+lifting steps, and the T1 dequantization use hand-ported **SSE/SSE2 kernels**
+selected at runtime via `is_x86_feature_detected!`, with the scalar code as
+fallback on other CPUs/architectures. They are **bit-exact** with the scalar path
+(OpenJPEG's own SIMD has no FMA and the same operation order), locked in by
+per-kernel SIMD-vs-scalar equivalence tests. Enabling them cut single-threaded
+decode ~5–6 % on the 10 MP HTJ2K files and ~14 % on the smaller `Bretagne1`; the
+gain is bounded here because these are **HTJ2K** streams dominated by the HT
+block coder (which has no SIMD in the C reference either) — DWT-heavy 9/7 content
+benefits more. AVX2/AVX-512 variants are not yet ported.
 
 **Reading the numbers (honest summary):**
 
-- **Single-threaded, Rust is slower than C** — ~1.3× on the large images, ~1.8× on
-  the small one (fixed startup/allocation overhead is a larger share there). This
-  is the current cost of the safe-Rust port; the hot DWT/T1 loops are not yet
-  tuned.
-- **Rust's threading scales** (1.3–2.0×), so **Rust at 8 threads is the fastest
+- **Single-threaded, Rust is still slower than C** — ~1.25× on the large images,
+  ~1.6× on the small one (fixed startup/allocation overhead is a larger share
+  there). SIMD narrowed this; the remaining gap is mostly the not-yet-SIMD HT
+  block coder and untuned hot loops.
+- **Rust's threading scales** (1.3–1.7×), so **Rust at 8 threads is the fastest
   configuration on every fixture**, including beating C at any thread count.
 - **C's `-threads` barely helps these HTJ2K decodes** (flat to slightly slower):
   its user-time roughly doubles but wall time doesn't drop, i.e. poor parallel
