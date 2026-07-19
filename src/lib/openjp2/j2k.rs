@@ -10066,55 +10066,48 @@ pub unsafe fn opj_j2k_get_tile(
 }
 
 /// Original C function: `opj_j2k_set_decoded_resolution_factor` (openjpeg/src/lib/openjp2/j2k.c:12557).
-pub unsafe fn opj_j2k_set_decoded_resolution_factor(
+pub fn opj_j2k_set_decoded_resolution_factor(
     p_j2k: &mut opj_j2k,
     res_factor: u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        p_j2k.m_cp.m_specific_param.m_dec.m_reduce = res_factor;
+    p_j2k.m_cp.m_specific_param.m_dec.m_reduce = res_factor;
 
-        if p_j2k.m_private_image_storage.is_some()
-            && !p_j2k
-                .m_private_image_storage
-                .as_deref()
-                .unwrap()
-                .comps
-                .is_null()
-            && p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref()
-                .is_some_and(|tcp| !tcp.tccps.is_null())
-        {
-            let l_image =
-                p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-            let l_default_tcp = p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref()
-                .unwrap() as *const opj_tcp as *mut opj_tcp;
-            let l_tccps = (*l_default_tcp).tccps;
-            let l_comps = (*l_image).comps;
+    let has_comps = p_j2k
+        .m_private_image_storage
+        .as_deref()
+        .is_some_and(|image| !image.comps.is_null());
+    let has_tccps = p_j2k
+        .m_specific_param
+        .m_decoder
+        .m_default_tcp_storage
+        .as_deref()
+        .is_some_and(|tcp| !tcp.tccps.is_null());
 
-            for it_comp in 0..(*l_image).numcomps {
-                let max_res = (*l_tccps.add(it_comp as usize)).numresolutions;
-                if res_factor >= max_res {
-                    p_manager.emit(
+    if has_comps && has_tccps {
+        let l_default_tcp = p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref()
+            .unwrap();
+        let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
+
+        for it_comp in 0..l_image.numcomps as usize {
+            let max_res = l_default_tcp.tccps_storage[it_comp].numresolutions;
+            if res_factor >= max_res {
+                p_manager.emit(
                     event::EventKind::Error,
                     c"Resolution factor is greater than the maximum resolution in the component.\n",
                 );
-                    return false;
-                }
-                (*l_comps.add(it_comp as usize)).factor = res_factor;
+                return false;
             }
-            return true;
+            l_image.comps_storage[it_comp].factor = res_factor;
         }
-
-        false
+        return true;
     }
+
+    false
 }
 
 /// Original C function: `opj_j2k_encoder_set_extra_options` (openjpeg/src/lib/openjp2/j2k.c:12590).

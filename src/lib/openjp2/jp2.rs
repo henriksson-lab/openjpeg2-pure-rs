@@ -2390,8 +2390,7 @@ pub fn opj_jp2_set_decoded_resolution_factor(
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-    // Safety: opj_j2k_set_decoded_resolution_factor is still an unsafe function.
-    unsafe { j2k::opj_j2k_set_decoded_resolution_factor(j2k, res_factor, p_manager) }
+    j2k::opj_j2k_set_decoded_resolution_factor(j2k, res_factor, p_manager)
 }
 
 /// Original C function: `opj_jp2_encoder_set_extra_options` (openjpeg/src/lib/openjp2/jp2.c:3226).

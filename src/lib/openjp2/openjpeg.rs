@@ -1228,15 +1228,11 @@ pub fn opj_set_decoded_resolution_factor(
     let l_codec = p_codec;
 
     let set = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private` until destruction.
-            j2k::opj_j2k_set_decoded_resolution_factor(
-                j2k.as_mut(),
-                res_factor,
-                &mut *l_codec.m_event_reporter,
-            )
-        },
+        CodecPayload::J2k(j2k) => j2k::opj_j2k_set_decoded_resolution_factor(
+            j2k.as_mut(),
+            res_factor,
+            &mut *l_codec.m_event_reporter,
+        ),
         CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private` until destruction.
