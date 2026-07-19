@@ -221,6 +221,18 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     the j2k caller). It was a pure c2rust dead-C-ism: the caller type-punned
     `opj_codestream_index` → `*mut opj_codestream_info_v2`, the tcd layers
     forwarded it unchanged, and `t2_decode_packets` discarded it (`let _ = …`).
+  - [~] **borrowed-pointer unwind STARTED** (the sound, incremental form of the
+    `opj_tcd` fix). `opj_tcd_t2_decode` now takes `p_image`/`p_cp` as `&mut`
+    parameters (fed straight to the already-safe `opj_t2_create`) instead of
+    dereferencing the stored `p_tcd.image`/`p_tcd.cp` raw pointers; its caller
+    surfaces those views as typed refs. **Pattern:** a callee stops derefing the
+    self-referential field and takes the leaf as a param; the already-unsafe
+    caller supplies it, pushing the raw access one level up — repeat until it
+    bottoms out at j2k's safe `m_private_image_storage` / `m_cp`. The
+    `unsafe fn` count only drops once a whole call subtree is threaded AND its
+    terminal leaves (t1 flag-planes, t2 deep packet walk) are rewritten, so this
+    is a long unwind whose payoff is back-loaded — but it is now underway and
+    each step stays gate-green.
   - [ ] **THE gating structural blocker for the whole remaining unsafe surface:**
     `opj_tcd` holds **borrowed** raw pointers `image: *mut opj_image`,
     `cp: *mut opj_cp`, `tcp: *mut opj_tcp` (views into caller-owned state, **no
