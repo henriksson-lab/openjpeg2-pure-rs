@@ -2226,16 +2226,12 @@ pub fn opj_t1_clbl_decode_processor(
                 }
             } else {
                 let stepsize = 0.5f32 * (*band).stepsize;
-                let mut i = 0;
-                while i < cblk_size {
-                    let tmp: f32 = (*datap.add(i as usize) as f32) * stepsize;
-                    ptr::copy_nonoverlapping(
-                        &tmp as *const f32 as *const u8,
-                        datap.add(i as usize) as *mut u8,
-                        core::mem::size_of::<f32>(),
-                    );
-                    i += 1;
-                }
+                // Contiguous `decoded_data` block: dequantize in place, storing
+                // each `(sample as f32) * stepsize` as its f32 bit pattern back
+                // into the i32 buffer. Matches the C SSE2 path in
+                // `opj_t1_clbl_decode_processor`.
+                let data = core::slice::from_raw_parts_mut(datap, cblk_size as usize);
+                t1_dequant_stepsize(data, stepsize);
             }
         } else if job.qmfbid == 1 {
             let tiledp = (*tilec).data.add(
@@ -3083,5 +3079,120 @@ pub fn opj_t1_encode_cblk(
         }
 
         cumwmsedec
+    }
+}
+
+/// In-place dequantization of a contiguous code-block sample buffer:
+/// `data[i] = ((data[i] as f32) * stepsize).to_bits() as i32`.
+///
+/// Mirrors the SSE2 path in `opj_t1_clbl_decode_processor`
+/// (openjpeg/src/lib/openjp2/t1.c, the `xmm_stepsize` loop): each i32 sample is
+/// converted to f32, multiplied by `stepsize`, and the resulting f32 *bits* are
+/// written back into the same i32 slot. Dispatches to an SSE2 kernel when
+/// available (bit-identical to the scalar path: `_mm_cvtepi32_ps` matches
+/// `as f32`, `_mm_mul_ps` matches `* stepsize`, and storing the `__m128` back
+/// matches `.to_bits()`; no FMA), else the scalar fallback.
+fn t1_dequant_stepsize(data: &mut [i32], stepsize: f32) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::is_x86_feature_detected!("sse2") {
+        // Safety: sse2 confirmed present.
+        unsafe { x86_simd::t1_dequant_stepsize_sse2(data, stepsize) };
+        return;
+    }
+    t1_dequant_stepsize_scalar(data, stepsize);
+}
+
+fn t1_dequant_stepsize_scalar(data: &mut [i32], stepsize: f32) {
+    for d in data.iter_mut() {
+        *d = ((*d as f32) * stepsize).to_bits() as i32;
+    }
+}
+
+/// x86 SSE2 kernel for the contiguous code-block dequantization.
+///
+/// Straight translation of the OpenJPEG intrinsic path (t1.c). Processes 16
+/// samples per iteration; the scalar tail handles `len % 16`. Uses unaligned
+/// load/store since the `decoded_data` buffer is not guaranteed 16-byte
+/// aligned. Bit-exact with the scalar path by construction (round-to-nearest
+/// convert, single multiply, no FMA). Raw-pointer/intrinsic ops sit in an
+/// explicit `unsafe` block (the crate enforces `deny(unsafe_op_in_unsafe_fn)`).
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod x86_simd {
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::*;
+
+    /// Original: `opj_t1_clbl_decode_processor` SSE2 `xmm_stepsize` loop.
+    #[target_feature(enable = "sse2")]
+    pub unsafe fn t1_dequant_stepsize_sse2(data: &mut [i32], stepsize: f32) {
+        let len = data.len();
+        let n16 = len & !15;
+        let p = data.as_mut_ptr();
+        let mut i = 0usize;
+        unsafe {
+            let xmm_stepsize = _mm_set1_ps(stepsize);
+            while i < n16 {
+                let base = p.add(i);
+                let d0 = _mm_cvtepi32_ps(_mm_loadu_si128(base.add(0) as *const __m128i));
+                let d1 = _mm_cvtepi32_ps(_mm_loadu_si128(base.add(4) as *const __m128i));
+                let d2 = _mm_cvtepi32_ps(_mm_loadu_si128(base.add(8) as *const __m128i));
+                let d3 = _mm_cvtepi32_ps(_mm_loadu_si128(base.add(12) as *const __m128i));
+                _mm_storeu_ps(base.add(0) as *mut f32, _mm_mul_ps(d0, xmm_stepsize));
+                _mm_storeu_ps(base.add(4) as *mut f32, _mm_mul_ps(d1, xmm_stepsize));
+                _mm_storeu_ps(base.add(8) as *mut f32, _mm_mul_ps(d2, xmm_stepsize));
+                _mm_storeu_ps(base.add(12) as *mut f32, _mm_mul_ps(d3, xmm_stepsize));
+                i += 16;
+            }
+        }
+        while i < len {
+            data[i] = ((data[i] as f32) * stepsize).to_bits() as i32;
+            i += 1;
+        }
+    }
+}
+
+#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64")))]
+mod dequant_simd_tests {
+    use super::*;
+
+    // Deterministic pseudo-random i32 stream (LCG); lengths cover the 16-wide
+    // SIMD body plus every scalar-tail remainder around the boundary.
+    fn lcg(seed: &mut u64) -> i32 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (*seed >> 33) as i32
+    }
+
+    #[test]
+    fn dequant_stepsize_simd_matches_scalar_bit_exact() {
+        if !std::is_x86_feature_detected!("sse2") {
+            return;
+        }
+        for &len in &[0usize, 1, 3, 8, 15, 16, 17, 31, 32, 33, 47, 64, 100, 257] {
+            let mut s = 0x0bad_c0de_dead_beefu64;
+            let base: Vec<i32> = (0..len).map(|_| lcg(&mut s) >> 4).collect();
+            for &stepsize in &[
+                0.0f32,
+                1.0,
+                0.5,
+                2.0,
+                1.0 / 128.0,
+                7.375e-3,
+                -3.25,
+                12345.678,
+                f32::from_bits(0x3f2aaaab), // ~0.6666667
+            ] {
+                let mut a = base.clone();
+                let mut b = base.clone();
+                t1_dequant_stepsize_scalar(&mut a, stepsize);
+                unsafe { x86_simd::t1_dequant_stepsize_sse2(&mut b, stepsize) };
+                assert_eq!(
+                    a, b,
+                    "SSE2 dequant differs from scalar (bit pattern) len={len} stepsize={stepsize}"
+                );
+            }
+        }
     }
 }
