@@ -34,18 +34,16 @@ fn detect_format(path: &Path, data: &[u8]) -> Result<CodecFormat, String> {
 }
 
 fn create_decoder(format: CodecFormat) -> Result<Box<openjpeg::opj_codec_private>, String> {
-    let payload = unsafe {
-        match format {
-            CodecFormat::J2k => {
-                let j2k = j2k::opj_j2k_create_decompress()
-                    .ok_or("failed to create J2K decoder".to_string())?;
-                openjpeg::CodecPayload::J2k(j2k)
-            }
-            CodecFormat::Jp2 => {
-                let jp2 =
-                    jp2::opj_jp2_create(true).ok_or("failed to create JP2 decoder".to_string())?;
-                openjpeg::CodecPayload::Jp2(jp2)
-            }
+    let payload = match format {
+        CodecFormat::J2k => {
+            let j2k = j2k::opj_j2k_create_decompress()
+                .ok_or("failed to create J2K decoder".to_string())?;
+            openjpeg::CodecPayload::J2k(j2k)
+        }
+        CodecFormat::Jp2 => {
+            let jp2 =
+                jp2::opj_jp2_create(true).ok_or("failed to create JP2 decoder".to_string())?;
+            openjpeg::CodecPayload::Jp2(jp2)
         }
     };
 

@@ -8417,56 +8417,43 @@ pub unsafe fn opj_j2k_set_decode_area(
 }
 
 /// Original C function: `opj_j2k_create_decompress` (openjpeg/src/lib/openjp2/j2k.c:10695).
-pub unsafe fn opj_j2k_create_decompress() -> Option<Box<opj_j2k>> {
-    unsafe {
-        let mut j2k = Box::new(opj_j2k::default());
-        let l_j2k = j2k.as_mut() as *mut opj_j2k;
+pub fn opj_j2k_create_decompress() -> Option<Box<opj_j2k>> {
+    let mut j2k = Box::new(opj_j2k::default());
 
-        (*l_j2k).m_is_decoder = true;
-        (*l_j2k).m_cp.m_is_decoder = true;
-        (*l_j2k).m_cp.allow_different_bit_depth_sign = true;
-        (*l_j2k).m_cp.strict = true;
+    j2k.m_is_decoder = true;
+    j2k.m_cp.m_is_decoder = true;
+    j2k.m_cp.allow_different_bit_depth_sign = true;
+    j2k.m_cp.strict = true;
 
-        (*l_j2k).m_specific_param.m_decoder.m_default_tcp_storage =
-            Some(Box::new(opj_tcp::default()));
+    let decoder = &mut j2k.m_specific_param.m_decoder;
+    decoder.m_default_tcp_storage = Some(Box::new(opj_tcp::default()));
+    decoder
+        .m_header_data_storage
+        .resize(OPJ_J2K_DEFAULT_HEADER_SIZE, 0);
+    decoder.m_header_data = decoder.m_header_data_storage.as_mut_ptr();
+    decoder.m_header_data_size = OPJ_J2K_DEFAULT_HEADER_SIZE as u32;
+    decoder.m_tile_ind_to_dec = -1;
+    decoder.m_last_sot_read_pos = 0;
 
-        (*l_j2k)
-            .m_specific_param
-            .m_decoder
-            .m_header_data_storage
-            .resize(OPJ_J2K_DEFAULT_HEADER_SIZE, 0);
-        (*l_j2k).m_specific_param.m_decoder.m_header_data = (*l_j2k)
-            .m_specific_param
-            .m_decoder
-            .m_header_data_storage
-            .as_mut_ptr();
+    j2k.cstr_index_storage = Some(opj_j2k_create_cstr_index());
+    j2k.cstr_index = j2k
+        .cstr_index_storage
+        .as_deref_mut()
+        .map_or(core::ptr::null_mut(), |cstr_index| {
+            cstr_index as *mut openjpeg::opj_codestream_index
+        });
 
-        (*l_j2k).m_specific_param.m_decoder.m_header_data_size = OPJ_J2K_DEFAULT_HEADER_SIZE as u32;
-        (*l_j2k).m_specific_param.m_decoder.m_tile_ind_to_dec = -1;
-        (*l_j2k).m_specific_param.m_decoder.m_last_sot_read_pos = 0;
+    j2k.m_validation_list = Some(function_list::ProcedureList::default());
+    j2k.m_procedure_list = Some(function_list::ProcedureList::default());
 
-        (*l_j2k).cstr_index_storage = Some(opj_j2k_create_cstr_index());
-        (*l_j2k).cstr_index = (*l_j2k)
-            .cstr_index_storage
-            .as_deref_mut()
-            .map_or(core::ptr::null_mut(), |cstr_index| {
-                cstr_index as *mut openjpeg::opj_codestream_index
-            });
+    j2k.m_tp = Some(
+        thread::opj_thread_pool_create(opj_j2k_get_default_thread_count()).unwrap_or_else(|_| {
+            thread::opj_thread_pool_create(0)
+                .expect("single-thread fallback pool creation is infallible")
+        }),
+    );
 
-        (*l_j2k).m_validation_list = Some(function_list::ProcedureList::default());
-        (*l_j2k).m_procedure_list = Some(function_list::ProcedureList::default());
-
-        (*l_j2k).m_tp = Some(
-            thread::opj_thread_pool_create(opj_j2k_get_default_thread_count()).unwrap_or_else(
-                |_| {
-                    thread::opj_thread_pool_create(0)
-                        .expect("single-thread fallback pool creation is infallible")
-                },
-            ),
-        );
-
-        Some(j2k)
-    }
+    Some(j2k)
 }
 
 /// Original C function: `opj_j2k_create_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:10769).

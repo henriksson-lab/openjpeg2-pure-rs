@@ -2347,7 +2347,7 @@ pub fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
 
     // Safety: the j2k create functions are still unsafe.
     jp2.j2k = if p_is_decoder {
-        unsafe { j2k::opj_j2k_create_decompress() }
+        j2k::opj_j2k_create_decompress()
     } else {
         Some(j2k::opj_j2k_create_compress())
     };
