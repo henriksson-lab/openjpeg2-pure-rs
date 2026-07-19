@@ -2367,8 +2367,7 @@ pub fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
 /// Original C function: `jp2_dump` (openjpeg/src/lib/openjp2/jp2.c:3197).
 pub fn jp2_dump(p_jp2: &mut opj_jp2, flag: i32, out_stream: &mut dyn Write) {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-    // Safety: j2k_dump is still an unsafe function.
-    unsafe { j2k::j2k_dump(j2k, flag, out_stream) }
+    j2k::j2k_dump(j2k, flag, out_stream)
 }
 
 /// Original C function: `jp2_get_cstr_index` (openjpeg/src/lib/openjp2/jp2.c:3207).

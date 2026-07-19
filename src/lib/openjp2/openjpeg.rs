@@ -1602,15 +1602,10 @@ pub fn opj_dump_codec(
 ) {
     let l_codec = p_codec;
 
-    unsafe {
-        // Safety: codec payloads are created by the OpenJPEG constructors and
-        // remain owned by `opj_codec_private`; `output_stream` is a live Rust
-        // writer borrowed for the duration of the dump call.
-        match &mut l_codec.codec {
-            CodecPayload::J2k(j2k) => j2k::j2k_dump(j2k.as_mut(), info_flag, output_stream),
-            CodecPayload::Jp2(jp2) => jp2::jp2_dump(jp2.as_mut(), info_flag, output_stream),
-            CodecPayload::None => {}
-        }
+    match &mut l_codec.codec {
+        CodecPayload::J2k(j2k) => j2k::j2k_dump(j2k.as_mut(), info_flag, output_stream),
+        CodecPayload::Jp2(jp2) => jp2::jp2_dump(jp2.as_mut(), info_flag, output_stream),
+        CodecPayload::None => {}
     }
 }
 

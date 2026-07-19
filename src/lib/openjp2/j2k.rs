@@ -9029,42 +9029,45 @@ pub fn opj_j2k_dump_tile_info(l_default_tile: &opj_tcp, numcomps: i32, out_strea
 }
 
 /// Original C function: `j2k_dump` (openjpeg/src/lib/openjp2/j2k.c:11482).
-pub unsafe fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Write) {
-    unsafe {
-        if (flag & OPJ_JP2_INFO) != 0 || (flag & OPJ_JP2_IND) != 0 {
-            let _ = writeln!(out_stream, "Wrong flag");
-            return;
-        }
+pub fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Write) {
+    if (flag & OPJ_JP2_INFO) != 0 || (flag & OPJ_JP2_IND) != 0 {
+        let _ = writeln!(out_stream, "Wrong flag");
+        return;
+    }
 
-        if (flag & OPJ_IMG_INFO) != 0 {
-            if let Some(private_image) = p_j2k.m_private_image_storage.as_deref() {
-                j2k_dump_image_header(private_image, 0, out_stream);
+    if (flag & OPJ_IMG_INFO) != 0 {
+        if let Some(private_image) = p_j2k.m_private_image_storage.as_deref() {
+            j2k_dump_image_header(private_image, 0, out_stream);
+        }
+    }
+
+    if (flag & OPJ_J2K_MH_INFO) != 0 && p_j2k.m_private_image_storage.is_some() {
+        opj_j2k_dump_mh_info(p_j2k, out_stream);
+    }
+
+    if (flag & OPJ_J2K_TCH_INFO) != 0 {
+        let l_nb_tiles = p_j2k.m_cp.th * p_j2k.m_cp.tw;
+        if let Some(numcomps) = p_j2k
+            .m_private_image_storage
+            .as_deref()
+            .map(|image| image.numcomps as i32)
+        {
+            for i in 0..l_nb_tiles as usize {
+                opj_j2k_dump_tile_info(&p_j2k.m_cp.tcps_storage[i], numcomps, out_stream);
             }
         }
+    }
 
-        if (flag & OPJ_J2K_MH_INFO) != 0 && p_j2k.m_private_image_storage.is_some() {
-            opj_j2k_dump_mh_info(p_j2k, out_stream);
-        }
+    // (OPJ_J2K_TH_INFO branch is a no-op placeholder in the C source.)
 
-        if (flag & OPJ_J2K_TCH_INFO) != 0 {
-            let l_nb_tiles = p_j2k.m_cp.th * p_j2k.m_cp.tw;
-            let mut l_tcp = p_j2k.m_cp.tcps;
-            if let Some(private_image) = p_j2k.m_private_image_storage.as_deref() {
-                for _i in 0..l_nb_tiles {
-                    opj_j2k_dump_tile_info(&*l_tcp, private_image.numcomps as i32, out_stream);
-                    l_tcp = l_tcp.add(1);
-                }
-            }
-        }
-
-        // (OPJ_J2K_TH_INFO branch is a no-op placeholder in the C source.)
-
-        if (flag & OPJ_J2K_MH_IND) != 0 {
+    if (flag & OPJ_J2K_MH_IND) != 0 {
+        // Safety: opj_j2k_dump_mh_index still dereferences cstr_index raw pointers.
+        unsafe {
             opj_j2k_dump_mh_index(p_j2k, out_stream);
         }
-
-        if (flag & OPJ_J2K_TH_IND) != 0 {}
     }
+
+    if (flag & OPJ_J2K_TH_IND) != 0 {}
 }
 
 /// Original C function: `opj_j2k_dump_MH_index` (openjpeg/src/lib/openjp2/j2k.c:11534).
