@@ -2794,7 +2794,7 @@ pub unsafe fn opj_t1_encode_cblks(
 }
 
 /// Original C function: `opj_t1_enc_is_term_pass` (openjpeg/src/lib/openjp2/t1.c:2522).
-pub unsafe fn opj_t1_enc_is_term_pass(
+pub fn opj_t1_enc_is_term_pass(
     cblk: &tcd::opj_tcd_cblk_enc,
     cblksty: u32,
     bpno: i32,

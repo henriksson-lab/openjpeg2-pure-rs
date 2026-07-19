@@ -200,7 +200,11 @@ macro_rules! jp2_procedure {
                 stream: &mut dyn cio::CodecStream,
                 events: &mut dyn event::EventReporter,
             ) -> Result<(), function_list::ProcedureError> {
-                if unsafe { $function(codec, stream, events) } {
+                // Some wrapped procedures are safe fns, others still `unsafe fn`;
+                // the block covers both, so unused_unsafe is expected for the safe ones.
+                #[allow(unused_unsafe)]
+                let ok = unsafe { $function(codec, stream, events) };
+                if ok {
                     Ok(())
                 } else {
                     Err(function_list::ProcedureError)
@@ -260,7 +264,7 @@ pub struct opj_jp2_img_header_writer_handler {
 }
 
 /// Original C function: `opj_jp2_read_boxhdr` (openjpeg/src/lib/openjp2/jp2.c:473).
-pub unsafe fn opj_jp2_read_boxhdr(
+pub fn opj_jp2_read_boxhdr(
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> Option<BoxHeaderRead> {
@@ -315,7 +319,7 @@ pub unsafe fn opj_jp2_read_boxhdr(
 }
 
 /// Original C function: `opj_jp2_read_ihdr` (openjpeg/src/lib/openjp2/jp2.c:561).
-pub unsafe fn opj_jp2_read_ihdr(
+pub fn opj_jp2_read_ihdr(
     jp2: &mut opj_jp2,
     p_image_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
@@ -1262,7 +1266,7 @@ pub unsafe fn opj_jp2_decode(
 }
 
 /// Original C function: `opj_jp2_write_jp2h` (openjpeg/src/lib/openjp2/jp2.c:1650).
-pub unsafe fn opj_jp2_write_jp2h(
+pub fn opj_jp2_write_jp2h(
     jp2: &mut opj_jp2,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -1386,7 +1390,7 @@ pub unsafe fn opj_jp2_write_ftyp(
 }
 
 /// Original C function: `opj_jp2_write_jp2c` (openjpeg/src/lib/openjp2/jp2.c:1809).
-pub unsafe fn opj_jp2_write_jp2c(
+pub fn opj_jp2_write_jp2c(
     jp2: &mut opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -1418,7 +1422,7 @@ pub unsafe fn opj_jp2_write_jp2c(
 }
 
 /// Original C function: `opj_jp2_write_jp` (openjpeg/src/lib/openjp2/jp2.c:1847).
-pub unsafe fn opj_jp2_write_jp(
+pub fn opj_jp2_write_jp(
     jp2: &mut opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -1451,7 +1455,7 @@ pub fn opj_jp2_decoder_set_strict_mode(jp2: &mut opj_jp2, strict: bool) {
 /// # Safety
 ///
 /// `jp2.j2k` must point to the live J2K payload owned by this JP2 codec.
-pub unsafe fn opj_jp2_set_threads(
+pub fn opj_jp2_set_threads(
     jp2: &mut opj_jp2,
     num_threads: u32,
 ) -> Result<(), j2k::J2kThreadError> {
@@ -2006,7 +2010,7 @@ pub fn opj_jp2_img_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_han
 }
 
 /// Original C function: `opj_jp2_read_jp` (openjpeg/src/lib/openjp2/jp2.c:2537).
-pub unsafe fn opj_jp2_read_jp(
+pub fn opj_jp2_read_jp(
     jp2: &mut opj_jp2,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
@@ -2102,7 +2106,7 @@ pub unsafe fn opj_jp2_read_ftyp(
 }
 
 /// Original C function: `opj_jp2_skip_jp2c` (openjpeg/src/lib/openjp2/jp2.c:2645).
-pub unsafe fn opj_jp2_skip_jp2c(
+pub fn opj_jp2_skip_jp2c(
     jp2: &mut opj_jp2,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -2112,7 +2116,7 @@ pub unsafe fn opj_jp2_skip_jp2c(
 }
 
 /// Original C function: `opj_jpip_skip_iptr` (openjpeg/src/lib/openjp2/jp2.c:2663).
-pub unsafe fn opj_jpip_skip_iptr(
+pub fn opj_jpip_skip_iptr(
     jp2: &mut opj_jp2,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -2193,7 +2197,7 @@ pub unsafe fn opj_jp2_read_jp2h(
 }
 
 /// Original C function: `opj_jp2_read_boxhdr_char` (openjpeg/src/lib/openjp2/jp2.c:2765).
-pub unsafe fn opj_jp2_read_boxhdr_char(
+pub fn opj_jp2_read_boxhdr_char(
     p_data: &[u8],
     p_box_max_size: u32,
     p_manager: &mut dyn event::EventReporter,
@@ -2401,6 +2405,7 @@ pub unsafe fn opj_jp2_decode_tile(
 }
 
 /// Original C function: `opj_jp2_set_decoded_components` (openjpeg/src/lib/openjp2/jp2.c:3107).
+#[allow(unused_unsafe)]
 pub unsafe fn opj_jp2_set_decoded_components(
     p_jp2: &mut opj_jp2,
     comps_indices: &[u32],
@@ -2554,7 +2559,7 @@ pub unsafe fn opj_jpip_write_iptr(
 }
 
 /// Original C function: `opj_jpip_write_fidx` (openjpeg/src/lib/openjp2/jp2.c:3282).
-pub unsafe fn opj_jpip_write_fidx(
+pub fn opj_jpip_write_fidx(
     jp2: *mut opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -2579,7 +2584,7 @@ pub unsafe fn opj_jpip_write_fidx(
 }
 
 /// Original C function: `opj_jpip_write_cidx` (openjpeg/src/lib/openjp2/jp2.c:3317).
-pub unsafe fn opj_jpip_write_cidx(
+pub fn opj_jpip_write_cidx(
     jp2: *mut opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -2609,7 +2614,7 @@ pub unsafe fn opj_jpip_write_cidx(
 }
 
 /// Original C function: `write_prxy` (openjpeg/src/lib/openjp2/jp2.c:3364).
-pub unsafe fn write_prxy(
+pub fn write_prxy(
     offset_jp2c: i32,
     length_jp2c: i32,
     offset_idx: i32,
@@ -2642,6 +2647,7 @@ pub unsafe fn write_prxy(
 }
 
 /// Original C function: `write_fidx` (openjpeg/src/lib/openjp2/jp2.c:3401).
+#[allow(unused_unsafe)]
 pub unsafe fn write_fidx(
     offset_jp2c: i32,
     length_jp2c: i32,

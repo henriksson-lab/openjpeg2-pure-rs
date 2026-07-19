@@ -883,10 +883,7 @@ pub fn opj_codec_set_threads(
 
     match &mut p_codec.codec {
         CodecPayload::J2k(j2k) => j2k::opj_j2k_set_threads(j2k.as_mut(), num_threads as u32),
-        CodecPayload::Jp2(jp2) => unsafe {
-            // Safety: JP2 still stores its inner J2K codec behind a raw field.
-            jp2::opj_jp2_set_threads(jp2.as_mut(), num_threads as u32)
-        },
+        CodecPayload::Jp2(jp2) => jp2::opj_jp2_set_threads(jp2.as_mut(), num_threads as u32),
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     }
     .map_err(|_| OpenJpegError::ThreadSetupFailed)
@@ -1007,15 +1004,11 @@ pub fn opj_set_decoded_components(
     }
 
     let set = match &mut l_codec.codec {
-        CodecPayload::J2k(j2k) => unsafe {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`.
-            j2k::opj_j2k_set_decoded_components(
-                j2k.as_mut(),
-                comps_indices,
-                &mut *l_codec.m_event_reporter,
-            )
-        },
+        CodecPayload::J2k(j2k) => j2k::opj_j2k_set_decoded_components(
+            j2k.as_mut(),
+            comps_indices,
+            &mut *l_codec.m_event_reporter,
+        ),
         CodecPayload::Jp2(jp2) => unsafe {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.

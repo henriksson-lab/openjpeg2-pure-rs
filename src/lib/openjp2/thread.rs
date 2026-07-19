@@ -154,11 +154,9 @@ pub fn opj_thread_pool_create(num_threads: usize) -> Result<Box<RustThreadPool>,
         return Ok(tp);
     }
 
-    unsafe {
-        // `tp` is boxed and will not move while workers are spawned; the worker
-        // records keep raw back-pointers to this allocation.
-        opj_thread_pool_setup(&mut tp, num_threads)?;
-    }
+    // `tp` is boxed and will not move while workers are spawned; the worker
+    // records keep raw back-pointers to this allocation.
+    opj_thread_pool_setup(&mut tp, num_threads)?;
     Ok(tp)
 }
 
@@ -190,7 +188,7 @@ fn opj_worker_thread_function(shared: Arc<PoolShared>, worker_threads_count: usi
 ///
 /// `tp_ref` must not be moved while worker threads are being spawned, because
 /// worker records store a raw pointer back to the pool.
-pub unsafe fn opj_thread_pool_setup(
+pub fn opj_thread_pool_setup(
     tp_ref: &mut RustThreadPool,
     num_threads: usize,
 ) -> Result<(), ThreadError> {

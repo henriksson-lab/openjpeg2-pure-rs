@@ -1865,7 +1865,7 @@ pub unsafe fn opj_j2k_write_com(
 }
 
 /// Original C function: `opj_j2k_read_com` (openjpeg/src/lib/openjp2/j2k.c:2563).
-pub unsafe fn opj_j2k_read_com(
+pub fn opj_j2k_read_com(
     _p_j2k: &mut opj_j2k,
     _p_header_data: &mut [u8],
     _p_manager: &mut dyn event::EventReporter,
@@ -2573,7 +2573,7 @@ pub fn opj_j2k_get_max_toc_size(p_j2k: &opj_j2k) -> u32 {
 }
 
 /// Original C function: `opj_j2k_get_specific_header_sizes` (openjpeg/src/lib/openjp2/j2k.c:3472).
-pub unsafe fn opj_j2k_get_specific_header_sizes(p_j2k: &mut opj_j2k) -> u32 {
+pub fn opj_j2k_get_specific_header_sizes(p_j2k: &mut opj_j2k) -> u32 {
     let mut l_nb_bytes = 0u32;
     let l_nb_comps = p_j2k
         .m_private_image_storage
@@ -2704,7 +2704,7 @@ pub unsafe fn opj_j2k_read_poc(
 }
 
 /// Original C function: `opj_j2k_read_crg` (openjpeg/src/lib/openjp2/j2k.c:3617).
-pub unsafe fn opj_j2k_read_crg(
+pub fn opj_j2k_read_crg(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
@@ -2721,7 +2721,7 @@ pub unsafe fn opj_j2k_read_crg(
 }
 
 /// Original C function: `opj_j2k_read_tlm` (openjpeg/src/lib/openjp2/j2k.c:3659).
-pub unsafe fn opj_j2k_read_tlm(
+pub fn opj_j2k_read_tlm(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
@@ -2822,7 +2822,7 @@ pub unsafe fn opj_j2k_read_tlm(
 }
 
 /// Original C function: `opj_j2k_read_plm` (openjpeg/src/lib/openjp2/j2k.c:3784).
-pub unsafe fn opj_j2k_read_plm(
+pub fn opj_j2k_read_plm(
     _p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
@@ -2838,7 +2838,7 @@ pub unsafe fn opj_j2k_read_plm(
 }
 
 /// Original C function: `opj_j2k_read_plt` (openjpeg/src/lib/openjp2/j2k.c:3857).
-pub unsafe fn opj_j2k_read_plt(
+pub fn opj_j2k_read_plt(
     _p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
@@ -3211,7 +3211,7 @@ pub unsafe fn opj_j2k_write_sot(
 }
 
 /// Original C function: `opj_j2k_get_sot_values` (openjpeg/src/lib/openjp2/j2k.c:4415).
-pub unsafe fn opj_j2k_get_sot_values(
+pub fn opj_j2k_get_sot_values(
     p_header_data: &[u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> Option<(u32, u32, u32, u32)> {
@@ -3393,7 +3393,7 @@ pub unsafe fn opj_j2k_read_sot(
 /// # Safety
 /// `p_manager` must be null or a valid event manager for the duration of the
 /// call; it is only used when reporting marker-size errors.
-pub unsafe fn opj_j2k_write_plt_in_memory(
+pub fn opj_j2k_write_plt_in_memory(
     marker_info: &mut tcd::opj_tcd_marker_info,
     p_data: &mut [u8],
     p_data_written: &mut u32,
@@ -3967,7 +3967,7 @@ pub unsafe fn opj_j2k_update_rates(
 }
 
 /// Original C function: `opj_j2k_read_eoc` (openjpeg/src/lib/openjp2/j2k.c:5498).
-pub unsafe fn opj_j2k_read_eoc(
+pub fn opj_j2k_read_eoc(
     _p_j2k: &mut opj_j2k,
     _p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -4026,7 +4026,7 @@ pub unsafe fn opj_j2k_write_mct_data_group(
 }
 
 /// Original C function: `opj_j2k_write_all_coc` (openjpeg/src/lib/openjp2/j2k.c:5613).
-pub unsafe fn opj_j2k_write_all_coc(
+pub fn opj_j2k_write_all_coc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -4043,7 +4043,7 @@ pub unsafe fn opj_j2k_write_all_coc(
 }
 
 /// Original C function: `opj_j2k_write_all_qcc` (openjpeg/src/lib/openjp2/j2k.c:5637).
-pub unsafe fn opj_j2k_write_all_qcc(
+pub fn opj_j2k_write_all_qcc(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -5025,7 +5025,7 @@ pub unsafe fn opj_j2k_read_cbd(
 }
 
 /// Original C function: `opj_j2k_read_cap` (openjpeg/src/lib/openjp2/j2k.c:6701).
-pub unsafe fn opj_j2k_read_cap(
+pub fn opj_j2k_read_cap(
     _p_j2k: &mut opj_j2k,
     _p_header_data: &mut [u8],
     _p_manager: &mut dyn event::EventReporter,
@@ -5034,7 +5034,7 @@ pub unsafe fn opj_j2k_read_cap(
 }
 
 /// Original C function: `opj_j2k_read_cpf` (openjpeg/src/lib/openjp2/j2k.c:6727).
-pub unsafe fn opj_j2k_read_cpf(
+pub fn opj_j2k_read_cpf(
     _p_j2k: &mut opj_j2k,
     _p_header_data: &mut [u8],
     _p_manager: &mut dyn event::EventReporter,
@@ -5083,7 +5083,7 @@ pub fn opj_j2k_set_threads(j2k: &mut opj_j2k, num_threads: u32) -> Result<(), J2
 }
 
 /// Original C function: `opj_j2k_get_default_thread_count` (openjpeg/src/lib/openjp2/j2k.c:6794).
-pub unsafe fn opj_j2k_get_default_thread_count() -> usize {
+pub fn opj_j2k_get_default_thread_count() -> usize {
     let Ok(num_threads_str) = std::env::var("OPJ_NUM_THREADS") else {
         return 0;
     };
@@ -5165,7 +5165,7 @@ pub fn opj_j2k_initialise_4_k_poc(poc: &mut [openjpeg::opj_poc], numres: i32) ->
 }
 
 /// Original C function: `opj_j2k_set_cinema_parameters` (openjpeg/src/lib/openjp2/j2k.c:6889).
-pub unsafe fn opj_j2k_set_cinema_parameters(
+pub fn opj_j2k_set_cinema_parameters(
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
@@ -5295,7 +5295,7 @@ pub unsafe fn opj_j2k_set_cinema_parameters(
 }
 
 /// Original C function: `opj_j2k_is_cinema_compliant` (openjpeg/src/lib/openjp2/j2k.c:7037).
-pub unsafe fn opj_j2k_is_cinema_compliant(
+pub fn opj_j2k_is_cinema_compliant(
     image: &openjpeg::opj_image,
     rsiz: u16,
     p_manager: &mut dyn event::EventReporter,
@@ -5349,7 +5349,7 @@ pub unsafe fn opj_j2k_is_cinema_compliant(
 }
 
 /// Original C function: `opj_j2k_get_imf_max_NL` (openjpeg/src/lib/openjp2/j2k.c:7100).
-pub unsafe fn opj_j2k_get_imf_max_nl(
+pub fn opj_j2k_get_imf_max_nl(
     parameters: &openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
 ) -> i32 {
@@ -5403,6 +5403,7 @@ pub unsafe fn opj_j2k_get_imf_max_nl(
 }
 
 /// Original C function: `opj_j2k_set_imf_parameters` (openjpeg/src/lib/openjp2/j2k.c:7151).
+#[allow(unused_unsafe)]
 pub unsafe fn opj_j2k_set_imf_parameters(
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
@@ -5476,7 +5477,7 @@ pub unsafe fn opj_j2k_set_imf_parameters(
 }
 
 /// Original C function: `opj_j2k_is_imf_compliant` (openjpeg/src/lib/openjp2/j2k.c:7240).
-pub unsafe fn opj_j2k_is_imf_compliant(
+pub fn opj_j2k_is_imf_compliant(
     parameters: &openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
@@ -6549,6 +6550,7 @@ pub fn opj_j2k_end_decompress() -> bool {
 }
 
 /// Original C function: `opj_j2k_read_header` (openjpeg/src/lib/openjp2/j2k.c:8490).
+#[allow(unused_unsafe)]
 pub unsafe fn opj_j2k_read_header(
     p_stream: &mut dyn cio::CodecStream,
     p_j2k: &mut opj_j2k,
@@ -6823,7 +6825,7 @@ pub unsafe fn opj_j2k_encoding_validation(
 }
 
 /// Original C function: `opj_j2k_decoding_validation` (openjpeg/src/lib/openjp2/j2k.c:8860).
-pub unsafe fn opj_j2k_decoding_validation(
+pub fn opj_j2k_decoding_validation(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
@@ -7149,7 +7151,7 @@ pub unsafe fn opj_j2k_read_header_procedure(
 }
 
 /// Original C function: `opj_j2k_exec` (openjpeg/src/lib/openjp2/j2k.c:9162).
-pub unsafe fn opj_j2k_exec(
+pub fn opj_j2k_exec(
     p_j2k: &mut opj_j2k,
     p_procedure_list: &mut function_list::ProcedureList<opj_j2k>,
     p_stream: &mut dyn cio::CodecStream,
@@ -7167,6 +7169,7 @@ pub unsafe fn opj_j2k_exec(
 }
 
 /// Original C function: `opj_j2k_copy_default_tcp_and_create_tcd` (openjpeg/src/lib/openjp2/j2k.c:9193).
+#[allow(unused_unsafe)]
 pub unsafe fn opj_j2k_copy_default_tcp_and_create_tcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
@@ -7317,6 +7320,7 @@ fn opj_j2k_get_marker_handler(p_id: u32) -> &'static MarkerHandler {
 }
 
 /// Original C function: `opj_j2k_need_nb_tile_parts_correction` (openjpeg/src/lib/openjp2/j2k.c:9593).
+#[allow(unused_unsafe)]
 unsafe fn opj_j2k_need_nb_tile_parts_correction(
     p_stream: &mut dyn cio::CodecStream,
     tile_no: u32,
@@ -8268,7 +8272,7 @@ pub unsafe fn opj_j2k_update_image_dimensions(
 }
 
 /// Original C function: `opj_j2k_set_decoded_components` (openjpeg/src/lib/openjp2/j2k.c:10480).
-pub unsafe fn opj_j2k_set_decoded_components(
+pub fn opj_j2k_set_decoded_components(
     p_j2k: &mut opj_j2k,
     comps_indices: &[u32],
     p_manager: &mut dyn event::EventReporter,
@@ -10529,6 +10533,7 @@ pub unsafe fn opj_j2k_encode(
 }
 
 /// Original C function: `opj_j2k_end_compress` (openjpeg/src/lib/openjp2/j2k.c:12761).
+#[allow(unused_unsafe)]
 pub unsafe fn opj_j2k_end_compress(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
