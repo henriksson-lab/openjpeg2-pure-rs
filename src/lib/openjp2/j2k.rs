@@ -9061,108 +9061,100 @@ pub fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Write) {
     // (OPJ_J2K_TH_INFO branch is a no-op placeholder in the C source.)
 
     if (flag & OPJ_J2K_MH_IND) != 0 {
-        // Safety: opj_j2k_dump_mh_index still dereferences cstr_index raw pointers.
-        unsafe {
-            opj_j2k_dump_mh_index(p_j2k, out_stream);
-        }
+        opj_j2k_dump_mh_index(p_j2k, out_stream);
     }
 
     if (flag & OPJ_J2K_TH_IND) != 0 {}
 }
 
 /// Original C function: `opj_j2k_dump_MH_index` (openjpeg/src/lib/openjp2/j2k.c:11534).
-pub unsafe fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
-    unsafe {
-        let cstr_index = p_j2k.cstr_index;
+pub fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
+    let Some(cstr_index) = p_j2k.cstr_index_storage.as_deref() else {
+        return;
+    };
 
-        let _ = writeln!(out_stream, "Codestream index from main header: {{");
+    let _ = writeln!(out_stream, "Codestream index from main header: {{");
 
-        let _ = writeln!(
-            out_stream,
-            "\t Main header start position={}\n\t Main header end position={}",
-            (*cstr_index).main_head_start,
-            (*cstr_index).main_head_end,
-        );
+    let _ = writeln!(
+        out_stream,
+        "\t Main header start position={}\n\t Main header end position={}",
+        cstr_index.main_head_start, cstr_index.main_head_end,
+    );
 
-        let _ = writeln!(out_stream, "\t Marker list: {{");
+    let _ = writeln!(out_stream, "\t Marker list: {{");
 
-        if !(*cstr_index).marker.is_null() {
-            for it_marker in 0..(*cstr_index).marknum {
-                let marker = (*cstr_index).marker.add(it_marker as usize);
+    if !cstr_index.marker.is_null() {
+        for it_marker in 0..cstr_index.marknum as usize {
+            let marker = &cstr_index.marker_storage[it_marker];
+            let _ = writeln!(
+                out_stream,
+                "\t\t type={:#x}, pos={}, len={}",
+                marker.type_ as u32, marker.pos, marker.len,
+            );
+        }
+    }
+
+    let _ = writeln!(out_stream, "\t }}");
+
+    if !cstr_index.tile_index.is_null() {
+        let mut l_acc_nb_of_tile_part = 0u32;
+        for it_tile in 0..cstr_index.nb_of_tiles as usize {
+            let tile_index = &cstr_index.tile_index_storage[it_tile];
+            l_acc_nb_of_tile_part = l_acc_nb_of_tile_part.wrapping_add(tile_index.nb_tps);
+            if tile_index.nb_tps != 0
+                && !tile_index.tp_index.is_null()
+                && tile_index.tp_index_storage[0].start_pos > 0
+                && tile_index.tp_index_storage[0].end_header == 0
+                && std::env::var_os("OJP_DO_NOT_DISPLAY_TILE_INDEX_IF_TLM").is_some()
+            {
+                l_acc_nb_of_tile_part = 0;
+                break;
+            }
+        }
+
+        if l_acc_nb_of_tile_part != 0 {
+            let _ = writeln!(out_stream, "\t Tile index: {{");
+
+            for it_tile in 0..cstr_index.nb_of_tiles as usize {
+                let tile_index = &cstr_index.tile_index_storage[it_tile];
+                let nb_of_tile_part = tile_index.nb_tps;
+
                 let _ = writeln!(
                     out_stream,
-                    "\t\t type={:#x}, pos={}, len={}",
-                    (*marker).type_ as u32,
-                    (*marker).pos,
-                    (*marker).len,
+                    "\t\t nb of tile-part in tile [{}]={}",
+                    it_tile as i32, nb_of_tile_part as i32,
                 );
-            }
-        }
 
-        let _ = writeln!(out_stream, "\t }}");
-
-        if !(*cstr_index).tile_index.is_null() {
-            let mut l_acc_nb_of_tile_part = 0u32;
-            for it_tile in 0..(*cstr_index).nb_of_tiles {
-                let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
-                l_acc_nb_of_tile_part = l_acc_nb_of_tile_part.wrapping_add((*tile_index).nb_tps);
-                if (*tile_index).nb_tps != 0
-                    && !(*tile_index).tp_index.is_null()
-                    && (*(*tile_index).tp_index).start_pos > 0
-                    && (*(*tile_index).tp_index).end_header == 0
-                    && std::env::var_os("OJP_DO_NOT_DISPLAY_TILE_INDEX_IF_TLM").is_some()
-                {
-                    l_acc_nb_of_tile_part = 0;
-                    break;
-                }
-            }
-
-            if l_acc_nb_of_tile_part != 0 {
-                let _ = writeln!(out_stream, "\t Tile index: {{");
-
-                for it_tile in 0..(*cstr_index).nb_of_tiles {
-                    let tile_index = (*cstr_index).tile_index.add(it_tile as usize);
-                    let nb_of_tile_part = (*tile_index).nb_tps;
-
-                    let _ = writeln!(
-                        out_stream,
-                        "\t\t nb of tile-part in tile [{}]={}",
-                        it_tile as i32, nb_of_tile_part as i32,
-                    );
-
-                    if !(*tile_index).tp_index.is_null() {
-                        for it_tile_part in 0..nb_of_tile_part {
-                            let tp_index = (*tile_index).tp_index.add(it_tile_part as usize);
-                            let _ = writeln!(
-                                out_stream,
-                                "\t\t\t tile-part[{}]: star_pos={}, end_header={}, end_pos={}.",
-                                it_tile_part as i32,
-                                (*tp_index).start_pos,
-                                (*tp_index).end_header,
-                                (*tp_index).end_pos,
-                            );
-                        }
-                    }
-
-                    if !(*tile_index).marker.is_null() {
-                        for it_marker in 0..(*tile_index).marknum {
-                            let marker = (*tile_index).marker.add(it_marker as usize);
-                            let _ = writeln!(
-                                out_stream,
-                                "\t\t type={:#x}, pos={}, len={}",
-                                (*marker).type_ as u32,
-                                (*marker).pos,
-                                (*marker).len,
-                            );
-                        }
+                if !tile_index.tp_index.is_null() {
+                    for it_tile_part in 0..nb_of_tile_part as usize {
+                        let tp_index = &tile_index.tp_index_storage[it_tile_part];
+                        let _ = writeln!(
+                            out_stream,
+                            "\t\t\t tile-part[{}]: star_pos={}, end_header={}, end_pos={}.",
+                            it_tile_part as i32,
+                            tp_index.start_pos,
+                            tp_index.end_header,
+                            tp_index.end_pos,
+                        );
                     }
                 }
-                let _ = writeln!(out_stream, "\t }}");
-            }
-        }
 
-        let _ = writeln!(out_stream, "}}");
+                if !tile_index.marker.is_null() {
+                    for it_marker in 0..tile_index.marknum as usize {
+                        let marker = &tile_index.marker_storage[it_marker];
+                        let _ = writeln!(
+                            out_stream,
+                            "\t\t type={:#x}, pos={}, len={}",
+                            marker.type_ as u32, marker.pos, marker.len,
+                        );
+                    }
+                }
+            }
+            let _ = writeln!(out_stream, "\t }}");
+        }
     }
+
+    let _ = writeln!(out_stream, "}}");
 }
 
 /// Original C function: `opj_j2k_dump_MH_info` (openjpeg/src/lib/openjp2/j2k.c:11616).
