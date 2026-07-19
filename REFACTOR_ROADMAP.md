@@ -20,11 +20,11 @@ alters output (should be rare — most refactors must be output-preserving).
 Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add`,
 1 `static mut`.** Target: drive these toward zero, module by module.
 
-**STATUS: `unsafe fn` count 435 → 17 (−96%).** Fully-safe modules (0 `unsafe fn`):
+**STATUS: `unsafe fn` count 435 → 16 (−96%).** Fully-safe modules (0 `unsafe fn`):
 `j2k`, `tcd`, `mqc`, `jp2`, `t2`, `pi`, `ht_dec`, `bio`, `tgt`, `image`, `invert`,
-`cio`, `mct`, `sparse_array`, `thread`. The **17 remaining** are `t1` (7) + `dwt`
-(10) — the innermost DWT-lifting and tier-1 flag-plane hot loops:
-- `dwt` (10): `idwt53_h`/`idwt53_v` (+ SIMD `_mcols_simd`), the four
+`cio`, `mct`, `sparse_array`, `thread`. The **16 remaining** are `t1` (7) + `dwt`
+(9) — the innermost DWT-lifting and tier-1 flag-plane hot loops:
+- `dwt` (9): `idwt53_v` (+ SIMD `_mcols_simd`), the four
   `encode_and_deinterleave_*` (fn-pointer-typed callbacks), `v8dwt_interleave_h/v`.
   Each walks the **tile-sample buffer** (`tiledp`/`array`/`row`) and DWT scratch
   (`tmp`) with strided pointer arithmetic; retyping needs the tile-data slice with
@@ -48,24 +48,6 @@ raw-pointer argument** relabels to a safe `pub fn` behaviour-neutrally — its
 borrowed-struct-pointer derefs stay in localized, `# Safety`-documented blocks
 whose invariants are upheld by codec construction (verified byte-exact by the
 gates after every wave).
-
-The **21 remaining** all take a **data-buffer** raw-pointer *argument*:
-- `dwt` (14): `idwt53_h/v` (+ SIMD `_mcols_simd`), `encode_and_deinterleave_*`
-  (fn-pointer-typed via `opj_encode_and_deinterleave_*_fnptr_type`),
-  `interleave_partial_*`, `decode_partial_1*`, `v8dwt_interleave_h/v`. Scratch
-  (`tmp`) + tile-data (`tiledp`/`array`/`row`/`dest`/`a`) buffers; the v8
-  interleave functions have the uncertain-input-length hazard. (`v8dwt_decode`
-  and `interleave_partial_h/v` — whose only raw arg was the `V8DwtLocal` scratch
-  struct — are DONE via the shadow transform.)
-- `t1` (7): `update_flags` + the sig/ref/cln **pass-step** fns take `flagsp`/
-  `datap` into the flag/data planes with deliberate **double-buffered aliasing**
-  (`cur_sig`/`nxt_sig` by `y&4`); `decode_cblks` is the `tilec ⊂ tcd` self-alias.
-  (`encode_cblks`'s `mct_norms` is DONE via the `&[f64]` retype.)
-
-DONE across the earlier waves: the whole j2k/tcd/mqc/jp2/t2/pi surface, incl. the
-`cstr_info`/`marker_info` → `Option<&mut>` retypes (t2 encode cluster), the
-`comps_indices`/`mct_norms`/`pi` slice-arg retypes, and every no-raw-arg relabel.
-What's left is the pure buffer core described in the STATUS block above.
 
 ## Phases (ordered: safest/highest-leverage first)
 
