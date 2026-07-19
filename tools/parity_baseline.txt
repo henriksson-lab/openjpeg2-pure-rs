@@ -1,0 +1,13 @@
+83b768a286a1b1f61dd52e4ce291a10d  byte.jph
+83b768a286a1b1f61dd52e4ce291a10d  byte_causal.jhc
+059676aeda8a6a66901137d2bf7a5b96  Bretagne1_ht.j2k
+21c9c24595985701549a812a99e3b2bb  Bretagne1_ht_lossy.j2k
+172b26430d277937da347b19334ce81a  grok-ht.jhc
+1540475f39811bfbd846e002284ecdb6  oht-ht.jhc
+541d32340353b18df65c77c7bc6c843f  ojph-ht.jhc
+8de91252c144b1c26a3ea3613ef6b0ab  tileoffset-ojph.jhc
+eacfe163e483621793065e72a35d51cc  htj2k_cpf_broadcast.jhc
+d69b69e788ad9f5a19465c288c4c0c1c  kodim23_mono.j2c
+7f5612806fdec80f4fc30964511bbdbc  u04_small.j2c
+FAIL  ATK_DFS_IRV.j2c
+FAIL  ATK_DFS_REV.j2c

@@ -1,0 +1,50 @@
+# Idiomatic Rust refactor roadmap
+
+Goal: turn this c2rust-mechanical translation into a memory-safe, idiomatic Rust
+crate **without regressing decode parity** with the OpenJPEG C reference.
+
+## The safety net (non-negotiable)
+
+After **every** change, both must stay green:
+
+```sh
+cargo test
+tools/parity_check.sh          # 13 HTJ2K fixtures, byte-exact md5 gate
+```
+
+`parity_check.sh` decodes each fixture with the CLI and compares the md5 of the
+decoded PGM to `tools/parity_baseline.txt` (captured while byte-exact with the C
+reference). Regenerate only with `--update`, and only when a change *intentionally*
+alters output (should be rare — most refactors must be output-preserving).
+
+Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add`,
+1 `static mut`.** Target: drive these toward zero, module by module.
+
+## Phases (ordered: safest/highest-leverage first)
+
+- [ ] **P1 — Kill trivially-unsafe globals.** `static mut` → atomics; audit other
+  process-global state. Small, mechanical, removes real UB risk.
+- [ ] **P2 — Slice-ify buffers, module by module.** Replace `*mut u8/u32` + `.offset`
+  with slices + indexing, starting with self-contained hot modules
+  (`ht_dec`, `dwt`, `mqc`, `t1`, `tgt`), then the wiring (`tcd`, `pi`, `t2`).
+  This is the bulk of the unsafe reduction. Verify parity after each module.
+- [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
+  and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
+  and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
+- [ ] **P4 — Replace C-isms.** Procedure/validation function-pointer lists → direct
+  typed calls; `CodecStream` → `std::io::{Read,Seek}`-based; drop defensive checks
+  that only existed to mirror C control flow.
+- [ ] **P5 — Types & public API.** Rename `opj_*`/snake_case-C structs to Rust
+  conventions; encapsulate fields; expose a small safe API (`Decoder`, `Image`,
+  `Codec`); make the CLI a thin client of it.
+- [ ] **P6 — Tests, docs, lints.** Promote `parity_check.sh` fixtures to a
+  `tests/` integration harness driving the public API; unit tests per module;
+  doc comments; `#![deny(unsafe_op_in_unsafe_fn)]`, clippy pedantic pass; README.
+
+## Working rules
+
+- One module / one concern per commit; parity + tests green before committing.
+- Prefer many small verified steps over big rewrites — the gate catches regressions
+  but only tells you *that* something broke, so keep blast radius small.
+- When a refactor *must* change output (e.g. dropping a C-only failure mode),
+  say so in the commit and `--update` the baseline in the same commit.
