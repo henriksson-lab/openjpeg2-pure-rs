@@ -1487,17 +1487,23 @@ pub fn opj_tcd_code_block_dec_allocate(p_code_block: &mut opj_tcd_cblk_dec) {
 /// `p_tcd.image`, `p_tcd.tcd_image`, `(*p_tcd.tcd_image).tiles`, the image
 /// component buffer, and each referenced tile-component resolution buffer must
 /// be valid for the component/resolution counts stored in the codec state.
-pub unsafe fn opj_tcd_get_decoded_tile_size(
+pub fn opj_tcd_get_decoded_tile_size(
     p_tcd: &opj_tcd,
     take_into_account_partial_decoding: bool,
 ) -> Result<u32, TcdError> {
     let mut l_data_size = 0u32;
-    let image = &*p_tcd.image;
-    let tile = &*(*p_tcd.tcd_image).tiles;
-    let image_components = core::slice::from_raw_parts(
-        image.comps as *const openjpeg::opj_image_comp,
-        image.numcomps as usize,
-    );
+    // Safety: p_tcd.image is a borrowed view of the caller's live image, set at
+    // tile init; it outlives this shared-borrow call. This is the one genuinely
+    // borrowed pointer (no storage sibling); everything else indexes storage.
+    let image = unsafe { &*p_tcd.image };
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_ref()
+        .unwrap()
+        .tile_storage
+        .as_ref()
+        .unwrap();
+    let image_components = &image.comps_storage[..image.numcomps as usize];
 
     for (l_img_comp, l_tile_comp) in image_components.iter().zip(tile.comps.iter()) {
         let mut l_size_comp = l_img_comp.prec >> 3;
@@ -1511,18 +1517,14 @@ pub unsafe fn opj_tcd_get_decoded_tile_size(
             l_size_comp = 4;
         }
 
-        let l_res = l_tile_comp
-            .resolutions
-            .add((l_tile_comp.minimum_num_resolutions - 1) as usize);
+        let l_res =
+            &l_tile_comp.resolutions_storage[(l_tile_comp.minimum_num_resolutions - 1) as usize];
         let (w, h) = if take_into_account_partial_decoding && !p_tcd.whole_tile_decoding {
-            (
-                (*l_res).win_x1 - (*l_res).win_x0,
-                (*l_res).win_y1 - (*l_res).win_y0,
-            )
+            (l_res.win_x1 - l_res.win_x0, l_res.win_y1 - l_res.win_y0)
         } else {
             (
-                ((*l_res).x1 - (*l_res).x0) as u32,
-                ((*l_res).y1 - (*l_res).y0) as u32,
+                (l_res.x1 - l_res.x0) as u32,
+                (l_res.y1 - l_res.y0) as u32,
             )
         };
 
