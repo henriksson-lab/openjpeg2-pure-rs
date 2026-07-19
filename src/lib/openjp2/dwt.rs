@@ -98,7 +98,7 @@ pub struct V8 {
 }
 
 pub type opj_encode_and_deinterleave_v_fnptr_type =
-    unsafe fn(*mut i32, *mut i32, u32, bool, u32, u32);
+    fn(&mut [i32], &mut [i32], u32, bool, u32, u32);
 pub type opj_encode_and_deinterleave_h_one_row_fnptr_type =
     unsafe fn(*mut i32, *mut i32, u32, bool);
 
@@ -719,27 +719,24 @@ pub fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread
             panic!("unexpected thread job payload for opj_dwt_encode_v_func");
         };
         job.v.mem = job.v.mem_storage.as_mut_ptr();
+        let (rh, w) = (job.rh, job.w);
+        let cas0 = job.v.cas == 0;
+        let f = job.p_encode_and_deinterleave_v;
+        // Exact extent the encode touches: (height-1) rows of stride `w` plus `cols`.
+        let alen = |cols: u32| (rh as usize).saturating_sub(1) * w as usize + cols as usize;
         let mut j = job.min_j;
         while j + NB_ELTS_V8 as u32 - 1 < job.max_j {
-            (job.p_encode_and_deinterleave_v)(
+            let arr = core::slice::from_raw_parts_mut(
                 job.tiledp.add(j as usize),
-                job.v.mem,
-                job.rh,
-                job.v.cas == 0,
-                job.w,
-                NB_ELTS_V8 as u32,
+                alen(NB_ELTS_V8 as u32),
             );
+            f(arr, &mut job.v.mem_storage, rh, cas0, w, NB_ELTS_V8 as u32);
             j += NB_ELTS_V8 as u32;
         }
         if j < job.max_j {
-            (job.p_encode_and_deinterleave_v)(
-                job.tiledp.add(j as usize),
-                job.v.mem,
-                job.rh,
-                job.v.cas == 0,
-                job.w,
-                job.max_j - j,
-            );
+            let cols = job.max_j - j;
+            let arr = core::slice::from_raw_parts_mut(job.tiledp.add(j as usize), alen(cols));
+            f(arr, &mut job.v.mem_storage, rh, cas0, w, cols);
         }
     }
 }
@@ -804,131 +801,136 @@ pub fn opj_dwt_deinterleave_v_cols(
 }
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_v` (openjpeg/src/lib/openjp2/dwt.c:1563).
-pub unsafe fn opj_dwt_encode_and_deinterleave_v(
-    array: *mut i32,
-    tmp: *mut i32,
+pub fn opj_dwt_encode_and_deinterleave_v(
+    array: &mut [i32],
+    tmp: &mut [i32],
     height: u32,
     even: bool,
     stride_width: u32,
     cols: u32,
 ) {
-    unsafe {
-        let sn = (height + if even { 1 } else { 0 }) >> 1;
-        let dn = height - sn;
+    const N: usize = NB_ELTS_V8;
+    let sn = (height + if even { 1 } else { 0 }) >> 1;
+    let dn = height - sn;
+    let array_len =
+        (height as usize).saturating_sub(1) * stride_width as usize + cols as usize;
+    let tmp_len = height as usize * N;
 
-        opj_dwt_fetch_cols_vertical_pass(
-            core::slice::from_raw_parts(
-                array,
-                (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
-            ),
-            core::slice::from_raw_parts_mut(tmp, height as usize * NB_ELTS_V8),
-            height,
-            stride_width,
-            cols,
-        );
+    opj_dwt_fetch_cols_vertical_pass(
+        &array[..array_len],
+        &mut tmp[..tmp_len],
+        height,
+        stride_width,
+        cols,
+    );
 
-        if even {
-            if height > 1 {
-                let mut i = 0;
-                while i + 1 < sn {
-                    for c in 0..NB_ELTS_V8 {
-                        let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
-                        *d -= (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
-                            + *tmp.add((((i + 1) * 2) as usize) * NB_ELTS_V8 + c))
-                            >> 1;
-                    }
-                    i += 1;
-                }
-                if height.is_multiple_of(2) {
-                    for c in 0..NB_ELTS_V8 {
-                        let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
-                        *d -= *tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                    }
-                }
-                for c in 0..NB_ELTS_V8 {
-                    let s = tmp.add(c);
-                    *s += (*tmp.add(NB_ELTS_V8 + c) + *tmp.add(NB_ELTS_V8 + c) + 2) >> 2;
-                }
-                i = 1;
-                while i < dn {
-                    for c in 0..NB_ELTS_V8 {
-                        let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                        *s += (*tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
-                            + *tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c)
-                            + 2)
-                            >> 2;
-                    }
-                    i += 1;
-                }
-                if (height % 2) == 1 {
-                    for c in 0..NB_ELTS_V8 {
-                        let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                        *s += (*tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
-                            + *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c)
-                            + 2)
-                            >> 2;
-                    }
-                }
-            }
-        } else if height == 1 {
-            for c in 0..NB_ELTS_V8 {
-                *tmp.add(c) *= 2;
-            }
-        } else {
-            for c in 0..NB_ELTS_V8 {
-                *tmp.add(c) -= *tmp.add(NB_ELTS_V8 + c);
-            }
-            let mut i = 1;
-            while i < sn {
-                for c in 0..NB_ELTS_V8 {
-                    let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                    *s -= (*tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c)
-                        + *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c))
+    if even {
+        if height > 1 {
+            let mut i = 0;
+            while i + 1 < sn {
+                for c in 0..N {
+                    let d = ((1 + i * 2) as usize) * N + c;
+                    let rhs = (tmp[(i as usize * 2) * N + c]
+                        + tmp[(((i + 1) * 2) as usize) * N + c])
                         >> 1;
-                }
-                i += 1;
-            }
-            if (height % 2) == 1 {
-                for c in 0..NB_ELTS_V8 {
-                    let s = tmp.add((i as usize * 2) * NB_ELTS_V8 + c);
-                    *s -= *tmp.add(((1 + (i - 1) * 2) as usize) * NB_ELTS_V8 + c);
-                }
-            }
-            i = 0;
-            while i + 1 < dn {
-                for c in 0..NB_ELTS_V8 {
-                    let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
-                    *d += (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
-                        + *tmp.add((((i + 1) * 2) as usize) * NB_ELTS_V8 + c)
-                        + 2)
-                        >> 2;
+                    tmp[d] -= rhs;
                 }
                 i += 1;
             }
             if height.is_multiple_of(2) {
-                for c in 0..NB_ELTS_V8 {
-                    let d = tmp.add(((1 + i * 2) as usize) * NB_ELTS_V8 + c);
-                    *d += (*tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
-                        + *tmp.add((i as usize * 2) * NB_ELTS_V8 + c)
+                for c in 0..N {
+                    let d = ((1 + i * 2) as usize) * N + c;
+                    let rhs = tmp[(i as usize * 2) * N + c];
+                    tmp[d] -= rhs;
+                }
+            }
+            for c in 0..N {
+                let rhs = (tmp[N + c] + tmp[N + c] + 2) >> 2;
+                tmp[c] += rhs;
+            }
+            i = 1;
+            while i < dn {
+                for c in 0..N {
+                    let s = (i as usize * 2) * N + c;
+                    let rhs = (tmp[((1 + (i - 1) * 2) as usize) * N + c]
+                        + tmp[((1 + i * 2) as usize) * N + c]
                         + 2)
                         >> 2;
+                    tmp[s] += rhs;
+                }
+                i += 1;
+            }
+            if (height % 2) == 1 {
+                for c in 0..N {
+                    let s = (i as usize * 2) * N + c;
+                    let rhs = (tmp[((1 + (i - 1) * 2) as usize) * N + c]
+                        + tmp[((1 + (i - 1) * 2) as usize) * N + c]
+                        + 2)
+                        >> 2;
+                    tmp[s] += rhs;
                 }
             }
         }
-
-        opj_dwt_deinterleave_v_cols(
-            core::slice::from_raw_parts(tmp, height as usize * NB_ELTS_V8),
-            core::slice::from_raw_parts_mut(
-                array,
-                (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
-            ),
-            dn as i32,
-            sn as i32,
-            stride_width,
-            if even { 0 } else { 1 },
-            cols,
-        );
+    } else if height == 1 {
+        for c in 0..N {
+            tmp[c] *= 2;
+        }
+    } else {
+        for c in 0..N {
+            let rhs = tmp[N + c];
+            tmp[c] -= rhs;
+        }
+        let mut i = 1;
+        while i < sn {
+            for c in 0..N {
+                let s = (i as usize * 2) * N + c;
+                let rhs = (tmp[((1 + i * 2) as usize) * N + c]
+                    + tmp[((1 + (i - 1) * 2) as usize) * N + c])
+                    >> 1;
+                tmp[s] -= rhs;
+            }
+            i += 1;
+        }
+        if (height % 2) == 1 {
+            for c in 0..N {
+                let s = (i as usize * 2) * N + c;
+                let rhs = tmp[((1 + (i - 1) * 2) as usize) * N + c];
+                tmp[s] -= rhs;
+            }
+        }
+        i = 0;
+        while i + 1 < dn {
+            for c in 0..N {
+                let d = ((1 + i * 2) as usize) * N + c;
+                let rhs = (tmp[(i as usize * 2) * N + c]
+                    + tmp[(((i + 1) * 2) as usize) * N + c]
+                    + 2)
+                    >> 2;
+                tmp[d] += rhs;
+            }
+            i += 1;
+        }
+        if height.is_multiple_of(2) {
+            for c in 0..N {
+                let d = ((1 + i * 2) as usize) * N + c;
+                let rhs = (tmp[(i as usize * 2) * N + c]
+                    + tmp[(i as usize * 2) * N + c]
+                    + 2)
+                    >> 2;
+                tmp[d] += rhs;
+            }
+        }
     }
+
+    opj_dwt_deinterleave_v_cols(
+        &tmp[..tmp_len],
+        &mut array[..array_len],
+        dn as i32,
+        sn as i32,
+        stride_width,
+        if even { 0 } else { 1 },
+        cols,
+    );
 }
 
 /// Original C function: `opj_v8dwt_encode_step1` (openjpeg/src/lib/openjp2/dwt.c:1793).
@@ -967,40 +969,43 @@ pub fn opj_v8dwt_encode_step2(w: &mut [f32], fl: usize, mut fw: usize, end: u32,
 }
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_v_real` (openjpeg/src/lib/openjp2/dwt.c:1873).
-pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
-    array_in: *mut i32,
-    tmp_in: *mut i32,
+pub fn opj_dwt_encode_and_deinterleave_v_real(
+    array_in: &mut [i32],
+    tmp_in: &mut [i32],
     height: u32,
     even: bool,
     stride_width: u32,
     cols: u32,
 ) {
-    unsafe {
-        let array = array_in as *mut f32;
-        let tmp = tmp_in as *mut f32;
-        let sn = ((height + if even { 1 } else { 0 }) >> 1) as i32;
-        let dn = (height - sn as u32) as i32;
-        if height == 1 {
-            return;
-        }
+    let sn = ((height + if even { 1 } else { 0 }) >> 1) as i32;
+    let dn = (height - sn as u32) as i32;
+    if height == 1 {
+        return;
+    }
+    let array_len =
+        (height as usize).saturating_sub(1) * stride_width as usize + cols as usize;
+    let tmp_len = height as usize * NB_ELTS_V8;
 
-        opj_dwt_fetch_cols_vertical_pass(
-            core::slice::from_raw_parts(
-                array_in,
-                (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
-            ),
-            core::slice::from_raw_parts_mut(tmp_in, height as usize * NB_ELTS_V8),
-            height,
-            stride_width,
-            cols,
-        );
+    opj_dwt_fetch_cols_vertical_pass(
+        &array_in[..array_len],
+        &mut tmp_in[..tmp_len],
+        height,
+        stride_width,
+        cols,
+    );
 
+    {
         let (a, b) = if even {
             (0usize, 1usize)
         } else {
             (1usize, 0usize)
         };
-        let tmpw = core::slice::from_raw_parts_mut(tmp, height as usize * NB_ELTS_V8);
+        // Reinterpret the i32 scratch as f32 for the lifting: same size/align,
+        // and the deinterleave below reads it back through the i32 view. The
+        // f32 view aliases tmp_in but is used only within this block.
+        let tmpw = unsafe {
+            core::slice::from_raw_parts_mut(tmp_in.as_mut_ptr().cast::<f32>(), tmp_len)
+        };
         opj_v8dwt_encode_step2(
             tmpw,
             a * NB_ELTS_V8,
@@ -1035,20 +1040,17 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_v_real(
         );
         opj_v8dwt_encode_step1(tmpw, b * NB_ELTS_V8, dn as u32, OPJ_K);
         opj_v8dwt_encode_step1(tmpw, a * NB_ELTS_V8, sn as u32, OPJ_INVK);
-
-        opj_dwt_deinterleave_v_cols(
-            core::slice::from_raw_parts(tmp as *const i32, height as usize * NB_ELTS_V8),
-            core::slice::from_raw_parts_mut(
-                array as *mut i32,
-                (height as usize).saturating_sub(1) * stride_width as usize + cols as usize,
-            ),
-            dn,
-            sn,
-            stride_width,
-            if even { 0 } else { 1 },
-            cols,
-        );
     }
+
+    opj_dwt_deinterleave_v_cols(
+        &tmp_in[..tmp_len],
+        &mut array_in[..array_len],
+        dn,
+        sn,
+        stride_width,
+        if even { 0 } else { 1 },
+        cols,
+    );
 }
 
 /// Original C function: `opj_dwt_encode_procedure` (openjpeg/src/lib/openjp2/dwt.c:1943).
@@ -1092,11 +1094,18 @@ pub fn opj_dwt_encode_procedure(
             let mut sn = rh1 as i32;
             let mut dn = (rh - rh1) as i32;
             if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
+                let alen = |cols: u32| {
+                    (rh as usize).saturating_sub(1) * w as usize + cols as usize
+                };
                 let mut j = 0;
                 while j + NB_ELTS_V8 as u32 - 1 < rw {
-                    p_encode_and_deinterleave_v(
+                    let arr = core::slice::from_raw_parts_mut(
                         tiledp.add(j as usize),
-                        bj,
+                        alen(NB_ELTS_V8 as u32),
+                    );
+                    p_encode_and_deinterleave_v(
+                        arr,
+                        &mut bj_storage,
                         rh,
                         cas_col == 0,
                         w,
@@ -1105,14 +1114,10 @@ pub fn opj_dwt_encode_procedure(
                     j += NB_ELTS_V8 as u32;
                 }
                 if j < rw {
-                    p_encode_and_deinterleave_v(
-                        tiledp.add(j as usize),
-                        bj,
-                        rh,
-                        cas_col == 0,
-                        w,
-                        rw - j,
-                    );
+                    let cols = rw - j;
+                    let arr =
+                        core::slice::from_raw_parts_mut(tiledp.add(j as usize), alen(cols));
+                    p_encode_and_deinterleave_v(arr, &mut bj_storage, rh, cas_col == 0, w, cols);
                 }
             } else {
                 let mut num_jobs = num_threads as u32;
