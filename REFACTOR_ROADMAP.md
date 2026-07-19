@@ -32,7 +32,24 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     (all reader methods now safe; ht_dec unsafe 30 → 14).
   - [ ] `ht_dec::opj_t1_ht_decode_cblk` flag/sample `*mut u32` buffers (`sip`/`sp`/`lsp`
     /`sigma`/`mbr`) → indexed slices into `t1.data`/`t1.flags`.
-  - [ ] modules `dwt`, `mqc` (decode path), `t1`, `tcd`, `pi`, `t2`.
+    **Design (analysis done — execution is mechanical, ~218 pointer ops):**
+    - Sample buffer: borrow `&mut t1.data_storage[..width*height]` (it's `Vec<i32>`,
+      used as `u32`); reinterpret per access with `x as u32` / `v as i32` (bit-exact).
+    - Flag regions: `t1.flags_storage` is `Vec<u32>`; the four scratch planes are
+      fixed 132-u32 regions. `let (s1, r) = flags.split_at_mut(132); …` yields four
+      disjoint `&mut [u32]` (`sigma1`,`sigma2`,`mbr1`,`mbr2`) — no aliasing.
+    - `line_state`: currently the `u32` flag buffer type-punned to `u8` at offset 528.
+      Add a dedicated `line_state_storage: Vec<u8>` (528 bytes) to `T1`, allocate it in
+      `opj_t1_allocate_buffers`, and index it directly as bytes.
+    - Double-buffering (`cur_sig`/`nxt_sig` swap by `y & 4`): select with
+      `let (cur, nxt) = if y & 4 != 0 { (&mut *s2, &mut *s1) } else { (&mut *s1, &mut *s2) };`
+      (disjoint reborrows are allowed). Replace every `p.offset(k)` walk with an index
+      `+ k` and `*p`/`p = p.offset(1)` with `slice[idx]`/`idx += 1`.
+    - Verify after: `cargo test` (parity gate covers this path fully) before commit.
+  - [ ] modules `dwt`, `mqc` (decode path), `t1`, `tcd`, `pi`, `t2`. Recurring blocker:
+    c2rust `#[derive(Copy)]` structs hold `*mut T` + a `Vec` storage sibling; making a
+    field a real reference/slice breaks `Copy` and threads a lifetime through every
+    accessor. Convert one struct at a time, gate-verified.
 - [ ] **P3 — Idiomatic error handling.** Replace `bool`/`Option` "success" returns
   and the `event::EventReporter` + mutex plumbing with `Result<T, DecodeError>`
   and a `log`-style hook. Remove the `NonNull<dyn EventReporter>` / `MutexHandle`.
