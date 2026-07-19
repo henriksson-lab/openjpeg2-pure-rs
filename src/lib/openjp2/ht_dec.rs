@@ -197,24 +197,21 @@ const VLC_TBL1: [u16; 1024] = [
 // Translation scaffold for OpenJPEG core module `ht_dec`.
 
 /// MEL segment decoder state for HT cleanup pass decoding.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct dec_mel {
-    /// C type: `u8 *`
-    pub data: *mut u8,
-    /// C type: `u64`
-    pub tmp: u64,
-    /// C type: `int`
-    pub bits: i32,
-    /// C type: `int`
-    pub size: i32,
-    /// C type: `OPJ_BOOL`
-    pub unstuff: i32,
-    /// C type: `int`
-    pub k: i32,
-    /// C type: `int`
-    pub num_runs: i32,
-    /// C type: `u64`
-    pub runs: u64,
+///
+/// Reads the MEL bitstream forward out of a borrowed codeblock buffer; `pos` is
+/// the index of the next byte and `size` mirrors the C "bytes remaining" counter
+/// (which is allowed to go negative once the segment is exhausted).
+#[derive(Clone, Copy, Debug)]
+pub struct dec_mel<'a> {
+    data: &'a [u8],
+    pos: usize,
+    tmp: u64,
+    bits: i32,
+    size: i32,
+    unstuff: i32,
+    k: i32,
+    num_runs: i32,
+    runs: u64,
 }
 
 /// Reverse bit-reader state used by HT cleanup pass decoding.
@@ -255,12 +252,9 @@ pub fn read_le_uint32(data_in: &[u8]) -> u32 {
     u32::from_le_bytes([data_in[0], data_in[1], data_in[2], data_in[3]])
 }
 
-impl dec_mel {
+impl<'a> dec_mel<'a> {
     /// Original C function: `mel_read` (openjpeg/src/lib/openjp2/ht_dec.c:177).
-    ///
-    /// # Safety
-    /// `self.data` must point to at least the remaining MEL bytes described by `self.size`.
-    pub unsafe fn read(&mut self) {
+    pub fn read(&mut self) {
         let mut val = 0xFFFF_FFFFu32;
         let mut bits: i32;
         let mut t: u32;
@@ -271,21 +265,21 @@ impl dec_mel {
         }
 
         if self.size > 4 {
-            val = read_le_uint32(core::slice::from_raw_parts(self.data, 4));
-            self.data = self.data.add(4);
+            val = read_le_uint32(&self.data[self.pos..self.pos + 4]);
+            self.pos += 4;
             self.size -= 4;
         } else if self.size > 0 {
             let mut i = 0;
             while self.size > 1 {
-                let v = *self.data as u32;
-                self.data = self.data.add(1);
+                let v = self.data[self.pos] as u32;
+                self.pos += 1;
                 let m = !(0xFFu32 << i);
                 val = (val & m) | (v << i);
                 self.size -= 1;
                 i += 8;
             }
-            let mut v = *self.data as u32;
-            self.data = self.data.add(1);
+            let mut v = self.data[self.pos] as u32;
+            self.pos += 1;
             v |= 0xF;
             let m = !(0xFFu32 << i);
             val = (val & m) | (v << i);
@@ -317,10 +311,7 @@ impl dec_mel {
     }
 
     /// Original C function: `mel_decode` (openjpeg/src/lib/openjp2/ht_dec.c:259).
-    ///
-    /// # Safety
-    /// The cursor must satisfy the same byte-buffer validity requirements as `mel_read`.
-    pub unsafe fn decode(&mut self) {
+    pub fn decode(&mut self) {
         const MEL_EXP: [i32; 13] = [0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 5];
 
         if self.bits < 6 {
@@ -353,52 +344,49 @@ impl dec_mel {
 
     /// Original C function: `mel_init` (openjpeg/src/lib/openjp2/ht_dec.c:309).
     ///
-    /// # Safety
-    /// `bbuf` must point to the HT cleanup-pass byte buffer for the `lcup`/`scup` range.
-    pub unsafe fn init(
-        &mut self,
-        bbuf: *mut u8,
-        lcup: i32,
-        scup: i32,
-    ) -> Result<(), HtDecodeError> {
-        self.data = bbuf.offset((lcup - scup) as isize);
-        self.bits = 0;
-        self.tmp = 0;
-        self.unstuff = 0;
-        self.size = scup - 1;
-        self.k = 0;
-        self.num_runs = 0;
-        self.runs = 0;
+    /// `data` is the whole codeblock buffer; the MEL segment starts `lcup - scup`
+    /// bytes in.
+    pub fn init(data: &'a [u8], lcup: i32, scup: i32) -> Result<Self, HtDecodeError> {
+        let mut mel = dec_mel {
+            data,
+            pos: (lcup - scup) as usize,
+            bits: 0,
+            tmp: 0,
+            unstuff: 0,
+            size: scup - 1,
+            k: 0,
+            num_runs: 0,
+            runs: 0,
+        };
 
-        let num = 4 - ((self.data as isize) & 0x3) as i32;
+        // Number of bytes to consume to reach 4-byte alignment of the cursor.
+        let addr = mel.data.as_ptr() as usize + mel.pos;
+        let num = 4 - (addr & 0x3) as i32;
         for _ in 0..num {
-            if self.unstuff != 0 && *self.data > 0x8F {
+            if mel.unstuff != 0 && mel.data[mel.pos] > 0x8F {
                 return Err(HtDecodeError::InvalidMelSegmentSequence);
             }
-            let d = if self.size > 0 {
-                *self.data as u64
+            let d = if mel.size > 0 {
+                mel.data[mel.pos] as u64
             } else {
                 0xFF
             };
-            let d = if self.size == 1 { d | 0xF } else { d };
-            if self.size > 0 {
-                self.data = self.data.add(1);
+            let d = if mel.size == 1 { d | 0xF } else { d };
+            if mel.size > 0 {
+                mel.pos += 1;
             }
-            self.size -= 1;
-            let d_bits = 8 - self.unstuff;
-            self.tmp = (self.tmp << d_bits) | d;
-            self.bits += d_bits;
-            self.unstuff = ((d & 0xFF) == 0xFF) as i32;
+            mel.size -= 1;
+            let d_bits = 8 - mel.unstuff;
+            mel.tmp = (mel.tmp << d_bits) | d;
+            mel.bits += d_bits;
+            mel.unstuff = ((d & 0xFF) == 0xFF) as i32;
         }
-        self.tmp <<= 64 - self.bits;
-        Ok(())
+        mel.tmp <<= 64 - mel.bits;
+        Ok(mel)
     }
 
     /// Original C function: `mel_get_run` (openjpeg/src/lib/openjp2/ht_dec.c:359).
-    ///
-    /// # Safety
-    /// The cursor must satisfy the same byte-buffer validity requirements as `mel_read`.
-    pub unsafe fn get_run(&mut self) -> i32 {
+    pub fn get_run(&mut self) -> i32 {
         if self.num_runs == 0 {
             self.decode();
         }
@@ -462,8 +450,8 @@ impl rev_struct {
 
     /// Original C function: `rev_init` (openjpeg/src/lib/openjp2/ht_dec.c:475).
     ///
-    unsafe fn init(&mut self, data: &mut [u8], lcup: i32, scup: i32) {
-        self.data = data.as_mut_ptr().add((lcup - 2) as usize);
+    unsafe fn init(&mut self, data: &[u8], lcup: i32, scup: i32) {
+        self.data = (data.as_ptr() as *mut u8).add((lcup - 2) as usize);
         self.size = scup - 2;
 
         let d = *self.data as u32;
@@ -559,8 +547,8 @@ impl rev_struct {
 
     /// Original C function: `rev_init_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:627).
     ///
-    unsafe fn init_mrp(&mut self, data: &mut [u8], lcup: i32, len2: i32) {
-        self.data = data.as_mut_ptr().add((lcup + len2 - 1) as usize);
+    unsafe fn init_mrp(&mut self, data: &[u8], lcup: i32, len2: i32) {
+        self.data = (data.as_ptr() as *mut u8).add((lcup + len2 - 1) as usize);
         self.size = len2;
         self.unstuff = 1;
         self.bits = 0;
@@ -797,8 +785,8 @@ impl frwd_struct {
 
     /// Original C function: `frwd_init` (openjpeg/src/lib/openjp2/ht_dec.c:971).
     ///
-    unsafe fn init(&mut self, data: &mut [u8], x: u32) {
-        self.data = data.as_mut_ptr();
+    unsafe fn init(&mut self, data: &[u8], x: u32) {
+        self.data = data.as_ptr() as *mut u8;
         self.tmp = 0;
         self.bits = 0;
         self.unstuff = 0;
@@ -908,16 +896,6 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let _ = orient;
     let _ = check_pterm;
 
-    let mut mel: dec_mel = dec_mel {
-        data: ::core::ptr::null_mut::<u8>(),
-        tmp: 0,
-        bits: 0,
-        size: 0,
-        unstuff: 0,
-        k: 0,
-        num_runs: 0,
-        runs: 0,
-    };
     let mut vlc: rev_struct = rev_struct {
         data: ::core::ptr::null_mut::<u8>(),
         tmp: 0,
@@ -1109,22 +1087,27 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         );
         return false;
     }
-    if mel.init(coded_data, lcup, scup).is_err() {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
-        let mut manager = p_manager;
-        manager.as_mut().emit(
-            event::EventKind::Error,
-            c"Malformed HT codeblock. Incorrect MEL segment sequence.
+    // The codestream buffer is read-only input; all bit-readers share it.
+    let coded_data_slice: &[u8] = core::slice::from_raw_parts(coded_data, cblk_len as usize);
+    let mut mel = match dec_mel::init(coded_data_slice, lcup, scup) {
+        Ok(mel) => mel,
+        Err(_) => {
+            let _manager_guard =
+                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+            let mut manager = p_manager;
+            manager.as_mut().emit(
+                event::EventKind::Error,
+                c"Malformed HT codeblock. Incorrect MEL segment sequence.
 ",
-        );
-        return false;
-    }
-    let coded_data_slice = core::slice::from_raw_parts_mut(coded_data, cblk_len as usize);
+            );
+            return false;
+        }
+    };
     vlc.init(coded_data_slice, lcup, scup);
-    magsgn.init(&mut coded_data_slice[..(lcup - scup) as usize], 0xff);
+    magsgn.init(&coded_data_slice[..(lcup - scup) as usize], 0xff);
     if num_passes > 1 {
         sigprop.init(
-            &mut coded_data_slice[lengths1 as usize..lengths1.wrapping_add(lengths2) as usize],
+            &coded_data_slice[lengths1 as usize..lengths1.wrapping_add(lengths2) as usize],
             0,
         );
     }
@@ -2100,7 +2083,7 @@ mod tests {
                             let mut probe = frwd_struct::default();
                             let mut b1 = buf.to_vec();
                             let ms_val = unsafe {
-                                probe.init(&mut b1, 0);
+                                probe.init(&b1, 0);
                                 probe.fetch()
                             };
                             let expected = ref_mag(ms_val, u_q, qinf, k, p);
@@ -2108,7 +2091,7 @@ mod tests {
                             let mut msp = frwd_struct::default();
                             let mut b2 = buf.to_vec();
                             let got = unsafe {
-                                msp.init(&mut b2, 0);
+                                msp.init(&b2, 0);
                                 msp.decode_mag_sample(u_q, qinf, k, p)
                             };
                             assert_eq!(
