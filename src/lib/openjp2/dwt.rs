@@ -1999,73 +1999,53 @@ pub unsafe fn opj_dwt_decode_partial_1_parallel(
 }
 
 /// Original C function: `opj_dwt_get_band_coordinates` (openjpeg/src/lib/openjp2/dwt.c:2735).
-pub unsafe fn opj_dwt_get_band_coordinates(
-    tilec: *mut tcd::opj_tcd_tilecomp,
+pub fn opj_dwt_get_band_coordinates(
+    tilec: &tcd::opj_tcd_tilecomp,
     resno: u32,
     bandno: u32,
     tcx0: u32,
     tcy0: u32,
     tcx1: u32,
     tcy1: u32,
-    tbx0: *mut u32,
-    tby0: *mut u32,
-    tbx1: *mut u32,
-    tby1: *mut u32,
+    tbx0: Option<&mut u32>,
+    tby0: Option<&mut u32>,
+    tbx1: Option<&mut u32>,
+    tby1: Option<&mut u32>,
 ) {
     let nb = if resno == 0 {
-        (*tilec).numresolutions - 1
+        tilec.numresolutions - 1
     } else {
-        (*tilec).numresolutions - resno
+        tilec.numresolutions - resno
     };
     let x0b = bandno & 1;
     let y0b = bandno >> 1;
-    if !tbx0.is_null() {
-        *tbx0 = if nb == 0 {
-            tcx0
-        } else if tcx0 <= (1u32 << (nb - 1)) * x0b {
+    let coord = |tc: u32, ob: u32| -> u32 {
+        if nb == 0 {
+            tc
+        } else if tc <= (1u32 << (nb - 1)) * ob {
             0
         } else {
-            u64::from(tcx0 - (1u32 << (nb - 1)) * x0b).div_ceil(1u64 << nb) as u32
-        };
+            u64::from(tc - (1u32 << (nb - 1)) * ob).div_ceil(1u64 << nb) as u32
+        }
+    };
+    if let Some(tbx0) = tbx0 {
+        *tbx0 = coord(tcx0, x0b);
     }
-    if !tby0.is_null() {
-        *tby0 = if nb == 0 {
-            tcy0
-        } else if tcy0 <= (1u32 << (nb - 1)) * y0b {
-            0
-        } else {
-            u64::from(tcy0 - (1u32 << (nb - 1)) * y0b).div_ceil(1u64 << nb) as u32
-        };
+    if let Some(tby0) = tby0 {
+        *tby0 = coord(tcy0, y0b);
     }
-    if !tbx1.is_null() {
-        *tbx1 = if nb == 0 {
-            tcx1
-        } else if tcx1 <= (1u32 << (nb - 1)) * x0b {
-            0
-        } else {
-            u64::from(tcx1 - (1u32 << (nb - 1)) * x0b).div_ceil(1u64 << nb) as u32
-        };
+    if let Some(tbx1) = tbx1 {
+        *tbx1 = coord(tcx1, x0b);
     }
-    if !tby1.is_null() {
-        *tby1 = if nb == 0 {
-            tcy1
-        } else if tcy1 <= (1u32 << (nb - 1)) * y0b {
-            0
-        } else {
-            u64::from(tcy1 - (1u32 << (nb - 1)) * y0b).div_ceil(1u64 << nb) as u32
-        };
+    if let Some(tby1) = tby1 {
+        *tby1 = coord(tcy1, y0b);
     }
 }
 
 /// Original C function: `opj_dwt_segment_grow` (openjpeg/src/lib/openjp2/dwt.c:2777).
-pub unsafe fn opj_dwt_segment_grow(
-    filter_width: u32,
-    max_size: u32,
-    start: *mut u32,
-    end: *mut u32,
-) {
-    *start = (*start).saturating_sub(filter_width);
-    *end = (*end).saturating_add(filter_width);
+pub fn opj_dwt_segment_grow(filter_width: u32, max_size: u32, start: &mut u32, end: &mut u32) {
+    *start = start.saturating_sub(filter_width);
+    *end = end.saturating_add(filter_width);
     *end = (*end).min(max_size);
 }
 
@@ -2221,43 +2201,43 @@ pub unsafe fn opj_dwt_decode_partial_tile(
         v.cas = (*tr).y0 % 2;
 
         opj_dwt_get_band_coordinates(
-            tilec,
+            &*tilec,
             resno,
             0,
             win_tcx0,
             win_tcy0,
             win_tcx1,
             win_tcy1,
-            &mut win_ll_x0,
-            &mut win_ll_y0,
-            &mut win_ll_x1,
-            &mut win_ll_y1,
+            Some(&mut win_ll_x0),
+            Some(&mut win_ll_y0),
+            Some(&mut win_ll_x1),
+            Some(&mut win_ll_y1),
         );
         opj_dwt_get_band_coordinates(
-            tilec,
+            &*tilec,
             resno,
             1,
             win_tcx0,
             win_tcy0,
             win_tcx1,
             win_tcy1,
-            &mut win_hl_x0,
-            core::ptr::null_mut(),
-            &mut win_hl_x1,
-            core::ptr::null_mut(),
+            Some(&mut win_hl_x0),
+            None,
+            Some(&mut win_hl_x1),
+            None,
         );
         opj_dwt_get_band_coordinates(
-            tilec,
+            &*tilec,
             resno,
             2,
             win_tcx0,
             win_tcy0,
             win_tcx1,
             win_tcy1,
-            core::ptr::null_mut(),
-            &mut win_lh_y0,
-            core::ptr::null_mut(),
-            &mut win_lh_y1,
+            None,
+            Some(&mut win_lh_y0),
+            None,
+            Some(&mut win_lh_y1),
         );
 
         let tr_ll_x0 = (*tr).bands[1].x0 as u32;
@@ -3099,43 +3079,43 @@ pub unsafe fn opj_dwt_decode_partial_97(
         v.cas = (*tr).y0 % 2;
 
         opj_dwt_get_band_coordinates(
-            tilec,
+            &*tilec,
             resno,
             0,
             win_tcx0,
             win_tcy0,
             win_tcx1,
             win_tcy1,
-            &mut win_ll_x0,
-            &mut win_ll_y0,
-            &mut win_ll_x1,
-            &mut win_ll_y1,
+            Some(&mut win_ll_x0),
+            Some(&mut win_ll_y0),
+            Some(&mut win_ll_x1),
+            Some(&mut win_ll_y1),
         );
         opj_dwt_get_band_coordinates(
-            tilec,
+            &*tilec,
             resno,
             1,
             win_tcx0,
             win_tcy0,
             win_tcx1,
             win_tcy1,
-            &mut win_hl_x0,
-            core::ptr::null_mut(),
-            &mut win_hl_x1,
-            core::ptr::null_mut(),
+            Some(&mut win_hl_x0),
+            None,
+            Some(&mut win_hl_x1),
+            None,
         );
         opj_dwt_get_band_coordinates(
-            tilec,
+            &*tilec,
             resno,
             2,
             win_tcx0,
             win_tcy0,
             win_tcx1,
             win_tcy1,
-            core::ptr::null_mut(),
-            &mut win_lh_y0,
-            core::ptr::null_mut(),
-            &mut win_lh_y1,
+            None,
+            Some(&mut win_lh_y0),
+            None,
+            Some(&mut win_lh_y1),
         );
 
         let tr_ll_x0 = (*tr).bands[1].x0 as u32;
