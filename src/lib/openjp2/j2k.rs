@@ -2114,7 +2114,7 @@ pub unsafe fn opj_j2k_write_coc_in_memory(
 }
 
 /// Original C function: `opj_j2k_get_max_coc_size` (openjpeg/src/lib/openjp2/j2k.c:2914).
-pub unsafe fn opj_j2k_get_max_coc_size(p_j2k: &opj_j2k) -> u32 {
+pub fn opj_j2k_get_max_coc_size(p_j2k: &opj_j2k) -> u32 {
     let l_nb_tiles = p_j2k.m_cp.tw * p_j2k.m_cp.th;
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let mut l_max = 0u32;
@@ -2305,7 +2305,7 @@ pub unsafe fn opj_j2k_write_qcc(
 }
 
 /// Original C function: `opj_j2k_compare_qcc` (openjpeg/src/lib/openjp2/j2k.c:3142).
-pub unsafe fn opj_j2k_compare_qcc(
+pub fn opj_j2k_compare_qcc(
     p_j2k: &opj_j2k,
     p_first_comp_no: u32,
     p_second_comp_no: u32,
@@ -2367,7 +2367,7 @@ pub unsafe fn opj_j2k_write_qcc_in_memory(
 }
 
 /// Original C function: `opj_j2k_get_max_qcc_size` (openjpeg/src/lib/openjp2/j2k.c:3199).
-pub unsafe fn opj_j2k_get_max_qcc_size(p_j2k: &mut opj_j2k) -> u32 {
+pub fn opj_j2k_get_max_qcc_size(p_j2k: &mut opj_j2k) -> u32 {
     opj_j2k_get_max_coc_size(p_j2k)
 }
 
@@ -8662,15 +8662,14 @@ pub fn opj_j2k_get_s_qcd_s_qcc_size(p_j2k: &opj_j2k, p_tile_no: u32, p_comp_no: 
 }
 
 /// Original C function: `opj_j2k_compare_SQcd_SQcc` (openjpeg/src/lib/openjp2/j2k.c:11150).
-pub unsafe fn opj_j2k_compare_s_qcd_s_qcc(
+pub fn opj_j2k_compare_s_qcd_s_qcc(
     p_j2k: &opj_j2k,
     p_tile_no: u32,
     p_first_comp_no: u32,
     p_second_comp_no: u32,
 ) -> bool {
     let l_cp = &p_j2k.m_cp;
-    let l_tcp = l_cp.tcps.add(p_tile_no as usize);
-    let l_tcp = &*l_tcp;
+    let l_tcp = &l_cp.tcps_storage[p_tile_no as usize];
     let l_tccp0 = &l_tcp.tccps_storage[p_first_comp_no as usize];
     let l_tccp1 = &l_tcp.tccps_storage[p_second_comp_no as usize];
 
