@@ -153,10 +153,12 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       `unsafe fn` genuinely performs an unsafe op. Only the two procedure-macro
       `#[allow(unused_unsafe)]` remain (they wrap both safe and still-unsafe procedures).
       `copy_default_tcp_and_create_tcd` was verified to genuinely need its block (kept).
-    - **j2k progress:** unsafe fns 134 → ~110 via the patterns above (size/compare
-      helpers, `get_num_tp`, poc/coc/qcc/eoc writer pairs, `read_coc`, and the spurious
-      sweep). **Crate-wide `unsafe fn` count 435 → 209 (~52%), spurious sweep at a
-      fixpoint.** Remaining j2k unsafe is the harder tier: raw C-string fields
+    - **j2k progress:** unsafe fns 134 → ~59 via the patterns above (size/compare
+      helpers, `get_num_tp`, poc/coc/qcc/eoc writer pairs, `read_coc`, the spurious
+      sweep, the read/write marker sweep, and the SPCod/SQcd + SPCoc/SQcc body
+      writers, `read_ppm`, `update_image_dimensions`). **Crate-wide `unsafe fn`
+      count 435 → 170 (~61%), spurious sweep at a fixpoint.** Remaining j2k unsafe
+      is the harder tier: raw C-string fields
       (`m_cp.comment` in `write_com`), thinly gate-covered marker writers
       (tlm/rgn/mct-mcc-mco/cbd records), the `read_*` markers that alias `default_tcp`,
       and the structural lifetime cases (borrowed `image`/stream).
