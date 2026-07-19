@@ -8783,36 +8783,34 @@ pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
 }
 
 /// Original C function: `opj_j2k_copy_tile_component_parameters` (openjpeg/src/lib/openjp2/j2k.c:11085).
-pub unsafe fn opj_j2k_copy_tile_component_parameters(p_j2k: &mut opj_j2k) {
-    unsafe {
-        let l_cp = &mut p_j2k.m_cp;
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref()
-                .unwrap() as *const opj_tcp as *mut opj_tcp
-        };
-        let l_tcp = &mut *l_tcp;
-        let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-        let l_ref_tccp = l_tcp.tccps_storage[0].clone();
+pub fn opj_j2k_copy_tile_component_parameters(p_j2k: &mut opj_j2k) {
+    let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
+    let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+    let l_tcp: &mut opj_tcp = if is_tph {
+        let tile = p_j2k.m_current_tile_number as usize;
+        &mut p_j2k.m_cp.tcps_storage[tile]
+    } else {
+        p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref_mut()
+            .unwrap()
+    };
+    let l_ref_tccp = l_tcp.tccps_storage[0].clone();
 
-        for compno in 1..l_numcomps as usize {
-            let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
-            l_copied_tccp.numresolutions = l_ref_tccp.numresolutions;
-            l_copied_tccp.cblkw = l_ref_tccp.cblkw;
-            l_copied_tccp.cblkh = l_ref_tccp.cblkh;
-            l_copied_tccp.cblksty = l_ref_tccp.cblksty;
-            l_copied_tccp.qmfbid = l_ref_tccp.qmfbid;
-            let numresolutions = l_ref_tccp.numresolutions as usize;
-            l_copied_tccp.prcw_storage[..numresolutions]
-                .copy_from_slice(&l_ref_tccp.prcw_storage[..numresolutions]);
-            l_copied_tccp.prch_storage[..numresolutions]
-                .copy_from_slice(&l_ref_tccp.prch_storage[..numresolutions]);
-        }
+    for compno in 1..l_numcomps as usize {
+        let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
+        l_copied_tccp.numresolutions = l_ref_tccp.numresolutions;
+        l_copied_tccp.cblkw = l_ref_tccp.cblkw;
+        l_copied_tccp.cblkh = l_ref_tccp.cblkh;
+        l_copied_tccp.cblksty = l_ref_tccp.cblksty;
+        l_copied_tccp.qmfbid = l_ref_tccp.qmfbid;
+        let numresolutions = l_ref_tccp.numresolutions as usize;
+        l_copied_tccp.prcw_storage[..numresolutions]
+            .copy_from_slice(&l_ref_tccp.prcw_storage[..numresolutions]);
+        l_copied_tccp.prch_storage[..numresolutions]
+            .copy_from_slice(&l_ref_tccp.prch_storage[..numresolutions]);
     }
 }
 
@@ -9052,30 +9050,30 @@ pub unsafe fn opj_j2k_read_s_qcd_s_qcc(
 }
 
 /// Original C function: `opj_j2k_copy_tile_quantization_parameters` (openjpeg/src/lib/openjp2/j2k.c:11400).
-pub unsafe fn opj_j2k_copy_tile_quantization_parameters(p_j2k: &mut opj_j2k) {
-    unsafe {
-        let l_cp = &mut p_j2k.m_cp;
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            l_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref()
-                .unwrap() as *const opj_tcp as *mut opj_tcp
-        };
-        let l_tcp = &mut *l_tcp;
-        let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-        let l_ref_tccp = l_tcp.tccps_storage[0].clone();
+pub fn opj_j2k_copy_tile_quantization_parameters(p_j2k: &mut opj_j2k) {
+    let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
+    let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+    // The in-use tcp: tile-part header state selects the tile's tcp, otherwise the
+    // decoder's default tcp.
+    let l_tcp: &mut opj_tcp = if is_tph {
+        let tile = p_j2k.m_current_tile_number as usize;
+        &mut p_j2k.m_cp.tcps_storage[tile]
+    } else {
+        p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref_mut()
+            .unwrap()
+    };
+    let l_ref_tccp = l_tcp.tccps_storage[0].clone();
 
-        for compno in 1..l_numcomps as usize {
-            let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
-            l_copied_tccp.qntsty = l_ref_tccp.qntsty;
-            l_copied_tccp.numgbits = l_ref_tccp.numgbits;
-            l_copied_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]
-                .copy_from_slice(&l_ref_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]);
-        }
+    for compno in 1..l_numcomps as usize {
+        let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
+        l_copied_tccp.qntsty = l_ref_tccp.qntsty;
+        l_copied_tccp.numgbits = l_ref_tccp.numgbits;
+        l_copied_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]
+            .copy_from_slice(&l_ref_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]);
     }
 }
 
