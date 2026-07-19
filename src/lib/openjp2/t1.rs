@@ -2332,7 +2332,7 @@ pub unsafe fn opj_t1_decode_cblk(
 
     bpno_plus_one = (roishift + (*cblk).numbps) as i32;
     if bpno_plus_one >= 31 {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let _manager_guard = thread::lock_manager(p_manager_mutex);
         let mut manager = p_manager;
         manager.as_mut().emit(
             event::EventKind::Warning,
@@ -2461,7 +2461,7 @@ pub unsafe fn opj_t1_decode_cblk(
     if check_pterm {
         if pterm_has_remaining_bytes {
             let _manager_guard =
-                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                thread::lock_manager(p_manager_mutex);
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Warning,
@@ -2469,7 +2469,7 @@ pub unsafe fn opj_t1_decode_cblk(
             );
         } else if t1.mqc.end_of_byte_stream_counter > 2 {
             let _manager_guard =
-                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                thread::lock_manager(p_manager_mutex);
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Warning,
@@ -2626,9 +2626,7 @@ pub unsafe fn opj_t1_cblk_encode_processor(
         job.mct_norms,
         job.mct_numcomps,
     );
-    let _distortion_guard = job
-        .mutex
-        .map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+    let _distortion_guard = thread::lock_manager(job.mutex);
     *job.tile_distortion.as_ptr() += cumwmsedec;
 }
 

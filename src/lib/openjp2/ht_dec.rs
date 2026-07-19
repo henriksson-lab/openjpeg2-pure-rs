@@ -927,7 +927,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let mut qinf: [u32; 2] = [0; 2];
     let stripe_causal: bool = cblksty & J2K_CCP_CBLKSTY_VSC != 0;
     if roishift != 0 {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let _manager_guard = thread::lock_manager(p_manager_mutex);
         let mut manager = p_manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -1007,7 +1007,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let mut sip: *mut u32 = sigma1;
     let mut sip_shift: u32 = 0;
     if num_passes > 1 && lengths2 == 0 {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let _manager_guard = thread::lock_manager(p_manager_mutex);
         let mut manager = p_manager;
         manager.as_mut().emit(
             event::EventKind::Warning,
@@ -1017,7 +1017,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         num_passes = 1;
     }
     if num_passes > 3 {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let _manager_guard = thread::lock_manager(p_manager_mutex);
         let mut manager = p_manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -1027,7 +1027,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         return false;
     }
     if (*cblk).mb > 30 {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let _manager_guard = thread::lock_manager(p_manager_mutex);
         let mut manager = p_manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -1037,7 +1037,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         return false;
     }
     if zero_bplanes > (*cblk).mb {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let _manager_guard = thread::lock_manager(p_manager_mutex);
         let mut manager = p_manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -1050,7 +1050,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         // means this is the first thread to reach here.
         if !ONLY_CLEANUP_PASS_IS_DECODED.swap(true, Ordering::Relaxed) {
             let _manager_guard =
-                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                thread::lock_manager(p_manager_mutex);
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Warning,
@@ -1063,7 +1063,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let p: u32 = (*cblk).numbps;
     let zero_bplanes_p1: u32 = zero_bplanes.wrapping_add(1);
     if lengths1 < 2 || lengths1 > cblk_len || lengths1.wrapping_add(lengths2) > cblk_len {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let _manager_guard = thread::lock_manager(p_manager_mutex);
         let mut manager = p_manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -1076,7 +1076,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     let scup: i32 = ((*coded_data.offset((lcup - 1) as isize) as i32) << 4)
         + (*coded_data.offset((lcup - 2) as isize) as i32 & 0xf);
     if scup < 2 || scup > lcup || scup > 4079 {
-        let _manager_guard = p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+        let _manager_guard = thread::lock_manager(p_manager_mutex);
         let mut manager = p_manager;
         manager.as_mut().emit(
             event::EventKind::Error,
@@ -1091,7 +1091,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         Ok(mel) => mel,
         Err(_) => {
             let _manager_guard =
-                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                thread::lock_manager(p_manager_mutex);
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Error,
@@ -1164,7 +1164,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         let (consumed_bits, U_q) = decode_init_uvlc(vlc_val, uvlc_mode);
         if U_q[0] > zero_bplanes_p1 || U_q[1] > zero_bplanes_p1 {
             let _manager_guard =
-                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                thread::lock_manager(p_manager_mutex);
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Error,
@@ -1181,7 +1181,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
         locs = if height > 1 { locs } else { locs & 0x55 };
         if ((qinf[0] & 0xf0) >> 4 | qinf[1] & 0xf0) & !locs != 0 {
             let _manager_guard =
-                p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                thread::lock_manager(p_manager_mutex);
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Error,
@@ -1329,7 +1329,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             }
             if U_q_0[0] > zero_bplanes_p1 || U_q_0[1] > zero_bplanes_p1 {
                 let _manager_guard =
-                    p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                    thread::lock_manager(p_manager_mutex);
                 let mut manager = p_manager;
                 manager.as_mut().emit(
                     event::EventKind::Error,
@@ -1353,7 +1353,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
             };
             if ((qinf[0] & 0xf0) >> 4 | qinf[1] & 0xf0) & !locs_0 != 0 {
                 let _manager_guard =
-                    p_manager_mutex.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap());
+                    thread::lock_manager(p_manager_mutex);
                 let mut manager = p_manager;
                 manager.as_mut().emit(
                     event::EventKind::Error,

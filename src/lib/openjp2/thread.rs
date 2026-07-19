@@ -12,6 +12,19 @@ pub type OpjJobFn = unsafe fn(ThreadJobPayload, &mut RustTls);
 pub type RustMutex = Mutex<()>;
 pub type MutexHandle = Option<NonNull<RustMutex>>;
 
+/// Locks the optional event-manager mutex, returning a guard held for the
+/// caller's scope so event emission is serialized across worker threads. `None`
+/// (no serialization required) yields no guard.
+///
+/// This encapsulates the single `NonNull::as_ref` dereference of the handle, so
+/// callers need no `unsafe`.
+pub fn lock_manager(handle: MutexHandle) -> Option<std::sync::MutexGuard<'static, ()>> {
+    // Safety: a `Some` handle is always built via `NonNull::from(&mutex)` from a
+    // live `RustMutex` created higher on the stack that outlives the returned
+    // guard (the guard is dropped within the caller's emit scope).
+    handle.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap())
+}
+
 /// Thread-local codec workspace reused by worker jobs.
 pub struct RustTls {
     t1: Option<Box<t1::T1>>,
