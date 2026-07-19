@@ -2473,12 +2473,14 @@ pub unsafe fn opj_j2k_write_poc(
 }
 
 /// Original C function: `opj_j2k_write_poc_in_memory` (openjpeg/src/lib/openjp2/j2k.c:3346).
-pub unsafe fn opj_j2k_write_poc_in_memory(p_j2k: &mut opj_j2k, p_data: &mut [u8]) -> u32 {
-    let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-    let l_tccp = (*l_tcp).tccps;
-    let l_image = p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
-    let l_nb_comp = (*l_image).numcomps;
-    let l_nb_poc = 1u32.wrapping_add((*l_tcp).numpocs);
+pub fn opj_j2k_write_poc_in_memory(p_j2k: &mut opj_j2k, p_data: &mut [u8]) -> u32 {
+    let tile = p_j2k.m_current_tile_number as usize;
+    let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
+    // Copy the scalar clamps before taking the mutable poc borrow below.
+    let l_numresolutions = p_j2k.m_cp.tcps_storage[tile].tccps_storage[0].numresolutions;
+    let l_tcp = &mut p_j2k.m_cp.tcps_storage[tile];
+    let l_numlayers = l_tcp.numlayers;
+    let l_nb_poc = 1u32.wrapping_add(l_tcp.numpocs);
     let l_poc_room = if l_nb_comp <= 256 { 1 } else { 2 };
     let l_poc_size = 4u32
         .wrapping_add((5u32.wrapping_add(2u32.wrapping_mul(l_poc_room))).wrapping_mul(l_nb_poc));
@@ -2490,28 +2492,24 @@ pub unsafe fn opj_j2k_write_poc_in_memory(p_j2k: &mut opj_j2k, p_data: &mut [u8]
     cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_poc_size.wrapping_sub(2), 2);
     offset += 2;
 
-    let mut l_current_poc = (*l_tcp).pocs.as_mut_ptr();
-    for _ in 0..l_nb_poc {
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*l_current_poc).resno0, 1);
+    for i in 0..l_nb_poc as usize {
+        let l_current_poc = &mut l_tcp.pocs[i];
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_current_poc.resno0, 1);
         offset += 1;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*l_current_poc).compno0, l_poc_room);
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_current_poc.compno0, l_poc_room);
         offset += l_poc_room as usize;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*l_current_poc).layno1, 2);
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_current_poc.layno1, 2);
         offset += 2;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*l_current_poc).resno1, 1);
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_current_poc.resno1, 1);
         offset += 1;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*l_current_poc).compno1, l_poc_room);
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_current_poc.compno1, l_poc_room);
         offset += l_poc_room as usize;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*l_current_poc).prg as u32, 1);
+        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_current_poc.prg as u32, 1);
         offset += 1;
 
-        (*l_current_poc).layno1 =
-            ((*l_current_poc).layno1 as i32).min((*l_tcp).numlayers as i32) as u32;
-        (*l_current_poc).resno1 =
-            ((*l_current_poc).resno1 as i32).min((*l_tccp).numresolutions as i32) as u32;
-        (*l_current_poc).compno1 = ((*l_current_poc).compno1 as i32).min(l_nb_comp as i32) as u32;
-
-        l_current_poc = l_current_poc.add(1);
+        l_current_poc.layno1 = (l_current_poc.layno1 as i32).min(l_numlayers as i32) as u32;
+        l_current_poc.resno1 = (l_current_poc.resno1 as i32).min(l_numresolutions as i32) as u32;
+        l_current_poc.compno1 = (l_current_poc.compno1 as i32).min(l_nb_comp as i32) as u32;
     }
 
     l_poc_size
