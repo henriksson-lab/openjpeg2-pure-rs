@@ -165,21 +165,21 @@ pub struct Dwt97DecodeVJob {
 }
 
 /// Original C function: `opj_dwt_deinterleave_h` (openjpeg/src/lib/openjp2/dwt.c:231).
-pub unsafe fn opj_dwt_deinterleave_h(a: *const i32, b: *mut i32, dn: i32, sn: i32, cas: i32) {
-    let mut l_dest = b;
-    let mut l_src = a.add(cas as usize);
+pub fn opj_dwt_deinterleave_h(a: &[i32], b: &mut [i32], dn: i32, sn: i32, cas: i32) {
+    let mut dest = 0usize;
+    let mut src = cas as usize;
     for _ in 0..sn {
-        *l_dest = *l_src;
-        l_dest = l_dest.add(1);
-        l_src = l_src.add(2);
+        b[dest] = a[src];
+        dest += 1;
+        src += 2;
     }
 
-    l_dest = b.add(sn as usize);
-    l_src = a.add((1 - cas) as usize);
+    dest = sn as usize;
+    src = (1 - cas) as usize;
     for _ in 0..dn {
-        *l_dest = *l_src;
-        l_dest = l_dest.add(1);
-        l_src = l_src.add(2);
+        b[dest] = a[src];
+        dest += 1;
+        src += 2;
     }
 }
 
@@ -828,8 +828,8 @@ pub unsafe fn opj_dwt_encode_and_deinterleave_h_one_row_real(
         if even { 0 } else { 1 },
     );
     opj_dwt_deinterleave_h(
-        tmp_in as *const i32,
-        row_in,
+        core::slice::from_raw_parts(tmp_in, width as usize),
+        core::slice::from_raw_parts_mut(row_in, width as usize),
         dn,
         sn,
         if even { 0 } else { 1 },
