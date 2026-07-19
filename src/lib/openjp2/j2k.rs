@@ -1466,70 +1466,62 @@ pub fn opj_j2k_read_soc(
 }
 
 /// Original C function: `opj_j2k_write_siz` (openjpeg/src/lib/openjp2/j2k.c:1968).
-pub unsafe fn opj_j2k_write_siz(
+pub fn opj_j2k_write_siz(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_image =
-            p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-        let cp = &mut p_j2k.m_cp as *mut opj_cp;
-        let l_size_len = 40u32 + 3u32.wrapping_mul((*l_image).numcomps);
-        let mut l_img_comp = (*l_image).comps;
+    let image = p_j2k.m_private_image_storage.as_deref().unwrap();
+    let cp = &p_j2k.m_cp;
+    let l_size_len = 40u32 + 3u32.wrapping_mul(image.numcomps);
 
-        let mut l_header_data = vec![0u8; l_size_len as usize];
-        let mut offset = 0usize;
+    let mut l_header_data = vec![0u8; l_size_len as usize];
+    let mut offset = 0usize;
 
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_SIZ, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_size_len - 2, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).rsiz as u32, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).x1, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).y1, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).x0, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).y0, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tdx, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tdy, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).tx0, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*cp).ty0, 4);
-        offset += 4;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_image).numcomps, 2);
-        offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_SIZ, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_size_len - 2, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], cp.rsiz as u32, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], image.x1, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], image.y1, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], image.x0, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], image.y0, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], cp.tdx, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], cp.tdy, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], cp.tx0, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], cp.ty0, 4);
+    offset += 4;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], image.numcomps, 2);
+    offset += 2;
 
-        let mut i = 0;
-        while i < (*l_image).numcomps {
-            cio::opj_write_bytes_be_buf(
-                &mut l_header_data[offset..],
-                (*l_img_comp).prec - 1 + ((*l_img_comp).sgnd << 7),
-                1,
-            );
-            offset += 1;
-            cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_img_comp).dx, 1);
-            offset += 1;
-            cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], (*l_img_comp).dy, 1);
-            offset += 1;
-            l_img_comp = l_img_comp.add(1);
-            i += 1;
-        }
-
-        if p_stream.write(&l_header_data[..l_size_len as usize], p_manager)
-            != Ok(l_size_len as usize)
-        {
-            return false;
-        }
-
-        true
+    for i in 0..image.numcomps as usize {
+        let l_img_comp = &image.comps_storage[i];
+        cio::opj_write_bytes_be_buf(
+            &mut l_header_data[offset..],
+            l_img_comp.prec - 1 + (l_img_comp.sgnd << 7),
+            1,
+        );
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_img_comp.dx, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_img_comp.dy, 1);
+        offset += 1;
     }
+
+    if p_stream.write(&l_header_data[..l_size_len as usize], p_manager) != Ok(l_size_len as usize) {
+        return false;
+    }
+
+    true
 }
 
 /// Original C function: `opj_j2k_read_siz` (openjpeg/src/lib/openjp2/j2k.c:2074).
