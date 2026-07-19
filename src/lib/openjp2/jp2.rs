@@ -1143,32 +1143,34 @@ pub fn opj_jp2_read_colr(
 }
 
 /// Original C function: `opj_jp2_apply_color_postprocessing` (openjpeg/src/lib/openjp2/jp2.c:1597).
-pub unsafe fn opj_jp2_apply_color_postprocessing(
+pub fn opj_jp2_apply_color_postprocessing(
     jp2: &mut opj_jp2,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        if !jp2.ignore_pclr_cmap_cdef {
-            if !opj_jp2_check_color(p_image, &mut jp2.color, p_manager) {
-                return false;
-            }
+    if !jp2.ignore_pclr_cmap_cdef {
+        if !opj_jp2_check_color(p_image, &mut jp2.color, p_manager) {
+            return false;
+        }
 
-            if jp2.color.jp2_pclr.is_some() {
-                if jp2.color.jp2_pclr.as_ref().unwrap().cmap.is_null() {
-                    jp2.color.jp2_pclr.take();
-                } else if !opj_jp2_apply_pclr(p_image, &mut jp2.color, p_manager) {
+        if jp2.color.jp2_pclr.is_some() {
+            if jp2.color.jp2_pclr.as_ref().unwrap().cmap.is_null() {
+                jp2.color.jp2_pclr.take();
+            } else {
+                // Safety: opj_jp2_apply_pclr is still an unsafe function.
+                let ok = unsafe { opj_jp2_apply_pclr(p_image, &mut jp2.color, p_manager) };
+                if !ok {
                     return false;
                 }
             }
-
-            if jp2.color.jp2_cdef.is_some() {
-                opj_jp2_apply_cdef(p_image, &mut jp2.color, p_manager);
-            }
         }
 
-        true
+        if jp2.color.jp2_cdef.is_some() {
+            opj_jp2_apply_cdef(p_image, &mut jp2.color, p_manager);
+        }
     }
+
+    true
 }
 
 /// Original C function: `opj_jp2_decode` (openjpeg/src/lib/openjp2/jp2.c:1631).
@@ -1188,8 +1190,7 @@ pub fn opj_jp2_decode(
         );
         return false;
     }
-    // Safety: opj_jp2_apply_color_postprocessing is still an unsafe function.
-    unsafe { opj_jp2_apply_color_postprocessing(jp2, p_image, p_manager) }
+    opj_jp2_apply_color_postprocessing(jp2, p_image, p_manager)
 }
 
 /// Original C function: `opj_jp2_write_jp2h` (openjpeg/src/lib/openjp2/jp2.c:1650).
@@ -2337,8 +2338,7 @@ pub fn opj_jp2_get_tile(
         );
         return false;
     }
-    // Safety: opj_jp2_apply_color_postprocessing is still an unsafe function.
-    unsafe { opj_jp2_apply_color_postprocessing(p_jp2, p_image, p_manager) }
+    opj_jp2_apply_color_postprocessing(p_jp2, p_image, p_manager)
 }
 
 /// Original C function: `opj_jp2_create` (openjpeg/src/lib/openjp2/jp2.c:3155).
