@@ -2595,7 +2595,12 @@ pub fn opj_tcd_rate_allocate_encode(
     }
 
     // Safety: p_tcd.cp is a borrowed view of the live cp.
-    let strategy = unsafe { (*cp_ptr).m_specific_param.m_enc.m_quality_layer_alloc_strategy };
+    let strategy = unsafe {
+        (*cp_ptr)
+            .m_specific_param
+            .m_enc
+            .m_quality_layer_alloc_strategy
+    };
     if strategy == j2k::QualityLayerAllocationStrategy::RateDistortionRatio
         || strategy == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio
     {

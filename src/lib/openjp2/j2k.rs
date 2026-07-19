@@ -1956,7 +1956,10 @@ pub fn opj_j2k_read_cod(
         l_tcp.csty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
         if (l_tcp.csty & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH)) != 0 {
-            p_manager.emit(event::EventKind::Error, c"Unknown Scod value in COD marker\n");
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Unknown Scod value in COD marker\n",
+            );
             return 0;
         }
 
@@ -1988,7 +1991,11 @@ pub fn opj_j2k_read_cod(
             return 0;
         }
 
-        l_tcp.num_layers_to_decode = if m_layer != 0 { m_layer } else { l_tcp.numlayers };
+        l_tcp.num_layers_to_decode = if m_layer != 0 {
+            m_layer
+        } else {
+            l_tcp.numlayers
+        };
 
         l_tcp.mct = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
@@ -3212,159 +3219,159 @@ pub fn opj_j2k_get_sot_values(
 }
 
 /// Original C function: `opj_j2k_read_sot` (openjpeg/src/lib/openjp2/j2k.c:4444).
-pub unsafe fn opj_j2k_read_sot(
+pub fn opj_j2k_read_sot(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let Some((current_tile_number, l_tot_len, l_current_part, mut l_num_parts)) =
-            opj_j2k_get_sot_values(p_header_data, &mut *p_manager)
-        else {
-            p_manager.emit(event::EventKind::Error, c"Error reading SOT marker\n");
-            return 0;
-        };
-        p_j2k.m_current_tile_number = current_tile_number;
+    let Some((current_tile_number, l_tot_len, l_current_part, mut l_num_parts)) =
+        opj_j2k_get_sot_values(p_header_data, p_manager)
+    else {
+        p_manager.emit(event::EventKind::Error, c"Error reading SOT marker\n");
+        return 0;
+    };
+    p_j2k.m_current_tile_number = current_tile_number;
+    let tile = current_tile_number as usize;
 
-        let l_cp = &mut p_j2k.m_cp;
-        if p_j2k.m_current_tile_number >= l_cp.tw.wrapping_mul(l_cp.th) {
-            p_manager.emit(event::EventKind::Error, c"Invalid tile number\n");
-            return 0;
-        }
+    if p_j2k.m_current_tile_number >= p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
+        p_manager.emit(event::EventKind::Error, c"Invalid tile number\n");
+        return 0;
+    }
 
-        let l_tcp = l_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-        let l_tile_x = p_j2k.m_current_tile_number % l_cp.tw;
-        let l_tile_y = p_j2k.m_current_tile_number / l_cp.tw;
+    let l_tile_x = p_j2k.m_current_tile_number % p_j2k.m_cp.tw;
+    let l_tile_y = p_j2k.m_current_tile_number / p_j2k.m_cp.tw;
 
-        if (p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec < 0
-            || p_j2k.m_current_tile_number
-                == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32)
-            && (*l_tcp).m_current_tile_part_number + 1 != l_current_part as i32
-        {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid tile part index for tile number\n",
-            );
-            return 0;
-        }
+    if (p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec < 0
+        || p_j2k.m_current_tile_number == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32)
+        && p_j2k.m_cp.tcps_storage[tile].m_current_tile_part_number + 1 != l_current_part as i32
+    {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Invalid tile part index for tile number\n",
+        );
+        return 0;
+    }
 
-        (*l_tcp).m_current_tile_part_number = l_current_part as i32;
+    p_j2k.m_cp.tcps_storage[tile].m_current_tile_part_number = l_current_part as i32;
 
-        if l_tot_len != 0 && l_tot_len < 14 {
-            if l_tot_len == 12 {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    c"Empty SOT marker detected: Psot=12.\n",
-                );
-            } else {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Psot value is not correct regards to the JPEG2000 norm.\n",
-                );
-                return 0;
-            }
-        }
-
-        if l_tot_len == 0 {
-            p_manager.emit(event::EventKind::Info, c"Psot value of the current tile-part is equal to zero, we assuming it is the last tile-part of the codestream.\n");
-            p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
-        }
-
-        if (*l_tcp).m_nb_tile_parts != 0 && l_current_part >= (*l_tcp).m_nb_tile_parts {
-            p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the previous number of tile-part, giving up\n");
-            p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
-            return 0;
-        }
-
-        if l_num_parts != 0 {
-            l_num_parts = l_num_parts.wrapping_add(u32::from(
-                p_j2k.m_specific_param.m_decoder.m_nb_tile_parts_correction,
-            ));
-            if (*l_tcp).m_nb_tile_parts != 0 && l_current_part >= (*l_tcp).m_nb_tile_parts {
-                p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part, giving up\n");
-                p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
-                return 0;
-            }
-            if l_current_part >= l_num_parts {
-                p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part (header), giving up\n");
-                p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
-                return 0;
-            }
-            (*l_tcp).m_nb_tile_parts = l_num_parts;
-        }
-
-        if (*l_tcp).m_nb_tile_parts != 0 && (*l_tcp).m_nb_tile_parts == l_current_part + 1 {
-            p_j2k.m_specific_param.m_decoder.m_can_decode = true;
-        }
-
-        if !p_j2k.m_specific_param.m_decoder.m_last_tile_part {
-            p_j2k.m_specific_param.m_decoder.m_sot_length = l_tot_len.wrapping_sub(12);
-        } else {
-            p_j2k.m_specific_param.m_decoder.m_sot_length = 0;
-        }
-
-        p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPH;
-
-        if p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec == -1 {
-            p_j2k.m_specific_param.m_decoder.m_skip_data = l_tile_x
-                < p_j2k.m_specific_param.m_decoder.m_start_tile_x
-                || l_tile_x >= p_j2k.m_specific_param.m_decoder.m_end_tile_x
-                || l_tile_y < p_j2k.m_specific_param.m_decoder.m_start_tile_y
-                || l_tile_y >= p_j2k.m_specific_param.m_decoder.m_end_tile_y;
-        } else {
-            debug_assert!(p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec >= 0);
-            p_j2k.m_specific_param.m_decoder.m_skip_data = p_j2k.m_current_tile_number
-                != p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32;
-        }
-
-        let cstr_index = p_j2k.cstr_index;
-        debug_assert!(!(*cstr_index).tile_index.is_null());
-        let tile_index = (*cstr_index)
-            .tile_index
-            .add(p_j2k.m_current_tile_number as usize);
-        (*tile_index).tileno = p_j2k.m_current_tile_number;
-        (*tile_index).current_tpsno = l_current_part;
-
-        if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid
-            && l_num_parts > (*tile_index).nb_tps
-        {
+    if l_tot_len != 0 && l_tot_len < 14 {
+        if l_tot_len == 12 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"SOT marker for tile declares more tile-parts than found in TLM marker.",
+                c"Empty SOT marker detected: Psot=12.\n",
             );
-            p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid = true;
-        }
-
-        if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid {
-        } else if l_num_parts != 0 {
-            (*tile_index).nb_tps = l_num_parts;
-            (*tile_index).current_nb_tps = l_num_parts;
-            (*tile_index)
-                .tp_index_storage
-                .resize(l_num_parts as usize, openjpeg::opj_tp_index::default());
-            (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
         } else {
-            if (*tile_index).tp_index.is_null() {
-                (*tile_index).current_nb_tps = 10;
-                (*tile_index).tp_index_storage.resize(
-                    (*tile_index).current_nb_tps as usize,
-                    openjpeg::opj_tp_index::default(),
-                );
-                (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
-            }
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Psot value is not correct regards to the JPEG2000 norm.\n",
+            );
+            return 0;
+        }
+    }
 
-            if l_current_part >= (*tile_index).current_nb_tps {
-                (*tile_index).current_nb_tps = l_current_part + 1;
-                (*tile_index).tp_index_storage.resize(
-                    (*tile_index).current_nb_tps as usize,
-                    openjpeg::opj_tp_index::default(),
-                );
-                (*tile_index).tp_index = (*tile_index).tp_index_storage.as_mut_ptr();
-            }
+    if l_tot_len == 0 {
+        p_manager.emit(event::EventKind::Info, c"Psot value of the current tile-part is equal to zero, we assuming it is the last tile-part of the codestream.\n");
+        p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
+    }
+
+    if p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts != 0
+        && l_current_part >= p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts
+    {
+        p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the previous number of tile-part, giving up\n");
+        p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
+        return 0;
+    }
+
+    if l_num_parts != 0 {
+        l_num_parts = l_num_parts.wrapping_add(u32::from(
+            p_j2k.m_specific_param.m_decoder.m_nb_tile_parts_correction,
+        ));
+        if p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts != 0
+            && l_current_part >= p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts
+        {
+            p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part, giving up\n");
+            p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
+            return 0;
+        }
+        if l_current_part >= l_num_parts {
+            p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part (header), giving up\n");
+            p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
+            return 0;
+        }
+        p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts = l_num_parts;
+    }
+
+    if p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts != 0
+        && p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts == l_current_part + 1
+    {
+        p_j2k.m_specific_param.m_decoder.m_can_decode = true;
+    }
+
+    if !p_j2k.m_specific_param.m_decoder.m_last_tile_part {
+        p_j2k.m_specific_param.m_decoder.m_sot_length = l_tot_len.wrapping_sub(12);
+    } else {
+        p_j2k.m_specific_param.m_decoder.m_sot_length = 0;
+    }
+
+    p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPH;
+
+    if p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec == -1 {
+        p_j2k.m_specific_param.m_decoder.m_skip_data = l_tile_x
+            < p_j2k.m_specific_param.m_decoder.m_start_tile_x
+            || l_tile_x >= p_j2k.m_specific_param.m_decoder.m_end_tile_x
+            || l_tile_y < p_j2k.m_specific_param.m_decoder.m_start_tile_y
+            || l_tile_y >= p_j2k.m_specific_param.m_decoder.m_end_tile_y;
+    } else {
+        debug_assert!(p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec >= 0);
+        p_j2k.m_specific_param.m_decoder.m_skip_data = p_j2k.m_current_tile_number
+            != p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32;
+    }
+
+    let tile_index = &mut p_j2k
+        .cstr_index_storage
+        .as_mut()
+        .unwrap()
+        .tile_index_storage[tile];
+    tile_index.tileno = p_j2k.m_current_tile_number;
+    tile_index.current_tpsno = l_current_part;
+
+    if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid && l_num_parts > tile_index.nb_tps {
+        p_manager.emit(
+            event::EventKind::Warning,
+            c"SOT marker for tile declares more tile-parts than found in TLM marker.",
+        );
+        p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid = true;
+    }
+
+    if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid {
+    } else if l_num_parts != 0 {
+        tile_index.nb_tps = l_num_parts;
+        tile_index.current_nb_tps = l_num_parts;
+        tile_index
+            .tp_index_storage
+            .resize(l_num_parts as usize, openjpeg::opj_tp_index::default());
+        tile_index.tp_index = tile_index.tp_index_storage.as_mut_ptr();
+    } else {
+        if tile_index.tp_index.is_null() {
+            tile_index.current_nb_tps = 10;
+            tile_index.tp_index_storage.resize(
+                tile_index.current_nb_tps as usize,
+                openjpeg::opj_tp_index::default(),
+            );
+            tile_index.tp_index = tile_index.tp_index_storage.as_mut_ptr();
         }
 
-        1
+        if l_current_part >= tile_index.current_nb_tps {
+            tile_index.current_nb_tps = l_current_part + 1;
+            tile_index.tp_index_storage.resize(
+                tile_index.current_nb_tps as usize,
+                openjpeg::opj_tp_index::default(),
+            );
+            tile_index.tp_index = tile_index.tp_index_storage.as_mut_ptr();
+        }
     }
+
+    1
 }
 
 /// Original C function: `opj_j2k_write_plt_in_memory` (openjpeg/src/lib/openjp2/j2k.c:4751).
@@ -9036,8 +9043,7 @@ pub fn opj_j2k_dump_tile_info(l_default_tile: &opj_tcp, numcomps: i32, out_strea
             let _ = write!(
                 out_stream,
                 "({},{}) ",
-                l_tccp.prcw_storage[resno] as i32,
-                l_tccp.prch_storage[resno] as i32,
+                l_tccp.prcw_storage[resno] as i32, l_tccp.prch_storage[resno] as i32,
             );
         }
         let _ = writeln!(out_stream);
