@@ -189,70 +189,70 @@ pub fn opj_dwt_deinterleave_h(a: &[i32], b: &mut [i32], dn: i32, sn: i32, cas: i
 
 
 /// Original C function: `opj_idwt53_h_cas0` (openjpeg/src/lib/openjp2/dwt.c:386).
-pub unsafe fn opj_idwt53_h_cas0(tmp: *mut i32, sn: i32, len: i32, tiledp: *mut i32) {
-    let in_even = tiledp;
-    let in_odd = tiledp.add(sn as usize);
+pub fn opj_idwt53_h_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
+    // in_even = tiledp[k]; in_odd = tiledp[sn + k]
+    let sn = sn as usize;
     assert!(len > 1);
 
-    let mut s1n = *in_even;
-    let mut d1n = *in_odd;
+    let mut s1n = tiledp[0];
+    let mut d1n = tiledp[sn];
     let mut s0n = s1n - ((d1n + 1) >> 1);
     let mut i = 0;
     let mut j = 1;
     while i < len - 3 {
         let d1c = d1n;
         let s0c = s0n;
-        s1n = *in_even.add(j as usize);
-        d1n = *in_odd.add(j as usize);
+        s1n = tiledp[j as usize];
+        d1n = tiledp[sn + j as usize];
         s0n = s1n - ((d1c + d1n + 2) >> 2);
-        *tmp.add(i as usize) = s0c;
-        *tmp.add((i + 1) as usize) = d1c.wrapping_add(s0c.wrapping_add(s0n) >> 1);
+        tmp[i as usize] = s0c;
+        tmp[(i + 1) as usize] = d1c.wrapping_add(s0c.wrapping_add(s0n) >> 1);
         i += 2;
         j += 1;
     }
 
-    *tmp.add(i as usize) = s0n;
+    tmp[i as usize] = s0n;
     if (len & 1) != 0 {
-        *tmp.add((len - 1) as usize) = *in_even.add(((len - 1) / 2) as usize) - ((d1n + 1) >> 1);
-        *tmp.add((len - 2) as usize) = d1n + ((s0n + *tmp.add((len - 1) as usize)) >> 1);
+        tmp[(len - 1) as usize] = tiledp[((len - 1) / 2) as usize] - ((d1n + 1) >> 1);
+        tmp[(len - 2) as usize] = d1n + ((s0n + tmp[(len - 1) as usize]) >> 1);
     } else {
-        *tmp.add((len - 1) as usize) = d1n + s0n;
+        tmp[(len - 1) as usize] = d1n + s0n;
     }
-    core::ptr::copy_nonoverlapping(tmp, tiledp, len as usize);
+    tiledp[..len as usize].copy_from_slice(&tmp[..len as usize]);
 }
 
 /// Original C function: `opj_idwt53_h_cas1` (openjpeg/src/lib/openjp2/dwt.c:595).
-pub unsafe fn opj_idwt53_h_cas1(tmp: *mut i32, sn: i32, len: i32, tiledp: *mut i32) {
-    let in_even = tiledp.add(sn as usize);
-    let in_odd = tiledp;
+pub fn opj_idwt53_h_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
+    // in_even = tiledp[sn + k]; in_odd = tiledp[k]
+    let sn = sn as usize;
     assert!(len > 2);
 
-    let mut s1 = *in_even.add(1);
-    let mut dc = *in_odd - ((*in_even + s1 + 2) >> 2);
-    *tmp = *in_even + dc;
+    let mut s1 = tiledp[sn + 1];
+    let mut dc = tiledp[0] - ((tiledp[sn] + s1 + 2) >> 2);
+    tmp[0] = tiledp[sn] + dc;
 
     let mut i = 1;
     let mut j = 1;
     while i < len - 2 - if (len & 1) == 0 { 1 } else { 0 } {
-        let s2 = *in_even.add((j + 1) as usize);
-        let dn = *in_odd.add(j as usize) - ((s1 + s2 + 2) >> 2);
-        *tmp.add(i as usize) = dc;
-        *tmp.add((i + 1) as usize) = s1.wrapping_add(dn.wrapping_add(dc) >> 1);
+        let s2 = tiledp[sn + (j + 1) as usize];
+        let dn = tiledp[j as usize] - ((s1 + s2 + 2) >> 2);
+        tmp[i as usize] = dc;
+        tmp[(i + 1) as usize] = s1.wrapping_add(dn.wrapping_add(dc) >> 1);
         dc = dn;
         s1 = s2;
         i += 2;
         j += 1;
     }
 
-    *tmp.add(i as usize) = dc;
+    tmp[i as usize] = dc;
     if (len & 1) == 0 {
-        let dn = *in_odd.add((len / 2 - 1) as usize) - ((s1 + 1) >> 1);
-        *tmp.add((len - 2) as usize) = s1 + ((dn + dc) >> 1);
-        *tmp.add((len - 1) as usize) = dn;
+        let dn = tiledp[(len / 2 - 1) as usize] - ((s1 + 1) >> 1);
+        tmp[(len - 2) as usize] = s1 + ((dn + dc) >> 1);
+        tmp[(len - 1) as usize] = dn;
     } else {
-        *tmp.add((len - 1) as usize) = s1 + dc;
+        tmp[(len - 1) as usize] = s1 + dc;
     }
-    core::ptr::copy_nonoverlapping(tmp, tiledp, len as usize);
+    tiledp[..len as usize].copy_from_slice(&tmp[..len as usize]);
 }
 
 /// Original C function: `opj_idwt53_h` (openjpeg/src/lib/openjp2/dwt.c:671).
@@ -262,7 +262,12 @@ pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
     let len = sn + dwt.dn;
     if dwt.cas == 0 {
         if len > 1 {
-            opj_idwt53_h_cas0(dwt.mem, sn, len, tiledp);
+            opj_idwt53_h_cas0(
+                core::slice::from_raw_parts_mut(dwt.mem, len as usize),
+                sn,
+                len,
+                core::slice::from_raw_parts_mut(tiledp, len as usize),
+            );
         }
     } else if len == 1 {
         *tiledp /= 2;
@@ -274,7 +279,12 @@ pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
         *out = *in_even + *out.add(1);
         core::ptr::copy_nonoverlapping(dwt.mem, tiledp, len as usize);
     } else if len > 2 {
-        opj_idwt53_h_cas1(dwt.mem, sn, len, tiledp);
+        opj_idwt53_h_cas1(
+            core::slice::from_raw_parts_mut(dwt.mem, len as usize),
+            sn,
+            len,
+            core::slice::from_raw_parts_mut(tiledp, len as usize),
+        );
     }
 }
 
