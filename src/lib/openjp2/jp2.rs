@@ -2405,33 +2405,31 @@ pub fn opj_jp2_encoder_set_extra_options(
 }
 
 /// Original C function: `opj_jpip_write_iptr` (openjpeg/src/lib/openjp2/jp2.c:3239).
-pub unsafe fn opj_jpip_write_iptr(
-    jp2: *mut opj_jp2,
+pub fn opj_jpip_write_iptr(
+    jp2: &opj_jp2,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let mut l_data_header = [0u8; 24];
-        let j2k_codestream_exit = cio.tell();
-        cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
-        cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_IPTR, 4);
-        cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
-        cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
+    let mut l_data_header = [0u8; 24];
+    let j2k_codestream_exit = cio.tell();
+    cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
+    cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_IPTR, 4);
+    cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
+    cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
-        if cio.seek((*jp2).jpip_iptr_offset, p_manager).is_err() {
-            p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
-            return false;
-        }
-        if cio.write(&l_data_header[..24], p_manager) != Ok(24) {
-            p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
-            return false;
-        }
-        if cio.seek(j2k_codestream_exit, p_manager).is_err() {
-            p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
-            return false;
-        }
-        true
+    if cio.seek(jp2.jpip_iptr_offset, p_manager).is_err() {
+        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        return false;
     }
+    if cio.write(&l_data_header[..24], p_manager) != Ok(24) {
+        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        return false;
+    }
+    if cio.seek(j2k_codestream_exit, p_manager).is_err() {
+        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        return false;
+    }
+    true
 }
 
 /// Original C function: `opj_jpip_write_fidx` (openjpeg/src/lib/openjp2/jp2.c:3282).
