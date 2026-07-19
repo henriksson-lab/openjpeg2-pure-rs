@@ -9471,45 +9471,43 @@ pub unsafe fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
 }
 
 /// Original C function: `opj_j2k_are_all_used_components_decoded` (openjpeg/src/lib/openjp2/j2k.c:11903).
-pub unsafe fn opj_j2k_are_all_used_components_decoded(
+pub fn opj_j2k_are_all_used_components_decoded(
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let mut decoded_all_used_components = true;
+    let mut decoded_all_used_components = true;
 
-        let output_image =
-            p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-        if p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode != 0 {
-            let comps_indices = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
-            for compno in 0..p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode {
-                let dec_compno = *comps_indices.add(compno as usize);
-                let comp = (*output_image).comps.add(dec_compno as usize);
-                if (*comp).data.is_null() {
-                    p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
-                    decoded_all_used_components = false;
-                }
-            }
-        } else {
-            for compno in 0..(*output_image).numcomps {
-                let comp = (*output_image).comps.add(compno as usize);
-                if (*comp).data.is_null() {
-                    p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
-                    decoded_all_used_components = false;
-                }
+    let output_image = p_j2k.m_output_image_storage.as_deref().unwrap();
+    if p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode != 0 {
+        let comps_indices = &p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_comps_indices_to_decode_storage;
+        for compno in 0..p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode as usize {
+            let dec_compno = comps_indices[compno] as usize;
+            if output_image.comps_storage[dec_compno].data.is_null() {
+                p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
+                decoded_all_used_components = false;
             }
         }
-
-        if !decoded_all_used_components {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Failed to decode all used components\n",
-            );
-            return false;
+    } else {
+        for compno in 0..output_image.numcomps as usize {
+            if output_image.comps_storage[compno].data.is_null() {
+                p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
+                decoded_all_used_components = false;
+            }
         }
-
-        true
     }
+
+    if !decoded_all_used_components {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Failed to decode all used components\n",
+        );
+        return false;
+    }
+
+    true
 }
 
 /// Original C function: `CompareOffT` (openjpeg/src/lib/openjp2/j2k.c:11938).
