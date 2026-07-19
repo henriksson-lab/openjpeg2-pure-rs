@@ -1874,7 +1874,7 @@ pub unsafe fn opj_t1_dec_clnpass(t1: &mut T1, bpno: i32, cblksty: i32) {
 }
 
 /// Original C function: `opj_t1_getwmsedec` (openjpeg/src/lib/openjp2/t1.c:1416).
-pub unsafe fn opj_t1_getwmsedec(
+pub fn opj_t1_getwmsedec(
     nmsedec: i32,
     compno: u32,
     level: u32,
@@ -1883,16 +1883,17 @@ pub unsafe fn opj_t1_getwmsedec(
     qmfbid: u32,
     mut stepsize: f64,
     numcomps: u32,
-    mct_norms: *const f64,
+    mct_norms: &[f64],
     mct_numcomps: u32,
 ) -> f64 {
-    unsafe {
+    {
         let mut w1 = 1.0;
         let w2;
         let _ = numcomps;
 
-        if !mct_norms.is_null() && compno < mct_numcomps {
-            w1 = *mct_norms.add(compno as usize);
+        // `mct_norms` empty == the C NULL case; `mct_numcomps` bounds the index.
+        if !mct_norms.is_empty() && compno < mct_numcomps {
+            w1 = mct_norms[compno as usize];
         }
 
         if qmfbid == 1 {
@@ -2693,9 +2694,16 @@ pub unsafe fn opj_t1_cblk_encode_processor(
             }
         }
 
+        // Reconstruct the (thread-shared) mct_norms raw pointer as a slice for
+        // the now-safe encode_cblk; empty == the C NULL case.
+        let mct_norms: &[f64] = if job.mct_norms.is_null() {
+            &[]
+        } else {
+            core::slice::from_raw_parts(job.mct_norms, job.mct_numcomps as usize)
+        };
         let cumwmsedec = opj_t1_encode_cblk(
             t1,
-            cblk,
+            &mut *cblk,
             (*band).bandno,
             job.compno,
             (*tilec).numresolutions - 1 - resno,
@@ -2703,7 +2711,7 @@ pub unsafe fn opj_t1_cblk_encode_processor(
             (*band).stepsize as f64,
             job.cblksty,
             job.tile_numcomps,
-            job.mct_norms,
+            mct_norms,
             job.mct_numcomps,
         );
         let _distortion_guard = thread::lock_manager(job.mutex);
@@ -2822,9 +2830,9 @@ pub fn opj_t1_enc_is_term_pass(
 }
 
 /// Original C function: `opj_t1_encode_cblk` (openjpeg/src/lib/openjp2/t1.c:2552).
-pub unsafe fn opj_t1_encode_cblk(
+pub fn opj_t1_encode_cblk(
     t1: &mut T1,
-    cblk: *mut tcd::opj_tcd_cblk_enc,
+    cblk: &mut tcd::opj_tcd_cblk_enc,
     orient: u32,
     compno: u32,
     level: u32,
@@ -2832,9 +2840,11 @@ pub unsafe fn opj_t1_encode_cblk(
     stepsize: f64,
     cblksty: u32,
     numcomps: u32,
-    mct_norms: *const f64,
+    mct_norms: &[f64],
     mct_numcomps: u32,
 ) -> f64 {
+    // `cblk` is disjoint from `t1`; its body still walks it via a raw pointer.
+    let cblk: *mut tcd::opj_tcd_cblk_enc = cblk;
     unsafe {
         let mut cumwmsedec: f64 = 0.0;
         let mut passno: u32;
