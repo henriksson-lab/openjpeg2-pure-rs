@@ -153,15 +153,24 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       `unsafe fn` genuinely performs an unsafe op. Only the two procedure-macro
       `#[allow(unused_unsafe)]` remain (they wrap both safe and still-unsafe procedures).
       `copy_default_tcp_and_create_tcd` was verified to genuinely need its block (kept).
-    - **j2k progress:** unsafe fns 134 → ~59 via the patterns above (size/compare
+    - **j2k progress:** unsafe fns 134 → ~55 via the patterns above (size/compare
       helpers, `get_num_tp`, poc/coc/qcc/eoc writer pairs, `read_coc`, the spurious
-      sweep, the read/write marker sweep, and the SPCod/SQcd + SPCoc/SQcc body
-      writers, `read_ppm`, `update_image_dimensions`). **Crate-wide `unsafe fn`
-      count 435 → 170 (~61%), spurious sweep at a fixpoint.** Remaining j2k unsafe
-      is the harder tier: raw C-string fields
+      sweep, the read/write marker sweep, the SPCod/SQcd + SPCoc/SQcc body writers,
+      `read_ppm`, `update_image_dimensions`, `are_all_used_components_decoded`,
+      `check_poc_val` (slice-arg retype), `write_soc`, the whole dump chain
+      (`j2k_dump`/`dump_mh_index`/dumps), `j2k_get_cstr_index` (Clone deep-copy),
+      and `move_data_from_codec_to_output_image`). **Crate-wide `unsafe fn` count
+      435 → 159 (~63%), spurious sweep at a fixpoint (re-scanned crate-wide).**
+      Remaining j2k unsafe is the harder tier: raw C-string fields
       (`m_cp.comment` in `write_com`), thinly gate-covered marker writers
       (tlm/rgn/mct-mcc-mco/cbd records), the `read_*` markers that alias `default_tcp`,
-      and the structural lifetime cases (borrowed `image`/stream).
+      the tlm-offset **raw cursor** users (`update_tlm`/`write_sot`), and the
+      structural lifetime cases (borrowed `image`/stream). `j2k_get_cstr_info` is
+      left unsafe on purpose: it faithfully reproduces a C byte-count quirk
+      (`memcpy(dst, tccp->prch, numresolutions)` — copies `numresolutions` *bytes*
+      out of a `Vec<u32>`), which is fiddly to re-express safely and sits on a
+      **gate-uncovered** info path, so a naive slice rewrite would risk a silent
+      behavioural change with nothing to catch it.
     - **jp2 module essentially done: 50 → 3.** Box readers (ihdr/ftyp/colr/bpcc/pclr/
       cmap/cdef, check_color, apply_cdef) via storage-index + drop the c2rust
       `jp2 as *mut` artifact; the procedure-execution chain (`exec` + read_header/
