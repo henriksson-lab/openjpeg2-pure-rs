@@ -9880,81 +9880,69 @@ pub fn opj_j2k_setup_decoding_tile(p_j2k: &mut opj_j2k) {
 }
 
 /// Original C function: `opj_j2k_move_data_from_codec_to_output_image` (openjpeg/src/lib/openjp2/j2k.c:12326).
-pub unsafe fn opj_j2k_move_data_from_codec_to_output_image(
+pub fn opj_j2k_move_data_from_codec_to_output_image(
     p_j2k: &mut opj_j2k,
     p_image: &mut openjpeg::opj_image,
 ) -> bool {
-    unsafe {
-        let p_output_image =
-            p_j2k.m_output_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-        let p_image = p_image as *mut openjpeg::opj_image;
-        let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
-        let comps_indices_to_decode = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode;
+    let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
+    let orig_numcomps = p_image.numcomps as usize;
 
-        if numcomps_to_decode > 0 {
-            let p_image_comps = (*p_image).comps;
-            let output_comps = (*p_output_image).comps;
-            let mut new_components = Vec::with_capacity(numcomps_to_decode as usize);
-
-            let mut compno = 0;
-            while compno < (*p_image).numcomps {
-                let comp = p_image_comps.add(compno as usize);
-                (*comp).data = core::ptr::null_mut();
-                (*comp).data_storage.clear();
-                compno += 1;
-            }
-
-            compno = 0;
-            while compno < numcomps_to_decode {
-                let src_compno = *comps_indices_to_decode.add(compno as usize);
-                let src_comp = output_comps.add(src_compno as usize);
-                let mut dst_comp = (*src_comp).clone();
-                dst_comp.resno_decoded = (*src_comp).resno_decoded;
-                dst_comp.data_storage = core::mem::take(&mut (*src_comp).data_storage);
-                dst_comp.data = if dst_comp.data_storage.is_empty() {
-                    (*src_comp).data
-                } else {
-                    dst_comp.data_storage.as_mut_ptr()
-                };
-                (*src_comp).data = core::ptr::null_mut();
-                new_components.push(dst_comp);
-                compno += 1;
-            }
-
-            compno = 0;
-            while compno < (*p_image).numcomps {
-                let comp = output_comps.add(compno as usize);
-                debug_assert!((*comp).data.is_null());
-                (*comp).data = core::ptr::null_mut();
-                (*comp).data_storage.clear();
-                compno += 1;
-            }
-
-            (*p_image).numcomps = numcomps_to_decode;
-            (*p_image).comps_storage = new_components;
-            (*p_image).comps = (*p_image).comps_storage.as_mut_ptr();
-        } else {
-            let p_image_comps = (*p_image).comps;
-            let output_comps = (*p_output_image).comps;
-            let mut compno = 0;
-            while compno < (*p_image).numcomps {
-                let dst_comp = p_image_comps.add(compno as usize);
-                let src_comp = output_comps.add(compno as usize);
-                (*dst_comp).resno_decoded = (*src_comp).resno_decoded;
-                (*dst_comp).data_storage.clear();
-                (*dst_comp).data_storage = core::mem::take(&mut (*src_comp).data_storage);
-                (*dst_comp).data = if (*dst_comp).data_storage.is_empty() {
-                    (*src_comp).data
-                } else {
-                    (*dst_comp).data_storage.as_mut_ptr()
-                };
-                (*src_comp).data = core::ptr::null_mut();
-                compno += 1;
-            }
+    if numcomps_to_decode > 0 {
+        for comp in &mut p_image.comps_storage {
+            comp.data = core::ptr::null_mut();
+            comp.data_storage.clear();
         }
 
-        true
+        // Copy the requested indices out so the output-image borrow below does
+        // not conflict with the (same-struct) decoder-parameter borrow.
+        let indices: Vec<u32> = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode_storage
+            [..numcomps_to_decode as usize]
+            .to_vec();
+
+        let output = p_j2k.m_output_image_storage.as_deref_mut().unwrap();
+        let mut new_components = Vec::with_capacity(numcomps_to_decode as usize);
+        for &src_compno in &indices {
+            let src_comp = &mut output.comps_storage[src_compno as usize];
+            let mut dst_comp = src_comp.clone();
+            dst_comp.resno_decoded = src_comp.resno_decoded;
+            dst_comp.data_storage = core::mem::take(&mut src_comp.data_storage);
+            dst_comp.data = if dst_comp.data_storage.is_empty() {
+                src_comp.data
+            } else {
+                dst_comp.data_storage.as_mut_ptr()
+            };
+            src_comp.data = core::ptr::null_mut();
+            new_components.push(dst_comp);
+        }
+
+        for compno in 0..orig_numcomps {
+            let comp = &mut output.comps_storage[compno];
+            debug_assert!(comp.data.is_null());
+            comp.data = core::ptr::null_mut();
+            comp.data_storage.clear();
+        }
+
+        p_image.numcomps = numcomps_to_decode;
+        p_image.comps_storage = new_components;
+        p_image.comps = p_image.comps_storage.as_mut_ptr();
+    } else {
+        let output = p_j2k.m_output_image_storage.as_deref_mut().unwrap();
+        for compno in 0..orig_numcomps {
+            let src_comp = &mut output.comps_storage[compno];
+            let dst_comp = &mut p_image.comps_storage[compno];
+            dst_comp.resno_decoded = src_comp.resno_decoded;
+            dst_comp.data_storage.clear();
+            dst_comp.data_storage = core::mem::take(&mut src_comp.data_storage);
+            dst_comp.data = if dst_comp.data_storage.is_empty() {
+                src_comp.data
+            } else {
+                dst_comp.data_storage.as_mut_ptr()
+            };
+            src_comp.data = core::ptr::null_mut();
+        }
     }
+
+    true
 }
 
 /// Original C function: `opj_j2k_decode` (openjpeg/src/lib/openjp2/j2k.c:12386).
