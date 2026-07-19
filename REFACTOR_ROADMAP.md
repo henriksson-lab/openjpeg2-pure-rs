@@ -88,6 +88,16 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
       must branch on `owns_data`: encode walks `image_comp.data_storage`, decode walks
       `tilec.data_storage`. That is the concrete, verified fix path — a real refactor
       of the buffer ownership, not a mechanical index swap.
+    - [~] **First data-walk crossed (decode side):** `opj_tcd_dc_level_shift_decode`
+      is now `pub fn`. On decode both `data == data_storage.as_mut_ptr()` (instrumented)
+      and `data_win` is only ever null or `data_win_storage.as_mut_ptr()` (tcd.rs:1793,
+      structural), so the strided walk indexes those storages directly; only the two
+      borrowed `p_tcd.tcp`/`p_tcd.image` derefs stay in localized `unsafe` blocks
+      (25 → 22 overall). The i32-slot f32 type-pun became `f32::from_bits`. Parity
+      byte-exact. Remaining tcd data-walks: `mct_decode` (needs 3-way disjoint
+      component borrows via `split_at_mut`), and the `dwt_decode`/`t1_decode`
+      dispatchers (need the dwt/t1 callee signatures converted first); `*_encode`
+      walks still blocked on the image-alias (see above).
     **Refined understanding of the c2rust `*mut T` + `Vec` storage pattern:**
     - When the raw `field` is just a cached `field_storage.as_mut_ptr()`, code that
       does `(*field.add(i)).x` can be rewritten as `field_storage[i].x` — **safe,
