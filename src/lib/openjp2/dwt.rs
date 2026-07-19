@@ -259,37 +259,33 @@ pub fn opj_idwt53_h_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32])
 }
 
 /// Original C function: `opj_idwt53_h` (openjpeg/src/lib/openjp2/dwt.c:671).
-pub unsafe fn opj_idwt53_h(dwt: *const DwtLocal, tiledp: *mut i32) {
-    unsafe {
-        let dwt = &*dwt;
-        let sn = dwt.sn;
-        let len = sn + dwt.dn;
-        if dwt.cas == 0 {
-            if len > 1 {
-                opj_idwt53_h_cas0(
-                    core::slice::from_raw_parts_mut(dwt.mem, len as usize),
-                    sn,
-                    len,
-                    core::slice::from_raw_parts_mut(tiledp, len as usize),
-                );
-            }
-        } else if len == 1 {
-            *tiledp /= 2;
-        } else if len == 2 {
-            let out = dwt.mem;
-            let in_even = tiledp.add(sn as usize);
-            let in_odd = tiledp;
-            *out.add(1) = *in_odd - ((*in_even + 1) >> 1);
-            *out = *in_even + *out.add(1);
-            core::ptr::copy_nonoverlapping(dwt.mem, tiledp, len as usize);
-        } else if len > 2 {
-            opj_idwt53_h_cas1(
-                core::slice::from_raw_parts_mut(dwt.mem, len as usize),
+pub fn opj_idwt53_h(dwt: &mut DwtLocal, tiledp: &mut [i32]) {
+    let sn = dwt.sn;
+    let len = sn + dwt.dn;
+    if dwt.cas == 0 {
+        if len > 1 {
+            opj_idwt53_h_cas0(
+                &mut dwt.mem_storage[..len as usize],
                 sn,
                 len,
-                core::slice::from_raw_parts_mut(tiledp, len as usize),
+                &mut tiledp[..len as usize],
             );
         }
+    } else if len == 1 {
+        tiledp[0] /= 2;
+    } else if len == 2 {
+        let in_even = tiledp[sn as usize];
+        let in_odd = tiledp[0];
+        dwt.mem_storage[1] = in_odd - ((in_even + 1) >> 1);
+        dwt.mem_storage[0] = in_even + dwt.mem_storage[1];
+        tiledp[..len as usize].copy_from_slice(&dwt.mem_storage[..len as usize]);
+    } else if len > 2 {
+        opj_idwt53_h_cas1(
+            &mut dwt.mem_storage[..len as usize],
+            sn,
+            len,
+            &mut tiledp[..len as usize],
+        );
     }
 }
 
@@ -1360,9 +1356,11 @@ pub fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread
             panic!("unexpected thread job payload for opj_dwt_decode_h_func");
         };
         job.h.mem = job.h.mem_storage.as_mut_ptr();
-        let mut j = job.min_j;
-        while j < job.max_j {
-            opj_idwt53_h(&job.h, job.tiledp.add(j as usize * job.w as usize));
+        let w = job.w as usize;
+        let tiledp = core::slice::from_raw_parts_mut(job.tiledp, job.max_j as usize * w);
+        let mut j = job.min_j as usize;
+        while j < job.max_j as usize {
+            opj_idwt53_h(&mut job.h, &mut tiledp[j * w..(j + 1) * w]);
             j += 1;
         }
     }
@@ -1444,9 +1442,11 @@ pub fn opj_dwt_decode_tile(
             h.cas = (*tr).x0 % 2;
 
             if num_threads <= 1 || rh <= 1 {
-                let mut j = 0;
-                while j < rh {
-                    opj_idwt53_h(&h, tiledp.add(j as usize * w as usize));
+                let w_us = w as usize;
+                let tiledp_slice = core::slice::from_raw_parts_mut(tiledp, rh as usize * w_us);
+                let mut j = 0usize;
+                while j < rh as usize {
+                    opj_idwt53_h(&mut h, &mut tiledp_slice[j * w_us..(j + 1) * w_us]);
                     j += 1;
                 }
             } else {
