@@ -2398,7 +2398,7 @@ pub fn opj_tcd_get_encoder_input_buffer_size(p_tcd: &opj_tcd) -> usize {
 ///
 /// `p_tcd` must contain valid TCP/TCD tile pointers, and each tile component's
 /// data buffer must be writable for its full tile sample count.
-pub unsafe fn opj_tcd_dc_level_shift_encode(p_tcd: &mut opj_tcd) {
+pub fn opj_tcd_dc_level_shift_encode(p_tcd: &mut opj_tcd) {
     unsafe {
         let l_tile = (*p_tcd.tcd_image).tiles;
         let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
@@ -2435,7 +2435,7 @@ pub unsafe fn opj_tcd_dc_level_shift_encode(p_tcd: &mut opj_tcd) {
 ///
 /// `p_tcd` must contain valid TCP/TCD tile pointers, and tile-component sample
 /// buffers must be valid for the tile geometry used to build MCT input slices.
-pub unsafe fn opj_tcd_mct_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
+pub fn opj_tcd_mct_encode(p_tcd: &mut opj_tcd) -> Result<(), TcdError> {
     unsafe {
         let l_tile = (*p_tcd.tcd_image).tiles;
         let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
@@ -2661,7 +2661,7 @@ pub fn opj_tcd_rate_allocate_encode(
 /// `p_tcd` must contain valid image/TCD tile pointers, each tile component
 /// destination buffer must be valid for its component sample count, and `p_src`
 /// must contain the complete packed tile payload for those components.
-pub unsafe fn opj_tcd_copy_tile_data(p_tcd: &mut opj_tcd, p_src: &[u8]) -> Result<(), TcdError> {
+pub fn opj_tcd_copy_tile_data(p_tcd: &mut opj_tcd, p_src: &[u8]) -> Result<(), TcdError> {
     unsafe {
         let l_data_size = opj_tcd_get_encoder_input_buffer_size(p_tcd);
         if l_data_size != p_src.len() {
