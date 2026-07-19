@@ -1432,7 +1432,7 @@ pub unsafe fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblk
 
 /// Original C function: `opj_t1_dec_clnpass_check_segsym` (openjpeg/src/lib/openjp2/t1.c:1343).
 pub unsafe fn opj_t1_dec_clnpass_check_segsym(t1: &mut T1, cblksty: i32) {
-    unsafe {
+    {
         if (cblksty as u32 & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
             let mqc = &mut t1.mqc;
             mqc.curctx = T1_CTXNO_UNI as usize;

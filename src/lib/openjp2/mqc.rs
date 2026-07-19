@@ -651,7 +651,7 @@ pub fn opj_mqc_init_enc(mqc: &mut Mqc, buffer: &mut [u8], start_offset: usize) {
 ///
 /// `mqc` must have been initialized with a live writable MQC byte buffer whose
 /// cursor fields remain inside the allocation for all bytes emitted here.
-pub unsafe fn opj_mqc_flush(mqc: &mut Mqc) {
+pub fn opj_mqc_flush(mqc: &mut Mqc) {
     unsafe {
         opj_mqc_setbits(mqc);
         mqc.c <<= mqc.ct;
@@ -671,7 +671,7 @@ pub unsafe fn opj_mqc_flush(mqc: &mut Mqc) {
 ///
 /// `mqc` must have been initialized for encoding and its cursor must still have
 /// the one-byte pre-start sentinel required by the translated MQC code.
-pub unsafe fn opj_mqc_bypass_init_enc(mqc: &mut Mqc) {
+pub fn opj_mqc_bypass_init_enc(mqc: &mut Mqc) {
     unsafe {
         debug_assert!(mqc.bp >= mqc.start);
         mqc.c = 0;
@@ -686,7 +686,7 @@ pub unsafe fn opj_mqc_bypass_init_enc(mqc: &mut Mqc) {
 ///
 /// `mqc` must reference a live writable MQC byte buffer large enough for the
 /// emitted bypass byte and any cursor advance.
-pub unsafe fn opj_mqc_bypass_enc(mqc: &mut Mqc, d: u32) {
+pub fn opj_mqc_bypass_enc(mqc: &mut Mqc, d: u32) {
     unsafe {
         if mqc.ct == BYPASS_CT_INIT {
             mqc.ct = 8;
@@ -710,7 +710,7 @@ pub unsafe fn opj_mqc_bypass_enc(mqc: &mut Mqc, d: u32) {
 /// # Safety
 ///
 /// `mqc.bp` must point into a live MQC buffer with the previous byte readable.
-pub unsafe fn opj_mqc_bypass_get_extra_bytes(mqc: &Mqc, erterm: bool) -> u32 {
+pub fn opj_mqc_bypass_get_extra_bytes(mqc: &Mqc, erterm: bool) -> u32 {
     unsafe {
         let needs_extra_byte = mqc.ct < 7 || (mqc.ct == 7 && (erterm || *mqc.bp.sub(1) != 0xff));
         u32::from(needs_extra_byte)
@@ -723,7 +723,7 @@ pub unsafe fn opj_mqc_bypass_get_extra_bytes(mqc: &Mqc, erterm: bool) -> u32 {
 ///
 /// `mqc` must reference a live writable MQC byte buffer with the translated
 /// previous-byte sentinel readable and enough capacity for final bypass bytes.
-pub unsafe fn opj_mqc_bypass_flush_enc(mqc: &mut Mqc, erterm: bool) {
+pub fn opj_mqc_bypass_flush_enc(mqc: &mut Mqc, erterm: bool) {
     unsafe {
         let needs_extra_byte = mqc.ct < 7 || (mqc.ct == 7 && (erterm || *mqc.bp.sub(1) != 0xff));
         if needs_extra_byte {
@@ -760,8 +760,8 @@ pub fn opj_mqc_reset_enc(mqc: &mut Mqc) {
 ///
 /// `mqc` must reference a live writable MQC byte buffer large enough for the
 /// restart bytes emitted through `opj_mqc_byteout`.
-pub unsafe fn opj_mqc_restart_enc(mqc: &mut Mqc) -> u32 {
-    unsafe {
+pub fn opj_mqc_restart_enc(mqc: &mut Mqc) -> u32 {
+    {
         let mut n = 27 - 15 - mqc.ct as i32;
         mqc.c <<= mqc.ct;
         while n > 0 {
@@ -781,7 +781,7 @@ pub unsafe fn opj_mqc_restart_enc(mqc: &mut Mqc) -> u32 {
 ///
 /// `mqc` must have been initialized for encoding and its cursor must have the
 /// one-byte pre-start sentinel readable.
-pub unsafe fn opj_mqc_restart_init_enc(mqc: &mut Mqc) {
+pub fn opj_mqc_restart_init_enc(mqc: &mut Mqc) {
     unsafe {
         mqc.a = 0x8000;
         mqc.c = 0;
@@ -801,7 +801,7 @@ pub unsafe fn opj_mqc_restart_init_enc(mqc: &mut Mqc) {
 ///
 /// `mqc` must reference a live writable MQC byte buffer large enough for all
 /// termination bytes emitted through `opj_mqc_byteout`.
-pub unsafe fn opj_mqc_erterm_enc(mqc: &mut Mqc) {
+pub fn opj_mqc_erterm_enc(mqc: &mut Mqc) {
     unsafe {
         let mut k = 11 - mqc.ct as i32 + 1;
 
@@ -824,8 +824,8 @@ pub unsafe fn opj_mqc_erterm_enc(mqc: &mut Mqc) {
 ///
 /// `mqc` must reference a live writable MQC byte buffer when renormalization
 /// emits bytes through `opj_mqc_byteout`.
-pub unsafe fn opj_mqc_codemps(mqc: &mut Mqc) {
-    unsafe {
+pub fn opj_mqc_codemps(mqc: &mut Mqc) {
+    {
         let curctx = mqc.curctx;
         let mut a = mqc.a;
         let mut c = mqc.c;
@@ -870,8 +870,8 @@ pub unsafe fn opj_mqc_codemps(mqc: &mut Mqc) {
 ///
 /// `mqc` must reference a live writable MQC byte buffer when renormalization
 /// emits bytes through `opj_mqc_byteout`.
-pub unsafe fn opj_mqc_codelps(mqc: &mut Mqc) {
-    unsafe {
+pub fn opj_mqc_codelps(mqc: &mut Mqc) {
+    {
         let curctx = mqc.curctx;
         let mut a = mqc.a;
         let mut c = mqc.c;
@@ -911,8 +911,8 @@ pub unsafe fn opj_mqc_codelps(mqc: &mut Mqc) {
 /// # Safety
 ///
 /// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
-pub unsafe fn opj_mqc_encode(mqc: &mut Mqc, d: u32) {
-    unsafe {
+pub fn opj_mqc_encode(mqc: &mut Mqc, d: u32) {
+    {
         if MQC_STATES[mqc.ctxs[mqc.curctx]].mps == d {
             opj_mqc_codemps(mqc);
         } else {
@@ -926,8 +926,8 @@ pub unsafe fn opj_mqc_encode(mqc: &mut Mqc, d: u32) {
 /// # Safety
 ///
 /// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
-pub unsafe fn opj_mqc_segmark_enc(mqc: &mut Mqc) {
-    unsafe {
+pub fn opj_mqc_segmark_enc(mqc: &mut Mqc) {
+    {
         mqc.curctx = T1_CTXNO_UNI as usize;
 
         for i in 1..5 {
@@ -956,7 +956,7 @@ pub fn opj_mqc_init_dec(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
     let first_byte = if len == 0 { 0xff } else { buffer[0] };
     mqc.c = (first_byte as u32) << 16;
 
-    unsafe {
+    {
         opj_mqc_bytein(mqc);
     }
     mqc.c <<= 7;
@@ -995,7 +995,7 @@ pub fn opj_mqc_setstate(mqc: &mut Mqc, ctxno: u32, msb: u32, prob: i32) {
 ///
 /// `mqc` must reference a live writable MQC byte buffer with any translated
 /// sentinel byte readable and enough room for cursor advancement.
-pub unsafe fn opj_mqc_byteout(mqc: &mut Mqc) {
+pub fn opj_mqc_byteout(mqc: &mut Mqc) {
     unsafe {
         debug_assert!(mqc.bp >= mqc.start.sub(1));
         if *mqc.bp == 0xff {
@@ -1032,7 +1032,7 @@ pub unsafe fn opj_mqc_byteout(mqc: &mut Mqc) {
 ///
 /// `mqc` must be initialized for raw decoding and its byte cursor must remain
 /// inside the readable decode buffer plus the temporary 0xff tail bytes.
-pub unsafe fn opj_mqc_raw_decode(mqc: &mut Mqc) -> u32 {
+pub fn opj_mqc_raw_decode(mqc: &mut Mqc) -> u32 {
     unsafe {
         if mqc.ct == 0 {
             if mqc.c == 0xff {
@@ -1061,7 +1061,7 @@ pub unsafe fn opj_mqc_raw_decode(mqc: &mut Mqc) -> u32 {
 ///
 /// `mqc` must be initialized for decoding and `bp + 1` must be readable, either
 /// in the original input or in the temporary 0xff tail bytes.
-pub unsafe fn opj_mqc_bytein(mqc: &mut Mqc) {
+pub fn opj_mqc_bytein(mqc: &mut Mqc) {
     unsafe {
         let l_c = *mqc.bp.add(1) as u32;
         if *mqc.bp == 0xff {
@@ -1088,8 +1088,8 @@ pub unsafe fn opj_mqc_bytein(mqc: &mut Mqc) {
 ///
 /// `mqc` must be initialized for MQ decoding and its byte cursor must remain
 /// inside the readable decode buffer plus the temporary 0xff tail bytes.
-pub unsafe fn opj_mqc_decode(mqc: &mut Mqc) -> u32 {
-    unsafe {
+pub fn opj_mqc_decode(mqc: &mut Mqc) -> u32 {
+    {
         let curctx = mqc.curctx;
         let mut a = mqc.a;
         let mut c = mqc.c;
