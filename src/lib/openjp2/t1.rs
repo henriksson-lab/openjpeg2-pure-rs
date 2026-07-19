@@ -2092,7 +2092,7 @@ pub unsafe fn opj_t1_clbl_decode_processor(
         let decode_result = if (job.cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
             if ht_dec::opj_t1_ht_decode_cblk(
                 t1,
-                cblk,
+                &mut *cblk,
                 (*band).bandno,
                 job.roishift as u32,
                 job.cblksty,

@@ -881,9 +881,9 @@ pub fn opj_t1_allocate_buffers(t1: &mut t1::T1, w: u32, h: u32) {
 }
 
 /// Original C function: `opj_t1_ht_decode_cblk` (openjpeg/src/lib/openjp2/ht_dec.c:1132).
-pub unsafe fn opj_t1_ht_decode_cblk(
+pub fn opj_t1_ht_decode_cblk(
     t1: &mut t1::T1,
-    cblk: *mut tcd::opj_tcd_cblk_dec,
+    cblk: &mut tcd::opj_tcd_cblk_dec,
     orient: u32,
     roishift: u32,
     cblksty: u32,
@@ -891,6 +891,7 @@ pub unsafe fn opj_t1_ht_decode_cblk(
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
 ) -> bool {
+    let cblk: *mut tcd::opj_tcd_cblk_dec = cblk;
     unsafe {
         let _ = orient;
         let _ = check_pterm;
