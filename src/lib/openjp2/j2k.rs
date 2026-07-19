@@ -6677,82 +6677,72 @@ pub fn opj_j2k_decoding_validation(
 }
 
 /// Original C function: `opj_j2k_build_tp_index_from_tlm` (openjpeg/src/lib/openjp2/j2k.c:8894).
-pub unsafe fn opj_j2k_build_tp_index_from_tlm(
+pub fn opj_j2k_build_tp_index_from_tlm(
     p_j2k: &mut opj_j2k,
     p_manager: &mut dyn event::EventReporter,
 ) {
-    unsafe {
-        let cstr_index = p_j2k.cstr_index;
-        debug_assert!((*cstr_index).main_head_end > 0);
-        debug_assert!((*cstr_index).nb_of_tiles > 0);
-        debug_assert!(!(*cstr_index).tile_index.is_null());
+    let entries_count = p_j2k.m_specific_param.m_decoder.m_tlm.m_entries_count;
+    if entries_count == 0 {
+        p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid = true;
+        return;
+    }
+    if p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid {
+        return;
+    }
 
-        let l_tlm = &mut p_j2k.m_specific_param.m_decoder.m_tlm as *mut opj_j2k_tlm_info;
-        let l_tile_part_infos = (*l_tlm).m_tile_part_infos;
+    // cstr_index and m_tlm are disjoint fields of p_j2k, so both can be held
+    // mutably at once: tile-part infos are read from tlm, tile indexes written
+    // into cstr_index.
+    let cstr_index = p_j2k.cstr_index_storage.as_deref_mut().unwrap();
+    debug_assert!(cstr_index.main_head_end > 0);
+    debug_assert!(cstr_index.nb_of_tiles > 0);
+    debug_assert!(!cstr_index.tile_index.is_null());
+    let nb_of_tiles = cstr_index.nb_of_tiles;
+    let main_head_end = cstr_index.main_head_end;
+    let tlm = &mut p_j2k.m_specific_param.m_decoder.m_tlm;
 
-        if (*l_tlm).m_entries_count == 0 {
-            (*l_tlm).m_is_invalid = true;
+    for i in 0..entries_count as usize {
+        let l_tile_index_no = tlm.m_tile_part_infos_storage[i].m_tile_index as u32;
+        debug_assert!(l_tile_index_no < nb_of_tiles);
+        let l_tile_index = &mut cstr_index.tile_index_storage[l_tile_index_no as usize];
+        l_tile_index.tileno = l_tile_index_no;
+        l_tile_index.current_nb_tps = l_tile_index.current_nb_tps.wrapping_add(1);
+    }
+
+    for i in 0..nb_of_tiles as usize {
+        if cstr_index.tile_index_storage[i].current_nb_tps == 0 {
+            p_manager.emit(event::EventKind::Error, c"opj_j2k_build_tp_index_from_tlm(): tile has no registered tile-part in TLM marker segments.\n");
+            tlm.m_is_invalid = true;
+            for j in 0..entries_count as usize {
+                let idx = tlm.m_tile_part_infos_storage[j].m_tile_index as usize;
+                let l_tile_index = &mut cstr_index.tile_index_storage[idx];
+                l_tile_index.current_nb_tps = 0;
+                l_tile_index.tp_index_storage.clear();
+                l_tile_index.tp_index = core::ptr::null_mut();
+            }
             return;
         }
+    }
 
-        if (*l_tlm).m_is_invalid {
-            return;
+    let mut l_cur_offset = main_head_end;
+    for i in 0..entries_count as usize {
+        let idx = tlm.m_tile_part_infos_storage[i].m_tile_index as usize;
+        let length = tlm.m_tile_part_infos_storage[i].m_length as i64;
+        let l_tile_index = &mut cstr_index.tile_index_storage[idx];
+        if l_tile_index.tp_index.is_null() {
+            l_tile_index
+                .tp_index_storage
+                .resize(l_tile_index.current_nb_tps as usize, openjpeg::opj_tp_index::default());
+            l_tile_index.tp_index = l_tile_index.tp_index_storage.as_mut_ptr();
         }
 
-        let mut i = 0;
-        while i < (*l_tlm).m_entries_count {
-            let l_tile_index_no = (*l_tile_part_infos.add(i as usize)).m_tile_index as u32;
-            debug_assert!(l_tile_index_no < (*cstr_index).nb_of_tiles);
-            let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
-            (*l_tile_index).tileno = l_tile_index_no;
-            (*l_tile_index).current_nb_tps = (*l_tile_index).current_nb_tps.wrapping_add(1);
-            i += 1;
-        }
+        debug_assert!(l_tile_index.nb_tps < l_tile_index.current_nb_tps);
+        let n = l_tile_index.nb_tps as usize;
+        l_tile_index.tp_index_storage[n].start_pos = l_cur_offset;
+        l_tile_index.tp_index_storage[n].end_pos = l_cur_offset + length;
+        l_tile_index.nb_tps = l_tile_index.nb_tps.wrapping_add(1);
 
-        i = 0;
-        while i < (*cstr_index).nb_of_tiles {
-            if (*(*cstr_index).tile_index.add(i as usize)).current_nb_tps == 0 {
-                p_manager.emit(event::EventKind::Error, c"opj_j2k_build_tp_index_from_tlm(): tile has no registered tile-part in TLM marker segments.\n");
-                (*l_tlm).m_is_invalid = true;
-                let mut j = 0;
-                while j < (*l_tlm).m_entries_count {
-                    let l_tile_index_no = (*l_tile_part_infos.add(j as usize)).m_tile_index as u32;
-                    let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
-                    (*l_tile_index).current_nb_tps = 0;
-                    (*l_tile_index).tp_index_storage.clear();
-                    (*l_tile_index).tp_index = core::ptr::null_mut();
-                    j += 1;
-                }
-                return;
-            }
-            i += 1;
-        }
-
-        let mut l_cur_offset = (*cstr_index).main_head_end;
-        i = 0;
-        while i < (*l_tlm).m_entries_count {
-            let l_tile_index_no = (*l_tile_part_infos.add(i as usize)).m_tile_index as u32;
-            let l_tile_index = (*cstr_index).tile_index.add(l_tile_index_no as usize);
-            if (*l_tile_index).tp_index.is_null() {
-                (*l_tile_index).tp_index_storage.resize(
-                    (*l_tile_index).current_nb_tps as usize,
-                    openjpeg::opj_tp_index::default(),
-                );
-                (*l_tile_index).tp_index = (*l_tile_index).tp_index_storage.as_mut_ptr();
-            }
-
-            debug_assert!((*l_tile_index).nb_tps < (*l_tile_index).current_nb_tps);
-            let tp_index = (*l_tile_index)
-                .tp_index
-                .add((*l_tile_index).nb_tps as usize);
-            (*tp_index).start_pos = l_cur_offset;
-            (*tp_index).end_pos =
-                l_cur_offset + (*l_tile_part_infos.add(i as usize)).m_length as i64;
-            (*l_tile_index).nb_tps = (*l_tile_index).nb_tps.wrapping_add(1);
-
-            l_cur_offset += (*l_tile_part_infos.add(i as usize)).m_length as i64;
-            i += 1;
-        }
+        l_cur_offset += length;
     }
 }
 
