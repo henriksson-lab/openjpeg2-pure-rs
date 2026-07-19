@@ -308,7 +308,6 @@ pub unsafe fn opj_t2_decode_packets(
         let l_image = p_t2.image as *mut openjpeg::opj_image;
         let l_cp = p_t2.cp as *mut j2k::opj_cp;
         let l_tcp = p_t2.cp.tcps.add(p_tile_no as usize);
-        let l_pack_info = ptr::null_mut();
 
         let mut l_pi = match pi::opj_pi_create_decode(&*l_image, &*l_cp, p_tile_no, &mut *p_manager)
         {
@@ -378,7 +377,6 @@ pub unsafe fn opj_t2_decode_packets(
                         &mut *l_tcp,
                         &mut *l_current_pi,
                         core::slice::from_raw_parts(l_current_data, p_max_len as usize),
-                        l_pack_info,
                     ) {
                         Ok(bytes_read) => bytes_read,
                         Err(err) => {
@@ -396,7 +394,6 @@ pub unsafe fn opj_t2_decode_packets(
                         &mut *l_tcp,
                         &mut *l_current_pi,
                         core::slice::from_raw_parts(l_current_data, p_max_len as usize),
-                        l_pack_info,
                     ) {
                         Ok(bytes_read) => bytes_read,
                         Err(err) => {
@@ -450,11 +447,10 @@ pub unsafe fn opj_t2_decode_packet(
     p_tcp: &mut j2k::opj_tcp,
     p_pi: &mut pi::PiIterator<'_>,
     p_src: &[u8],
-    p_pack_info: *mut openjpeg::opj_packet_info,
 ) -> Result<u32, T2Error> {
     unsafe {
         let mut l_nb_total_bytes_read = 0;
-        let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info)?;
+        let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src)?;
 
         l_nb_total_bytes_read += header.bytes_read;
 
@@ -811,12 +807,11 @@ pub unsafe fn opj_t2_skip_packet(
     p_tcp: &mut j2k::opj_tcp,
     p_pi: &mut pi::PiIterator<'_>,
     p_src: &[u8],
-    p_pack_info: *mut openjpeg::opj_packet_info,
 ) -> Result<u32, T2Error> {
     unsafe {
         let mut l_nb_total_bytes_read = 0;
 
-        let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src, p_pack_info)?;
+        let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src)?;
 
         l_nb_total_bytes_read += header.bytes_read;
         let p_max_length = (p_src.len() as u32) - header.bytes_read;
@@ -846,7 +841,6 @@ pub unsafe fn opj_t2_read_packet_header(
     p_tcp: &mut j2k::opj_tcp,
     p_pi: &mut pi::PiIterator<'_>,
     p_src_data: &[u8],
-    p_pack_info: *mut openjpeg::opj_packet_info,
 ) -> Result<PacketHeader, T2Error> {
     unsafe {
         let p_src_ptr = p_src_data.as_ptr() as *mut u8;
@@ -973,9 +967,6 @@ pub unsafe fn opj_t2_read_packet_header(
             let l_header_length = l_header_data.offset_from(*l_header_data_start) as u32;
             *l_modified_length_ptr -= l_header_length;
             *l_header_data_start = (*l_header_data_start).add(l_header_length as usize);
-            if !p_pack_info.is_null() {
-                (*p_pack_info).end_ph_pos = l_current_data.offset_from(p_src_ptr) as i64;
-            }
             return Ok(PacketHeader {
                 data_present: false,
                 bytes_read: l_current_data.offset_from(p_src_ptr) as u32,
@@ -1132,9 +1123,6 @@ pub unsafe fn opj_t2_read_packet_header(
         }
         *l_modified_length_ptr -= l_header_length;
         *l_header_data_start = (*l_header_data_start).add(l_header_length as usize);
-        if !p_pack_info.is_null() {
-            (*p_pack_info).end_ph_pos = l_current_data.offset_from(p_src_ptr) as i64;
-        }
         Ok(PacketHeader {
             data_present: true,
             bytes_read: l_current_data.offset_from(p_src_ptr) as u32,
