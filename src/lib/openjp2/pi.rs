@@ -679,7 +679,7 @@ pub fn opj_pi_next_cprl(pi: &mut PiIterator<'_>) -> bool {
 }
 
 /// Original C function: `opj_get_encoding_parameters` (openjpeg/src/lib/openjp2/pi.c:751).
-pub unsafe fn opj_get_encoding_parameters(
+pub fn opj_get_encoding_parameters(
     p_image: &openjpeg::opj_image,
     p_cp: &j2k::opj_cp,
     p_tileno: u32,
@@ -688,14 +688,13 @@ pub unsafe fn opj_get_encoding_parameters(
 }
 
 /// Original C function: `opj_get_all_encoding_parameters` (openjpeg/src/lib/openjp2/pi.c:878).
-pub unsafe fn opj_get_all_encoding_parameters(
+pub fn opj_get_all_encoding_parameters(
     p_image: &openjpeg::opj_image,
     p_cp: &j2k::opj_cp,
     tileno: u32,
     mut resolutions: Option<&mut [&mut [u32]]>,
 ) -> EncodingParameters {
-    let tcp = (p_cp.tcps as *const j2k::opj_tcp).add(tileno as usize);
-    let mut l_tccp = (*tcp).tccps as *const j2k::opj_tccp;
+    let tcp = &p_cp.tcps_storage[tileno as usize];
     let mut image_comps = p_image.comps_storage.iter();
     let p = tileno % p_cp.tw;
     let q = tileno / p_cp.tw;
@@ -713,6 +712,7 @@ pub unsafe fn opj_get_all_encoding_parameters(
     let mut compno = 0;
     while compno < p_image.numcomps {
         let l_img_comp = image_comps.next().unwrap();
+        let l_tccp = &tcp.tccps_storage[compno as usize];
         let mut resolution_index = 0usize;
         let mut l_resolution_slice = resolutions
             .as_deref_mut()
@@ -721,15 +721,15 @@ pub unsafe fn opj_get_all_encoding_parameters(
         let l_tcy0 = ty0.div_ceil(l_img_comp.dy);
         let l_tcx1 = tx1.div_ceil(l_img_comp.dx);
         let l_tcy1 = ty1.div_ceil(l_img_comp.dy);
-        if (*l_tccp).numresolutions > max_res {
-            max_res = (*l_tccp).numresolutions;
+        if l_tccp.numresolutions > max_res {
+            max_res = l_tccp.numresolutions;
         }
-        let mut l_level_no = (*l_tccp).numresolutions;
+        let mut l_level_no = l_tccp.numresolutions;
         let mut resno = 0;
-        while resno < (*l_tccp).numresolutions {
+        while resno < l_tccp.numresolutions {
             l_level_no -= 1;
-            let l_pdx = *((*l_tccp).prcw as *const u32).add(resno as usize);
-            let l_pdy = *((*l_tccp).prch as *const u32).add(resno as usize);
+            let l_pdx = l_tccp.prcw_storage[resno as usize];
+            let l_pdy = l_tccp.prch_storage[resno as usize];
             if let Some(l_resolution_slice) = l_resolution_slice.as_mut() {
                 l_resolution_slice[resolution_index] = l_pdx;
                 resolution_index += 1;
@@ -777,7 +777,6 @@ pub unsafe fn opj_get_all_encoding_parameters(
             }
             resno += 1;
         }
-        l_tccp = l_tccp.add(1);
         compno += 1;
     }
 
@@ -1537,14 +1536,14 @@ pub unsafe fn opj_pi_create_encode(
 }
 
 /// Original C function: `opj_pi_update_encoding_parameters` (openjpeg/src/lib/openjp2/pi.c:2091).
-pub unsafe fn opj_pi_update_encoding_parameters(
+pub fn opj_pi_update_encoding_parameters(
     p_image: &openjpeg::opj_image,
     p_cp: &mut j2k::opj_cp,
     p_tile_no: u32,
 ) {
-    let l_tcp = p_cp.tcps.add(p_tile_no as usize);
+    let l_poc = p_cp.tcps_storage[p_tile_no as usize].poc;
     let encoding = opj_get_encoding_parameters(p_image, p_cp, p_tile_no);
-    if (*l_tcp).poc {
+    if l_poc {
         opj_pi_update_encode_poc_and_final(
             p_cp,
             p_tile_no,
