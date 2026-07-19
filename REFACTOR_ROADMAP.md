@@ -255,6 +255,23 @@ Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add
     `&mut` into overlapping memory would be UB, so it (and the other self-alias
     orchestrators) correctly stays `unsafe fn`. Crate `unsafe fn` **147 → 132**
     this batch, zero gate regressions.
+  - [x] removed the dead `p_pack_info` arg from the whole t2 packet chain
+    (`decode_packet`/`skip_packet`/`read_packet_header`): its only origin was
+    `ptr::null_mut()`, so the two guarded `(*p_pack_info).end_ph_pos` writes
+    never ran — another c2rust dead-C-ism deleted.
+  - [x] **first deep rate-allocation tree walk converted:** `opj_tcd_makelayer`
+    is now safe via full storage-index navigation (`tcd_image_storage → …
+    → cblks_enc_storage → passes/layers_storage`), with `distolayer` accumulated
+    in a local `f64` (same add-order ⇒ bit-identical) so the deep cblk borrow
+    never overlaps `tile.distolayer`. **This was unblocked by first closing a
+    coverage gap (P6):** every prior round-trip config used `tcp_rates[0]=0`
+    (lossless allocation → all passes kept), so makelayer's *pass selection* was
+    untested; `tests/roundtrip.rs` now has a rate-limited (20:1/6:1) config that
+    genuinely exercises it. `makelayer_fixed`/`rateallocate` remain: the former is
+    the fixed-quality path (not exercised by the disto-alloc round-trip), the
+    latter is 255 lines mixing the covered tree-walk with borrowed `cp`/`tcp`/
+    `image` reads and an **uncovered** `cstr_info` branch — a focused pass each.
+    Crate `unsafe fn` now **131** (435 → 131, −70%).
   - [ ] **THE gating structural blocker for the whole remaining unsafe surface:**
     `opj_tcd` holds **borrowed** raw pointers `image: *mut opj_image`,
     `cp: *mut opj_cp`, `tcp: *mut opj_tcp` (views into caller-owned state, **no
