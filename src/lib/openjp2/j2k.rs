@@ -1341,11 +1341,17 @@ pub unsafe fn opj_j2k_check_poc_val(
 }
 
 /// Original C function: `opj_j2k_get_num_tp` (openjpeg/src/lib/openjp2/j2k.c:1749).
-pub unsafe fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
+pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
     let mut tpnum = 1u32;
-    let tcp = cp.tcps.add(tileno as usize);
-    let l_current_poc = (*tcp).pocs.as_mut_ptr().add(pino as usize);
-    let prog = opj_j2k_convert_progression_order((*tcp).prg);
+    let tcp = &cp.tcps_storage[tileno as usize];
+    let l_current_poc = &tcp.pocs[pino as usize];
+    let prog = opj_j2k_convert_progression_order(tcp.prg);
+    let (comp_e, res_e, prc_e, lay_e) = (
+        l_current_poc.comp_e,
+        l_current_poc.res_e,
+        l_current_poc.prc_e,
+        l_current_poc.lay_e,
+    );
 
     if cp.m_specific_param.m_enc.m_tp_on {
         let prog = prog.to_bytes();
@@ -1353,10 +1359,10 @@ pub unsafe fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32
         while i < 4 {
             let prog_ch = prog[i];
             match prog_ch {
-                b'C' => tpnum = tpnum.wrapping_mul((*l_current_poc).comp_e),
-                b'R' => tpnum = tpnum.wrapping_mul((*l_current_poc).res_e),
-                b'P' => tpnum = tpnum.wrapping_mul((*l_current_poc).prc_e),
-                b'L' => tpnum = tpnum.wrapping_mul((*l_current_poc).lay_e),
+                b'C' => tpnum = tpnum.wrapping_mul(comp_e),
+                b'R' => tpnum = tpnum.wrapping_mul(res_e),
+                b'P' => tpnum = tpnum.wrapping_mul(prc_e),
+                b'L' => tpnum = tpnum.wrapping_mul(lay_e),
                 _ => {}
             }
             if cp.m_specific_param.m_enc.m_tp_flag == prog_ch {
