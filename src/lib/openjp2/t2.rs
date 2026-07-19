@@ -290,7 +290,7 @@ pub fn opj_null_jas_fprintf() {}
 /// `p_t2`, `tcd`, `p_tile`, and packet source/destination pointers must refer
 /// to live translated codec state. Packet buffers must be valid for the lengths
 /// advertised by the surrounding codestream structures.
-pub unsafe fn opj_t2_decode_packets(
+pub fn opj_t2_decode_packets(
     p_t2: &mut T2<'_>,
     p_tile_no: u32,
     p_tile: &mut tcd::opj_tcd_tile,
@@ -441,14 +441,14 @@ pub fn opj_t2_create<'a>(
 ///
 /// Tile, TCP, PI, source-buffer, and data-read pointers must be live and
 /// mutually consistent with the current packet iterator position.
-pub unsafe fn opj_t2_decode_packet(
+pub fn opj_t2_decode_packet(
     p_t2: &mut T2<'_>,
     p_tile: &mut tcd::opj_tcd_tile,
     p_tcp: &mut j2k::opj_tcp,
     p_pi: &mut pi::PiIterator<'_>,
     p_src: &[u8],
 ) -> Result<u32, T2Error> {
-    unsafe {
+    {
         let mut l_nb_total_bytes_read = 0;
         let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src)?;
 
@@ -801,14 +801,14 @@ pub unsafe fn opj_t2_encode_packet(
 ///
 /// Tile, TCP, PI, source-buffer, and data-read pointers must be live and
 /// mutually consistent with the current packet iterator position.
-pub unsafe fn opj_t2_skip_packet(
+pub fn opj_t2_skip_packet(
     p_t2: &mut T2<'_>,
     p_tile: &mut tcd::opj_tcd_tile,
     p_tcp: &mut j2k::opj_tcp,
     p_pi: &mut pi::PiIterator<'_>,
     p_src: &[u8],
 ) -> Result<u32, T2Error> {
-    unsafe {
+    {
         let mut l_nb_total_bytes_read = 0;
 
         let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src)?;
@@ -835,7 +835,7 @@ pub unsafe fn opj_t2_skip_packet(
 ///
 /// Tile, TCP, PI, packet-header, modified-length, and data-present pointers must
 /// be valid for the packet header currently selected by the iterator.
-pub unsafe fn opj_t2_read_packet_header(
+pub fn opj_t2_read_packet_header(
     p_t2: &mut T2<'_>,
     p_tile: &mut tcd::opj_tcd_tile,
     p_tcp: &mut j2k::opj_tcp,
@@ -1136,7 +1136,7 @@ pub unsafe fn opj_t2_read_packet_header(
 ///
 /// Tile, PI, packet source buffer, data-read, and optional packet-info pointers
 /// must be valid and consistent with the packet header just decoded.
-pub unsafe fn opj_t2_read_packet_data(
+pub fn opj_t2_read_packet_data(
     p_t2: &mut T2<'_>,
     p_tile: &mut tcd::opj_tcd_tile,
     p_pi: &mut pi::PiIterator<'_>,
@@ -1265,7 +1265,7 @@ pub unsafe fn opj_t2_read_packet_data(
 ///
 /// Tile, PI, source buffer, and data-read pointers must be valid and consistent
 /// with the packet header just skipped.
-pub unsafe fn opj_t2_skip_packet_data(
+pub fn opj_t2_skip_packet_data(
     p_t2: &mut T2<'_>,
     p_tile: &mut tcd::opj_tcd_tile,
     p_pi: &mut pi::PiIterator<'_>,

@@ -1987,11 +1987,8 @@ pub fn opj_tcd_t2_decode(
     // p_tcd.cp deref here); opj_t2_create ties them to the returned T2.
     let mut l_t2 = t2::opj_t2_create(p_image, p_cp);
 
-    // Safety: opj_t2_decode_packets is still an unsafe function.
-    unsafe {
-        t2::opj_t2_decode_packets(&mut l_t2, tileno, tile, wx0, wy0, wx1, wy1, p_src_data, p_manager)
-    }
-    .map_err(|_| TcdError::T2DecodeFailed)
+    t2::opj_t2_decode_packets(&mut l_t2, tileno, tile, wx0, wy0, wx1, wy1, p_src_data, p_manager)
+        .map_err(|_| TcdError::T2DecodeFailed)
 }
 
 /// Original C function: `opj_tcd_t1_decode` (openjpeg/src/lib/openjp2/tcd.c:2044).
