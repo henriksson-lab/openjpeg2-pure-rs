@@ -439,117 +439,129 @@ pub unsafe fn opj_tcd_rateallocate_fixed(tcd: &mut opj_tcd) {
 ///
 /// `tcd` must contain a valid encoded tile hierarchy with code-block layer/pass
 /// storage initialized for `layno`.
-pub unsafe fn opj_tcd_makelayer(tcd: &mut opj_tcd, layno: u32, thresh: f64, final_: bool) -> bool {
-    unsafe {
-        let tcd_tile = (*tcd.tcd_image).tiles;
-        let mut layer_allocation_is_same = true;
+pub fn opj_tcd_makelayer(tcd: &mut opj_tcd, layno: u32, thresh: f64, final_: bool) -> bool {
+    let layno = layno as usize;
+    let tile = tcd
+        .tcd_image_storage
+        .as_deref_mut()
+        .unwrap()
+        .tile_storage
+        .as_deref_mut()
+        .unwrap();
+    let mut layer_allocation_is_same = true;
+    // Accumulate the layer distortion in a local so the innermost cblk borrow
+    // (deep inside tile.comps) never overlaps the write to tile.distolayer.
+    let mut distolayer_acc = 0.0f64;
 
-        (*tcd_tile).distolayer[layno as usize] = 0.0;
-
-        let mut compno = 0;
-        while compno < (*tcd_tile).numcomps {
-            let tilec = (*tcd_tile).comps.as_mut_ptr().add(compno as usize);
-            let mut resno = 0;
-            while resno < (*tilec).numresolutions {
-                let res = (*tilec).resolutions.add(resno as usize);
-                let mut bandno = 0;
-                while bandno < (*res).numbands {
-                    let band = (*res).bands.as_mut_ptr().add(bandno as usize);
-                    if opj_tcd_is_band_empty(&*band) {
-                        bandno += 1;
+    let numcomps = tile.numcomps as usize;
+    for compno in 0..numcomps {
+        let tilec = &mut tile.comps[compno];
+        let numresolutions = tilec.numresolutions as usize;
+        for resno in 0..numresolutions {
+            let res = &mut tilec.resolutions_storage[resno];
+            let numbands = res.numbands as usize;
+            let nb_precincts = (res.pw * res.ph) as usize;
+            for bandno in 0..numbands {
+                if opj_tcd_is_band_empty(&res.bands[bandno]) {
+                    continue;
+                }
+                for precno in 0..nb_precincts {
+                    let prc = &mut res.bands[bandno].precincts_storage[precno];
+                    let nb_cblks = (prc.cw * prc.ch) as usize;
+                    if !matches!(prc.cblks, TcdCblks::Enc(_)) {
                         continue;
                     }
+                    for cblkno in 0..nb_cblks {
+                        let cblk = &mut prc.cblks_enc_storage[cblkno];
 
-                    let mut precno = 0;
-                    while precno < (*res).pw * (*res).ph {
-                        let prc = (*band).precincts.add(precno as usize);
-                        let mut cblkno = 0;
-                        while cblkno < (*prc).cw * (*prc).ch {
-                            let cblk = match (*prc).cblks {
-                                TcdCblks::Enc(cblks) => cblks.add(cblkno as usize),
-                                _ => ptr::null_mut(),
-                            };
-                            let layer = (*cblk).layers.add(layno as usize);
-                            let mut n;
+                        if layno == 0 {
+                            cblk.numpassesinlayers = 0;
+                        }
+                        let mut n = cblk.numpassesinlayers;
 
-                            if layno == 0 {
-                                (*cblk).numpassesinlayers = 0;
-                            }
+                        if thresh < 0.0 {
+                            n = cblk.totalpasses;
+                        } else {
+                            let mut passno = cblk.numpassesinlayers;
+                            while passno < cblk.totalpasses {
+                                let (dr, dd) = if n == 0 {
+                                    (
+                                        cblk.passes_storage[passno as usize].rate,
+                                        cblk.passes_storage[passno as usize].distortiondec,
+                                    )
+                                } else {
+                                    let prev_rate = cblk.passes_storage[(n - 1) as usize].rate;
+                                    let prev_dd =
+                                        cblk.passes_storage[(n - 1) as usize].distortiondec;
+                                    (
+                                        cblk.passes_storage[passno as usize].rate - prev_rate,
+                                        cblk.passes_storage[passno as usize].distortiondec - prev_dd,
+                                    )
+                                };
 
-                            n = (*cblk).numpassesinlayers;
-
-                            if thresh < 0.0 {
-                                n = (*cblk).totalpasses;
-                            } else {
-                                let mut passno = (*cblk).numpassesinlayers;
-                                while passno < (*cblk).totalpasses {
-                                    let pass = (*cblk).passes.add(passno as usize);
-                                    let (dr, dd) = if n == 0 {
-                                        ((*pass).rate, (*pass).distortiondec)
-                                    } else {
-                                        let prev = (*cblk).passes.add((n - 1) as usize);
-                                        (
-                                            (*pass).rate - (*prev).rate,
-                                            (*pass).distortiondec - (*prev).distortiondec,
-                                        )
-                                    };
-
-                                    if dr == 0 {
-                                        if dd != 0.0 {
-                                            n = passno + 1;
-                                        }
-                                        passno += 1;
-                                        continue;
-                                    }
-                                    if thresh - (dd / dr as f64) < f64::EPSILON {
+                                if dr == 0 {
+                                    if dd != 0.0 {
                                         n = passno + 1;
                                     }
                                     passno += 1;
+                                    continue;
                                 }
+                                if thresh - (dd / dr as f64) < f64::EPSILON {
+                                    n = passno + 1;
+                                }
+                                passno += 1;
                             }
-
-                            if (*layer).numpasses != n - (*cblk).numpassesinlayers {
-                                layer_allocation_is_same = false;
-                                (*layer).numpasses = n - (*cblk).numpassesinlayers;
-                            }
-
-                            if (*layer).numpasses == 0 {
-                                (*layer).disto = 0.0;
-                                cblkno += 1;
-                                continue;
-                            }
-
-                            if (*cblk).numpassesinlayers == 0 {
-                                let pass = (*cblk).passes.add((n - 1) as usize);
-                                (*layer).len = (*pass).rate;
-                                (*layer).data = (*cblk).data;
-                                (*layer).disto = (*pass).distortiondec;
-                            } else {
-                                let pass = (*cblk).passes.add((n - 1) as usize);
-                                let prev =
-                                    (*cblk).passes.add(((*cblk).numpassesinlayers - 1) as usize);
-                                (*layer).len = (*pass).rate - (*prev).rate;
-                                (*layer).data = (*cblk).data.add((*prev).rate as usize);
-                                (*layer).disto = (*pass).distortiondec - (*prev).distortiondec;
-                            }
-
-                            (*tcd_tile).distolayer[layno as usize] += (*layer).disto;
-
-                            if final_ {
-                                (*cblk).numpassesinlayers = n;
-                            }
-                            cblkno += 1;
                         }
-                        precno += 1;
+
+                        let numpassesinlayers = cblk.numpassesinlayers;
+                        let new_numpasses = n - numpassesinlayers;
+                        if cblk.layers_storage[layno].numpasses != new_numpasses {
+                            layer_allocation_is_same = false;
+                            cblk.layers_storage[layno].numpasses = new_numpasses;
+                        }
+
+                        if cblk.layers_storage[layno].numpasses == 0 {
+                            cblk.layers_storage[layno].disto = 0.0;
+                            continue;
+                        }
+
+                        if numpassesinlayers == 0 {
+                            let rate = cblk.passes_storage[(n - 1) as usize].rate;
+                            let disto = cblk.passes_storage[(n - 1) as usize].distortiondec;
+                            let data = cblk.data;
+                            let layer = &mut cblk.layers_storage[layno];
+                            layer.len = rate;
+                            layer.data = data;
+                            layer.disto = disto;
+                        } else {
+                            let rate = cblk.passes_storage[(n - 1) as usize].rate;
+                            let disto = cblk.passes_storage[(n - 1) as usize].distortiondec;
+                            let prev_rate =
+                                cblk.passes_storage[(numpassesinlayers - 1) as usize].rate;
+                            let prev_disto =
+                                cblk.passes_storage[(numpassesinlayers - 1) as usize].distortiondec;
+                            // `cblk.data` is a raw view of `cblk.data_storage`; offset it to the
+                            // start of this layer's byte range.
+                            let data = unsafe { cblk.data.add(prev_rate as usize) };
+                            let layer = &mut cblk.layers_storage[layno];
+                            layer.len = rate - prev_rate;
+                            layer.data = data;
+                            layer.disto = disto - prev_disto;
+                        }
+
+                        distolayer_acc += cblk.layers_storage[layno].disto;
+
+                        if final_ {
+                            cblk.numpassesinlayers = n;
+                        }
                     }
-                    bandno += 1;
                 }
-                resno += 1;
             }
-            compno += 1;
         }
-        layer_allocation_is_same
     }
+
+    tile.distolayer[layno] = distolayer_acc;
+    layer_allocation_is_same
 }
 
 /// Original C function: `opj_tcd_makelayer_fixed` (openjpeg/src/lib/openjp2/tcd.c:355).
