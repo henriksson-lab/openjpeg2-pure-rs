@@ -1815,111 +1815,96 @@ pub unsafe fn opj_tcd_decode_tile(
 /// `p_tcd` must contain valid image/TCD tile pointers, valid image component
 /// storage, and each referenced tile-component data/data-window buffer must be
 /// readable for the decoded tile geometry.
-pub unsafe fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Result<(), TcdError> {
-    unsafe {
-        let l_data_size = opj_tcd_get_decoded_tile_size(p_tcd, true)?;
-        if l_data_size as usize > p_dest.len() {
-            return Err(TcdError::DecodedTileDataTooSmall {
-                required: l_data_size,
-                actual: p_dest.len(),
-            });
+pub fn opj_tcd_update_tile_data(p_tcd: &opj_tcd, p_dest: &mut [u8]) -> Result<(), TcdError> {
+    let l_data_size = opj_tcd_get_decoded_tile_size(p_tcd, true)?;
+    if l_data_size as usize > p_dest.len() {
+        return Err(TcdError::DecodedTileDataTooSmall {
+            required: l_data_size,
+            actual: p_dest.len(),
+        });
+    }
+
+    // Safety: p_tcd.image is the one borrowed pointer with no storage sibling; it is
+    // a live view of the caller's image for the duration of this shared-borrow call.
+    let image = unsafe { &*p_tcd.image };
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_ref()
+        .unwrap()
+        .tile_storage
+        .as_ref()
+        .unwrap();
+    let image_components = &image.comps_storage[..image.numcomps as usize];
+    let whole = p_tcd.whole_tile_decoding;
+    let mut dest_offset = 0usize;
+
+    for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter()) {
+        let mut l_size_comp = l_img_comp.prec >> 3;
+        let l_remaining = l_img_comp.prec & 7;
+        let l_res = &l_tilec.resolutions_storage[l_img_comp.resno_decoded as usize];
+        // On decode `data`/`data_win` are the cached ptrs of the *_storage siblings.
+        let (l_width, l_height, l_stride, src): (u32, u32, u32, &[i32]) = if whole {
+            let l_width = (l_res.x1 - l_res.x0) as u32;
+            let l_height = (l_res.y1 - l_res.y0) as u32;
+            let full_res =
+                &l_tilec.resolutions_storage[(l_tilec.minimum_num_resolutions - 1) as usize];
+            (
+                l_width,
+                l_height,
+                (full_res.x1 - full_res.x0) as u32 - l_width,
+                &l_tilec.data_storage,
+            )
+        } else {
+            (
+                l_res.win_x1 - l_res.win_x0,
+                l_res.win_y1 - l_res.win_y0,
+                0,
+                &l_tilec.data_win_storage,
+            )
+        };
+
+        if l_remaining != 0 {
+            l_size_comp += 1;
+        }
+        if l_size_comp == 3 {
+            l_size_comp = 4;
         }
 
-        let image = &*p_tcd.image;
-        let tile = &*(*p_tcd.tcd_image).tiles;
-        let image_components = core::slice::from_raw_parts(
-            image.comps as *const openjpeg::opj_image_comp,
-            image.numcomps as usize,
-        );
-        let mut dest_offset = 0usize;
-
-        for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter()) {
-            let mut l_size_comp = l_img_comp.prec >> 3;
-            let l_remaining = l_img_comp.prec & 7;
-            let l_res = l_tilec.resolutions.add(l_img_comp.resno_decoded as usize);
-            let (l_width, l_height, l_stride, l_src_data) = if p_tcd.whole_tile_decoding {
-                let l_width = ((*l_res).x1 - (*l_res).x0) as u32;
-                let l_height = ((*l_res).y1 - (*l_res).y0) as u32;
-                let full_res = l_tilec
-                    .resolutions
-                    .add((l_tilec.minimum_num_resolutions - 1) as usize);
-                (
-                    l_width,
-                    l_height,
-                    ((*full_res).x1 - (*full_res).x0) as u32 - l_width,
-                    l_tilec.data,
-                )
-            } else {
-                (
-                    (*l_res).win_x1 - (*l_res).win_x0,
-                    (*l_res).win_y1 - (*l_res).win_y0,
-                    0,
-                    l_tilec.data_win,
-                )
-            };
-
-            if l_remaining != 0 {
-                l_size_comp += 1;
-            }
-            if l_size_comp == 3 {
-                l_size_comp = 4;
-            }
-
-            if l_size_comp == 1 {
-                let mut l_src_ptr = l_src_data;
-                let mut j = 0;
-                while j < l_height {
-                    let mut k = 0;
-                    while k < l_width {
-                        p_dest[dest_offset] = if l_img_comp.sgnd != 0 {
-                            *l_src_ptr as i8
+        let mut idx = 0usize;
+        for _ in 0..l_height {
+            for _ in 0..l_width {
+                let v = src[idx];
+                match l_size_comp {
+                    1 => {
+                        p_dest[dest_offset] = (if l_img_comp.sgnd != 0 {
+                            v as i8
                         } else {
-                            (*l_src_ptr & 0xff) as i8
-                        } as u8;
+                            (v & 0xff) as i8
+                        }) as u8;
                         dest_offset += 1;
-                        l_src_ptr = l_src_ptr.add(1);
-                        k += 1;
                     }
-                    l_src_ptr = l_src_ptr.add(l_stride as usize);
-                    j += 1;
-                }
-            } else if l_size_comp == 2 {
-                let mut l_src_ptr = l_src_data;
-                let mut j = 0;
-                while j < l_height {
-                    let mut k = 0;
-                    while k < l_width {
+                    2 => {
                         let bytes = if l_img_comp.sgnd != 0 {
-                            (*l_src_ptr as i16).to_ne_bytes()
+                            (v as i16).to_ne_bytes()
                         } else {
-                            ((*l_src_ptr & 0xffff) as i16).to_ne_bytes()
+                            ((v & 0xffff) as i16).to_ne_bytes()
                         };
                         p_dest[dest_offset..dest_offset + size_of::<i16>()].copy_from_slice(&bytes);
                         dest_offset += size_of::<i16>();
-                        l_src_ptr = l_src_ptr.add(1);
-                        k += 1;
                     }
-                    l_src_ptr = l_src_ptr.add(l_stride as usize);
-                    j += 1;
-                }
-            } else if l_size_comp == 4 {
-                let mut l_src_ptr = l_src_data;
-                let mut j = 0;
-                while j < l_height {
-                    let row = core::slice::from_raw_parts(l_src_ptr, l_width as usize);
-                    for sample in row {
-                        let bytes = sample.to_ne_bytes();
-                        p_dest[dest_offset..dest_offset + size_of::<i32>()].copy_from_slice(&bytes);
+                    _ => {
+                        p_dest[dest_offset..dest_offset + size_of::<i32>()]
+                            .copy_from_slice(&v.to_ne_bytes());
                         dest_offset += size_of::<i32>();
                     }
-                    l_src_ptr = l_src_ptr.add((l_width + l_stride) as usize);
-                    j += 1;
                 }
+                idx += 1;
             }
+            idx += l_stride as usize;
         }
-
-        Ok(())
     }
+
+    Ok(())
 }
 
 /// Original C function: `opj_tcd_t2_decode` (openjpeg/src/lib/openjp2/tcd.c:2009).
