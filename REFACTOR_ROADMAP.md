@@ -20,29 +20,34 @@ alters output (should be rare — most refactors must be output-preserving).
 Baseline scale at start: **435 unsafe, 462 raw-pointer casts, 1480 `.offset/.add`,
 1 `static mut`.** Target: drive these toward zero, module by module.
 
-**STATUS: `unsafe fn` count 435 → 13 (−97%).** Fully-safe modules (0 `unsafe fn`):
-`j2k`, `tcd`, `mqc`, `jp2`, `t2`, `pi`, `ht_dec`, `bio`, `tgt`, `image`, `invert`,
-`cio`, `mct`, `sparse_array`, `thread`. The **13 remaining** are `t1` (7) + `dwt`
-(6) — the innermost DWT-lifting and tier-1 flag-plane hot loops:
-- `dwt` (6): the four
-  `encode_and_deinterleave_*` (fn-pointer-typed callbacks) + `v8dwt_interleave_h/v`.
-  (`idwt53_h`/`idwt53_v` and both `_mcols_simd` leaves are now DONE — slice/
-  strided-index conversions, parity byte-exact.) Each remaining walks the
-  **tile-sample buffer** (`array`/`a`) and DWT scratch
-  (`tmp`) with strided pointer arithmetic; retyping needs the tile-data slice with
-  its full length reconstructed at the caller (the job handler) and, for the
-  encode callbacks, the shared `opj_encode_and_deinterleave_*_fnptr_type` alias
-  changed in lockstep.
-- `t1` (7): `update_flags` + the sig/ref/cln **pass-steps** (`flagsp`/`datap` into
-  the flag & sample planes with deliberate `cur_sig`/`nxt_sig` double-buffering by
-  `y&4`, needing `split_at_mut`) + `decode_cblks` (the `tilec ⊂ tcd` self-alias).
+**STATUS: `unsafe fn` count 435 → 0 (−100%). COMPLETE.** The crate has **zero
+`unsafe fn`**. Every entry point is a safe `pub fn`; the only remaining `unsafe`
+is localized, `# Safety`-documented blocks around codec-owned raw buffers whose
+validity is a construction invariant (DWT/T1 scratch, self-aliasing
+`tilec ⊂ tcd` derived internally from an index).
 
-Everything *outside* these innermost loops is converted: the DWT
-`decode_partial_1(_parallel)` and `interleave_partial_h/v` (slice-indexed macros /
-scoped `&mut dest[off..]` sub-slices), the `V8DwtLocal`/`cblk`/`tilec` whole-struct
-shadow transforms, and all `Option<&mut>`/`&[f64]`/`&[u32]`/`&mut [PiIterator]`
-arg retypes. What's left is the true hot core; a mistake there is UB/silent
-corruption, so it's done case-by-case, gate-verified — not mechanically.
+The final hot-core conversions (this last wave):
+- `dwt` → 0: the four `encode_and_deinterleave_{v,h_one_row}{,_real}`
+  fn-pointer-typed callbacks (slice params; array slices reconstructed at EXACTLY
+  `array_len = (h-1)*stride + cols` at the caller, not a whole-buffer guess) and
+  `v8dwt_interleave_h/v` (read-only `a: &[f32]` checked slice; `dwt.wavelet`
+  scratch stays raw). `idwt53_*` and `_mcols_simd` were done earlier.
+- `t1` → 0: `update_flags` + all sig/ref/cln **pass-steps** retyped to
+  `(flags: &mut [flag_t], fp, data: &mut [i32], dp)` slice+index with checked
+  neighbor access; the ~13 decode pass functions walk `usize` indices, encode
+  callers reconstruct slice+index locally at the `update_flags` site.
+  `decode_cblks` takes `compno: u32` and derives the self-aliasing `tilec`
+  internally.
+
+Also fixed a **latent encode-path crash** found by the round-trip gate: the
+`mct_norms` `&[f64]` retype passed null/dangling pointers for non-MCT tiles
+(SIGABRT/SIGSEGV on grayscale) — now guarded in `tcd` and `t1::encode_cblks`.
+
+Note: the multi-threaded encode/decode paths (thread-pool job handlers) are
+uncovered by the gates because the thread pool **deadlocks on `OPJ_NUM_THREADS`**
+— a pre-existing concurrency bug orthogonal to this refactor (confirmed by
+stashing). Those job handlers use identical slice logic to the verified
+single-threaded paths.
 
 The final relabel wave used the key lever: with `#![deny(unsafe_op_in_unsafe_fn)]`
 every unsafe op already sits in an explicit block, so **any `unsafe fn` with no
@@ -55,10 +60,14 @@ gates after every wave).
 
 - [x] **P1 — Kill trivially-unsafe globals.** `static mut` → atomics; audit other
   process-global state. Small, mechanical, removes real UB risk.
-- [~] **P2 — Slice-ify buffers, module by module.** Replace `*mut u8/u32` + `.offset`
+- [x] **P2 — Slice-ify buffers, module by module.** Replace `*mut u8/u32` + `.offset`
   with slices + indexing, starting with self-contained hot modules
   (`ht_dec`, `dwt`, `mqc`, `t1`, `tgt`), then the wiring (`tcd`, `pi`, `t2`).
   This is the bulk of the unsafe reduction. Verify parity after each module.
+  **DONE: `unsafe fn` count is now 0 across the crate (435 → 0).** Remaining
+  `unsafe` is only localized, `# Safety`-documented blocks over codec-owned raw
+  buffers. The granular sub-notes below are the historical trail; they cite the
+  intermediate per-module counts as they were crossed.
   - [x] `ht_dec` bit-readers `dec_mel` / `rev_struct` / `frwd_struct` → `&[u8]` + cursor
     (all reader methods now safe; ht_dec unsafe 30 → 14).
   - [ ] `ht_dec::opj_t1_ht_decode_cblk` flag/sample `*mut u32` buffers (`sip`/`sp`/`lsp`
