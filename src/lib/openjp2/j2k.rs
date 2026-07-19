@@ -1764,46 +1764,45 @@ pub fn opj_j2k_read_siz(
 }
 
 /// Original C function: `opj_j2k_write_com` (openjpeg/src/lib/openjp2/j2k.c:2498).
-pub unsafe fn opj_j2k_write_com(
+pub fn opj_j2k_write_com(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_comment = p_j2k.m_cp.comment as *const i8;
-        let l_comment_size = std::ffi::CStr::from_ptr(l_comment).to_bytes().len() as u32;
-        let l_total_com_size = l_comment_size + 6;
+    // comment_storage holds the comment bytes including the trailing NUL
+    // (both setup branches use to_bytes_with_nul), so the on-wire comment
+    // length excludes that NUL.
+    let l_comment_size = (p_j2k.m_cp.comment_storage.len() as u32).saturating_sub(1);
+    let l_total_com_size = l_comment_size + 6;
+
+    if l_total_com_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
         let encoder = &mut p_j2k.m_specific_param.m_encoder;
-
-        if l_total_com_size > encoder.m_header_tile_data_size {
-            encoder
-                .m_header_tile_data_storage
-                .resize(l_total_com_size as usize, 0);
-            encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
-            encoder.m_header_tile_data_size = l_total_com_size;
-        }
-
-        let l_header_data =
-            core::slice::from_raw_parts_mut(encoder.m_header_tile_data, l_total_com_size as usize);
-        let mut offset = 0usize;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_COM, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_total_com_size - 2, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 1, 2);
-        offset += 2;
-        l_header_data[offset..offset + l_comment_size as usize].copy_from_slice(
-            core::slice::from_raw_parts(l_comment as *const u8, l_comment_size as usize),
-        );
-
-        if p_stream.write(&l_header_data[..l_total_com_size as usize], p_manager)
-            != Ok(l_total_com_size as usize)
-        {
-            return false;
-        }
-
-        true
+        encoder
+            .m_header_tile_data_storage
+            .resize(l_total_com_size as usize, 0);
+        encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
+        encoder.m_header_tile_data_size = l_total_com_size;
     }
+
+    let l_header_data = &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage
+        [..l_total_com_size as usize];
+    let mut offset = 0usize;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_COM, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_total_com_size - 2, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], 1, 2);
+    offset += 2;
+    l_header_data[offset..offset + l_comment_size as usize]
+        .copy_from_slice(&p_j2k.m_cp.comment_storage[..l_comment_size as usize]);
+
+    if p_stream.write(&l_header_data[..l_total_com_size as usize], p_manager)
+        != Ok(l_total_com_size as usize)
+    {
+        return false;
+    }
+
+    true
 }
 
 /// Original C function: `opj_j2k_read_com` (openjpeg/src/lib/openjp2/j2k.c:2563).
