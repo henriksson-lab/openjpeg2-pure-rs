@@ -2238,46 +2238,48 @@ pub fn opj_j2k_read_coc(
 }
 
 /// Original C function: `opj_j2k_write_qcd` (openjpeg/src/lib/openjp2/j2k.c:3001).
-pub unsafe fn opj_j2k_write_qcd(
+pub fn opj_j2k_write_qcd(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let l_qcd_size = 4 + opj_j2k_get_s_qcd_s_qcc_size(p_j2k, p_j2k.m_current_tile_number, 0);
-        let mut l_remaining_size = l_qcd_size;
+    let l_qcd_size = 4 + opj_j2k_get_s_qcd_s_qcc_size(p_j2k, p_j2k.m_current_tile_number, 0);
+    let mut l_remaining_size = l_qcd_size;
 
-        let mut l_header_data = vec![0u8; l_qcd_size as usize];
-        let mut offset = 0usize;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_QCD, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_qcd_size - 2, 2);
-        offset += 2;
-        l_remaining_size -= 4;
+    let mut l_header_data = vec![0u8; l_qcd_size as usize];
+    let mut offset = 0usize;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], J2K_MS_QCD, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], l_qcd_size - 2, 2);
+    offset += 2;
+    l_remaining_size -= 4;
 
-        if !opj_j2k_write_s_qcd_s_qcc(
+    // Safety: opj_j2k_write_s_qcd_s_qcc is still an unsafe function.
+    let ok = unsafe {
+        opj_j2k_write_s_qcd_s_qcc(
             p_j2k,
             p_j2k.m_current_tile_number,
             0,
             &mut l_header_data[offset..],
             &mut l_remaining_size,
             p_manager,
-        ) {
-            p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
-            return false;
-        }
-
-        if l_remaining_size != 0 {
-            p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
-            return false;
-        }
-
-        if p_stream.write(&l_header_data, p_manager) != Ok(l_qcd_size as usize) {
-            return false;
-        }
-
-        true
+        )
+    };
+    if !ok {
+        p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
+        return false;
     }
+
+    if l_remaining_size != 0 {
+        p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
+        return false;
+    }
+
+    if p_stream.write(&l_header_data, p_manager) != Ok(l_qcd_size as usize) {
+        return false;
+    }
+
+    true
 }
 
 /// Original C function: `opj_j2k_read_qcd` (openjpeg/src/lib/openjp2/j2k.c:3069).
@@ -3171,45 +3173,44 @@ pub unsafe fn opj_j2k_write_tlm(
 }
 
 /// Original C function: `opj_j2k_write_sot` (openjpeg/src/lib/openjp2/j2k.c:4355).
-pub unsafe fn opj_j2k_write_sot(
+pub fn opj_j2k_write_sot(
     p_j2k: &mut opj_j2k,
     p_data: &mut [u8],
     p_data_written: &mut u32,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let _ = p_stream;
+    let _ = p_stream;
 
-        if p_data.len() < 12 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Not enough bytes in output buffer to write SOT marker\n",
-            );
-            return false;
-        }
-
-        let mut offset = 0usize;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], J2K_MS_SOT, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], 10, 2);
-        offset += 2;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], p_j2k.m_current_tile_number, 2);
-        offset += 2;
-        offset += 4;
-        cio::opj_write_bytes_be_buf(
-            &mut p_data[offset..],
-            p_j2k.m_specific_param.m_encoder.m_current_tile_part_number,
-            1,
+    if p_data.len() < 12 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Not enough bytes in output buffer to write SOT marker\n",
         );
-        offset += 1;
-
-        let tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], (*tcp).m_nb_tile_parts, 1);
-
-        *p_data_written = 12;
-        true
+        return false;
     }
+
+    let mut offset = 0usize;
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], J2K_MS_SOT, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], 10, 2);
+    offset += 2;
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], p_j2k.m_current_tile_number, 2);
+    offset += 2;
+    offset += 4;
+    cio::opj_write_bytes_be_buf(
+        &mut p_data[offset..],
+        p_j2k.m_specific_param.m_encoder.m_current_tile_part_number,
+        1,
+    );
+    offset += 1;
+
+    let tile = p_j2k.m_current_tile_number as usize;
+    let m_nb_tile_parts = p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts;
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], m_nb_tile_parts, 1);
+
+    *p_data_written = 12;
+    true
 }
 
 /// Original C function: `opj_j2k_get_sot_values` (openjpeg/src/lib/openjp2/j2k.c:4415).
