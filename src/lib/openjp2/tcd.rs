@@ -2613,7 +2613,7 @@ pub fn opj_tcd_is_band_empty(band: &opj_tcd_band) -> bool {
 }
 
 /// Original C function: `opj_tcd_is_subband_area_of_interest` (openjpeg/src/lib/openjp2/tcd.c:2780).
-pub unsafe fn opj_tcd_is_subband_area_of_interest(
+pub fn opj_tcd_is_subband_area_of_interest(
     tcp: &j2k::opj_tcp,
     image: &openjpeg::opj_image,
     tile: &opj_tcd_tile,
@@ -2629,19 +2629,19 @@ pub unsafe fn opj_tcd_is_subband_area_of_interest(
     band_x1: u32,
     band_y1: u32,
 ) -> bool {
-    let tccp = tcp.tccps.add(compno as usize);
-    let filter_margin = if (*tccp).qmfbid == 1 { 2 } else { 3 };
-    let tilec = tile.comps.as_ptr().add(compno as usize);
-    let image_comp = image.comps.add(compno as usize);
+    let tccp = &tcp.tccps_storage[compno as usize];
+    let filter_margin = if tccp.qmfbid == 1 { 2 } else { 3 };
+    let tilec = &tile.comps[compno as usize];
+    let image_comp = &image.comps_storage[compno as usize];
 
-    let tcx0 = ((*tilec).x0 as u32).max(win_x0.div_ceil((*image_comp).dx));
-    let tcy0 = ((*tilec).y0 as u32).max(win_y0.div_ceil((*image_comp).dy));
-    let tcx1 = ((*tilec).x1 as u32).min(win_x1.div_ceil((*image_comp).dx));
-    let tcy1 = ((*tilec).y1 as u32).min(win_y1.div_ceil((*image_comp).dy));
+    let tcx0 = (tilec.x0 as u32).max(win_x0.div_ceil(image_comp.dx));
+    let tcy0 = (tilec.y0 as u32).max(win_y0.div_ceil(image_comp.dy));
+    let tcx1 = (tilec.x1 as u32).min(win_x1.div_ceil(image_comp.dx));
+    let tcy1 = (tilec.y1 as u32).min(win_y1.div_ceil(image_comp.dy));
     let nb = if resno == 0 {
-        (*tilec).numresolutions - 1
+        tilec.numresolutions - 1
     } else {
-        (*tilec).numresolutions - resno
+        tilec.numresolutions - resno
     };
     let x0b = bandno & 1;
     let y0b = bandno >> 1;
