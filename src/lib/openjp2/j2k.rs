@@ -2000,17 +2000,13 @@ pub fn opj_j2k_read_cod(
         }
     }
 
-    // Safety: opj_j2k_read_sp_cod_sp_coc is still an unsafe function; the tcp borrow
-    // above has ended, so p_j2k is exclusively borrowed here.
-    let ok = unsafe {
-        opj_j2k_read_sp_cod_sp_coc(
-            p_j2k,
-            0,
-            &p_header_data[offset..],
-            &mut p_header_size,
-            p_manager,
-        )
-    };
+    let ok = opj_j2k_read_sp_cod_sp_coc(
+        p_j2k,
+        0,
+        &p_header_data[offset..],
+        &mut p_header_size,
+        p_manager,
+    );
     if ok == 0 {
         p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
         return 0;
@@ -2193,17 +2189,13 @@ pub fn opj_j2k_read_coc(
         l_tccp.csty = l_csty;
     }
 
-    // Safety: read_sp_cod_sp_coc is still an unsafe function; the tccp borrow
-    // above has ended, so p_j2k is exclusively borrowed here.
-    let sp_ok = unsafe {
-        opj_j2k_read_sp_cod_sp_coc(
-            p_j2k,
-            l_comp_no,
-            &p_header_data[offset..],
-            &mut p_header_size,
-            p_manager,
-        )
-    };
+    let sp_ok = opj_j2k_read_sp_cod_sp_coc(
+        p_j2k,
+        l_comp_no,
+        &p_header_data[offset..],
+        &mut p_header_size,
+        p_manager,
+    );
     if sp_ok == 0 {
         p_manager.emit(event::EventKind::Error, c"Error reading COC marker\n");
         return 0;
@@ -8491,11 +8483,34 @@ pub fn opj_j2k_write_sp_cod_sp_coc(
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    let l_tccp =
-        &p_j2k.m_cp.tcps_storage[p_tile_no as usize].tccps_storage[p_comp_no as usize];
+    let l_tccp = &p_j2k.m_cp.tcps_storage[p_tile_no as usize].tccps_storage[p_comp_no as usize];
     let mut offset = 0usize;
 
-        if *p_header_size < 5 || p_data.len() < 5 {
+    if *p_header_size < 5 || p_data.len() < 5 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error writing SPCod SPCoc element\n",
+        );
+        return false;
+    }
+
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.numresolutions - 1, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblkw - 2, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblkh - 2, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblksty, 1);
+    offset += 1;
+    cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.qmfbid, 1);
+    offset += 1;
+
+    *p_header_size -= 5;
+
+    if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
+        if *p_header_size < l_tccp.numresolutions
+            || p_data[offset..].len() < l_tccp.numresolutions as usize
+        {
             p_manager.emit(
                 event::EventKind::Error,
                 c"Error writing SPCod SPCoc element\n",
@@ -8503,70 +8518,118 @@ pub fn opj_j2k_write_sp_cod_sp_coc(
             return false;
         }
 
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.numresolutions - 1, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblkw - 2, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblkh - 2, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.cblksty, 1);
-        offset += 1;
-        cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_tccp.qmfbid, 1);
-        offset += 1;
-
-        *p_header_size -= 5;
-
-        if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
-            if *p_header_size < l_tccp.numresolutions
-                || p_data[offset..].len() < l_tccp.numresolutions as usize
-            {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Error writing SPCod SPCoc element\n",
-                );
-                return false;
-            }
-
-            for i in 0..l_tccp.numresolutions as usize {
-                cio::opj_write_bytes_be_buf(
-                    &mut p_data[offset..],
-                    l_tccp.prcw_storage[i] + (l_tccp.prch_storage[i] << 4),
-                    1,
-                );
-                offset += 1;
-            }
-
-            *p_header_size -= l_tccp.numresolutions;
+        for i in 0..l_tccp.numresolutions as usize {
+            cio::opj_write_bytes_be_buf(
+                &mut p_data[offset..],
+                l_tccp.prcw_storage[i] + (l_tccp.prch_storage[i] << 4),
+                1,
+            );
+            offset += 1;
         }
+
+        *p_header_size -= l_tccp.numresolutions;
+    }
 
     true
 }
 
 /// Original C function: `opj_j2k_read_SPCod_SPCoc` (openjpeg/src/lib/openjp2/j2k.c:10933).
-pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
+pub fn opj_j2k_read_sp_cod_sp_coc(
     p_j2k: &mut opj_j2k,
     compno: u32,
     p_header_data: &[u8],
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let reduce = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref_mut()
-                .unwrap() as *mut opj_tcp
-        };
-        let l_tcp = &mut *l_tcp;
-        let l_tccp = &mut l_tcp.tccps_storage[compno as usize];
-        let mut offset = 0usize;
+    let reduce = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
 
-        if *p_header_size < 5 || p_header_data.len() < 5 {
+    if *p_header_size < 5 || p_header_data.len() < 5 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error reading SPCod SPCoc element\n",
+        );
+        return 0;
+    }
+
+    // Peek numresolutions from the header (byte 0) before taking the tccp
+    // borrow, so the reduce-error path can write m_decoder.m_state without a
+    // conflicting borrow held.
+    let numresolutions = cio::opj_read_bytes_be_buf(&p_header_data[0..], 1) + 1;
+    if numresolutions > OPJ_J2K_MAXRLVLS {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Invalid value for numresolutions\n",
+        );
+        return 0;
+    }
+    if reduce >= numresolutions {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error decoding component: reduce is greater or equal than component resolutions\n",
+        );
+        p_j2k.m_specific_param.m_decoder.m_state |= J2K_DEC_STATE_ERR;
+        return 0;
+    }
+
+    let state = p_j2k.m_specific_param.m_decoder.m_state;
+    let tile = p_j2k.m_current_tile_number as usize;
+    let l_tccp = if state == J2K_STATE_TPH {
+        &mut p_j2k.m_cp.tcps_storage[tile].tccps_storage[compno as usize]
+    } else {
+        &mut p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref_mut()
+            .unwrap()
+            .tccps_storage[compno as usize]
+    };
+    let mut offset = 0usize;
+
+    l_tccp.numresolutions = numresolutions;
+    offset += 1;
+
+    l_tccp.cblkw = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
+    offset += 1;
+
+    l_tccp.cblkh = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
+    offset += 1;
+
+    if l_tccp.cblkw > 10 || l_tccp.cblkh > 10 || (l_tccp.cblkw + l_tccp.cblkh) > 12 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error reading SPCod SPCoc element, Invalid cblkw/cblkh combination\n",
+        );
+        return 0;
+    }
+
+    l_tccp.cblksty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    offset += 1;
+    if l_tccp.cblksty & J2K_CCP_CBLKSTY_HTMIXED != 0 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error reading SPCod SPCoc element. Unsupported Mixed HT code-block style found\n",
+        );
+        return 0;
+    }
+
+    l_tccp.qmfbid = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    offset += 1;
+
+    if l_tccp.qmfbid > 1 {
+        p_manager.emit(
+            event::EventKind::Error,
+            c"Error reading SPCod SPCoc element, Invalid transformation found\n",
+        );
+        return 0;
+    }
+
+    *p_header_size -= 5;
+
+    if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
+        if *p_header_size < l_tccp.numresolutions
+            || p_header_data[offset..].len() < l_tccp.numresolutions as usize
+        {
             p_manager.emit(
                 event::EventKind::Error,
                 c"Error reading SPCod SPCoc element\n",
@@ -8574,94 +8637,26 @@ pub unsafe fn opj_j2k_read_sp_cod_sp_coc(
             return 0;
         }
 
-        l_tccp.numresolutions = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 1;
-        offset += 1;
-        if l_tccp.numresolutions > OPJ_J2K_MAXRLVLS {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Invalid value for numresolutions\n",
-            );
-            return 0;
-        }
-
-        if reduce >= l_tccp.numresolutions {
-            p_manager.emit(
-            event::EventKind::Error,
-            c"Error decoding component: reduce is greater or equal than component resolutions\n",
-        );
-            p_j2k.m_specific_param.m_decoder.m_state |= J2K_DEC_STATE_ERR;
-            return 0;
-        }
-
-        l_tccp.cblkw = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
-        offset += 1;
-
-        l_tccp.cblkh = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
-        offset += 1;
-
-        if l_tccp.cblkw > 10 || l_tccp.cblkh > 10 || (l_tccp.cblkw + l_tccp.cblkh) > 12 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error reading SPCod SPCoc element, Invalid cblkw/cblkh combination\n",
-            );
-            return 0;
-        }
-
-        l_tccp.cblksty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-        if l_tccp.cblksty & J2K_CCP_CBLKSTY_HTMIXED != 0 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error reading SPCod SPCoc element. Unsupported Mixed HT code-block style found\n",
-            );
-            return 0;
-        }
-
-        l_tccp.qmfbid = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-
-        if l_tccp.qmfbid > 1 {
-            p_manager.emit(
-                event::EventKind::Error,
-                c"Error reading SPCod SPCoc element, Invalid transformation found\n",
-            );
-            return 0;
-        }
-
-        *p_header_size -= 5;
-
-        if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
-            if *p_header_size < l_tccp.numresolutions
-                || p_header_data[offset..].len() < l_tccp.numresolutions as usize
-            {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Error reading SPCod SPCoc element\n",
-                );
+        for i in 0..l_tccp.numresolutions as usize {
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+            offset += 1;
+            if i != 0 && ((l_tmp & 0xf) == 0 || (l_tmp >> 4) == 0) {
+                p_manager.emit(event::EventKind::Error, c"Invalid precinct size\n");
                 return 0;
             }
-
-            for i in 0..l_tccp.numresolutions as usize {
-                let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-                offset += 1;
-                if i != 0 && ((l_tmp & 0xf) == 0 || (l_tmp >> 4) == 0) {
-                    p_manager.emit(event::EventKind::Error, c"Invalid precinct size\n");
-                    return 0;
-                }
-                l_tccp.prcw_storage[i] = l_tmp & 0xf;
-                l_tccp.prch_storage[i] = l_tmp >> 4;
-            }
-
-            *p_header_size -= l_tccp.numresolutions;
-        } else {
-            for i in 0..l_tccp.numresolutions as usize {
-                l_tccp.prcw_storage[i] = 15;
-                l_tccp.prch_storage[i] = 15;
-            }
+            l_tccp.prcw_storage[i] = l_tmp & 0xf;
+            l_tccp.prch_storage[i] = l_tmp >> 4;
         }
 
-        1
+        *p_header_size -= l_tccp.numresolutions;
+    } else {
+        for i in 0..l_tccp.numresolutions as usize {
+            l_tccp.prcw_storage[i] = 15;
+            l_tccp.prch_storage[i] = 15;
+        }
     }
+
+    1
 }
 
 /// Original C function: `opj_j2k_copy_tile_component_parameters` (openjpeg/src/lib/openjp2/j2k.c:11085).
@@ -8769,65 +8764,64 @@ pub fn opj_j2k_write_s_qcd_s_qcc(
     p_header_size: &mut u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    let l_tccp =
-        &p_j2k.m_cp.tcps_storage[p_tile_no as usize].tccps_storage[p_comp_no as usize];
+    let l_tccp = &p_j2k.m_cp.tcps_storage[p_tile_no as usize].tccps_storage[p_comp_no as usize];
     let mut offset = 0usize;
-        let l_num_bands = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
-            1
-        } else {
-            l_tccp.numresolutions * 3 - 2
-        };
+    let l_num_bands = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+        1
+    } else {
+        l_tccp.numresolutions * 3 - 2
+    };
 
-        if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
-            let l_header_size = 1 + l_num_bands;
-            if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Error writing SQcd SQcc element\n",
-                );
-                return false;
-            }
-
-            cio::opj_write_bytes_be_buf(
-                &mut p_data[offset..],
-                l_tccp.qntsty + (l_tccp.numgbits << 5),
-                1,
+    if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
+        let l_header_size = 1 + l_num_bands;
+        if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error writing SQcd SQcc element\n",
             );
-            offset += 1;
-
-            for l_band_no in 0..l_num_bands as usize {
-                let l_expn = l_tccp.stepsizes_storage[l_band_no].expn as u32;
-                cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_expn << 3, 1);
-                offset += 1;
-            }
-
-            *p_header_size -= l_header_size;
-        } else {
-            let l_header_size = 1 + 2 * l_num_bands;
-            if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    c"Error writing SQcd SQcc element\n",
-                );
-                return false;
-            }
-
-            cio::opj_write_bytes_be_buf(
-                &mut p_data[offset..],
-                l_tccp.qntsty + (l_tccp.numgbits << 5),
-                1,
-            );
-            offset += 1;
-
-            for l_band_no in 0..l_num_bands as usize {
-                let l_expn = l_tccp.stepsizes_storage[l_band_no].expn as u32;
-                let l_mant = l_tccp.stepsizes_storage[l_band_no].mant as u32;
-                cio::opj_write_bytes_be_buf(&mut p_data[offset..], (l_expn << 11) + l_mant, 2);
-                offset += 2;
-            }
-
-            *p_header_size -= l_header_size;
+            return false;
         }
+
+        cio::opj_write_bytes_be_buf(
+            &mut p_data[offset..],
+            l_tccp.qntsty + (l_tccp.numgbits << 5),
+            1,
+        );
+        offset += 1;
+
+        for l_band_no in 0..l_num_bands as usize {
+            let l_expn = l_tccp.stepsizes_storage[l_band_no].expn as u32;
+            cio::opj_write_bytes_be_buf(&mut p_data[offset..], l_expn << 3, 1);
+            offset += 1;
+        }
+
+        *p_header_size -= l_header_size;
+    } else {
+        let l_header_size = 1 + 2 * l_num_bands;
+        if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
+            p_manager.emit(
+                event::EventKind::Error,
+                c"Error writing SQcd SQcc element\n",
+            );
+            return false;
+        }
+
+        cio::opj_write_bytes_be_buf(
+            &mut p_data[offset..],
+            l_tccp.qntsty + (l_tccp.numgbits << 5),
+            1,
+        );
+        offset += 1;
+
+        for l_band_no in 0..l_num_bands as usize {
+            let l_expn = l_tccp.stepsizes_storage[l_band_no].expn as u32;
+            let l_mant = l_tccp.stepsizes_storage[l_band_no].mant as u32;
+            cio::opj_write_bytes_be_buf(&mut p_data[offset..], (l_expn << 11) + l_mant, 2);
+            offset += 2;
+        }
+
+        *p_header_size -= l_header_size;
+    }
 
     true
 }
@@ -9877,8 +9871,10 @@ pub fn opj_j2k_move_data_from_codec_to_output_image(
 
         // Copy the requested indices out so the output-image borrow below does
         // not conflict with the (same-struct) decoder-parameter borrow.
-        let indices: Vec<u32> = p_j2k.m_specific_param.m_decoder.m_comps_indices_to_decode_storage
-            [..numcomps_to_decode as usize]
+        let indices: Vec<u32> = p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_comps_indices_to_decode_storage[..numcomps_to_decode as usize]
             .to_vec();
 
         let output = p_j2k.m_output_image_storage.as_deref_mut().unwrap();
