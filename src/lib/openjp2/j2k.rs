@@ -10994,7 +10994,7 @@ pub unsafe fn opj_j2k_write_all_tile_parts(
 }
 
 /// Original C function: `opj_j2k_write_updated_tlm` (openjpeg/src/lib/openjp2/j2k.c:13380).
-pub unsafe fn opj_j2k_write_updated_tlm(
+pub fn opj_j2k_write_updated_tlm(
     p_j2k: &mut opj_j2k,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
