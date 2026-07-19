@@ -2251,89 +2251,93 @@ pub unsafe fn opj_tcd_mct_decode(
 /// `p_tcd` must contain valid TCP/TCD/image pointers, and each decoded tile
 /// component data/data-window buffer must be writable for the selected decode
 /// geometry.
-pub unsafe fn opj_tcd_dc_level_shift_decode(p_tcd: &mut opj_tcd) {
-    unsafe {
-        let l_tile = (*p_tcd.tcd_image).tiles;
-        let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
-        let mut l_tccp = (*p_tcd.tcp).tccps;
-        let mut l_img_comp = (*p_tcd.image).comps;
+pub fn opj_tcd_dc_level_shift_decode(p_tcd: &mut opj_tcd) {
+    let tcp_ptr = p_tcd.tcp;
+    let image_ptr = p_tcd.image;
+    let whole = p_tcd.whole_tile_decoding;
+    let tile = p_tcd
+        .tcd_image_storage
+        .as_mut()
+        .unwrap()
+        .tile_storage
+        .as_mut()
+        .unwrap();
+    let numcomps = tile.numcomps as usize;
 
-        let mut compno = 0;
-        while compno < (*l_tile).numcomps {
-            if !p_tcd.used_component.is_empty() && !(&p_tcd.used_component)[compno as usize] {
-                l_img_comp = l_img_comp.add(1);
-                l_tccp = l_tccp.add(1);
-                l_tile_comp = l_tile_comp.add(1);
-                compno += 1;
-                continue;
-            }
+    for compno in 0..numcomps {
+        if !p_tcd.used_component.is_empty() && !p_tcd.used_component[compno] {
+            continue;
+        }
+        let l_tile_comp = &mut tile.comps[compno];
+        // Safety: p_tcd.tcp / p_tcd.image are borrowed views into the live cp / caller
+        // image; index their storage per component and copy the scalars we need.
+        let (qmfbid, shift) = unsafe {
+            let tcp = &*tcp_ptr;
+            let c = &tcp.tccps_storage[compno];
+            (c.qmfbid, c.m_dc_level_shift)
+        };
+        let (resno_decoded, sgnd, prec) = unsafe {
+            let image = &*image_ptr;
+            let ic = &image.comps_storage[compno];
+            (ic.resno_decoded, ic.sgnd, ic.prec)
+        };
 
-            let l_res = (*l_tile_comp)
-                .resolutions
-                .add((*l_img_comp).resno_decoded as usize);
-            let (l_width, l_height, l_stride, mut l_current_ptr) = if !p_tcd.whole_tile_decoding {
-                (
-                    (*l_res).win_x1 - (*l_res).win_x0,
-                    (*l_res).win_y1 - (*l_res).win_y0,
-                    0,
-                    (*l_tile_comp).data_win,
-                )
+        // Compute geometry from the resolutions (immutable) before the mutable
+        // sample-buffer borrow; `use_win` selects data_win vs data (both are cached
+        // as_mut_ptr()s of their *_storage siblings on the decode path).
+        let l_res = &l_tile_comp.resolutions_storage[resno_decoded as usize];
+        let (l_width, l_height, l_stride, use_win) = if !whole {
+            (
+                l_res.win_x1 - l_res.win_x0,
+                l_res.win_y1 - l_res.win_y0,
+                0u32,
+                true,
+            )
+        } else {
+            let full_res =
+                &l_tile_comp.resolutions_storage[(l_tile_comp.minimum_num_resolutions - 1) as usize];
+            let width = (l_res.x1 - l_res.x0) as u32;
+            (
+                width,
+                (l_res.y1 - l_res.y0) as u32,
+                (full_res.x1 - full_res.x0) as u32 - width,
+                false,
+            )
+        };
+
+        let (l_min, l_max) = if sgnd != 0 {
+            (-(1i32 << (prec - 1)), (1i32 << (prec - 1)) - 1)
+        } else {
+            (0, ((1u32 << prec) - 1) as i32)
+        };
+
+        if l_width != 0 && l_height != 0 {
+            let data = if use_win {
+                &mut l_tile_comp.data_win_storage[..]
             } else {
-                let full_res = (*l_tile_comp)
-                    .resolutions
-                    .add(((*l_tile_comp).minimum_num_resolutions - 1) as usize);
-                let width = ((*l_res).x1 - (*l_res).x0) as u32;
-                (
-                    width,
-                    ((*l_res).y1 - (*l_res).y0) as u32,
-                    ((*full_res).x1 - (*full_res).x0) as u32 - width,
-                    (*l_tile_comp).data,
-                )
+                &mut l_tile_comp.data_storage[..]
             };
-
-            let (l_min, l_max) = if (*l_img_comp).sgnd != 0 {
-                (
-                    -(1i32 << ((*l_img_comp).prec - 1)),
-                    (1i32 << ((*l_img_comp).prec - 1)) - 1,
-                )
-            } else {
-                (0, ((1u32 << (*l_img_comp).prec) - 1) as i32)
-            };
-
-            if l_width != 0 && l_height != 0 {
-                let mut j = 0;
-                while j < l_height {
-                    let mut i = 0;
-                    while i < l_width {
-                        if (*l_tccp).qmfbid == 1 {
-                            *l_current_ptr = (*l_current_ptr)
-                                .wrapping_add((*l_tccp).m_dc_level_shift)
-                                .clamp(l_min, l_max);
+            let mut idx = 0usize;
+            for _ in 0..l_height {
+                for _ in 0..l_width {
+                    if qmfbid == 1 {
+                        data[idx] = data[idx].wrapping_add(shift).clamp(l_min, l_max);
+                    } else {
+                        // The i32 slot holds an f32 bit-pattern (C `*(float*)ptr`).
+                        let l_value = f32::from_bits(data[idx] as u32);
+                        data[idx] = if l_value > i32::MAX as f32 {
+                            l_max
+                        } else if l_value < i32::MIN as f32 {
+                            l_min
                         } else {
-                            let l_value = *(l_current_ptr as *mut f32);
-                            if l_value > i32::MAX as f32 {
-                                *l_current_ptr = l_max;
-                            } else if l_value < i32::MIN as f32 {
-                                *l_current_ptr = l_min;
-                            } else {
-                                let l_value_int = opj_includes::opj_lrintf(l_value) as i64;
-                                *l_current_ptr = (l_value_int + (*l_tccp).m_dc_level_shift as i64)
-                                    .clamp(l_min as i64, l_max as i64)
-                                    as i32;
-                            }
-                        }
-                        l_current_ptr = l_current_ptr.add(1);
-                        i += 1;
+                            (opj_includes::opj_lrintf(l_value) as i64 + shift as i64)
+                                .clamp(l_min as i64, l_max as i64) as i32
+                        };
                     }
-                    l_current_ptr = l_current_ptr.add(l_stride as usize);
-                    j += 1;
+                    idx += 1;
                 }
+                idx += l_stride as usize;
             }
-
-            l_img_comp = l_img_comp.add(1);
-            l_tccp = l_tccp.add(1);
-            l_tile_comp = l_tile_comp.add(1);
-            compno += 1;
         }
     }
 }
