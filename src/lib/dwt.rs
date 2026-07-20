@@ -1162,13 +1162,13 @@ pub fn opj_dwt_encode_procedure(
     unsafe {
         let w = ((*tilec).x1 - (*tilec).x0) as u32;
         let mut l = (*tilec).numresolutions as i32 - 1;
-        let mut l_cur_res = (*tilec).resolutions.add(l as usize);
+        let mut l_cur_res = (*tilec).resolutions_storage.as_mut_ptr().add(l as usize);
         let mut l_last_res = l_cur_res.sub(1);
         let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
         let tiledp = (*tilec).data;
 
         let resolutions =
-            core::slice::from_raw_parts((*tilec).resolutions, (*tilec).numresolutions as usize);
+            core::slice::from_raw_parts((*tilec).resolutions_storage.as_mut_ptr(), (*tilec).numresolutions as usize);
         let l_data_size = (opj_dwt_max_resolution(resolutions) as usize)
             .checked_mul(NB_ELTS_V8)
             .ok_or(DwtError::BufferSizeOverflow)?;
@@ -1480,14 +1480,14 @@ pub fn opj_dwt_decode_tile(
     unsafe {
         let mut h = DwtLocal::default();
         let mut v = DwtLocal::default();
-        let mut tr = (*tilec).resolutions;
+        let mut tr = (*tilec).resolutions_storage.as_mut_ptr();
         let mut rw = ((*tr).x1 - (*tr).x0) as u32;
         let mut rh = ((*tr).y1 - (*tr).y0) as u32;
         let w = ((*(*tilec)
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add((*tilec).minimum_num_resolutions as usize - 1))
         .x1 - (*(*tilec)
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add((*tilec).minimum_num_resolutions as usize - 1))
         .x0) as u32;
 
@@ -2049,7 +2049,7 @@ pub fn opj_dwt_init_sparse_array(
 ) -> Option<Box<sparse_array::SparseArrayInt32>> {
     let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
     unsafe {
-        let tr_max = (*tilec).resolutions.add(numres as usize - 1);
+        let tr_max = (*tilec).resolutions_storage.as_mut_ptr().add(numres as usize - 1);
         let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
         let h = ((*tr_max).y1 - (*tr_max).y0) as u32;
         let sa = sparse_array::opj_sparse_array_int32_create(w, h, w.min(64), h.min(64));
@@ -2059,13 +2059,13 @@ pub fn opj_dwt_init_sparse_array(
 
         let mut resno = 0;
         while resno < numres {
-            let res = (*tilec).resolutions.add(resno as usize);
+            let res = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize);
             let mut bandno = 0;
             while bandno < (*res).numbands {
                 let band = (*res).bands.as_mut_ptr().add(bandno as usize);
                 let mut precno = 0;
                 while precno < (*res).pw * (*res).ph {
-                    let precinct = (*band).precincts.add(precno as usize);
+                    let precinct = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
                     let mut cblkno = 0;
                     while cblkno < (*precinct).cw * (*precinct).ch {
                         let cblk = match (*precinct).cblks {
@@ -2078,11 +2078,11 @@ pub fn opj_dwt_init_sparse_array(
                             let cblk_w = ((*cblk).x1 - (*cblk).x0) as u32;
                             let cblk_h = ((*cblk).y1 - (*cblk).y0) as u32;
                             if ((*band).bandno & 1) != 0 {
-                                let pres = (*tilec).resolutions.add(resno as usize - 1);
+                                let pres = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize - 1);
                                 x += ((*pres).x1 - (*pres).x0) as u32;
                             }
                             if ((*band).bandno & 2) != 0 {
-                                let pres = (*tilec).resolutions.add(resno as usize - 1);
+                                let pres = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize - 1);
                                 y += ((*pres).y1 - (*pres).y0) as u32;
                             }
                             let decoded_data = core::slice::from_raw_parts(
@@ -2128,8 +2128,8 @@ pub fn opj_dwt_decode_partial_tile(
         let mut h = DwtLocal::default();
         let mut v = DwtLocal::default();
         let filter_width = 2u32;
-        let mut tr = (*tilec).resolutions;
-        let tr_max = (*tilec).resolutions.add(numres as usize - 1);
+        let mut tr = (*tilec).resolutions_storage.as_mut_ptr();
+        let tr_max = (*tilec).resolutions_storage.as_mut_ptr().add(numres as usize - 1);
         let mut rw = ((*tr).x1 - (*tr).x0) as u32;
         let mut rh = ((*tr).y1 - (*tr).y0) as u32;
         let win_tcx0 = (*tilec).win_x0;
@@ -2852,14 +2852,14 @@ pub fn opj_dwt_decode_tile_97(
     unsafe {
         let mut h = V8DwtLocal::default();
         let mut v = V8DwtLocal::default();
-        let mut res = (*tilec).resolutions;
+        let mut res = (*tilec).resolutions_storage.as_mut_ptr();
         let mut rw = ((*res).x1 - (*res).x0) as u32;
         let mut rh = ((*res).y1 - (*res).y0) as u32;
         let w = ((*(*tilec)
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add((*tilec).minimum_num_resolutions as usize - 1))
         .x1 - (*(*tilec)
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add((*tilec).minimum_num_resolutions as usize - 1))
         .x0) as u32;
         let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
@@ -3095,8 +3095,8 @@ pub fn opj_dwt_decode_partial_97(
         let mut h = V8DwtLocal::default();
         let mut v = V8DwtLocal::default();
         let filter_width = 4u32;
-        let mut tr = (*tilec).resolutions;
-        let tr_max = (*tilec).resolutions.add(numres as usize - 1);
+        let mut tr = (*tilec).resolutions_storage.as_mut_ptr();
+        let tr_max = (*tilec).resolutions_storage.as_mut_ptr().add(numres as usize - 1);
         let mut rw = ((*tr).x1 - (*tr).x0) as u32;
         let mut rh = ((*tr).y1 - (*tr).y0) as u32;
         let win_tcx0 = (*tilec).win_x0;

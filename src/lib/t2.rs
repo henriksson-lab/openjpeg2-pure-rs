@@ -341,12 +341,12 @@ pub fn opj_t2_decode_packets(
                     if (*l_current_pi).resno >= (*tilec).minimum_num_resolutions {
                         skip_packet = true;
                     } else {
-                        let res = (*tilec).resolutions.add((*l_current_pi).resno as usize);
+                        let res = (*tilec).resolutions_storage.as_mut_ptr().add((*l_current_pi).resno as usize);
                         skip_packet = true;
                         let mut bandno = 0;
                         while bandno < (*res).numbands {
                             let band = ((*res).bands.as_mut_ptr()).add(bandno as usize);
-                            let prec = (*band).precincts.add((*l_current_pi).precno as usize);
+                            let prec = (*band).precincts_storage.as_mut_ptr().add((*l_current_pi).precno as usize);
                             if tcd::opj_tcd_is_subband_area_of_interest(
                                 &*l_tcp,
                                 &*l_image,
@@ -499,7 +499,7 @@ pub fn opj_t2_encode_packet(
         let precno = pi.precno;
         let layno = pi.layno;
         let tilec = tile.comps.as_mut_ptr().add(compno as usize);
-        let res = (*tilec).resolutions.add(resno as usize);
+        let res = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize);
         let packet_empty = false;
         let mut manager = pi.manager;
 
@@ -535,7 +535,7 @@ pub fn opj_t2_encode_packet(
                         );
                         return Err(T2Error::InvalidPrecinct);
                     }
-                    let prc = (*band).precincts.add(precno as usize);
+                    let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
                     tgt::opj_tgt_reset((*prc).incltree.as_mut().unwrap());
                     tgt::opj_tgt_reset((*prc).imsbtree.as_mut().unwrap());
                     let l_nb_blocks = (*prc).cw * (*prc).ch;
@@ -582,7 +582,7 @@ pub fn opj_t2_encode_packet(
                     );
                     return Err(T2Error::InvalidPrecinct);
                 }
-                let prc = (*band).precincts.add(precno as usize);
+                let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
                 let l_nb_blocks = (*prc).cw * (*prc).ch;
                 let mut cblk = match (*prc).cblks {
                     tcd::TcdCblks::Enc(cblks) => cblks,
@@ -590,7 +590,7 @@ pub fn opj_t2_encode_packet(
                 };
                 let mut cblkno = 0;
                 while cblkno < l_nb_blocks {
-                    let layer = (*cblk).layers.add(layno as usize);
+                    let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
                     if (*cblk).numpasses == 0 && (*layer).numpasses != 0 {
                         tgt::opj_tgt_setvalue(
                             (*prc).incltree.as_mut().unwrap(),
@@ -608,7 +608,7 @@ pub fn opj_t2_encode_packet(
                 };
                 cblkno = 0;
                 while cblkno < l_nb_blocks {
-                    let layer = (*cblk).layers.add(layno as usize);
+                    let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
                     let mut increment = 0u32;
                     let mut nump = 0u32;
                     let mut len = 0u32;
@@ -654,7 +654,7 @@ pub fn opj_t2_encode_packet(
                         return Err(T2Error::PacketHeader);
                     }
                     let l_nb_passes = (*cblk).numpasses + (*layer).numpasses;
-                    let mut pass = (*cblk).passes.add((*cblk).numpasses as usize);
+                    let mut pass = (*cblk).passes_storage.as_mut_ptr().add((*cblk).numpasses as usize);
                     let mut passno = (*cblk).numpasses;
                     while passno < l_nb_passes {
                         nump += 1;
@@ -678,7 +678,7 @@ pub fn opj_t2_encode_packet(
                     }
                     (*cblk).numlenbits += increment;
 
-                    pass = (*cblk).passes.add((*cblk).numpasses as usize);
+                    pass = (*cblk).passes_storage.as_mut_ptr().add((*cblk).numpasses as usize);
                     passno = (*cblk).numpasses;
                     while passno < l_nb_passes {
                         nump += 1;
@@ -744,7 +744,7 @@ pub fn opj_t2_encode_packet(
         bandno = 0;
         while !packet_empty && bandno < (*res).numbands {
             if !tcd::opj_tcd_is_band_empty(&*band) {
-                let prc = (*band).precincts.add(precno as usize);
+                let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
                 let l_nb_blocks = (*prc).cw * (*prc).ch;
                 let mut cblk = match (*prc).cblks {
                     tcd::TcdCblks::Enc(cblks) => cblks,
@@ -752,7 +752,7 @@ pub fn opj_t2_encode_packet(
                 };
                 let mut cblkno = 0;
                 while cblkno < l_nb_blocks {
-                    let layer = (*cblk).layers.add(layno as usize);
+                    let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
                     if (*layer).numpasses == 0 {
                         cblk = cblk.add(1);
                         cblkno += 1;
@@ -854,7 +854,7 @@ pub fn opj_t2_read_packet_header(
         let mut l_current_data = p_src_ptr;
         let l_cp = p_t2.cp as *mut j2k::opj_cp;
         let l_res = (*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize))
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add(p_pi.resno as usize);
         let mut manager = p_pi.manager;
 
@@ -872,7 +872,7 @@ pub fn opj_t2_read_packet_header(
                             .emit(event::EventKind::Error, "Invalid precinct");
                         return Err(T2Error::PacketHeader);
                     }
-                    let l_prc = (*l_band).precincts.add(p_pi.precno as usize);
+                    let l_prc = (*l_band).precincts_storage.as_mut_ptr().add(p_pi.precno as usize);
                     tgt::opj_tgt_reset((*l_prc).incltree.as_mut().unwrap());
                     tgt::opj_tgt_reset((*l_prc).imsbtree.as_mut().unwrap());
                     let mut l_cblk = match (*l_prc).cblks {
@@ -982,7 +982,7 @@ pub fn opj_t2_read_packet_header(
         let mut l_band = (*l_res).bands.as_mut_ptr();
         let mut bandno = 0;
         while bandno < (*l_res).numbands {
-            let l_prc = (*l_band).precincts.add(p_pi.precno as usize);
+            let l_prc = (*l_band).precincts_storage.as_mut_ptr().add(p_pi.precno as usize);
             if tcd::opj_tcd_is_band_empty(&*l_band) {
                 l_band = l_band.add(1);
                 bandno += 1;
@@ -1057,7 +1057,7 @@ pub fn opj_t2_read_packet_header(
                     opj_t2_init_seg(&mut *l_cblk, l_segno, (*tccp).cblksty, true);
                 } else {
                     l_segno = (*l_cblk).numsegs - 1;
-                    let seg = (*l_cblk).segs.add(l_segno as usize);
+                    let seg = (*l_cblk).segs_storage.as_mut_ptr().add(l_segno as usize);
                     if (*seg).numpasses == (*seg).maxpasses {
                         l_segno += 1;
                         opj_t2_init_seg(&mut *l_cblk, l_segno, (*tccp).cblksty, false);
@@ -1066,7 +1066,7 @@ pub fn opj_t2_read_packet_header(
 
                 let mut n = (*l_cblk).numnewpasses as i32;
                 loop {
-                    let seg = (*l_cblk).segs.add(l_segno as usize);
+                    let seg = (*l_cblk).segs_storage.as_mut_ptr().add(l_segno as usize);
                     if ((*tccp).cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
                         (*seg).numnewpasses = if l_segno == 0 { 1 } else { n as u32 };
                     } else {
@@ -1153,7 +1153,7 @@ pub fn opj_t2_read_packet_data(
         let p_max_length = p_src_data.len() as u32;
         let mut l_current_data = p_src_ptr;
         let l_res = (*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize))
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add(p_pi.resno as usize);
         let mut partial_buffer = false;
         let mut manager = p_pi.manager;
@@ -1161,7 +1161,7 @@ pub fn opj_t2_read_packet_data(
         let mut l_band = (*l_res).bands.as_mut_ptr();
         let mut bandno = 0;
         while bandno < (*l_res).numbands {
-            let l_prc = (*l_band).precincts.add(p_pi.precno as usize);
+            let l_prc = (*l_band).precincts_storage.as_mut_ptr().add(p_pi.precno as usize);
             if ((*l_band).x1 - (*l_band).x0 == 0) || ((*l_band).y1 - (*l_band).y0 == 0) {
                 l_band = l_band.add(1);
                 bandno += 1;
@@ -1189,10 +1189,10 @@ pub fn opj_t2_read_packet_data(
 
                 let mut l_seg;
                 if (*l_cblk).numsegs == 0 {
-                    l_seg = (*l_cblk).segs;
+                    l_seg = (*l_cblk).segs_storage.as_mut_ptr();
                     (*l_cblk).numsegs += 1;
                 } else {
-                    l_seg = (*l_cblk).segs.add((*l_cblk).numsegs as usize - 1);
+                    l_seg = (*l_cblk).segs_storage.as_mut_ptr().add((*l_cblk).numsegs as usize - 1);
                     if (*l_seg).numpasses == (*l_seg).maxpasses {
                         l_seg = l_seg.add(1);
                         (*l_cblk).numsegs += 1;
@@ -1228,11 +1228,10 @@ pub fn opj_t2_read_packet_data(
                             l_numchunksalloc as usize,
                             tcd::opj_tcd_seg_data_chunk::default(),
                         );
-                        (*l_cblk).chunks = (*l_cblk).chunks_storage.as_mut_ptr();
                         (*l_cblk).numchunksalloc = l_numchunksalloc;
                     }
 
-                    let chunk = (*l_cblk).chunks.add((*l_cblk).numchunks as usize);
+                    let chunk = (*l_cblk).chunks_storage.as_mut_ptr().add((*l_cblk).numchunks as usize);
                     (*chunk).data = l_current_data;
                     (*chunk).len = (*l_seg).newlen;
                     (*l_cblk).numchunks += 1;
@@ -1280,13 +1279,13 @@ pub fn opj_t2_skip_packet_data(
     unsafe {
         let mut data_read = 0u32;
         let l_res = (*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize))
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add(p_pi.resno as usize);
         let mut manager = p_pi.manager;
         let mut l_band = (*l_res).bands.as_mut_ptr();
         let mut bandno = 0;
         while bandno < (*l_res).numbands {
-            let l_prc = (*l_band).precincts.add(p_pi.precno as usize);
+            let l_prc = (*l_band).precincts_storage.as_mut_ptr().add(p_pi.precno as usize);
             if ((*l_band).x1 - (*l_band).x0 == 0) || ((*l_band).y1 - (*l_band).y0 == 0) {
                 l_band = l_band.add(1);
                 bandno += 1;
@@ -1306,10 +1305,10 @@ pub fn opj_t2_skip_packet_data(
                 }
                 let mut l_seg;
                 if (*l_cblk).numsegs == 0 {
-                    l_seg = (*l_cblk).segs;
+                    l_seg = (*l_cblk).segs_storage.as_mut_ptr();
                     (*l_cblk).numsegs += 1;
                 } else {
-                    l_seg = (*l_cblk).segs.add((*l_cblk).numsegs as usize - 1);
+                    l_seg = (*l_cblk).segs_storage.as_mut_ptr().add((*l_cblk).numsegs as usize - 1);
                     if (*l_seg).numpasses == (*l_seg).maxpasses {
                         l_seg = l_seg.add(1);
                         (*l_cblk).numsegs += 1;
@@ -1362,7 +1361,6 @@ pub fn opj_t2_init_seg(cblk: &mut tcd::opj_tcd_cblk_dec, index: u32, cblksty: u3
         let l_m_current_max_segs = cblk.m_current_max_segs + OPJ_J2K_DEFAULT_NB_SEGS;
         cblk.segs_storage
             .resize(l_m_current_max_segs as usize, tcd::opj_tcd_seg::default());
-        cblk.segs = cblk.segs_storage.as_mut_ptr();
         cblk.m_current_max_segs = l_m_current_max_segs;
     }
 

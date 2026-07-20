@@ -57,6 +57,8 @@ pub struct opj_tcd_layer {
     /// C type: `f64`
     pub disto: f64,
     /// C type: `u8 *`
+    // KEPT: borrowed view into the owning code-block's `data` buffer; no
+    // `_storage` sibling of its own.
     pub data: *mut u8,
 }
 
@@ -64,13 +66,12 @@ pub struct opj_tcd_layer {
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_cblk_enc {
     /// C type: `u8 *`
+    // KEPT: aliases `data_storage[1..]` (leading byte reserved), and the `data`
+    // field name collides across several structs, so it is not part of the
+    // mechanical `_storage` rewrite; `opj_tcd_layer.data` points back into it.
     pub data: *mut u8,
     pub data_storage: Vec<u8>,
-    /// C type: `opj_tcd_layer_t *`
-    pub layers: *mut opj_tcd_layer,
     pub layers_storage: Vec<opj_tcd_layer>,
-    /// C type: `opj_tcd_pass_t *`
-    pub passes: *mut opj_tcd_pass,
     pub passes_storage: Vec<opj_tcd_pass>,
     /// C type: `i32`
     pub x0: i32,
@@ -98,6 +99,8 @@ pub struct opj_tcd_cblk_enc {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct opj_tcd_seg_data_chunk {
     /// C type: `u8 *`
+    // KEPT: borrows a slice of the incoming compressed codestream; no
+    // `_storage` sibling of its own.
     pub data: *mut u8,
     /// C type: `u32`
     pub len: u32,
@@ -123,11 +126,7 @@ pub struct opj_tcd_seg {
 /// Decoder-side code-block state, segments, chunks, and decoded sample buffer.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_cblk_dec {
-    /// C type: `opj_tcd_seg_t *`
-    pub segs: *mut opj_tcd_seg,
     pub segs_storage: Vec<opj_tcd_seg>,
-    /// C type: `opj_tcd_seg_data_chunk_t *`
-    pub chunks: *mut opj_tcd_seg_data_chunk,
     pub chunks_storage: Vec<opj_tcd_seg_data_chunk>,
     /// C type: `i32`
     pub x0: i32,
@@ -156,6 +155,9 @@ pub struct opj_tcd_cblk_dec {
     /// C type: `u32`
     pub numchunksalloc: u32,
     /// C type: `i32 *`
+    // KEPT: managed in t1.rs, where null-vs-non-null is a live decode-path flag
+    // (independent of `decoded_data_storage` being populated) and the pointer is
+    // consumed cross-module (t1/dwt/ht_dec), so it is not a pure self-alias.
     pub decoded_data: *mut i32,
     pub decoded_data_storage: Vec<i32>,
     /// C type: `OPJ_BOOL`
@@ -211,8 +213,6 @@ pub struct opj_tcd_band {
     pub y1: i32,
     /// C type: `u32`
     pub bandno: u32,
-    /// C type: `opj_tcd_precinct_t *`
-    pub precincts: *mut opj_tcd_precinct,
     pub precincts_storage: Vec<opj_tcd_precinct>,
     /// C type: `u32`
     pub precincts_data_size: u32,
@@ -268,12 +268,13 @@ pub struct opj_tcd_tilecomp {
     pub numresolutions: u32,
     /// C type: `u32`
     pub minimum_num_resolutions: u32,
-    /// C type: `opj_tcd_resolution_t *`
-    pub resolutions: *mut opj_tcd_resolution,
     pub resolutions_storage: Vec<opj_tcd_resolution>,
     /// C type: `u32`
     pub resolutions_size: u32,
     /// C type: `i32 *`
+    // KEPT: on the encode path this aliases the source image component's buffer
+    // (owns_data == false), not always `data_storage`, so it cannot be replaced
+    // by a self-alias to `data_storage`.
     pub data: *mut i32,
     pub data_storage: Vec<i32>,
     /// C type: `OPJ_BOOL`
@@ -283,6 +284,9 @@ pub struct opj_tcd_tilecomp {
     /// C type: `size_t`
     pub data_size: usize,
     /// C type: `i32 *`
+    // KEPT: null-vs-non-null is a live flag (whole-tile vs reduced window) read
+    // and cleared cross-module (dwt/j2k), so it is not a pure self-alias to
+    // `data_win_storage`.
     pub data_win: *mut i32,
     pub data_win_storage: Vec<i32>,
     /// C type: `u32`
@@ -597,7 +601,7 @@ pub fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: bool) {
 
             let mut resno = 0;
             while resno < (*tilec).numresolutions {
-                let res = (*tilec).resolutions.add(resno as usize);
+                let res = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize);
                 let mut bandno = 0;
                 while bandno < (*res).numbands {
                     let band = (*res).bands.as_mut_ptr().add(bandno as usize);
@@ -607,14 +611,14 @@ pub fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: bool) {
                     }
                     let mut precno = 0;
                     while precno < (*res).pw * (*res).ph {
-                        let prc = (*band).precincts.add(precno as usize);
+                        let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
                         let mut cblkno = 0;
                         while cblkno < (*prc).cw * (*prc).ch {
                             let cblk = match (*prc).cblks {
                                 TcdCblks::Enc(cblks) => cblks.add(cblkno as usize),
                                 _ => ptr::null_mut(),
                             };
-                            let layer = (*cblk).layers.add(layno as usize);
+                            let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
                             let imsb = (*img_comp).prec as i32 - (*cblk).numbps as i32;
                             let value;
 
@@ -662,12 +666,12 @@ pub fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: bool) {
                             }
 
                             if (*cblk).numpassesinlayers == 0 {
-                                (*layer).len = (*(*cblk).passes.add((n - 1) as usize)).rate;
+                                (*layer).len = (*(*cblk).passes_storage.as_mut_ptr().add((n - 1) as usize)).rate;
                                 (*layer).data = (*cblk).data;
                             } else {
-                                let pass = (*cblk).passes.add((n - 1) as usize);
+                                let pass = (*cblk).passes_storage.as_mut_ptr().add((n - 1) as usize);
                                 let prev =
-                                    (*cblk).passes.add(((*cblk).numpassesinlayers - 1) as usize);
+                                    (*cblk).passes_storage.as_mut_ptr().add(((*cblk).numpassesinlayers - 1) as usize);
                                 (*layer).len = (*pass).rate - (*prev).rate;
                                 (*layer).data = (*cblk).data.add((*prev).rate as usize);
                             }
@@ -1134,13 +1138,12 @@ pub fn opj_tcd_init_tile(
                     opj_tcd_resolution::default(),
                 );
             }
-            (*l_tilec).resolutions = (*l_tilec).resolutions_storage.as_mut_ptr();
             (*l_tilec).resolutions_size = ((*l_tilec).resolutions_storage.len())
                 .wrapping_mul(size_of::<opj_tcd_resolution>())
                 as u32;
 
             let mut l_level_no = (*l_tilec).numresolutions;
-            let mut l_res = (*l_tilec).resolutions;
+            let mut l_res = (*l_tilec).resolutions_storage.as_mut_ptr();
             let mut l_step_size = (*l_tccp).stepsizes;
 
             let mut resno = 0;
@@ -1286,13 +1289,7 @@ pub fn opj_tcd_init_tile(
                             .wrapping_mul(size_of::<opj_tcd_precinct>())
                             as u32;
                     }
-                    (*l_band).precincts = if (*l_band).precincts_storage.is_empty() {
-                        ptr::null_mut()
-                    } else {
-                        (*l_band).precincts_storage.as_mut_ptr()
-                    };
-
-                    let mut l_current_precinct = (*l_band).precincts;
+                    let mut l_current_precinct = (*l_band).precincts_storage.as_mut_ptr();
                     let mut precno = 0;
                     while precno < l_nb_precincts {
                         let cbgxstart =
@@ -1507,13 +1504,11 @@ pub fn opj_tcd_init_decode_tile(
 
 /// Original C function: `opj_tcd_code_block_enc_allocate` (openjpeg/src/lib/openjp2/tcd.c:1283).
 pub fn opj_tcd_code_block_enc_allocate(p_code_block: &mut opj_tcd_cblk_enc) {
-    if p_code_block.layers.is_null() {
+    if p_code_block.layers_storage.is_empty() {
         p_code_block.layers_storage = vec![opj_tcd_layer::default(); 100];
-        p_code_block.layers = p_code_block.layers_storage.as_mut_ptr();
     }
-    if p_code_block.passes.is_null() {
+    if p_code_block.passes_storage.is_empty() {
         p_code_block.passes_storage = vec![opj_tcd_pass::default(); 100];
-        p_code_block.passes = p_code_block.passes_storage.as_mut_ptr();
     }
 }
 
@@ -1538,9 +1533,8 @@ pub fn opj_tcd_reinit_segment(seg: &mut opj_tcd_seg) {
 
 /// Original C function: `opj_tcd_code_block_dec_allocate` (openjpeg/src/lib/openjp2/tcd.c:1356).
 pub fn opj_tcd_code_block_dec_allocate(p_code_block: &mut opj_tcd_cblk_dec) {
-    if p_code_block.segs.is_null() {
+    if p_code_block.segs_storage.is_empty() {
         p_code_block.segs_storage = vec![opj_tcd_seg::default(); OPJ_J2K_DEFAULT_NB_SEGS as usize];
-        p_code_block.segs = p_code_block.segs_storage.as_mut_ptr();
         p_code_block.m_current_max_segs = OPJ_J2K_DEFAULT_NB_SEGS;
     } else {
         let l_segs_storage = core::mem::take(&mut p_code_block.segs_storage);
@@ -1550,7 +1544,6 @@ pub fn opj_tcd_code_block_dec_allocate(p_code_block: &mut opj_tcd_cblk_dec) {
 
         *p_code_block = opj_tcd_cblk_dec::default();
         p_code_block.segs_storage = l_segs_storage;
-        p_code_block.segs = p_code_block.segs_storage.as_mut_ptr();
         p_code_block.m_current_max_segs = l_current_max_segs;
         for seg in p_code_block
             .segs_storage
@@ -1560,11 +1553,6 @@ pub fn opj_tcd_code_block_dec_allocate(p_code_block: &mut opj_tcd_cblk_dec) {
             opj_tcd_reinit_segment(seg);
         }
         p_code_block.chunks_storage = l_chunks_storage;
-        p_code_block.chunks = if p_code_block.chunks_storage.is_empty() {
-            ptr::null_mut()
-        } else {
-            p_code_block.chunks_storage.as_mut_ptr()
-        };
         p_code_block.numchunksalloc = l_numchunksalloc;
     }
 }
@@ -1734,7 +1722,7 @@ pub fn opj_tcd_decode_tile(
                     .as_mut_ptr()
                     .add(compno as usize);
                 let l_res = (*tilec)
-                    .resolutions
+                    .resolutions_storage.as_mut_ptr()
                     .add(((*tilec).minimum_num_resolutions - 1) as usize);
                 if !p_tcd.used_component.is_empty() && !p_tcd.used_component[compno as usize] {
                     compno += 1;
@@ -1786,7 +1774,7 @@ pub fn opj_tcd_decode_tile(
 
                 let mut resno = 0;
                 while resno < (*tilec).numresolutions {
-                    let res = (*tilec).resolutions.add(resno as usize);
+                    let res = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize);
                     let shift = (*tilec).numresolutions - 1 - resno;
                     let scale = 1u64 << shift;
                     (*res).win_x0 = u64::from((*tilec).win_x0).div_ceil(scale) as u32;
@@ -1820,7 +1808,7 @@ pub fn opj_tcd_decode_tile(
                     .add(compno as usize);
                 let image_comp = (*p_tcd.image).comps.add(compno as usize);
                 let res = (*tilec)
-                    .resolutions
+                    .resolutions_storage.as_mut_ptr()
                     .add((*image_comp).resno_decoded as usize);
                 let w = ((*res).win_x1 - (*res).win_x0) as usize;
                 let h = ((*res).win_y1 - (*res).win_y0) as usize;

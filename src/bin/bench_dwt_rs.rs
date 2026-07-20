@@ -125,7 +125,6 @@ fn init_tilec(args: &Args) -> tcd::opj_tcd_tilecomp {
     tilec.data = tilec.data_storage.as_mut_ptr();
     tilec.data_size = tilec.data_storage.len() * std::mem::size_of::<i32>();
     tilec.data_size_needed = tilec.data_size;
-    tilec.resolutions = tilec.resolutions_storage.as_mut_ptr();
     tilec.resolutions_size = tilec.resolutions_storage.len() as u32;
     tilec
 }

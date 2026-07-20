@@ -2107,10 +2107,10 @@ pub fn opj_t1_clbl_decode_processor(
         let band = job.band;
         let tilec = job.tilec;
         let tile_w = ((*(*tilec)
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add((*tilec).minimum_num_resolutions as usize - 1))
         .x1 - (*(*tilec)
-            .resolutions
+            .resolutions_storage.as_mut_ptr()
             .add((*tilec).minimum_num_resolutions as usize - 1))
         .x0) as u32;
 
@@ -2167,11 +2167,11 @@ pub fn opj_t1_clbl_decode_processor(
         let mut x = (*cblk).x0 - (*band).x0;
         let mut y = (*cblk).y0 - (*band).y0;
         if ((*band).bandno & 1) != 0 {
-            let pres = (*tilec).resolutions.add(resno as usize - 1);
+            let pres = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize - 1);
             x += (*pres).x1 - (*pres).x0;
         }
         if ((*band).bandno & 2) != 0 {
-            let pres = (*tilec).resolutions.add(resno as usize - 1);
+            let pres = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize - 1);
             y += (*pres).y1 - (*pres).y0;
         }
 
@@ -2314,13 +2314,13 @@ pub fn opj_t1_decode_cblks(
 
         let mut resno = 0;
         while resno < (*tilec).minimum_num_resolutions {
-            let res = (*tilec).resolutions.add(resno as usize);
+            let res = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize);
             let mut bandno = 0;
             while bandno < (*res).numbands {
                 let band = (*res).bands.as_mut_ptr().add(bandno as usize);
                 let mut precno = 0;
                 while precno < (*res).pw * (*res).ph {
-                    let precinct = (*band).precincts.add(precno as usize);
+                    let precinct = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
 
                     if !tcd::opj_tcd_is_subband_area_of_interest(
                         &*tcd.tcp,
@@ -2486,7 +2486,7 @@ pub fn opj_t1_decode_cblk(
             let mut cblk_len: u32 = 0;
             let mut i = 0;
             while i < (*cblk).numchunks {
-                cblk_len = cblk_len.wrapping_add((*(*cblk).chunks.add(i as usize)).len);
+                cblk_len = cblk_len.wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().add(i as usize)).len);
                 i += 1;
             }
 
@@ -2506,7 +2506,7 @@ pub fn opj_t1_decode_cblk(
             cblk_len = 0;
             i = 0;
             while i < (*cblk).numchunks {
-                let chunk = (*cblk).chunks.add(i as usize);
+                let chunk = (*cblk).chunks_storage.as_mut_ptr().add(i as usize);
                 ptr::copy_nonoverlapping(
                     (*chunk).data,
                     cblkdata.add(cblk_len as usize),
@@ -2516,7 +2516,7 @@ pub fn opj_t1_decode_cblk(
                 i += 1;
             }
         } else if (*cblk).numchunks == 1 {
-            cblkdata = (*(*cblk).chunks).data;
+            cblkdata = (*(*cblk).chunks_storage.as_mut_ptr()).data;
         } else {
             return Ok(());
         }
@@ -2529,7 +2529,7 @@ pub fn opj_t1_decode_cblk(
         let mut pterm_has_remaining_bytes = false;
         let mut segno = 0;
         while segno < (*cblk).real_num_segs {
-            let seg = (*cblk).segs.add(segno as usize);
+            let seg = (*cblk).segs_storage.as_mut_ptr().add(segno as usize);
             let type_ = if bpno_plus_one <= (*cblk).numbps as i32 - 4
                 && passtype < 2
                 && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
@@ -2645,11 +2645,11 @@ pub fn opj_t1_cblk_encode_processor(
         let t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).expect("T1 TLS was just initialized");
 
         if ((*band).bandno & 1) != 0 {
-            let pres = (*tilec).resolutions.add(resno as usize - 1);
+            let pres = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize - 1);
             x += (*pres).x1 - (*pres).x0;
         }
         if ((*band).bandno & 2) != 0 {
-            let pres = (*tilec).resolutions.add(resno as usize - 1);
+            let pres = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize - 1);
             y += (*pres).y1 - (*pres).y0;
         }
 
@@ -2802,7 +2802,7 @@ pub fn opj_t1_encode_cblks(
 
             let mut resno: u32 = 0;
             while resno < (*tilec).numresolutions {
-                let res = (*tilec).resolutions.add(resno as usize);
+                let res = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize);
 
                 let mut bandno: u32 = 0;
                 while bandno < (*res).numbands {
@@ -2814,7 +2814,7 @@ pub fn opj_t1_encode_cblks(
 
                     let mut precno: u32 = 0;
                     while precno < (*res).pw * (*res).ph {
-                        let prc = (*band).precincts.add(precno as usize);
+                        let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
 
                         let mut cblkno: u32 = 0;
                         while cblkno < (*prc).cw * (*prc).ch {
@@ -2963,7 +2963,7 @@ pub fn opj_t1_encode_cblk(
 
         passno = 0;
         while bpno >= 0 {
-            let pass = (*cblk).passes.add(passno as usize);
+            let pass = (*cblk).passes_storage.as_mut_ptr().add(passno as usize);
             let type_ = if bpno < (*cblk).numbps as i32 - 4
                 && passtype < 2
                 && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
@@ -2973,7 +2973,7 @@ pub fn opj_t1_encode_cblk(
                 T1_TYPE_MQ
             };
 
-            if passno > 0 && (*(*cblk).passes.add(passno as usize - 1)).term != 0 {
+            if passno > 0 && (*(*cblk).passes_storage.as_mut_ptr().add(passno as usize - 1)).term != 0 {
                 if type_ == T1_TYPE_RAW {
                     mqc::opj_mqc_bypass_init_enc(&mut t1.mqc);
                 } else {
@@ -3053,7 +3053,7 @@ pub fn opj_t1_encode_cblk(
             passno = (*cblk).totalpasses;
             while passno > 0 {
                 passno -= 1;
-                let pass = (*cblk).passes.add(passno as usize);
+                let pass = (*cblk).passes_storage.as_mut_ptr().add(passno as usize);
                 if (*pass).rate > last_pass_rate {
                     (*pass).rate = last_pass_rate;
                 } else {
@@ -3064,7 +3064,7 @@ pub fn opj_t1_encode_cblk(
 
         passno = 0;
         while passno < (*cblk).totalpasses {
-            let pass = (*cblk).passes.add(passno as usize);
+            let pass = (*cblk).passes_storage.as_mut_ptr().add(passno as usize);
             debug_assert!((*pass).rate > 0);
             if *(*cblk).data.add((*pass).rate as usize - 1) == 0xff {
                 (*pass).rate -= 1;
@@ -3073,7 +3073,7 @@ pub fn opj_t1_encode_cblk(
                 - if passno == 0 {
                     0
                 } else {
-                    (*(*cblk).passes.add(passno as usize - 1)).rate
+                    (*(*cblk).passes_storage.as_mut_ptr().add(passno as usize - 1)).rate
                 };
             passno += 1;
         }

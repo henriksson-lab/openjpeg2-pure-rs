@@ -7737,12 +7737,12 @@ pub fn opj_j2k_update_image_data(
             (*l_img_comp_dest).resno_decoded = (*l_img_comp_src).resno_decoded;
 
             let l_res = (*l_tilec)
-                .resolutions
+                .resolutions_storage.as_mut_ptr()
                 .add((*l_img_comp_src).resno_decoded as usize);
             let (res_x0, res_y0, res_x1, res_y1, src_data_stride, p_src_data) =
                 if p_tcd.whole_tile_decoding {
                     let l_min_res = (*l_tilec)
-                        .resolutions
+                        .resolutions_storage.as_mut_ptr()
                         .add(((*l_tilec).minimum_num_resolutions - 1) as usize);
                     (
                         (*l_res).x0,

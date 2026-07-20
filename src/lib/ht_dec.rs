@@ -952,7 +952,7 @@ pub fn opj_t1_ht_decode_cblk(
         let mut cblk_len: u32 = 0;
         let mut i: u32 = 0;
         while i < (*cblk).numchunks {
-            cblk_len = cblk_len.wrapping_add((*(*cblk).chunks.offset(i as isize)).len);
+            cblk_len = cblk_len.wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().offset(i as isize)).len);
             i = i.wrapping_add(1);
         }
         let cblkdata: *mut u8;
@@ -966,37 +966,37 @@ pub fn opj_t1_ht_decode_cblk(
             let mut i_0: u32 = 0;
             while i_0 < (*cblk).numchunks {
                 ptr::copy_nonoverlapping(
-                    (*(*cblk).chunks.offset(i_0 as isize)).data,
+                    (*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).data,
                     cblkdata.offset(cblk_len as isize),
-                    (*(*cblk).chunks.offset(i_0 as isize)).len as usize,
+                    (*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).len as usize,
                 );
-                cblk_len = cblk_len.wrapping_add((*(*cblk).chunks.offset(i_0 as isize)).len);
+                cblk_len = cblk_len.wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).len);
                 i_0 = i_0.wrapping_add(1);
             }
         } else if (*cblk).numchunks == 1 {
-            cblkdata = (*(*cblk).chunks.offset(0)).data;
+            cblkdata = (*(*cblk).chunks_storage.as_mut_ptr().offset(0)).data;
         } else {
             return true;
         }
         let coded_data: *mut u8 = cblkdata;
         let decoded_data: *mut u32 = t1.data as *mut u32;
         let mut num_passes: u32 = if (*cblk).numsegs > 0 {
-            (*(*cblk).segs.offset(0)).real_num_passes
+            (*(*cblk).segs_storage.as_mut_ptr().offset(0)).real_num_passes
         } else {
             0
         };
         num_passes = num_passes.wrapping_add(if (*cblk).numsegs > 1 {
-            (*(*cblk).segs.offset(1)).real_num_passes
+            (*(*cblk).segs_storage.as_mut_ptr().offset(1)).real_num_passes
         } else {
             0
         });
         let lengths1: u32 = if num_passes > 0 {
-            (*(*cblk).segs.offset(0)).len
+            (*(*cblk).segs_storage.as_mut_ptr().offset(0)).len
         } else {
             0
         };
         let lengths2: u32 = if num_passes > 1 {
-            (*(*cblk).segs.offset(1)).len
+            (*(*cblk).segs_storage.as_mut_ptr().offset(1)).len
         } else {
             0
         };
