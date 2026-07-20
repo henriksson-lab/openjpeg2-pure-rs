@@ -146,7 +146,30 @@ pub struct opj_jp2 {
 }
 
 macro_rules! jp2_procedure {
-    ($procedure:ident, $function:ident) => {
+    ($procedure:ident, method $method:ident) => {
+        /// Zero-sized JP2 procedure command used in the container procedure pipeline.
+        struct $procedure;
+
+        impl function_list::Procedure<opj_jp2> for $procedure {
+            fn run(
+                &mut self,
+                codec: &mut opj_jp2,
+                stream: &mut dyn cio::CodecStream,
+                events: &mut dyn event::EventReporter,
+            ) -> Result<(), function_list::ProcedureError> {
+                // Some wrapped procedures are safe fns, others still `unsafe fn`;
+                // the block covers both, so unused_unsafe is expected for the safe ones.
+                #[allow(unused_unsafe)]
+                let ok = unsafe { codec.$method(stream, events) };
+                if ok {
+                    Ok(())
+                } else {
+                    Err(function_list::ProcedureError)
+                }
+            }
+        }
+    };
+    ($procedure:ident, fn $function:ident) => {
         /// Zero-sized JP2 procedure command used in the container procedure pipeline.
         struct $procedure;
 
@@ -171,14 +194,14 @@ macro_rules! jp2_procedure {
     };
 }
 
-jp2_procedure!(Jp2WriteJp2c, opj_jp2_write_jp2c);
-jp2_procedure!(Jp2ReadHeaderProcedure, opj_jp2_read_header_procedure);
-jp2_procedure!(Jp2DefaultValidation, opj_jp2_default_validation);
-jp2_procedure!(Jp2WriteJp, opj_jp2_write_jp);
-jp2_procedure!(Jp2WriteFtyp, opj_jp2_write_ftyp);
-jp2_procedure!(Jp2WriteJp2h, opj_jp2_write_jp2h);
-jp2_procedure!(JpipSkipIptr, opj_jpip_skip_iptr);
-jp2_procedure!(Jp2SkipJp2c, opj_jp2_skip_jp2c);
+jp2_procedure!(Jp2WriteJp2c, method write_jp2c);
+jp2_procedure!(Jp2ReadHeaderProcedure, method read_header_procedure);
+jp2_procedure!(Jp2DefaultValidation, method default_validation);
+jp2_procedure!(Jp2WriteJp, method write_jp);
+jp2_procedure!(Jp2WriteFtyp, method write_ftyp);
+jp2_procedure!(Jp2WriteJp2h, method write_jp2h);
+jp2_procedure!(JpipSkipIptr, fn opj_jpip_skip_iptr);
+jp2_procedure!(Jp2SkipJp2c, method skip_jp2c);
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -1064,12 +1087,14 @@ pub fn opj_jp2_read_colr(
     true
 }
 
+impl opj_jp2 {
 /// Original C function: `opj_jp2_apply_color_postprocessing` (openjpeg/src/lib/openjp2/jp2.c:1597).
-pub fn opj_jp2_apply_color_postprocessing(
-    jp2: &mut opj_jp2,
+pub fn apply_color_postprocessing(
+    &mut self,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     if !jp2.ignore_pclr_cmap_cdef {
         if !opj_jp2_check_color(p_image, &mut jp2.color, p_manager) {
             return false;
@@ -1096,12 +1121,13 @@ pub fn opj_jp2_apply_color_postprocessing(
 }
 
 /// Original C function: `opj_jp2_decode` (openjpeg/src/lib/openjp2/jp2.c:1631).
-pub fn opj_jp2_decode(
-    jp2: &mut opj_jp2,
+pub fn decode(
+    &mut self,
     p_stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_decode is still an unsafe function.
     let ok = { j2k::opj_j2k_decode(j2k, p_stream, p_image, p_manager) };
@@ -1112,15 +1138,16 @@ pub fn opj_jp2_decode(
         );
         return false;
     }
-    opj_jp2_apply_color_postprocessing(jp2, p_image, p_manager)
+    jp2.apply_color_postprocessing(p_image, p_manager)
 }
 
 /// Original C function: `opj_jp2_write_jp2h` (openjpeg/src/lib/openjp2/jp2.c:1650).
-pub fn opj_jp2_write_jp2h(
-    jp2: &mut opj_jp2,
+pub fn write_jp2h(
+    &mut self,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     let mut l_writers: [opj_jp2_img_header_writer_handler; 4] =
         core::array::from_fn(|_| opj_jp2_img_header_writer_handler::default());
     let mut l_jp2h_size = 8u32;
@@ -1199,11 +1226,12 @@ pub fn opj_jp2_write_jp2h(
 }
 
 /// Original C function: `opj_jp2_write_ftyp` (openjpeg/src/lib/openjp2/jp2.c:1757).
-pub fn opj_jp2_write_ftyp(
-    jp2: &mut opj_jp2,
+pub fn write_ftyp(
+    &mut self,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     let l_ftyp_size = 16 + 4 * jp2.numcl;
     let mut l_ftyp_data = vec![0u8; l_ftyp_size as usize];
 
@@ -1234,11 +1262,12 @@ pub fn opj_jp2_write_ftyp(
 }
 
 /// Original C function: `opj_jp2_write_jp2c` (openjpeg/src/lib/openjp2/jp2.c:1809).
-pub fn opj_jp2_write_jp2c(
-    jp2: &mut opj_jp2,
+pub fn write_jp2c(
+    &mut self,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     let mut l_data_header = [0u8; 8];
 
     let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
@@ -1268,11 +1297,12 @@ pub fn opj_jp2_write_jp2c(
 }
 
 /// Original C function: `opj_jp2_write_jp` (openjpeg/src/lib/openjp2/jp2.c:1847).
-pub fn opj_jp2_write_jp(
-    jp2: &mut opj_jp2,
+pub fn write_jp(
+    &mut self,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     let mut l_signature_data = [0u8; 12];
     let _ = jp2;
 
@@ -1284,7 +1314,8 @@ pub fn opj_jp2_write_jp(
 }
 
 /// Original C function: `opj_jp2_setup_decoder` (openjpeg/src/lib/openjp2/jp2.c:1879).
-pub fn opj_jp2_setup_decoder(jp2: &mut opj_jp2, parameters: &openjpeg::opj_dparameters) {
+pub fn setup_decoder(&mut self, parameters: &openjpeg::opj_dparameters) {
+    let jp2 = self;
     j2k::opj_j2k_setup_decoder(jp2.j2k.as_mut().unwrap().as_mut(), parameters);
     jp2.color.jp2_has_colr = 0;
     jp2.ignore_pclr_cmap_cdef =
@@ -1292,7 +1323,8 @@ pub fn opj_jp2_setup_decoder(jp2: &mut opj_jp2, parameters: &openjpeg::opj_dpara
 }
 
 /// Original C function: `opj_jp2_decoder_set_strict_mode` (openjpeg/src/lib/openjp2/jp2.c:1890).
-pub fn opj_jp2_decoder_set_strict_mode(jp2: &mut opj_jp2, strict: bool) {
+pub fn decoder_set_strict_mode(&mut self, strict: bool) {
+    let jp2 = self;
     j2k::opj_j2k_decoder_set_strict_mode(jp2.j2k.as_mut().unwrap().as_mut(), strict);
 }
 
@@ -1301,17 +1333,19 @@ pub fn opj_jp2_decoder_set_strict_mode(jp2: &mut opj_jp2, strict: bool) {
 /// # Safety
 ///
 /// `jp2.j2k` must point to the live J2K payload owned by this JP2 codec.
-pub fn opj_jp2_set_threads(jp2: &mut opj_jp2, num_threads: u32) -> Result<(), j2k::J2kThreadError> {
+pub fn set_threads(&mut self, num_threads: u32) -> Result<(), j2k::J2kThreadError> {
+    let jp2 = self;
     j2k::opj_j2k_set_threads(jp2.j2k.as_mut().unwrap().as_mut(), num_threads)
 }
 
 /// Original C function: `opj_jp2_setup_encoder` (openjpeg/src/lib/openjp2/jp2.c:1904).
-pub fn opj_jp2_setup_encoder(
-    jp2: &mut opj_jp2,
+pub fn setup_encoder(
+    &mut self,
     parameters: &mut openjpeg::opj_cparameters,
     image: &openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     unsafe {
         if image.numcomps < 1 || image.numcomps > 16384 {
             p_manager.emit(
@@ -1462,28 +1496,30 @@ pub fn opj_jp2_setup_encoder(
 }
 
 /// Original C function: `opj_jp2_encode` (openjpeg/src/lib/openjp2/jp2.c:2101).
-pub fn opj_jp2_encode(
-    jp2: &mut opj_jp2,
+pub fn encode(
+    &mut self,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_encode is still an unsafe function.
     j2k::opj_j2k_encode(j2k, stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_end_decompress` (openjpeg/src/lib/openjp2/jp2.c:2108).
-pub fn opj_jp2_end_decompress(
-    jp2: &mut opj_jp2,
+pub fn end_decompress(
+    &mut self,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    opj_jp2_setup_end_header_reading(jp2);
+    let jp2 = self;
+    jp2.setup_end_header_reading();
     let mut procedure_list = jp2
         .m_procedure_list
         .replace(function_list::ProcedureList::default())
         .unwrap();
-    let procedure_result = opj_jp2_exec(jp2, &mut procedure_list, cio, p_manager);
+    let procedure_result = jp2.exec(&mut procedure_list, cio, p_manager);
     jp2.m_procedure_list = Some(procedure_list);
     if procedure_result.is_err() {
         return false;
@@ -1492,12 +1528,13 @@ pub fn opj_jp2_end_decompress(
 }
 
 /// Original C function: `opj_jp2_end_compress` (openjpeg/src/lib/openjp2/jp2.c:2131).
-pub fn opj_jp2_end_compress(
-    jp2: &mut opj_jp2,
+pub fn end_compress(
+    &mut self,
     cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    opj_jp2_setup_end_header_writing(jp2);
+    let jp2 = self;
+    jp2.setup_end_header_writing();
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     if !j2k::opj_j2k_end_compress(j2k, cio, p_manager) {
         return false;
@@ -1506,18 +1543,20 @@ pub fn opj_jp2_end_compress(
         .m_procedure_list
         .replace(function_list::ProcedureList::default())
         .unwrap();
-    let ok = opj_jp2_exec(jp2, &mut procedure_list, cio, p_manager).is_ok();
+    let ok = jp2.exec(&mut procedure_list, cio, p_manager).is_ok();
     jp2.m_procedure_list = Some(procedure_list);
     ok
 }
 
 /// Original C function: `opj_jp2_setup_end_header_writing` (openjpeg/src/lib/openjp2/jp2.c:2154).
-pub fn opj_jp2_setup_end_header_writing(jp2: &mut opj_jp2) {
+pub fn setup_end_header_writing(&mut self) {
+    let jp2 = self;
     jp2.m_procedure_list.as_mut().unwrap().add(Jp2WriteJp2c);
 }
 
 /// Original C function: `opj_jp2_setup_end_header_reading` (openjpeg/src/lib/openjp2/jp2.c:2189).
-pub fn opj_jp2_setup_end_header_reading(jp2: &mut opj_jp2) {
+pub fn setup_end_header_reading(&mut self) {
+    let jp2 = self;
     jp2.m_procedure_list
         .as_mut()
         .unwrap()
@@ -1525,11 +1564,12 @@ pub fn opj_jp2_setup_end_header_reading(jp2: &mut opj_jp2) {
 }
 
 /// Original C function: `opj_jp2_default_validation` (openjpeg/src/lib/openjp2/jp2.c:2205).
-pub fn opj_jp2_default_validation(
-    jp2: &mut opj_jp2,
+pub fn default_validation(
+    &mut self,
     _cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     let mut l_is_valid = true;
 
     if jp2.jp2_state != JP2_STATE_NONE {
@@ -1588,11 +1628,12 @@ pub fn opj_jp2_default_validation(
 }
 
 /// Original C function: `opj_jp2_read_header_procedure` (openjpeg/src/lib/openjp2/jp2.c:2262).
-pub fn opj_jp2_read_header_procedure(
-    jp2: &mut opj_jp2,
+pub fn read_header_procedure(
+    &mut self,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     let mut l_last_data_size = 8u32;
     let mut l_current_data = vec![0u8; l_last_data_size as usize];
 
@@ -1714,12 +1755,13 @@ pub fn opj_jp2_read_header_procedure(
 }
 
 /// Original C function: `opj_jp2_exec` (openjpeg/src/lib/openjp2/jp2.c:2427).
-pub fn opj_jp2_exec(
-    jp2: &mut opj_jp2,
+pub fn exec(
+    &mut self,
     p_procedure_list: &mut function_list::ProcedureList<opj_jp2>,
     stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<(), Jp2ProcedureError> {
+    let jp2 = self;
     let mut result = Ok(());
 
     for mut procedure in p_procedure_list.procedures.drain(..) {
@@ -1732,29 +1774,30 @@ pub fn opj_jp2_exec(
 }
 
 /// Original C function: `opj_jp2_start_compress` (openjpeg/src/lib/openjp2/jp2.c:2459).
-pub fn opj_jp2_start_compress(
-    jp2: &mut opj_jp2,
+pub fn start_compress(
+    &mut self,
     stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    opj_jp2_setup_encoding_validation(jp2);
+    let jp2 = self;
+    jp2.setup_encoding_validation();
     let mut validation_list = jp2
         .m_validation_list
         .replace(function_list::ProcedureList::default())
         .unwrap();
-    let validation_result = opj_jp2_exec(jp2, &mut validation_list, stream, p_manager);
+    let validation_result = jp2.exec(&mut validation_list, stream, p_manager);
     jp2.m_validation_list = Some(validation_list);
     if validation_result.is_err() {
         return false;
     }
 
-    opj_jp2_setup_header_writing(jp2);
+    jp2.setup_header_writing();
     let mut procedure_list = jp2
         .m_procedure_list
         .replace(function_list::ProcedureList::default())
         .unwrap();
-    let procedure_result = opj_jp2_exec(jp2, &mut procedure_list, stream, p_manager);
+    let procedure_result = jp2.exec(&mut procedure_list, stream, p_manager);
     jp2.m_procedure_list = Some(procedure_list);
     if procedure_result.is_err() {
         return false;
@@ -1764,6 +1807,8 @@ pub fn opj_jp2_start_compress(
     // Safety: opj_j2k_start_compress is still an unsafe function.
     j2k::opj_j2k_start_compress(j2k, stream, p_image, p_manager)
 }
+}
+
 
 /// Original C function: `opj_jp2_find_handler` (openjpeg/src/lib/openjp2/jp2.c:2493).
 pub fn opj_jp2_find_handler(p_id: u32) -> Option<&'static opj_jp2_header_handler> {
@@ -1905,14 +1950,17 @@ pub fn opj_jp2_read_ftyp(
     true
 }
 
+impl opj_jp2 {
 /// Original C function: `opj_jp2_skip_jp2c` (openjpeg/src/lib/openjp2/jp2.c:2645).
-pub fn opj_jp2_skip_jp2c(
-    jp2: &mut opj_jp2,
+pub fn skip_jp2c(
+    &mut self,
     stream: &mut dyn cio::CodecStream,
     _p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let jp2 = self;
     jp2.j2k_codestream_offset = stream.stream_position().unwrap_or(0) as i64;
     stream.seek(SeekFrom::Current(8)).is_ok()
+}
 }
 
 /// Original C function: `opj_jpip_skip_iptr` (openjpeg/src/lib/openjp2/jp2.c:2663).
@@ -2061,21 +2109,23 @@ pub fn opj_jp2_read_boxhdr_char(
     Some(BoxHeaderRead { box_, bytes_read })
 }
 
+impl opj_jp2 {
 /// Original C function: `opj_jp2_read_header` (openjpeg/src/lib/openjp2/jp2.c:2836).
-pub fn opj_jp2_read_header(
+pub fn read_header(
+    &mut self,
     p_stream: &mut dyn cio::CodecStream,
-    jp2: &mut opj_jp2,
     p_manager: &mut dyn event::EventReporter,
 ) -> Option<Box<openjpeg::opj_image>> {
-    opj_jp2_setup_decoding_validation(jp2);
-    opj_jp2_setup_header_reading(jp2);
+    let jp2 = self;
+    jp2.setup_decoding_validation();
+    jp2.setup_header_reading();
 
     // Move each list out so exec can take &mut jp2 without aliasing the list.
     let mut validation_list = jp2
         .m_validation_list
         .replace(function_list::ProcedureList::default())
         .unwrap();
-    let validation_result = opj_jp2_exec(jp2, &mut validation_list, p_stream, p_manager);
+    let validation_result = jp2.exec(&mut validation_list, p_stream, p_manager);
     jp2.m_validation_list = Some(validation_list);
     if validation_result.is_err() {
         return None;
@@ -2085,7 +2135,7 @@ pub fn opj_jp2_read_header(
         .m_procedure_list
         .replace(function_list::ProcedureList::default())
         .unwrap();
-    let procedure_result = opj_jp2_exec(jp2, &mut procedure_list, p_stream, p_manager);
+    let procedure_result = jp2.exec(&mut procedure_list, p_stream, p_manager);
     jp2.m_procedure_list = Some(procedure_list);
     if procedure_result.is_err() {
         return None;
@@ -2120,7 +2170,8 @@ pub fn opj_jp2_read_header(
 }
 
 /// Original C function: `opj_jp2_setup_encoding_validation` (openjpeg/src/lib/openjp2/jp2.c:2907).
-pub fn opj_jp2_setup_encoding_validation(jp2: &mut opj_jp2) {
+pub fn setup_encoding_validation(&mut self) {
+    let jp2 = self;
     jp2.m_validation_list
         .as_mut()
         .unwrap()
@@ -2128,12 +2179,14 @@ pub fn opj_jp2_setup_encoding_validation(jp2: &mut opj_jp2) {
 }
 
 /// Original C function: `opj_jp2_setup_decoding_validation` (openjpeg/src/lib/openjp2/jp2.c:2923).
-pub fn opj_jp2_setup_decoding_validation(jp2: &mut opj_jp2) {
+pub fn setup_decoding_validation(&mut self) {
+    let jp2 = self;
     let _ = jp2;
 }
 
 /// Original C function: `opj_jp2_setup_header_writing` (openjpeg/src/lib/openjp2/jp2.c:2938).
-pub fn opj_jp2_setup_header_writing(jp2: &mut opj_jp2) {
+pub fn setup_header_writing(&mut self) {
+    let jp2 = self;
     jp2.m_procedure_list.as_mut().unwrap().add(Jp2WriteJp);
     jp2.m_procedure_list.as_mut().unwrap().add(Jp2WriteFtyp);
     jp2.m_procedure_list.as_mut().unwrap().add(Jp2WriteJp2h);
@@ -2144,7 +2197,8 @@ pub fn opj_jp2_setup_header_writing(jp2: &mut opj_jp2) {
 }
 
 /// Original C function: `opj_jp2_setup_header_reading` (openjpeg/src/lib/openjp2/jp2.c:2973).
-pub fn opj_jp2_setup_header_reading(jp2: &mut opj_jp2) {
+pub fn setup_header_reading(&mut self) {
+    let jp2 = self;
     jp2.m_procedure_list
         .as_mut()
         .unwrap()
@@ -2152,55 +2206,59 @@ pub fn opj_jp2_setup_header_reading(jp2: &mut opj_jp2) {
 }
 
 /// Original C function: `opj_jp2_read_tile_header` (openjpeg/src/lib/openjp2/jp2.c:2990).
-pub fn opj_jp2_read_tile_header(
-    p_jp2: &mut opj_jp2,
+pub fn read_tile_header(
+    &mut self,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> Result<openjpeg::TileHeader, ()> {
+    let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_read_tile_header is still an unsafe function.
     j2k::opj_j2k_read_tile_header(j2k, true, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_write_tile` (openjpeg/src/lib/openjp2/jp2.c:3014).
-pub fn opj_jp2_write_tile(
-    p_jp2: &mut opj_jp2,
+pub fn write_tile(
+    &mut self,
     p_tile_index: u32,
     p_data: &[u8],
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_write_tile is still an unsafe function.
     j2k::opj_j2k_write_tile(j2k, p_tile_index, p_data, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_decode_tile` (openjpeg/src/lib/openjp2/jp2.c:3027).
-pub fn opj_jp2_decode_tile(
-    p_jp2: &mut opj_jp2,
+pub fn decode_tile(
+    &mut self,
     p_tile_index: u32,
     p_data: Option<&mut [u8]>,
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_decode_tile is still an unsafe function.
     j2k::opj_j2k_decode_tile(j2k, p_tile_index, p_data, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_set_decoded_components` (openjpeg/src/lib/openjp2/jp2.c:3107).
-pub fn opj_jp2_set_decoded_components(
-    p_jp2: &mut opj_jp2,
+pub fn set_decoded_components(
+    &mut self,
     comps_indices: &[u32],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     j2k::opj_j2k_set_decoded_components(j2k, comps_indices, p_manager)
 }
 
 /// Original C function: `opj_jp2_set_decode_area` (openjpeg/src/lib/openjp2/jp2.c:3117).
-pub fn opj_jp2_set_decode_area(
-    p_jp2: &mut opj_jp2,
+pub fn set_decode_area(
+    &mut self,
     p_image: &mut openjpeg::opj_image,
     p_start_x: i32,
     p_start_y: i32,
@@ -2208,6 +2266,7 @@ pub fn opj_jp2_set_decode_area(
     p_end_y: i32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_set_decode_area is still an unsafe function.
     {
@@ -2218,13 +2277,14 @@ pub fn opj_jp2_set_decode_area(
 }
 
 /// Original C function: `opj_jp2_get_tile` (openjpeg/src/lib/openjp2/jp2.c:3128).
-pub fn opj_jp2_get_tile(
-    p_jp2: &mut opj_jp2,
+pub fn get_tile(
+    &mut self,
     p_stream: &mut dyn cio::CodecStream,
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
     tile_index: u32,
 ) -> bool {
+    let p_jp2 = self;
     p_manager.emit(
         event::EventKind::Warning,
         "JP2 boxes after the codestream will not be read by this function.",
@@ -2239,11 +2299,11 @@ pub fn opj_jp2_get_tile(
         );
         return false;
     }
-    opj_jp2_apply_color_postprocessing(p_jp2, p_image, p_manager)
+    p_jp2.apply_color_postprocessing(p_image, p_manager)
 }
 
 /// Original C function: `opj_jp2_create` (openjpeg/src/lib/openjp2/jp2.c:3155).
-pub fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
+pub fn create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
     let mut jp2 = Box::new(opj_jp2::default());
 
     // Safety: the j2k create functions are still unsafe.
@@ -2262,6 +2322,7 @@ pub fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
     jp2.m_procedure_list = Some(function_list::ProcedureList::default());
 
     Some(jp2)
+}
 }
 
 /// Original C function: `jp2_dump` (openjpeg/src/lib/openjp2/jp2.c:3197).
@@ -2283,25 +2344,29 @@ pub fn jp2_get_cstr_info(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_in
     j2k::j2k_get_cstr_info(j2k)
 }
 
+impl opj_jp2 {
 /// Original C function: `opj_jp2_set_decoded_resolution_factor` (openjpeg/src/lib/openjp2/jp2.c:3217).
-pub fn opj_jp2_set_decoded_resolution_factor(
-    p_jp2: &mut opj_jp2,
+pub fn set_decoded_resolution_factor(
+    &mut self,
     res_factor: u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     j2k::opj_j2k_set_decoded_resolution_factor(j2k, res_factor, p_manager)
 }
 
 /// Original C function: `opj_jp2_encoder_set_extra_options` (openjpeg/src/lib/openjp2/jp2.c:3226).
-pub fn opj_jp2_encoder_set_extra_options(
-    p_jp2: &mut opj_jp2,
+pub fn encoder_set_extra_options(
+    &mut self,
     p_options: &[&str],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
+    let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_encoder_set_extra_options is still an unsafe function.
     j2k::opj_j2k_encoder_set_extra_options(j2k, p_options, p_manager)
+}
 }
 
 /// Original C function: `opj_jpip_write_iptr` (openjpeg/src/lib/openjp2/jp2.c:3239).

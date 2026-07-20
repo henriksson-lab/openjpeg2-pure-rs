@@ -70,7 +70,7 @@ impl Decoder {
                 j2k::opj_j2k_create_decompress().ok_or(Error::CodecCreation)?,
             ),
             Format::Jp2 => {
-                CodecPayload::Jp2(jp2::opj_jp2_create(true).ok_or(Error::CodecCreation)?)
+                CodecPayload::Jp2(jp2::opj_jp2::create(true).ok_or(Error::CodecCreation)?)
             }
         };
         Ok(Decoder {

@@ -646,7 +646,7 @@ pub fn opj_codec_set_threads(
 
     match &mut p_codec.codec {
         CodecPayload::J2k(j2k) => j2k::opj_j2k_set_threads(j2k.as_mut(), num_threads as u32),
-        CodecPayload::Jp2(jp2) => jp2::opj_jp2_set_threads(jp2.as_mut(), num_threads as u32),
+        CodecPayload::Jp2(jp2) => jp2.as_mut().set_threads(num_threads as u32),
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     }
     .map_err(|_| OpenJpegError::ThreadSetupFailed)
@@ -673,7 +673,7 @@ pub fn opj_setup_decoder(
             Ok(())
         }
         CodecPayload::Jp2(jp2) => {
-            jp2::opj_jp2_setup_decoder(jp2.as_mut(), parameters);
+            jp2.as_mut().setup_decoder(parameters);
             Ok(())
         }
         CodecPayload::None => Err(OpenJpegError::MissingCodec),
@@ -701,7 +701,7 @@ pub fn opj_decoder_set_strict_mode(
             Ok(())
         }
         CodecPayload::Jp2(jp2) => {
-            jp2::opj_jp2_decoder_set_strict_mode(jp2.as_mut(), strict);
+            jp2.as_mut().decoder_set_strict_mode(strict);
             Ok(())
         }
         CodecPayload::None => Err(OpenJpegError::MissingCodec),
@@ -728,7 +728,7 @@ pub fn opj_read_header(
             j2k::opj_j2k_read_header(p_stream, j2k.as_mut(), &mut *l_codec.m_event_reporter)
         }
         CodecPayload::Jp2(jp2) => {
-            jp2::opj_jp2_read_header(p_stream, jp2.as_mut(), &mut *l_codec.m_event_reporter)
+            jp2.as_mut().read_header(p_stream, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
@@ -766,8 +766,7 @@ pub fn opj_set_decoded_components(
             comps_indices,
             &mut *l_codec.m_event_reporter,
         ),
-        CodecPayload::Jp2(jp2) => jp2::opj_jp2_set_decoded_components(
-            jp2.as_mut(),
+        CodecPayload::Jp2(jp2) => jp2.as_mut().set_decoded_components(
             comps_indices,
             &mut *l_codec.m_event_reporter,
         ),
@@ -806,8 +805,7 @@ pub fn opj_decode(
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; stream/image references are
             // converted only for the remaining translated JP2 boundary.
-            jp2::opj_jp2_decode(
-                jp2.as_mut(),
+            jp2.as_mut().decode(
                 p_stream,
                 p_image,
                 &mut *l_codec.m_event_reporter,
@@ -853,8 +851,7 @@ pub fn opj_set_decode_area(
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; the image reference is
             // converted only for the remaining translated JP2 boundary.
-            jp2::opj_jp2_set_decode_area(
-                jp2.as_mut(),
+            jp2.as_mut().set_decode_area(
                 p_image,
                 p_start_x,
                 p_start_y,
@@ -891,7 +888,7 @@ pub fn opj_read_tile_header(
         }
         .map_err(|()| OpenJpegError::TileHeaderReadFailed),
         CodecPayload::Jp2(jp2) => {
-            jp2::opj_jp2_read_tile_header(jp2.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
+            jp2.as_mut().read_tile_header(p_stream, &mut *l_codec.m_event_reporter)
         }
         .map_err(|()| OpenJpegError::TileHeaderReadFailed),
         CodecPayload::None => Err(OpenJpegError::MissingCodec),
@@ -925,8 +922,7 @@ pub fn opj_decode_tile_data(
         CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
-            jp2::opj_jp2_decode_tile(
-                jp2.as_mut(),
+            jp2.as_mut().decode_tile(
                 p_tile_index,
                 Some(p_data),
                 p_stream,
@@ -969,8 +965,7 @@ pub fn opj_get_decoded_tile(
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; stream/image references are
             // converted only for the remaining translated JP2 boundary.
-            jp2::opj_jp2_get_tile(
-                jp2.as_mut(),
+            jp2.as_mut().get_tile(
                 p_stream,
                 p_image,
                 &mut *l_codec.m_event_reporter,
@@ -999,8 +994,7 @@ pub fn opj_set_decoded_resolution_factor(
         CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private` until destruction.
-            jp2::opj_jp2_set_decoded_resolution_factor(
-                jp2.as_mut(),
+            jp2.as_mut().set_decoded_resolution_factor(
                 res_factor,
                 &mut *l_codec.m_event_reporter,
             )
@@ -1092,8 +1086,7 @@ pub fn opj_setup_encoder(
         CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private` until destruction.
-            jp2::opj_jp2_setup_encoder(
-                jp2.as_mut(),
+            jp2.as_mut().setup_encoder(
                 parameters,
                 p_image,
                 &mut *l_codec.m_event_reporter,
@@ -1131,8 +1124,7 @@ pub fn opj_encoder_set_extra_options(
         CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
-            jp2::opj_jp2_encoder_set_extra_options(
-                jp2.as_mut(),
+            jp2.as_mut().encoder_set_extra_options(
                 options,
                 &mut *l_codec.m_event_reporter,
             )
@@ -1169,8 +1161,7 @@ pub fn opj_start_compress(
                 &mut *l_codec.m_event_reporter,
             )
         },
-        CodecPayload::Jp2(jp2) => jp2::opj_jp2_start_compress(
-            jp2.as_mut(),
+        CodecPayload::Jp2(jp2) => jp2.as_mut().start_compress(
             p_stream,
             p_image,
             &mut *l_codec.m_event_reporter,
@@ -1205,7 +1196,7 @@ pub fn opj_encode(
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`; the stream reference is converted
             // only for the remaining translated JP2 boundary.
-            jp2::opj_jp2_encode(jp2.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
+            jp2.as_mut().encode(p_stream, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
@@ -1229,7 +1220,7 @@ pub fn opj_end_compress(
             j2k::opj_j2k_end_compress(j2k.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::Jp2(jp2) => {
-            jp2::opj_jp2_end_compress(jp2.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
+            jp2.as_mut().end_compress(p_stream, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
@@ -1251,7 +1242,7 @@ pub fn opj_end_decompress(
     let ended = match &mut l_codec.codec {
         CodecPayload::J2k(_) => j2k::opj_j2k_end_decompress(),
         CodecPayload::Jp2(jp2) => {
-            jp2::opj_jp2_end_decompress(jp2.as_mut(), p_stream, &mut *l_codec.m_event_reporter)
+            jp2.as_mut().end_decompress(p_stream, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
@@ -1338,8 +1329,7 @@ pub fn opj_write_tile(
         CodecPayload::Jp2(jp2) => {
             // Safety: codec payloads are created by the OpenJPEG constructors and
             // remain owned by `opj_codec_private`.
-            jp2::opj_jp2_write_tile(
-                jp2.as_mut(),
+            jp2.as_mut().write_tile(
                 p_tile_index,
                 p_data,
                 p_stream,
