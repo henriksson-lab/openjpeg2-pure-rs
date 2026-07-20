@@ -52,16 +52,16 @@ pub struct T2<'a> {
 pub fn opj_t2_putcommacode(bio: &mut bio::Bio<'_>, mut n: i32) -> Result<(), bio::BioError> {
     n -= 1;
     while n >= 0 {
-        bio::opj_bio_putbit(bio, 1)?;
+        bio.putbit(1)?;
         n -= 1;
     }
-    bio::opj_bio_putbit(bio, 0)
+    bio.putbit(0)
 }
 
 /// Original C function: `opj_t2_getcommacode` (openjpeg/src/lib/openjp2/t2.c:175).
 pub fn opj_t2_getcommacode(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError> {
     let mut n = 0;
-    while bio::opj_bio_read(bio, 1)? != 0 {
+    while bio.read(1)? != 0 {
         n += 1;
     }
     Ok(n)
@@ -70,15 +70,15 @@ pub fn opj_t2_getcommacode(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError>
 /// Original C function: `opj_t2_putnumpasses` (openjpeg/src/lib/openjp2/t2.c:184).
 pub fn opj_t2_putnumpasses(bio: &mut bio::Bio<'_>, n: u32) -> Result<(), bio::BioError> {
     if n == 1 {
-        bio::opj_bio_putbit(bio, 0)
+        bio.putbit(0)
     } else if n == 2 {
-        bio::opj_bio_write(bio, 2, 2)
+        bio.write(2, 2)
     } else if n <= 5 {
-        bio::opj_bio_write(bio, 0xc | (n - 3), 4)
+        bio.write(0xc | (n - 3), 4)
     } else if n <= 36 {
-        bio::opj_bio_write(bio, 0x1e0 | (n - 6), 9)
+        bio.write(0x1e0 | (n - 6), 9)
     } else if n <= 164 {
-        bio::opj_bio_write(bio, 0xff80 | (n - 37), 16)
+        bio.write(0xff80 | (n - 37), 16)
     } else {
         Ok(())
     }
@@ -86,20 +86,20 @@ pub fn opj_t2_putnumpasses(bio: &mut bio::Bio<'_>, n: u32) -> Result<(), bio::Bi
 
 /// Original C function: `opj_t2_getnumpasses` (openjpeg/src/lib/openjp2/t2.c:199).
 pub fn opj_t2_getnumpasses(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError> {
-    if bio::opj_bio_read(bio, 1)? == 0 {
+    if bio.read(1)? == 0 {
         Ok(1)
-    } else if bio::opj_bio_read(bio, 1)? == 0 {
+    } else if bio.read(1)? == 0 {
         Ok(2)
     } else {
-        let mut n = bio::opj_bio_read(bio, 2)?;
+        let mut n = bio.read(2)?;
         if n != 3 {
             Ok(3 + n)
         } else {
-            n = bio::opj_bio_read(bio, 5)?;
+            n = bio.read(5)?;
             if n != 31 {
                 Ok(6 + n)
             } else {
-                Ok(37 + bio::opj_bio_read(bio, 7)?)
+                Ok(37 + bio.read(7)?)
             }
         }
     }
@@ -541,8 +541,8 @@ pub fn opj_t2_encode_packet(
                         return Err(T2Error::InvalidPrecinct);
                     }
                     let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
-                    tgt::opj_tgt_reset((*prc).incltree.as_mut().unwrap());
-                    tgt::opj_tgt_reset((*prc).imsbtree.as_mut().unwrap());
+                    (*prc).incltree.as_mut().unwrap().reset();
+                    (*prc).imsbtree.as_mut().unwrap().reset();
                     let l_nb_blocks = (*prc).cw * (*prc).ch;
                     let mut cblk = match (*prc).cblks {
                         tcd::TcdCblks::Enc(cblks) => cblks,
@@ -551,8 +551,7 @@ pub fn opj_t2_encode_packet(
                     let mut cblkno = 0;
                     while cblkno < l_nb_blocks {
                         (*cblk).numpasses = 0;
-                        tgt::opj_tgt_setvalue(
-                            (*prc).imsbtree.as_mut().unwrap(),
+                        (*prc).imsbtree.as_mut().unwrap().setvalue(
                             cblkno,
                             (*band).numbps - (*cblk).numbps as i32,
                         );
@@ -572,7 +571,7 @@ pub fn opj_t2_encode_packet(
             core::slice::from_raw_parts_mut(c, length as usize)
         };
         let mut bio = bio::Bio::encoder(bio_header);
-        if bio::opj_bio_putbit(&mut bio, if packet_empty { 0 } else { 1 }).is_err() {
+        if bio.putbit(if packet_empty { 0 } else { 1 }).is_err() {
             return Err(T2Error::PacketHeader);
         }
 
@@ -597,8 +596,7 @@ pub fn opj_t2_encode_packet(
                 while cblkno < l_nb_blocks {
                     let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
                     if (*cblk).numpasses == 0 && (*layer).numpasses != 0 {
-                        tgt::opj_tgt_setvalue(
-                            (*prc).incltree.as_mut().unwrap(),
+                        (*prc).incltree.as_mut().unwrap().setvalue(
                             cblkno,
                             layno as i32,
                         );
@@ -619,9 +617,8 @@ pub fn opj_t2_encode_packet(
                     let mut len = 0u32;
 
                     if (*cblk).numpasses == 0 {
-                        if tgt::opj_tgt_encode(
+                        if (*prc).incltree.as_mut().unwrap().encode(
                             &mut bio,
-                            (*prc).incltree.as_mut().unwrap(),
                             cblkno,
                             (layno + 1) as i32,
                         )
@@ -629,7 +626,7 @@ pub fn opj_t2_encode_packet(
                         {
                             return Err(T2Error::PacketHeader);
                         }
-                    } else if bio::opj_bio_putbit(&mut bio, ((*layer).numpasses != 0) as u32)
+                    } else if bio.putbit(((*layer).numpasses != 0) as u32)
                         .is_err()
                     {
                         return Err(T2Error::PacketHeader);
@@ -643,9 +640,8 @@ pub fn opj_t2_encode_packet(
 
                     if (*cblk).numpasses == 0 {
                         (*cblk).numlenbits = 3;
-                        if tgt::opj_tgt_encode(
+                        if (*prc).imsbtree.as_mut().unwrap().encode(
                             &mut bio,
-                            (*prc).imsbtree.as_mut().unwrap(),
                             cblkno,
                             999,
                         )
@@ -691,12 +687,12 @@ pub fn opj_t2_encode_packet(
                         if (*pass).term != 0
                             || passno == ((*cblk).numpasses + (*layer).numpasses) - 1
                         {
-                            if bio::opj_bio_write(
-                                &mut bio,
-                                len,
-                                (*cblk).numlenbits + nump.checked_ilog2().unwrap_or(0),
-                            )
-                            .is_err()
+                            if bio
+                                .write(
+                                    len,
+                                    (*cblk).numlenbits + nump.checked_ilog2().unwrap_or(0),
+                                )
+                                .is_err()
                             {
                                 return Err(T2Error::PacketHeader);
                             }
@@ -717,7 +713,7 @@ pub fn opj_t2_encode_packet(
         if bio::opj_bio_flush(&mut bio).is_err() {
             return Err(T2Error::PacketHeader);
         }
-        let l_nb_bytes = bio::opj_bio_numbytes(&bio) as u32;
+        let l_nb_bytes = bio.numbytes() as u32;
         c = c.add(l_nb_bytes as usize);
         length -= l_nb_bytes;
 
@@ -881,8 +877,8 @@ pub fn read_packet_header(
                         return Err(T2Error::PacketHeader);
                     }
                     let l_prc = (*l_band).precincts_storage.as_mut_ptr().add(p_pi.precno as usize);
-                    tgt::opj_tgt_reset((*l_prc).incltree.as_mut().unwrap());
-                    tgt::opj_tgt_reset((*l_prc).imsbtree.as_mut().unwrap());
+                    (*l_prc).incltree.as_mut().unwrap().reset();
+                    (*l_prc).imsbtree.as_mut().unwrap().reset();
                     let mut l_cblk = match (*l_prc).cblks {
                         tcd::TcdCblks::Dec(cblks) => cblks,
                         _ => ptr::null_mut(),
@@ -951,7 +947,7 @@ pub fn read_packet_header(
             core::slice::from_raw_parts_mut(l_header_data, *l_modified_length_ptr as usize)
         };
         let mut l_bio = bio::Bio::decoder(l_bio_header);
-        let l_present = match bio::opj_bio_read(&mut l_bio, 1) {
+        let l_present = match l_bio.read(1) {
             Ok(value) => value,
             Err(_) => return Err(T2Error::PacketHeader),
         };
@@ -959,7 +955,7 @@ pub fn read_packet_header(
             if bio::opj_bio_inalign(&mut l_bio).is_err() {
                 return Err(T2Error::PacketHeader);
             }
-            l_header_data = l_header_data.add(bio::opj_bio_numbytes(&l_bio) as usize);
+            l_header_data = l_header_data.add(l_bio.numbytes() as usize);
             if (p_tcp.csty & J2K_CP_CSTY_EPH) != 0 {
                 if (*l_modified_length_ptr - l_header_data.offset_from(*l_header_data_start) as u32)
                     < 2
@@ -1004,9 +1000,8 @@ pub fn read_packet_header(
             let mut cblkno = 0;
             while cblkno < l_nb_code_blocks {
                 let l_included = if (*l_cblk).numsegs == 0 {
-                    match tgt::opj_tgt_decode(
+                    match (*l_prc).incltree.as_mut().unwrap().decode(
                         &mut l_bio,
-                        (*l_prc).incltree.as_mut().unwrap(),
                         cblkno,
                         (p_pi.layno + 1) as i32,
                     ) {
@@ -1014,7 +1009,7 @@ pub fn read_packet_header(
                         Err(_) => return Err(T2Error::PacketHeader),
                     }
                 } else {
-                    match bio::opj_bio_read(&mut l_bio, 1) {
+                    match l_bio.read(1) {
                         Ok(value) => value != 0,
                         Err(_) => return Err(T2Error::PacketHeader),
                     }
@@ -1029,9 +1024,8 @@ pub fn read_packet_header(
 
                 if (*l_cblk).numsegs == 0 {
                     let mut i = 0;
-                    while !match tgt::opj_tgt_decode(
+                    while !match (*l_prc).imsbtree.as_mut().unwrap().decode(
                         &mut l_bio,
-                        (*l_prc).imsbtree.as_mut().unwrap(),
                         cblkno,
                         i as i32,
                     ) {
@@ -1090,7 +1084,7 @@ pub fn read_packet_header(
                         );
                         return Err(T2Error::PacketHeader);
                     }
-                    (*seg).newlen = match bio::opj_bio_read(&mut l_bio, bit_number) {
+                    (*seg).newlen = match l_bio.read(bit_number) {
                         Ok(value) => value,
                         Err(_) => return Err(T2Error::PacketHeader),
                     };
@@ -1111,7 +1105,7 @@ pub fn read_packet_header(
         if bio::opj_bio_inalign(&mut l_bio).is_err() {
             return Err(T2Error::PacketHeader);
         }
-        l_header_data = l_header_data.add(bio::opj_bio_numbytes(&l_bio) as usize);
+        l_header_data = l_header_data.add(l_bio.numbytes() as usize);
 
         if (p_tcp.csty & J2K_CP_CSTY_EPH) != 0 {
             if (*l_modified_length_ptr - l_header_data.offset_from(*l_header_data_start) as u32) < 2

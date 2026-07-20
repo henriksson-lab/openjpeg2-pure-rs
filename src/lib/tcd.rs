@@ -1250,33 +1250,33 @@ pub fn opj_tcd_init_tile(
                         }
 
                         if (*l_current_precinct).incltree.is_none() {
-                            (*l_current_precinct).incltree = tgt::opj_tgt_create(
+                            (*l_current_precinct).incltree = tgt::TgtTree::create(
                                 (*l_current_precinct).cw,
                                 (*l_current_precinct).ch,
                             )
                             .ok();
-                        } else if tgt::opj_tgt_init(
-                            (*l_current_precinct).incltree.as_mut().unwrap(),
-                            (*l_current_precinct).cw,
-                            (*l_current_precinct).ch,
-                        )
-                        .is_err()
+                        } else if (*l_current_precinct)
+                            .incltree
+                            .as_mut()
+                            .unwrap()
+                            .init((*l_current_precinct).cw, (*l_current_precinct).ch)
+                            .is_err()
                         {
                             (*l_current_precinct).incltree = None;
                         }
 
                         if (*l_current_precinct).imsbtree.is_none() {
-                            (*l_current_precinct).imsbtree = tgt::opj_tgt_create(
+                            (*l_current_precinct).imsbtree = tgt::TgtTree::create(
                                 (*l_current_precinct).cw,
                                 (*l_current_precinct).ch,
                             )
                             .ok();
-                        } else if tgt::opj_tgt_init(
-                            (*l_current_precinct).imsbtree.as_mut().unwrap(),
-                            (*l_current_precinct).cw,
-                            (*l_current_precinct).ch,
-                        )
-                        .is_err()
+                        } else if (*l_current_precinct)
+                            .imsbtree
+                            .as_mut()
+                            .unwrap()
+                            .init((*l_current_precinct).cw, (*l_current_precinct).ch)
+                            .is_err()
                         {
                             (*l_current_precinct).imsbtree = None;
                         }

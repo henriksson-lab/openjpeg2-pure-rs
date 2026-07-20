@@ -29,8 +29,9 @@ pub enum TgtError {
     EmptyTree,
 }
 
+impl TgtTree {
 /// Original C function: `opj_tgt_create` (openjpeg/src/lib/openjp2/tgt.c:48).
-pub fn opj_tgt_create(numleafsh: u32, numleafsv: u32) -> Result<Box<TgtTree>, TgtError> {
+pub fn create(numleafsh: u32, numleafsv: u32) -> Result<Box<TgtTree>, TgtError> {
     let mut nplh = [0u32; 32];
     let mut nplv = [0u32; 32];
     let mut numlvls = 0usize;
@@ -84,7 +85,7 @@ pub fn opj_tgt_create(numleafsh: u32, numleafsv: u32) -> Result<Box<TgtTree>, Tg
             }
         }
         tree.nodes[node].parent = None;
-        opj_tgt_reset(&mut tree);
+        tree.reset();
     }
 
     if tree.numnodes == 0 {
@@ -95,49 +96,45 @@ pub fn opj_tgt_create(numleafsh: u32, numleafsv: u32) -> Result<Box<TgtTree>, Tg
 }
 
 /// Original C function: `opj_tgt_init` (openjpeg/src/lib/openjp2/tgt.c:136).
-pub fn opj_tgt_init(
-    tree: &mut TgtTree,
-    p_num_leafs_h: u32,
-    p_num_leafs_v: u32,
-) -> Result<(), TgtError> {
+pub fn init(&mut self, p_num_leafs_h: u32, p_num_leafs_v: u32) -> Result<(), TgtError> {
     let mut l_nplh = [0u32; 32];
     let mut l_nplv = [0u32; 32];
 
-    if tree.numleafsh != p_num_leafs_h || tree.numleafsv != p_num_leafs_v {
-        tree.numleafsh = p_num_leafs_h;
-        tree.numleafsv = p_num_leafs_v;
+    if self.numleafsh != p_num_leafs_h || self.numleafsv != p_num_leafs_v {
+        self.numleafsh = p_num_leafs_h;
+        self.numleafsv = p_num_leafs_v;
 
         let mut l_num_levels = 0usize;
         l_nplh[0] = p_num_leafs_h;
         l_nplv[0] = p_num_leafs_v;
-        tree.numnodes = 0;
+        self.numnodes = 0;
         loop {
             let n = l_nplh[l_num_levels] * l_nplv[l_num_levels];
             l_nplh[l_num_levels + 1] = l_nplh[l_num_levels].div_ceil(2);
             l_nplv[l_num_levels + 1] = l_nplv[l_num_levels].div_ceil(2);
-            tree.numnodes = tree.numnodes.wrapping_add(n);
+            self.numnodes = self.numnodes.wrapping_add(n);
             l_num_levels += 1;
             if n <= 1 {
                 break;
             }
         }
 
-        if tree.numnodes != 0 {
-            tree.nodes
-                .resize(tree.numnodes as usize, TgtNode::default());
+        if self.numnodes != 0 {
+            self.nodes
+                .resize(self.numnodes as usize, TgtNode::default());
 
             let mut l_node = 0usize;
-            let mut l_parent_node = (tree.numleafsh * tree.numleafsv) as usize;
+            let mut l_parent_node = (self.numleafsh * self.numleafsv) as usize;
             let mut l_parent_node0 = l_parent_node;
 
             for i in 0..l_num_levels - 1 {
                 for j in 0..l_nplv[i] {
                     let width = l_nplh[i] as usize;
                     for k in (0..width).step_by(2) {
-                        tree.nodes[l_node].parent = Some(l_parent_node);
+                        self.nodes[l_node].parent = Some(l_parent_node);
                         l_node += 1;
                         if k + 1 < width {
-                            tree.nodes[l_node].parent = Some(l_parent_node);
+                            self.nodes[l_node].parent = Some(l_parent_node);
                             l_node += 1;
                         }
                         l_parent_node += 1;
@@ -150,12 +147,12 @@ pub fn opj_tgt_init(
                     }
                 }
             }
-            tree.nodes[l_node].parent = None;
+            self.nodes[l_node].parent = None;
         }
     }
-    opj_tgt_reset(tree);
+    self.reset();
 
-    if tree.numnodes == 0 {
+    if self.numnodes == 0 {
         Err(TgtError::EmptyTree)
     } else {
         Ok(())
@@ -163,8 +160,8 @@ pub fn opj_tgt_init(
 }
 
 /// Original C function: `opj_tgt_reset` (openjpeg/src/lib/openjp2/tgt.c:236).
-pub fn opj_tgt_reset(tree: &mut TgtTree) {
-    for current_node in tree.nodes.iter_mut().take(tree.numnodes as usize) {
+pub fn reset(&mut self) {
+    for current_node in self.nodes.iter_mut().take(self.numnodes as usize) {
         current_node.value = 999;
         current_node.low = 0;
         current_node.known = false;
@@ -172,53 +169,53 @@ pub fn opj_tgt_reset(tree: &mut TgtTree) {
 }
 
 /// Original C function: `opj_tgt_setvalue` (openjpeg/src/lib/openjp2/tgt.c:254).
-pub fn opj_tgt_setvalue(tree: &mut TgtTree, leafno: u32, value: i32) {
+pub fn setvalue(&mut self, leafno: u32, value: i32) {
     let mut node = Some(leafno as usize);
     while let Some(node_index) = node {
-        if tree.nodes[node_index].value <= value {
+        if self.nodes[node_index].value <= value {
             break;
         }
-        tree.nodes[node_index].value = value;
-        node = tree.nodes[node_index].parent;
+        self.nodes[node_index].value = value;
+        node = self.nodes[node_index].parent;
     }
 }
 
 /// Original C function: `opj_tgt_encode` (openjpeg/src/lib/openjp2/tgt.c:264).
-pub fn opj_tgt_encode(
+pub fn encode(
+    &mut self,
     bio: &mut bio::Bio<'_>,
-    tree: &mut TgtTree,
     leafno: u32,
     threshold: i32,
 ) -> Result<(), bio::BioError> {
     let mut stack = Vec::new();
     let mut node = leafno as usize;
 
-    while let Some(parent) = tree.nodes[node].parent {
+    while let Some(parent) = self.nodes[node].parent {
         stack.push(node);
         node = parent;
     }
 
     let mut low = 0;
     loop {
-        if low > tree.nodes[node].low {
-            tree.nodes[node].low = low;
+        if low > self.nodes[node].low {
+            self.nodes[node].low = low;
         } else {
-            low = tree.nodes[node].low;
+            low = self.nodes[node].low;
         }
 
         while low < threshold {
-            if low >= tree.nodes[node].value {
-                if !tree.nodes[node].known {
-                    bio::opj_bio_putbit(bio, 1)?;
-                    tree.nodes[node].known = true;
+            if low >= self.nodes[node].value {
+                if !self.nodes[node].known {
+                    bio.putbit(1)?;
+                    self.nodes[node].known = true;
                 }
                 break;
             }
-            bio::opj_bio_putbit(bio, 0)?;
+            bio.putbit(0)?;
             low += 1;
         }
 
-        tree.nodes[node].low = low;
+        self.nodes[node].low = low;
         match stack.pop() {
             Some(previous) => node = previous,
             None => break,
@@ -229,40 +226,41 @@ pub fn opj_tgt_encode(
 }
 
 /// Original C function: `opj_tgt_decode` (openjpeg/src/lib/openjp2/tgt.c:307).
-pub fn opj_tgt_decode(
+pub fn decode(
+    &mut self,
     bio: &mut bio::Bio<'_>,
-    tree: &mut TgtTree,
     leafno: u32,
     threshold: i32,
 ) -> Result<bool, bio::BioError> {
     let mut stack = Vec::new();
     let mut node = leafno as usize;
 
-    while let Some(parent) = tree.nodes[node].parent {
+    while let Some(parent) = self.nodes[node].parent {
         stack.push(node);
         node = parent;
     }
 
     let mut low = 0;
     loop {
-        if low > tree.nodes[node].low {
-            tree.nodes[node].low = low;
+        if low > self.nodes[node].low {
+            self.nodes[node].low = low;
         } else {
-            low = tree.nodes[node].low;
+            low = self.nodes[node].low;
         }
-        while low < threshold && low < tree.nodes[node].value {
-            if bio::opj_bio_read(bio, 1)? != 0 {
-                tree.nodes[node].value = low;
+        while low < threshold && low < self.nodes[node].value {
+            if bio.read(1)? != 0 {
+                self.nodes[node].value = low;
             } else {
                 low += 1;
             }
         }
-        tree.nodes[node].low = low;
+        self.nodes[node].low = low;
         match stack.pop() {
             Some(previous) => node = previous,
             None => break,
         }
     }
 
-    Ok(tree.nodes[node].value < threshold)
+    Ok(self.nodes[node].value < threshold)
+}
 }
