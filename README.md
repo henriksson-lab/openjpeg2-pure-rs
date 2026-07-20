@@ -55,13 +55,20 @@ cmake --build scratchpad/opj_c_build -j --target opj_decompress
 tools/benchmark.sh
 ```
 
-**Fairness controls** (enforced by `tools/benchmark.sh`): both are release/-O
-builds; identical input; output to a tmpfs so I/O is equal and not the
-bottleneck; wall time via `hyperfine` (warmup + ≥12 runs, mean ± σ); peak RSS via
-`/usr/bin/time` (min of 3); same thread counts (`-threads N` for C, `--threads N`
-for Rust). **Timing only runs after the decoded raster is verified byte-identical
-between C, Rust-1-thread, and Rust-N-thread** — so every row compares the same
-work.
+**Fairness controls** (enforced by `tools/benchmark.sh`):
+
+- Both are optimized builds — Rust `--release`, C `-O3 -DNDEBUG -ffast-math`
+  (OpenJPEG's own stock CMake flags, i.e. the reference exactly as it ships).
+- **Same SIMD ISA on both sides**: neither binary is built with `-march=native`,
+  and the script `objdump`-verifies that *neither* contains any AVX/AVX-512
+  (`ymm`/`zmm`) instructions — both run SSE2-baseline, matching this port's SSE2
+  kernels, so no ISA advantage to either side.
+- Identical input; output to a tmpfs so file I/O is equal and not the bottleneck.
+- Wall time via `hyperfine` (warmup + ≥12 runs, mean ± σ); peak RSS via
+  `/usr/bin/time` (min of 3); same thread counts (`-threads N` for C, `--threads N`
+  for Rust).
+- **Timing only runs after the decoded raster is verified byte-identical between
+  C, Rust-1-thread, and Rust-N-thread** — so every row compares the same work.
 
 Machine: Intel Xeon Gold 6138 (40 cores) @ 2.0 GHz, rustc 1.92, gcc -O3. Rust
 numbers are with the SSE/SSE2 SIMD kernels enabled (see below).
