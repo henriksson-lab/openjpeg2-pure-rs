@@ -120,11 +120,35 @@ target/release/openjp2 decode input.j2k  output.pgm     # .pgm (gray) or .ppm (R
 target/release/openjp2 decode input.jp2  output.ppm  --threads 4
 ```
 
-The encode path is driven through the library API (and exercised by
-`tests/roundtrip.rs`). Library entry points live in
-`src/lib/openjpeg.rs` (`opj_setup_decoder`, `opj_read_header`,
-`opj_decode`, `opj_setup_encoder`, `opj_encode`, …), retaining the upstream C API
-shape during the translation.
+### Library API
+
+The safe facade in [`openjp2::openjp2::api`](src/lib/api.rs) wraps the codec in a
+small `Decoder` / `Encoder` / `Format` surface:
+
+```rust
+use openjp2::openjp2::api::{Decoder, Encoder, Format};
+
+// decode
+let bytes = std::fs::read("in.jp2")?;
+let format = Format::detect(&bytes).unwrap_or(Format::J2k);
+let image = Decoder::new(format)?.with_threads(4).decode(bytes)?;
+println!("{}x{}, {} comps", image.x1 - image.x0, image.y1 - image.y0, image.numcomps);
+// pixels: image.comps_storage[c].data_storage  (Vec<i32>, one per component)
+
+// encode (see examples/encode.rs for building `image` + `params`)
+let codestream: Vec<u8> = Encoder::new_j2k().encode(&mut params, &mut image)?;
+```
+
+Runnable end-to-end examples live in [`examples/`](examples/):
+
+```sh
+cargo run --release --example encode -- out.j2k   # synthesize -> encode -> verify round-trip
+cargo run --release --example decode -- out.j2k out.ppm   # decode -> info + write PNM
+```
+
+The lower-level `opj_*` entry points (mirroring the upstream C API shape) remain
+available in `src/lib/openjpeg.rs` (`opj_setup_decoder`, `opj_read_header`,
+`opj_decode`, `opj_setup_encoder`, `opj_encode`, …) for finer control.
 
 ## Architecture
 

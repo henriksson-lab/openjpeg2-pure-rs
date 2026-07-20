@@ -1,0 +1,89 @@
+//! Decode a JPEG 2000 file with the high-level [`Decoder`] API, print its
+//! properties, and optionally write it out as an 8-bit PNM (`.pgm`/`.ppm`).
+//!
+//! ```sh
+//! cargo run --release --example decode -- input.jp2               # print info
+//! cargo run --release --example decode -- input.jph out.ppm       # + write PNM
+//! ```
+//! (Generate an input first with `cargo run --example encode out.j2k`.)
+
+use openjp2::openjp2::api::{Decoder, Format};
+use std::io::Write;
+
+/// Map one codec sample (precision `prec`, possibly signed) to an 8-bit value.
+fn to_u8(sample: i32, prec: u32, sgnd: bool) -> u8 {
+    // Shift signed samples into an unsigned [0, 2^prec) range first.
+    let s = if sgnd { sample + (1 << (prec - 1)) } else { sample };
+    // Scale the `prec`-bit value down (or up) to 8 bits.
+    let v = if prec > 8 {
+        s >> (prec - 8)
+    } else {
+        s << (8 - prec)
+    };
+    v.clamp(0, 255) as u8
+}
+
+fn main() {
+    let mut args = std::env::args().skip(1);
+    let Some(input) = args.next() else {
+        eprintln!("usage: decode <input.j2k|.jp2> [output.pgm|.ppm]");
+        std::process::exit(2);
+    };
+    let output = args.next();
+
+    let bytes = std::fs::read(&input).expect("read input file");
+
+    // Sniff the container (JP2/JPH box vs. raw codestream) from the header bytes.
+    let format = Format::detect(&bytes).unwrap_or_else(|| {
+        eprintln!("note: unrecognized signature, assuming a raw J2K codestream");
+        Format::J2k
+    });
+
+    // Decode. Add `.with_threads(n)` before `.decode(...)` to decode in parallel.
+    let image = Decoder::new(format)
+        .expect("create decoder")
+        .decode(bytes)
+        .expect("decode");
+
+    let (w, h, n) = (image.x1 - image.x0, image.y1 - image.y0, image.numcomps);
+    println!("decoded {w}x{h}, {n} component(s) [{format:?}]");
+    for c in 0..n as usize {
+        let comp = &image.comps_storage[c];
+        println!(
+            "  component {c}: {}x{}, {}-bit, {}",
+            comp.w,
+            comp.h,
+            comp.prec,
+            if comp.sgnd != 0 { "signed" } else { "unsigned" }
+        );
+    }
+
+    let Some(output) = output else {
+        return;
+    };
+
+    // Minimal 8-bit PNM writer: P5 (grey) for one component, P6 (RGB) for >=3.
+    let comp0 = &image.comps_storage[0];
+    let (cw, ch) = (comp0.w as usize, comp0.h as usize);
+    let mut f = std::io::BufWriter::new(std::fs::File::create(&output).expect("create output"));
+    if n >= 3 {
+        write!(f, "P6\n{cw} {ch}\n255\n").unwrap();
+        let mut row = Vec::with_capacity(cw * ch * 3);
+        for i in 0..cw * ch {
+            for c in 0..3usize {
+                let comp = &image.comps_storage[c];
+                row.push(to_u8(comp.data_storage[i], comp.prec, comp.sgnd != 0));
+            }
+        }
+        f.write_all(&row).unwrap();
+    } else {
+        write!(f, "P5\n{cw} {ch}\n255\n").unwrap();
+        let row: Vec<u8> = comp0
+            .data_storage
+            .iter()
+            .map(|&s| to_u8(s, comp0.prec, comp0.sgnd != 0))
+            .collect();
+        f.write_all(&row).unwrap();
+    }
+    println!("wrote {output}");
+}
