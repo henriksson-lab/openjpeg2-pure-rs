@@ -2239,18 +2239,19 @@ pub fn opj_t1_clbl_decode_processor(
                     .wrapping_mul(tile_w as usize)
                     .wrapping_add(x as usize),
             );
+            let w = cblk_w as usize;
             let mut j = 0;
             while j < cblk_h {
-                let mut i = 0;
-                while i < cblk_w {
-                    let tmp = *datap.add((j * cblk_w + i) as usize);
-                    *tiledp.add(
-                        (j as usize)
-                            .wrapping_mul(tile_w as usize)
-                            .wrapping_add(i as usize),
-                    ) = tmp / 2;
-                    i += 1;
-                }
+                // Copy-and-halve one row: reconstruct the row-major source row
+                // (stride `cblk_w`) and the tile destination row (stride
+                // `tile_w`) as slices; they address disjoint buffers. The helper
+                // dispatches to avx512f/avx2/scalar, all bit-exact with `tmp/2`.
+                let src = core::slice::from_raw_parts(datap.add((j * cblk_w) as usize), w);
+                let dst = core::slice::from_raw_parts_mut(
+                    tiledp.add((j as usize).wrapping_mul(tile_w as usize)),
+                    w,
+                );
+                t1_halve_row(src, dst, w);
                 j += 1;
             }
         } else {
@@ -2669,21 +2670,20 @@ pub fn opj_t1_cblk_encode_processor(
         if job.qmfbid == 1 {
             let tiledp_u = tiledp as *mut u32;
             let mut t1data = t1.data as *mut u32;
+            let w = cblk_w as usize;
             let mut j: u32 = 0;
             while j < (cblk_h & !3u32) {
-                let mut i: u32 = 0;
-                while i < cblk_w {
-                    *t1data.add(0) =
-                        *tiledp_u.add((j * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
-                    *t1data.add(1) =
-                        *tiledp_u.add(((j + 1) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
-                    *t1data.add(2) =
-                        *tiledp_u.add(((j + 2) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
-                    *t1data.add(3) =
-                        *tiledp_u.add(((j + 3) * tile_w + i) as usize) << T1_NMSEDEC_FRACBITS;
-                    t1data = t1data.add(4);
-                    i += 1;
-                }
+                // Natural->zigzag convert of a 4-row group: reconstruct the four
+                // source rows (each `cblk_w` wide, `tile_w`-strided) and the
+                // `4*cblk_w` output block as slices, then dispatch to
+                // avx512f/avx2/scalar (all bit-exact with the scalar shift).
+                let r0 = core::slice::from_raw_parts(tiledp_u.add((j * tile_w) as usize), w);
+                let r1 = core::slice::from_raw_parts(tiledp_u.add(((j + 1) * tile_w) as usize), w);
+                let r2 = core::slice::from_raw_parts(tiledp_u.add(((j + 2) * tile_w) as usize), w);
+                let r3 = core::slice::from_raw_parts(tiledp_u.add(((j + 3) * tile_w) as usize), w);
+                let out = core::slice::from_raw_parts_mut(t1data, 4 * w);
+                t1_encode_transpose4(r0, r1, r2, r3, out, w);
+                t1data = t1data.add(4 * w);
                 j += 4;
             }
             if j < cblk_h {
@@ -3108,6 +3108,81 @@ fn t1_dequant_stepsize_scalar(data: &mut [i32], stepsize: f32) {
     }
 }
 
+/// Copy-and-halve one code-block row into the (differently strided) tile buffer,
+/// computing `dst[i] = src[i] / 2` (round toward zero) for `i in 0..w`.
+///
+/// Original C: the `qmfbid == 1` per-row loop in `opj_t1_clbl_decode_processor`.
+/// For i32, Rust `/ 2` already rounds toward zero, matching the C `tmp / 2`; the
+/// AVX kernels reproduce that with `x + (x >>> 31)` then arithmetic `>> 1`, so
+/// they are bit-exact. Dispatches to avx512f, then avx2, else scalar.
+fn t1_halve_row(src: &[i32], dst: &mut [i32], w: usize) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::is_x86_feature_detected!("avx512f") {
+            // Safety: avx512f confirmed present.
+            unsafe { x86_simd::t1_halve_row_avx512(src, dst, w) };
+            return;
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            // Safety: avx2 confirmed present.
+            unsafe { x86_simd::t1_halve_row_avx2(src, dst, w) };
+            return;
+        }
+    }
+    t1_halve_row_scalar(src, dst, w);
+}
+
+fn t1_halve_row_scalar(src: &[i32], dst: &mut [i32], w: usize) {
+    for i in 0..w {
+        dst[i] = src[i] / 2;
+    }
+}
+
+/// Encode-side "natural order -> zigzag order" convert for a 4-row block group.
+///
+/// For each column `i in 0..w`, writes the four source rows (each already
+/// reinterpreted as `u32`) left-shifted by `T1_NMSEDEC_FRACBITS` into the four
+/// consecutive output slots `out[4*i..4*i+4]`. `out` must have length `>= 4*w`.
+///
+/// Original C: the `qmfbid == 1` transpose loop in `opj_t1_cblk_encode_processor`
+/// (the AVX-512 / AVX2 / scalar paths). The shift is done on `u32` — matching the
+/// C code, which casts to `OPJ_UINT32*` to avoid UB on left-shift overflow. The
+/// AVX kernels perform the same shift then a pure lane transpose, so they are
+/// bit-exact with the scalar path. Dispatches to avx512f, then avx2, else scalar.
+fn t1_encode_transpose4(r0: &[u32], r1: &[u32], r2: &[u32], r3: &[u32], out: &mut [u32], w: usize) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::is_x86_feature_detected!("avx512f") {
+            // Safety: avx512f confirmed present.
+            unsafe { x86_simd::t1_encode_transpose4_avx512(r0, r1, r2, r3, out, w) };
+            return;
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            // Safety: avx2 confirmed present.
+            unsafe { x86_simd::t1_encode_transpose4_avx2(r0, r1, r2, r3, out, w) };
+            return;
+        }
+    }
+    t1_encode_transpose4_scalar(r0, r1, r2, r3, out, w);
+}
+
+fn t1_encode_transpose4_scalar(
+    r0: &[u32],
+    r1: &[u32],
+    r2: &[u32],
+    r3: &[u32],
+    out: &mut [u32],
+    w: usize,
+) {
+    const F: u32 = T1_NMSEDEC_FRACBITS as u32;
+    for i in 0..w {
+        out[4 * i] = r0[i] << F;
+        out[4 * i + 1] = r1[i] << F;
+        out[4 * i + 2] = r2[i] << F;
+        out[4 * i + 3] = r3[i] << F;
+    }
+}
+
 /// x86 SSE2 kernel for the contiguous code-block dequantization.
 ///
 /// Straight translation of the OpenJPEG intrinsic path (t1.c). Processes 16
@@ -3148,6 +3223,207 @@ mod x86_simd {
         while i < len {
             data[i] = ((data[i] as f32) * stepsize).to_bits() as i32;
             i += 1;
+        }
+    }
+
+    /// AVX-512 copy-and-halve of one code-block row (`dst[i] = src[i] / 2`,
+    /// round toward zero). Original: `opj_t1_clbl_decode_processor` `__AVX512F__`
+    /// path. Processes 16 lanes at a time; the scalar tail handles `w % 16`.
+    /// Unaligned load/store (tile buffers are not 64-byte aligned). Bit-exact:
+    /// `x + (x >>> 31)` then arithmetic `>> 1` equals i32 `x / 2`.
+    #[target_feature(enable = "avx512f")]
+    pub unsafe fn t1_halve_row_avx512(src: &[i32], dst: &mut [i32], w: usize) {
+        let n16 = w & !15;
+        let ps = src.as_ptr();
+        let pd = dst.as_mut_ptr();
+        let mut i = 0usize;
+        unsafe {
+            while i < n16 {
+                let x = _mm512_loadu_si512(ps.add(i) as *const __m512i);
+                let add = _mm512_srli_epi32(x, 31);
+                let y = _mm512_add_epi32(x, add);
+                _mm512_storeu_si512(pd.add(i) as *mut __m512i, _mm512_srai_epi32(y, 1));
+                i += 16;
+            }
+        }
+        while i < w {
+            dst[i] = src[i] / 2;
+            i += 1;
+        }
+    }
+
+    /// AVX2 copy-and-halve of one code-block row (`dst[i] = src[i] / 2`, round
+    /// toward zero). Original: `opj_t1_clbl_decode_processor` `__AVX2__` path.
+    /// Processes 8 lanes at a time; the scalar tail handles `w % 8`. Unaligned
+    /// load/store. Bit-exact: `x + (x >>> 31)` then arithmetic `>> 1` equals i32
+    /// `x / 2`.
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn t1_halve_row_avx2(src: &[i32], dst: &mut [i32], w: usize) {
+        let n8 = w & !7;
+        let ps = src.as_ptr();
+        let pd = dst.as_mut_ptr();
+        let mut i = 0usize;
+        unsafe {
+            while i < n8 {
+                let x = _mm256_loadu_si256(ps.add(i) as *const __m256i);
+                let add = _mm256_srli_epi32(x, 31);
+                let y = _mm256_add_epi32(x, add);
+                _mm256_storeu_si256(pd.add(i) as *mut __m256i, _mm256_srai_epi32(y, 1));
+                i += 8;
+            }
+        }
+        while i < w {
+            dst[i] = src[i] / 2;
+            i += 1;
+        }
+    }
+
+    /// AVX-512 encode-side natural->zigzag transpose of a 4-row block group.
+    /// Original: `opj_t1_cblk_encode_processor` `__AVX512F__` path. Processes 16
+    /// columns (producing 64 outputs) per iteration; the scalar tail handles
+    /// `w % 16`. Unaligned load/store. Pure shift + lane transpose, so bit-exact
+    /// with the scalar path.
+    #[target_feature(enable = "avx512f")]
+    pub unsafe fn t1_encode_transpose4_avx512(
+        r0: &[u32],
+        r1: &[u32],
+        r2: &[u32],
+        r3: &[u32],
+        out: &mut [u32],
+        w: usize,
+    ) {
+        const F: u32 = super::T1_NMSEDEC_FRACBITS as u32;
+        let (p0, p1, p2, p3) = (r0.as_ptr(), r1.as_ptr(), r2.as_ptr(), r3.as_ptr());
+        let mut o = out.as_mut_ptr();
+        let mut i = 0usize;
+        unsafe {
+            let perm1 = _mm512_setr_epi64(2, 3, 10, 11, 4, 5, 12, 13);
+            let perm2 = _mm512_setr_epi64(6, 7, 14, 15, 0, 0, 0, 0);
+            while i + 16 <= w {
+                let mut in1 = _mm512_slli_epi32(_mm512_loadu_si512(p0.add(i) as *const __m512i), F);
+                let mut in2 = _mm512_slli_epi32(_mm512_loadu_si512(p1.add(i) as *const __m512i), F);
+                let mut in3 = _mm512_slli_epi32(_mm512_loadu_si512(p2.add(i) as *const __m512i), F);
+                let mut in4 = _mm512_slli_epi32(_mm512_loadu_si512(p3.add(i) as *const __m512i), F);
+
+                let tmp1 = _mm512_unpacklo_epi32(in1, in2);
+                let tmp2 = _mm512_unpacklo_epi32(in3, in4);
+                let tmp3 = _mm512_unpackhi_epi32(in1, in2);
+                let tmp4 = _mm512_unpackhi_epi32(in3, in4);
+
+                in1 = _mm512_unpacklo_epi64(tmp1, tmp2);
+                in2 = _mm512_unpacklo_epi64(tmp3, tmp4);
+                in3 = _mm512_unpackhi_epi64(tmp1, tmp2);
+                in4 = _mm512_unpackhi_epi64(tmp3, tmp4);
+
+                _mm_storeu_si128(o.add(0) as *mut __m128i, _mm512_castsi512_si128(in1));
+                _mm_storeu_si128(o.add(4) as *mut __m128i, _mm512_castsi512_si128(in3));
+                _mm_storeu_si128(o.add(8) as *mut __m128i, _mm512_castsi512_si128(in2));
+                _mm_storeu_si128(o.add(12) as *mut __m128i, _mm512_castsi512_si128(in4));
+
+                let q1 = _mm512_permutex2var_epi64(in1, perm1, in3);
+                let q2 = _mm512_permutex2var_epi64(in2, perm1, in4);
+
+                _mm256_storeu_si256(o.add(16) as *mut __m256i, _mm512_castsi512_si256(q1));
+                _mm256_storeu_si256(o.add(24) as *mut __m256i, _mm512_castsi512_si256(q2));
+                _mm256_storeu_si256(o.add(32) as *mut __m256i, _mm512_extracti64x4_epi64(q1, 0x1));
+                _mm256_storeu_si256(o.add(40) as *mut __m256i, _mm512_extracti64x4_epi64(q2, 0x1));
+                _mm256_storeu_si256(
+                    o.add(48) as *mut __m256i,
+                    _mm512_castsi512_si256(_mm512_permutex2var_epi64(in1, perm2, in3)),
+                );
+                _mm256_storeu_si256(
+                    o.add(56) as *mut __m256i,
+                    _mm512_castsi512_si256(_mm512_permutex2var_epi64(in2, perm2, in4)),
+                );
+                o = o.add(64);
+                i += 16;
+            }
+        }
+        while i < w {
+            unsafe { out_scalar_col(&mut o, p0, p1, p2, p3, i, F) };
+            i += 1;
+        }
+    }
+
+    /// AVX2 encode-side natural->zigzag transpose of a 4-row block group.
+    /// Original: `opj_t1_cblk_encode_processor` `__AVX2__` path. Processes 8
+    /// columns (producing 32 outputs) per iteration; the scalar tail handles
+    /// `w % 8`. Unaligned load/store. Pure shift + lane transpose, so bit-exact
+    /// with the scalar path.
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn t1_encode_transpose4_avx2(
+        r0: &[u32],
+        r1: &[u32],
+        r2: &[u32],
+        r3: &[u32],
+        out: &mut [u32],
+        w: usize,
+    ) {
+        const F: u32 = super::T1_NMSEDEC_FRACBITS as u32;
+        let (p0, p1, p2, p3) = (r0.as_ptr(), r1.as_ptr(), r2.as_ptr(), r3.as_ptr());
+        let mut o = out.as_mut_ptr();
+        let mut i = 0usize;
+        unsafe {
+            while i + 8 <= w {
+                let mut in1 =
+                    _mm256_slli_epi32(_mm256_loadu_si256(p0.add(i) as *const __m256i), F as i32);
+                let mut in2 =
+                    _mm256_slli_epi32(_mm256_loadu_si256(p1.add(i) as *const __m256i), F as i32);
+                let mut in3 =
+                    _mm256_slli_epi32(_mm256_loadu_si256(p2.add(i) as *const __m256i), F as i32);
+                let mut in4 =
+                    _mm256_slli_epi32(_mm256_loadu_si256(p3.add(i) as *const __m256i), F as i32);
+
+                let tmp1 = _mm256_unpacklo_epi32(in1, in2);
+                let tmp2 = _mm256_unpacklo_epi32(in3, in4);
+                let tmp3 = _mm256_unpackhi_epi32(in1, in2);
+                let tmp4 = _mm256_unpackhi_epi32(in3, in4);
+
+                in1 = _mm256_unpacklo_epi64(tmp1, tmp2);
+                in2 = _mm256_unpacklo_epi64(tmp3, tmp4);
+                in3 = _mm256_unpackhi_epi64(tmp1, tmp2);
+                in4 = _mm256_unpackhi_epi64(tmp3, tmp4);
+
+                _mm_storeu_si128(o.add(0) as *mut __m128i, _mm256_castsi256_si128(in1));
+                _mm_storeu_si128(o.add(4) as *mut __m128i, _mm256_castsi256_si128(in3));
+                _mm_storeu_si128(o.add(8) as *mut __m128i, _mm256_castsi256_si128(in2));
+                _mm_storeu_si128(o.add(12) as *mut __m128i, _mm256_castsi256_si128(in4));
+                _mm256_storeu_si256(
+                    o.add(16) as *mut __m256i,
+                    _mm256_permute2x128_si256(in1, in3, 0x31),
+                );
+                _mm256_storeu_si256(
+                    o.add(24) as *mut __m256i,
+                    _mm256_permute2x128_si256(in2, in4, 0x31),
+                );
+                o = o.add(32);
+                i += 8;
+            }
+        }
+        while i < w {
+            unsafe { out_scalar_col(&mut o, p0, p1, p2, p3, i, F) };
+            i += 1;
+        }
+    }
+
+    /// Scalar tail helper for the encode transpose kernels: writes the four rows
+    /// at column `i` (shifted) to `*o..*o+4` and advances `*o` by 4.
+    #[inline]
+    unsafe fn out_scalar_col(
+        o: &mut *mut u32,
+        p0: *const u32,
+        p1: *const u32,
+        p2: *const u32,
+        p3: *const u32,
+        i: usize,
+        f: u32,
+    ) {
+        unsafe {
+            *o.add(0) = *p0.add(i) << f;
+            *o.add(1) = *p1.add(i) << f;
+            *o.add(2) = *p2.add(i) << f;
+            *o.add(3) = *p3.add(i) << f;
+            *o = o.add(4);
         }
     }
 }
@@ -3192,6 +3468,63 @@ mod dequant_simd_tests {
                     a, b,
                     "SSE2 dequant differs from scalar (bit pattern) len={len} stepsize={stepsize}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn halve_row_simd_matches_scalar_bit_exact() {
+        // Lengths cover the 16-wide (AVX-512) and 8-wide (AVX2) SIMD bodies plus
+        // every scalar-tail remainder around both boundaries.
+        let lens = [
+            0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 47, 48, 64, 100, 257,
+        ];
+        for &len in &lens {
+            let mut s = 0xf00d_1234_5678_beefu64;
+            // Include the full negative/positive range so round-toward-zero of
+            // odd negatives (e.g. -83/2 == -41) is exercised.
+            let src: Vec<i32> = (0..len).map(|_| lcg(&mut s)).collect();
+
+            let mut expected = vec![0i32; len];
+            t1_halve_row_scalar(&src, &mut expected, len);
+
+            if std::is_x86_feature_detected!("avx512f") {
+                let mut got = vec![0i32; len];
+                unsafe { x86_simd::t1_halve_row_avx512(&src, &mut got, len) };
+                assert_eq!(expected, got, "AVX-512 halve differs from scalar len={len}");
+            }
+            if std::is_x86_feature_detected!("avx2") {
+                let mut got = vec![0i32; len];
+                unsafe { x86_simd::t1_halve_row_avx2(&src, &mut got, len) };
+                assert_eq!(expected, got, "AVX2 halve differs from scalar len={len}");
+            }
+        }
+    }
+
+    #[test]
+    fn encode_transpose4_simd_matches_scalar_bit_exact() {
+        // Widths cover the 16-wide (AVX-512) and 8-wide (AVX2) SIMD bodies plus
+        // every scalar-tail remainder around both boundaries.
+        let widths = [
+            0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 33, 47, 48, 64, 100, 257,
+        ];
+        for &w in &widths {
+            let mut s = 0x1357_9bdf_2468_ace0u64;
+            let mk = |s: &mut u64| -> Vec<u32> { (0..w).map(|_| lcg(s) as u32).collect() };
+            let (r0, r1, r2, r3) = (mk(&mut s), mk(&mut s), mk(&mut s), mk(&mut s));
+
+            let mut expected = vec![0u32; 4 * w];
+            t1_encode_transpose4_scalar(&r0, &r1, &r2, &r3, &mut expected, w);
+
+            if std::is_x86_feature_detected!("avx512f") {
+                let mut got = vec![0u32; 4 * w];
+                unsafe { x86_simd::t1_encode_transpose4_avx512(&r0, &r1, &r2, &r3, &mut got, w) };
+                assert_eq!(expected, got, "AVX-512 transpose differs from scalar w={w}");
+            }
+            if std::is_x86_feature_detected!("avx2") {
+                let mut got = vec![0u32; 4 * w];
+                unsafe { x86_simd::t1_encode_transpose4_avx2(&r0, &r1, &r2, &r3, &mut got, w) };
+                assert_eq!(expected, got, "AVX2 transpose differs from scalar w={w}");
             }
         }
     }
