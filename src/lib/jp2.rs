@@ -4,7 +4,7 @@
 
 use super::{cio, event, function_list, j2k, openjpeg};
 use core::ptr;
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 
 // Translation scaffold for OpenJPEG core module `jp2`.
 
@@ -219,12 +219,10 @@ pub fn opj_jp2_read_boxhdr(
 ) -> Option<BoxHeaderRead> {
     let mut l_data_header = [0u8; 8];
 
-    let mut bytes_read = cio
-        .read(&mut l_data_header[..8], p_manager)
-        .unwrap_or(usize::MAX) as u32;
-    if bytes_read != 8 {
+    if cio.read_exact(&mut l_data_header[..8]).is_err() {
         return None;
     }
+    let mut bytes_read = 8u32;
 
     let mut box_ = opj_jp2_box {
         length: cio::opj_read_bytes_be_buf(&l_data_header[..], 4),
@@ -233,7 +231,7 @@ pub fn opj_jp2_read_boxhdr(
     };
 
     if box_.length == 0 {
-        let bleft = cio.remaining();
+        let bleft = cio.remaining().unwrap_or(0) as i64;
         if bleft > (0xffff_ffffu32 - 8) as i64 {
             p_manager.emit(
                 event::EventKind::Error,
@@ -246,10 +244,7 @@ pub fn opj_jp2_read_boxhdr(
     }
 
     if box_.length == 1 {
-        let l_nb_bytes_read = cio
-            .read(&mut l_data_header[..8], p_manager)
-            .unwrap_or(usize::MAX) as u32;
-        if l_nb_bytes_read != 8 {
+        if cio.read_exact(&mut l_data_header[..8]).is_err() {
             return None;
         }
 
@@ -1174,7 +1169,7 @@ pub fn opj_jp2_write_jp2h(
     }
 
     cio::opj_write_bytes_be_buf(&mut l_jp2h_data[..], l_jp2h_size, 4);
-    if stream.write(&l_jp2h_data[..8], p_manager) != Ok(8) {
+    if stream.write_all(&l_jp2h_data[..8]).is_err() {
         p_manager.emit(
             event::EventKind::Error,
             "Stream error while writing JP2 Header box",
@@ -1185,10 +1180,9 @@ pub fn opj_jp2_write_jp2h(
     if l_result {
         i = 0;
         while i < l_nb_pass {
-            if stream.write(
-                &l_writers[i as usize].m_data[..l_writers[i as usize].m_size as usize],
-                p_manager,
-            ) != Ok(l_writers[i as usize].m_size as usize)
+            if stream
+                .write_all(&l_writers[i as usize].m_data[..l_writers[i as usize].m_size as usize])
+                .is_err()
             {
                 p_manager.emit(
                     event::EventKind::Error,
@@ -1228,8 +1222,7 @@ pub fn opj_jp2_write_ftyp(
         offset += 4;
     }
 
-    let l_result =
-        cio.write(&l_ftyp_data[..l_ftyp_size as usize], p_manager) == Ok(l_ftyp_size as usize);
+    let l_result = cio.write_all(&l_ftyp_data[..l_ftyp_size as usize]).is_ok();
     if !l_result {
         p_manager.emit(
             event::EventKind::Error,
@@ -1247,9 +1240,8 @@ pub fn opj_jp2_write_jp2c(
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
     let mut l_data_header = [0u8; 8];
-    assert!(cio.has_seek());
 
-    let j2k_codestream_exit = cio.tell();
+    let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
     cio::opj_write_bytes_be_buf(
         &mut l_data_header[..],
         (j2k_codestream_exit - jp2.j2k_codestream_offset) as u32,
@@ -1257,15 +1249,18 @@ pub fn opj_jp2_write_jp2c(
     );
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JP2_JP2C, 4);
 
-    if cio.seek(jp2.j2k_codestream_offset, p_manager).is_err() {
+    if cio
+        .seek(SeekFrom::Start(jp2.j2k_codestream_offset as u64))
+        .is_err()
+    {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
-    if cio.write(&l_data_header[..8], p_manager) != Ok(8) {
+    if cio.write_all(&l_data_header[..8]).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
-    if cio.seek(j2k_codestream_exit, p_manager).is_err() {
+    if cio.seek(SeekFrom::Start(j2k_codestream_exit as u64)).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
@@ -1285,7 +1280,7 @@ pub fn opj_jp2_write_jp(
     cio::opj_write_bytes_be_buf(&mut l_signature_data[4..], JP2_JP, 4);
     cio::opj_write_bytes_be_buf(&mut l_signature_data[8..], 0x0d0a_870a, 4);
 
-    cio.write(&l_signature_data[..12], p_manager) == Ok(12)
+    cio.write_all(&l_signature_data[..12]).is_ok()
 }
 
 /// Original C function: `opj_jp2_setup_decoder` (openjpeg/src/lib/openjp2/jp2.c:1879).
@@ -1532,7 +1527,7 @@ pub fn opj_jp2_setup_end_header_reading(jp2: &mut opj_jp2) {
 /// Original C function: `opj_jp2_default_validation` (openjpeg/src/lib/openjp2/jp2.c:2205).
 pub fn opj_jp2_default_validation(
     jp2: &mut opj_jp2,
-    cio: &mut dyn cio::CodecStream,
+    _cio: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
     let mut l_is_valid = true;
@@ -1589,13 +1584,6 @@ pub fn opj_jp2_default_validation(
         );
         l_is_valid = false;
     }
-    if !cio.has_seek() {
-        p_manager.emit(
-            event::EventKind::Error,
-            "JP2 validation requires a seekable stream",
-        );
-        l_is_valid = false;
-    }
     l_is_valid
 }
 
@@ -1644,10 +1632,10 @@ pub fn opj_jp2_read_header_procedure(
                     handler = l_current_handler_misplaced;
                 } else {
                     jp2.jp2_state |= JP2_STATE_UNKNOWN;
-                    if !matches!(
-                        stream.skip(l_current_data_size as i64, &mut *p_manager),
-                        Ok(skip) if skip.bytes == l_current_data_size as i64
-                    ) {
+                    if stream
+                        .seek(SeekFrom::Current(l_current_data_size as i64))
+                        .is_err()
+                    {
                         p_manager.emit(
                             event::EventKind::Error,
                             "Problem with skipping JPEG2000 box, stream error",
@@ -1657,7 +1645,7 @@ pub fn opj_jp2_read_header_procedure(
                     continue;
                 }
             }
-            if l_current_data_size as i64 > stream.remaining() {
+            if l_current_data_size as i64 > stream.remaining().unwrap_or(0) as i64 {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Invalid box size for remaining stream data",
@@ -1668,13 +1656,10 @@ pub fn opj_jp2_read_header_procedure(
                 l_current_data.resize(l_current_data_size as usize, 0);
                 l_last_data_size = l_current_data_size;
             }
-            let l_nb_bytes_read = stream
-                .read(
-                    &mut l_current_data[..l_current_data_size as usize],
-                    &mut *p_manager,
-                )
-                .unwrap_or(usize::MAX) as u32;
-            if l_nb_bytes_read != l_current_data_size {
+            if stream
+                .read_exact(&mut l_current_data[..l_current_data_size as usize])
+                .is_err()
+            {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Problem with reading JPEG2000 box, stream error",
@@ -1705,10 +1690,10 @@ pub fn opj_jp2_read_header_procedure(
                 return false;
             }
             jp2.jp2_state |= JP2_STATE_UNKNOWN;
-            if !matches!(
-                stream.skip(l_current_data_size as i64, &mut *p_manager),
-                Ok(skip) if skip.bytes == l_current_data_size as i64
-            ) {
+            if stream
+                .seek(SeekFrom::Current(l_current_data_size as i64))
+                .is_err()
+            {
                 if (jp2.jp2_state & JP2_STATE_CODESTREAM) != 0 {
                     p_manager.emit(
                         event::EventKind::Warning,
@@ -1924,20 +1909,20 @@ pub fn opj_jp2_read_ftyp(
 pub fn opj_jp2_skip_jp2c(
     jp2: &mut opj_jp2,
     stream: &mut dyn cio::CodecStream,
-    p_manager: &mut dyn event::EventReporter,
+    _p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    jp2.j2k_codestream_offset = stream.tell();
-    matches!(stream.skip(8, p_manager), Ok(skip) if skip.bytes == 8)
+    jp2.j2k_codestream_offset = stream.stream_position().unwrap_or(0) as i64;
+    stream.seek(SeekFrom::Current(8)).is_ok()
 }
 
 /// Original C function: `opj_jpip_skip_iptr` (openjpeg/src/lib/openjp2/jp2.c:2663).
 pub fn opj_jpip_skip_iptr(
     jp2: &mut opj_jp2,
     stream: &mut dyn cio::CodecStream,
-    p_manager: &mut dyn event::EventReporter,
+    _p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    jp2.jpip_iptr_offset = stream.tell();
-    matches!(stream.skip(24, p_manager), Ok(skip) if skip.bytes == 24)
+    jp2.jpip_iptr_offset = stream.stream_position().unwrap_or(0) as i64;
+    stream.seek(SeekFrom::Current(24)).is_ok()
 }
 
 /// Original C function: `opj_jp2_read_jp2h` (openjpeg/src/lib/openjp2/jp2.c:2691).
@@ -2326,21 +2311,21 @@ pub fn opj_jpip_write_iptr(
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
     let mut l_data_header = [0u8; 24];
-    let j2k_codestream_exit = cio.tell();
+    let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_IPTR, 4);
     cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
     cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
-    if cio.seek(jp2.jpip_iptr_offset, p_manager).is_err() {
+    if cio.seek(SeekFrom::Start(jp2.jpip_iptr_offset as u64)).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
-    if cio.write(&l_data_header[..24], p_manager) != Ok(24) {
+    if cio.write_all(&l_data_header[..24]).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
-    if cio.seek(j2k_codestream_exit, p_manager).is_err() {
+    if cio.seek(SeekFrom::Start(j2k_codestream_exit as u64)).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
@@ -2360,12 +2345,12 @@ pub fn opj_jpip_write_fidx(
     cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
     cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
-    if cio.write(&l_data_header[..24], p_manager) != Ok(24) {
+    if cio.write_all(&l_data_header[..24]).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
-    let j2k_codestream_exit = cio.tell();
-    if cio.seek(j2k_codestream_exit, p_manager).is_err() {
+    let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
+    if cio.seek(SeekFrom::Start(j2k_codestream_exit as u64)).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
@@ -2380,22 +2365,22 @@ pub fn opj_jpip_write_cidx(
 ) -> bool {
     let _ = jp2;
     let mut l_data_header = [0u8; 24];
-    let j2k_codestream_exit = cio.tell();
+    let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_CIDX, 4);
     cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
     cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
-    if cio.seek(j2k_codestream_exit, p_manager).is_err() {
+    if cio.seek(SeekFrom::Start(j2k_codestream_exit as u64)).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
-    if cio.write(&l_data_header[..24], p_manager) != Ok(24) {
+    if cio.write_all(&l_data_header[..24]).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
-    let j2k_codestream_exit = cio.tell();
-    if cio.seek(j2k_codestream_exit, p_manager).is_err() {
+    let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
+    if cio.seek(SeekFrom::Start(j2k_codestream_exit as u64)).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
@@ -2412,27 +2397,27 @@ pub fn write_prxy(
     p_manager: &mut dyn event::EventReporter,
 ) {
     let mut l_data_header = [0u8; 8];
-    let lenp = cio.tell();
-    let _ = cio.skip(4, p_manager);
+    let lenp = cio.stream_position().unwrap_or(0) as i64;
+    let _ = cio.seek(SeekFrom::Current(4));
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], 0x7072_7879, 4);
-    let _ = cio.write(&l_data_header[..4], p_manager);
+    let _ = cio.write_all(&l_data_header[..4]);
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], offset_jp2c as u32, 4);
-    let _ = cio.write(&l_data_header[..4], p_manager);
+    let _ = cio.write_all(&l_data_header[..4]);
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], length_jp2c as u32, 4);
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JP2_JP2C, 4);
-    let _ = cio.write(&l_data_header[..8], p_manager);
+    let _ = cio.write_all(&l_data_header[..8]);
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], 1, 1);
-    let _ = cio.write(&l_data_header[..1], p_manager);
+    let _ = cio.write_all(&l_data_header[..1]);
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], offset_idx as u32, 4);
-    let _ = cio.write(&l_data_header[..4], p_manager);
+    let _ = cio.write_all(&l_data_header[..4]);
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], length_idx as u32, 4);
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_CIDX, 4);
-    let _ = cio.write(&l_data_header[..8], p_manager);
-    let len = cio.tell() - lenp;
-    let _ = cio.seek(lenp, p_manager);
+    let _ = cio.write_all(&l_data_header[..8]);
+    let len = cio.stream_position().unwrap_or(0) as i64 - lenp;
+    let _ = cio.seek(SeekFrom::Start(lenp as u64));
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], len as u32, 4);
-    let _ = cio.write(&l_data_header[..4], p_manager);
-    let _ = cio.seek(lenp + len, p_manager);
+    let _ = cio.write_all(&l_data_header[..4]);
+    let _ = cio.seek(SeekFrom::Start((lenp + len) as u64));
 }
 
 /// Original C function: `write_fidx` (openjpeg/src/lib/openjp2/jp2.c:3401).
@@ -2445,10 +2430,10 @@ pub fn write_fidx(
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
     let mut l_data_header = [0u8; 4];
-    let lenp = cio.tell();
-    let _ = cio.skip(4, p_manager);
+    let lenp = cio.stream_position().unwrap_or(0) as i64;
+    let _ = cio.seek(SeekFrom::Current(4));
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], JPIP_FIDX, 4);
-    let _ = cio.write(&l_data_header[..4], p_manager);
+    let _ = cio.write_all(&l_data_header[..4]);
     write_prxy(
         offset_jp2c,
         length_jp2c,
@@ -2457,10 +2442,10 @@ pub fn write_fidx(
         cio,
         p_manager,
     );
-    let len = cio.tell() - lenp;
-    let _ = cio.seek(lenp, p_manager);
+    let len = cio.stream_position().unwrap_or(0) as i64 - lenp;
+    let _ = cio.seek(SeekFrom::Start(lenp as u64));
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], len as u32, 4);
-    let _ = cio.write(&l_data_header[..4], p_manager);
-    let _ = cio.seek(lenp + len, p_manager);
+    let _ = cio.write_all(&l_data_header[..4]);
+    let _ = cio.seek(SeekFrom::Start((lenp + len) as u64));
     len as i32
 }

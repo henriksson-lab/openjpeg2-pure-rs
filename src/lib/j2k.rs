@@ -4,7 +4,7 @@
 
 use super::{cio, dwt, event, function_list, image, invert, mct, openjpeg, pi, tcd, thread};
 use openjpeg::opj_prog_order::{Cprl, Lrcp, Pcrl, Rlcp, Rpcl, Unknown};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 
 // Translation scaffold for OpenJPEG core module `j2k`.
 
@@ -1184,7 +1184,7 @@ pub fn opj_j2k_write_soc(
 
     cio::opj_write_bytes_be_buf(&mut encoder.m_header_tile_data_storage[..2], J2K_MS_SOC, 2);
 
-    if p_stream.write(&encoder.m_header_tile_data_storage[..2], p_manager) != Ok(2) {
+    if p_stream.write_all(&encoder.m_header_tile_data_storage[..2]).is_err() {
         return false;
     }
 
@@ -1199,7 +1199,7 @@ pub fn opj_j2k_read_soc(
 ) -> bool {
     let mut l_data = [0u8; 2];
 
-    if p_stream.read(&mut l_data[..2], p_manager) != Ok(2) {
+    if p_stream.read_exact(&mut l_data[..2]).is_err() {
         return false;
     }
 
@@ -1209,7 +1209,7 @@ pub fn opj_j2k_read_soc(
     }
 
     p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSIZ;
-    let main_head_start = p_stream.tell() - 2;
+    let main_head_start = p_stream.stream_position().unwrap_or(0) as i64 - 2;
     let cstr_index = p_j2k.cstr_index_storage.as_mut().unwrap();
     cstr_index.main_head_start = main_head_start;
 
@@ -1272,7 +1272,7 @@ pub fn opj_j2k_write_siz(
         offset += 1;
     }
 
-    if p_stream.write(&l_header_data[..l_size_len as usize], p_manager) != Ok(l_size_len as usize) {
+    if p_stream.write_all(&l_header_data[..l_size_len as usize]).is_err() {
         return false;
     }
 
@@ -1562,8 +1562,7 @@ pub fn opj_j2k_write_com(
     l_header_data[offset..offset + l_comment_size as usize]
         .copy_from_slice(&p_j2k.m_cp.comment_storage[..l_comment_size as usize]);
 
-    if p_stream.write(&l_header_data[..l_total_com_size as usize], p_manager)
-        != Ok(l_total_com_size as usize)
+    if p_stream.write_all(&l_header_data[..l_total_com_size as usize]).is_err()
     {
         return false;
     }
@@ -1639,7 +1638,7 @@ pub fn opj_j2k_write_cod(
         return false;
     }
 
-    if p_stream.write(&l_header_data[..l_code_size as usize], p_manager) != Ok(l_code_size as usize)
+    if p_stream.write_all(&l_header_data[..l_code_size as usize]).is_err()
     {
         return false;
     }
@@ -1791,8 +1790,7 @@ pub fn opj_j2k_write_coc(
         opj_j2k_write_coc_in_memory(p_j2k, p_comp_no, &mut buf[..l_coc_size as usize], p_manager);
     let ok = match result {
         Ok(l_written_size) => {
-            p_stream.write(&buf[..l_written_size as usize], p_manager)
-                == Ok(l_written_size as usize)
+            p_stream.write_all(&buf[..l_written_size as usize]).is_ok()
         }
         Err(_) => false,
     };
@@ -1981,7 +1979,7 @@ pub fn opj_j2k_write_qcd(
         return false;
     }
 
-    if p_stream.write(&l_header_data, p_manager) != Ok(l_qcd_size as usize) {
+    if p_stream.write_all(&l_header_data).is_err() {
         return false;
     }
 
@@ -2037,8 +2035,7 @@ pub fn opj_j2k_write_qcc(
         opj_j2k_write_qcc_in_memory(p_j2k, p_comp_no, &mut buf[..l_qcc_size as usize], p_manager);
     let ok = match result {
         Ok(l_written_size) => {
-            p_stream.write(&buf[..l_written_size as usize], p_manager)
-                == Ok(l_written_size as usize)
+            p_stream.write_all(&buf[..l_written_size as usize]).is_ok()
         }
         Err(_) => false,
     };
@@ -2184,7 +2181,7 @@ pub fn opj_j2k_write_poc(
     let mut buf = core::mem::take(&mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage);
     let _l_written_size = opj_j2k_write_poc_in_memory(p_j2k, &mut buf[..l_poc_size as usize]);
     let write_ok =
-        p_stream.write(&buf[..l_poc_size as usize], p_manager) == Ok(l_poc_size as usize);
+        p_stream.write_all(&buf[..l_poc_size as usize]).is_ok();
     p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage = buf;
 
     write_ok
@@ -2805,7 +2802,7 @@ pub fn opj_j2k_write_tlm(
         encoder.m_header_tile_data_size = l_tlm_size;
     }
 
-    encoder.m_tlm_start = p_stream.tell();
+    encoder.m_tlm_start = p_stream.stream_position().unwrap_or(0) as i64;
     let l_header_data = &mut encoder.m_header_tile_data_storage[..l_tlm_size as usize];
     l_header_data.fill(0);
     let mut offset = 0usize;
@@ -2822,7 +2819,7 @@ pub fn opj_j2k_write_tlm(
         1,
     );
 
-    if p_stream.write(&l_header_data[..l_tlm_size as usize], p_manager) != Ok(l_tlm_size as usize) {
+    if p_stream.write_all(&l_header_data[..l_tlm_size as usize]).is_err() {
         return false;
     }
 
@@ -3222,7 +3219,7 @@ pub fn opj_j2k_read_sod(
         let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
 
         if p_j2k.m_specific_param.m_decoder.m_last_tile_part {
-            p_j2k.m_specific_param.m_decoder.m_sot_length = (p_stream.remaining() - 2) as u32;
+            p_j2k.m_specific_param.m_decoder.m_sot_length = (p_stream.remaining().unwrap_or(0) as i64 - 2) as u32;
         } else if p_j2k.m_specific_param.m_decoder.m_sot_length >= 2 {
             p_j2k.m_specific_param.m_decoder.m_sot_length = p_j2k
                 .m_specific_param
@@ -3234,7 +3231,7 @@ pub fn opj_j2k_read_sod(
         let l_tile_len = &mut (*l_tcp).m_data_size as *mut u32;
 
         if p_j2k.m_specific_param.m_decoder.m_sot_length != 0 {
-            if p_j2k.m_specific_param.m_decoder.m_sot_length as i64 > p_stream.remaining() {
+            if p_j2k.m_specific_param.m_decoder.m_sot_length as i64 > p_stream.remaining().unwrap_or(0) as i64 {
                 if p_j2k.m_cp.strict {
                     p_manager.emit(
                         event::EventKind::Error,
@@ -3283,7 +3280,7 @@ pub fn opj_j2k_read_sod(
         }
 
         let l_cstr_index = p_j2k.cstr_index;
-        let l_current_pos = p_stream.tell() - 2;
+        let l_current_pos = p_stream.stream_position().unwrap_or(0) as i64 - 2;
         let l_tile_index = (*l_cstr_index)
             .tile_index_storage
             .as_mut_ptr()
@@ -3314,12 +3311,12 @@ pub fn opj_j2k_read_sod(
         );
 
         let l_current_read_size_result = if l_sot_length_pb_detected == 0 {
-            p_stream.read(
+            cio::read_available(
+                p_stream,
                 core::slice::from_raw_parts_mut(
                     (*l_tcp).m_data.add(*l_tile_len as usize),
                     p_j2k.m_specific_param.m_decoder.m_sot_length as usize,
                 ),
-                p_manager,
             )
         } else {
             Ok(0)
@@ -3371,7 +3368,7 @@ pub fn opj_j2k_write_rgn(
     offset += 1;
     cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], roishift, 1);
 
-    if p_stream.write(&l_header_data[..l_rgn_size as usize], p_manager) != Ok(l_rgn_size as usize) {
+    if p_stream.write_all(&l_header_data[..l_rgn_size as usize]).is_err() {
         return false;
     }
 
@@ -3388,11 +3385,11 @@ pub fn opj_j2k_write_eoc(
     let buf = &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage;
     cio::opj_write_bytes_be_buf(&mut buf[..2], J2K_MS_EOC, 2);
 
-    if p_stream.write(&buf[..2], p_manager) != Ok(2) {
+    if p_stream.write_all(&buf[..2]).is_err() {
         return false;
     }
 
-    if p_stream.flush(p_manager).is_err() {
+    if p_stream.flush().is_err() {
         return false;
     }
 
@@ -3485,7 +3482,7 @@ pub fn opj_j2k_update_rates(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecSt
         )
     };
 
-    let l_sot_remove = p_stream.tell() as f32 / (th.wrapping_mul(tw)) as f32;
+    let l_sot_remove = p_stream.stream_position().unwrap_or(0) as i64 as f32 / (th.wrapping_mul(tw)) as f32;
 
     let l_tp_stride_func: fn(&opj_tcp) -> f32 = if tp_on {
         opj_j2k_get_tp_stride
@@ -3608,7 +3605,7 @@ pub fn opj_j2k_read_eoc(
 /// Original C function: `opj_j2k_get_end_header` (openjpeg/src/lib/openjp2/j2k.c:5549).
 pub fn opj_j2k_get_end_header(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStream) -> bool {
     if let Some(idx) = p_j2k.cstr_index_storage.as_mut() {
-        idx.main_head_end = p_stream.tell();
+        idx.main_head_end = p_stream.stream_position().unwrap_or(0) as i64;
     }
     true
 }
@@ -3705,7 +3702,7 @@ pub fn opj_j2k_write_regions(
 /// Original C function: `opj_j2k_write_epc` (openjpeg/src/lib/openjp2/j2k.c:5689).
 pub fn opj_j2k_write_epc(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecStream) -> bool {
     if let Some(l_cstr_index) = p_j2k.cstr_index_storage.as_mut() {
-        l_cstr_index.codestream_size = p_stream.tell() as u64;
+        l_cstr_index.codestream_size = p_stream.stream_position().unwrap_or(0) as i64 as u64;
         l_cstr_index.codestream_size = l_cstr_index
             .codestream_size
             .wrapping_sub(l_cstr_index.main_head_start as u64);
@@ -3725,10 +3722,7 @@ fn opj_j2k_read_unk(
 
     let mut l_marker_handler: MarkerHandler;
     loop {
-        if p_stream.read(
-            &mut p_j2k.m_specific_param.m_decoder.m_header_data_storage[..2],
-            p_manager,
-        ) != Ok(2)
+        if p_stream.read_exact(&mut p_j2k.m_specific_param.m_decoder.m_header_data_storage[..2]).is_err()
         {
             p_manager.emit(event::EventKind::Error, "Stream too short");
             return Err(());
@@ -3753,7 +3747,7 @@ fn opj_j2k_read_unk(
                     opj_j2k_add_mhmarker(
                         p_j2k.cstr_index_storage.as_mut().unwrap(),
                         J2K_MS_UNK,
-                        (p_stream.tell() as u32).wrapping_sub(l_size_unk) as i64,
+                        (p_stream.stream_position().unwrap_or(0) as i64 as u32).wrapping_sub(l_size_unk) as i64,
                         l_size_unk,
                     );
                 }
@@ -3811,8 +3805,7 @@ pub fn opj_j2k_write_mct_record(
         };
         l_current_data[offset..offset + mct_data.len()].copy_from_slice(mct_data);
 
-        if p_stream.write(&l_current_data[..l_mct_size as usize], p_manager)
-            != Ok(l_mct_size as usize)
+        if p_stream.write_all(&l_current_data[..l_mct_size as usize]).is_err()
         {
             return false;
         }
@@ -4019,8 +4012,7 @@ pub fn opj_j2k_write_mcc_record(
 
         cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmcc, 3);
 
-        if p_stream.write(&l_current_data[..l_mcc_size as usize], p_manager)
-            != Ok(l_mcc_size as usize)
+        if p_stream.write_all(&l_current_data[..l_mcc_size as usize]).is_err()
         {
             return false;
         }
@@ -4319,8 +4311,7 @@ pub fn opj_j2k_write_mco(
             l_mcc_record = l_mcc_record.add(1);
         }
 
-        if p_stream.write(&l_current_data[..l_mco_size as usize], p_manager)
-            != Ok(l_mco_size as usize)
+        if p_stream.write_all(&l_current_data[..l_mco_size as usize]).is_err()
         {
             return false;
         }
@@ -4552,8 +4543,7 @@ pub fn opj_j2k_write_cbd(
             l_comp = l_comp.add(1);
         }
 
-        if p_stream.write(&l_current_data[..l_cbd_size as usize], p_manager)
-            != Ok(l_cbd_size as usize)
+        if p_stream.write_all(&l_current_data[..l_cbd_size as usize]).is_err()
         {
             return false;
         }
@@ -6480,10 +6470,7 @@ pub fn opj_j2k_read_header_procedure(
             return false;
         }
 
-        if p_stream.read(
-            core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-            p_manager,
-        ) != Ok(2)
+        if p_stream.read_exact(core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2)).is_err()
         {
             p_manager.emit(event::EventKind::Error, "Stream too short");
             return false;
@@ -6545,10 +6532,7 @@ pub fn opj_j2k_read_header_procedure(
                 return false;
             }
 
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-                p_manager,
-            ) != Ok(2)
+            if p_stream.read_exact(core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2)).is_err()
             {
                 p_manager.emit(event::EventKind::Error, "Stream too short");
                 return false;
@@ -6581,13 +6565,10 @@ pub fn opj_j2k_read_header_procedure(
                 p_j2k.m_specific_param.m_decoder.m_header_data_size = l_marker_size;
             }
 
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(
+            if p_stream.read_exact(core::slice::from_raw_parts_mut(
                     p_j2k.m_specific_param.m_decoder.m_header_data,
                     l_marker_size as usize,
-                ),
-                p_manager,
-            ) != Ok(l_marker_size as usize)
+                )).is_err()
             {
                 p_manager.emit(event::EventKind::Error, "Stream too short");
                 return false;
@@ -6615,14 +6596,11 @@ pub fn opj_j2k_read_header_procedure(
             opj_j2k_add_mhmarker(
                 p_j2k.cstr_index_storage.as_mut().unwrap(),
                 l_marker_handler.id,
-                p_stream.tell() - l_marker_size as i64 - 4,
+                p_stream.stream_position().unwrap_or(0) as i64 - l_marker_size as i64 - 4,
                 l_marker_size + 4,
             );
 
-            if p_stream.read(
-                core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2),
-                p_manager,
-            ) != Ok(2)
+            if p_stream.read_exact(core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2)).is_err()
             {
                 p_manager.emit(event::EventKind::Error, "Stream too short");
                 return false;
@@ -6669,7 +6647,7 @@ pub fn opj_j2k_read_header_procedure(
             "Main header has been correctly decoded.",
         );
 
-        (*(p_j2k.cstr_index)).main_head_end = p_stream.tell() - 2;
+        (*(p_j2k.cstr_index)).main_head_end = p_stream.stream_position().unwrap_or(0) as i64 - 2;
 
         opj_j2k_build_tp_index_from_tlm(p_j2k, p_manager);
 
@@ -6886,18 +6864,14 @@ fn opj_j2k_need_nb_tile_parts_correction(
     let final_current_part;
     let final_num_parts;
 
-    if !p_stream.has_seek() {
-        return Ok(false);
-    }
-
-    let l_stream_pos_backup = p_stream.tell();
+    let l_stream_pos_backup = p_stream.stream_position().unwrap_or(0) as i64;
     if l_stream_pos_backup == -1 {
         return Ok(false);
     }
 
     loop {
-        if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
-            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+        if p_stream.read_exact(&mut l_header_data[..2]).is_err() {
+            if p_stream.seek(SeekFrom::Start((l_stream_pos_backup) as u64)).is_err() {
                 return Err(());
             }
             return Ok(false);
@@ -6906,13 +6880,13 @@ fn opj_j2k_need_nb_tile_parts_correction(
         let l_current_marker = cio::opj_read_bytes_be_buf(&l_header_data, 2);
 
         if l_current_marker != J2K_MS_SOT {
-            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+            if p_stream.seek(SeekFrom::Start((l_stream_pos_backup) as u64)).is_err() {
                 return Err(());
             }
             return Ok(false);
         }
 
-        if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
+        if p_stream.read_exact(&mut l_header_data[..2]).is_err() {
             p_manager.emit(event::EventKind::Error, "Stream too short");
             return Err(());
         }
@@ -6925,8 +6899,9 @@ fn opj_j2k_need_nb_tile_parts_correction(
         }
         l_marker_size = l_marker_size.wrapping_sub(2);
 
-        if p_stream.read(&mut l_header_data[..l_marker_size as usize], p_manager)
-            != Ok(l_marker_size as usize)
+        if p_stream
+            .read_exact(&mut l_header_data[..l_marker_size as usize])
+            .is_err()
         {
             p_manager.emit(event::EventKind::Error, "Stream too short");
             return Err(());
@@ -6944,17 +6919,14 @@ fn opj_j2k_need_nb_tile_parts_correction(
         }
 
         if tot_len < 14 {
-            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+            if p_stream.seek(SeekFrom::Start((l_stream_pos_backup) as u64)).is_err() {
                 return Err(());
             }
             return Ok(false);
         }
         let skip_len = tot_len.wrapping_sub(12);
-        if !matches!(
-            p_stream.skip(skip_len as i64, p_manager),
-            Ok(skip) if skip.bytes == skip_len as i64
-        ) {
-            if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+        if p_stream.seek(SeekFrom::Current(skip_len as i64)).is_err() {
+            if p_stream.seek(SeekFrom::Start((l_stream_pos_backup) as u64)).is_err() {
                 return Err(());
             }
             return Ok(false);
@@ -6963,7 +6935,7 @@ fn opj_j2k_need_nb_tile_parts_correction(
 
     let correction_needed = final_current_part == final_num_parts;
 
-    if p_stream.seek(l_stream_pos_backup, p_manager).is_err() {
+    if p_stream.seek(SeekFrom::Start((l_stream_pos_backup) as u64)).is_err() {
         return Err(());
     }
 
@@ -7015,17 +6987,16 @@ pub fn opj_j2k_read_tile_header(
                     .m_specific_param
                     .m_decoder
                     .m_idx_intersecting_tile_parts += 1;
-                if p_stream.seek(next_tp_sot_pos, p_manager).is_err() {
+                if p_stream.seek(SeekFrom::Start((next_tp_sot_pos) as u64)).is_err() {
                     p_manager.emit(event::EventKind::Error, "Problem with seek function");
                     return Err(());
                 }
-                if p_stream.read(
-                    core::slice::from_raw_parts_mut(
+                if p_stream
+                    .read_exact(core::slice::from_raw_parts_mut(
                         p_j2k.m_specific_param.m_decoder.m_header_data,
                         2,
-                    ),
-                    p_manager,
-                ) != Ok(2)
+                    ))
+                    .is_err()
                 {
                     p_manager.emit(event::EventKind::Error, "Stream too short");
                     return Err(());
@@ -7047,18 +7018,15 @@ pub fn opj_j2k_read_tile_header(
             }
 
             while l_current_marker != J2K_MS_SOD {
-                if p_stream.remaining() == 0 {
+                if p_stream.remaining().unwrap_or(0) == 0 {
                     p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
                     break;
                 }
 
-                if p_stream.read(
-                    core::slice::from_raw_parts_mut(
+                if p_stream.read_exact(core::slice::from_raw_parts_mut(
                         p_j2k.m_specific_param.m_decoder.m_header_data,
                         2,
-                    ),
-                    p_manager,
-                ) != Ok(2)
+                    )).is_err()
                 {
                     p_manager.emit(event::EventKind::Error, "Stream too short");
                     return Err(());
@@ -7075,7 +7043,7 @@ pub fn opj_j2k_read_tile_header(
                     return Err(());
                 }
 
-                if l_current_marker == 0x8080 && p_stream.remaining() == 0 {
+                if l_current_marker == 0x8080 && p_stream.remaining().unwrap_or(0) == 0 {
                     p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
                     break;
                 }
@@ -7104,7 +7072,7 @@ pub fn opj_j2k_read_tile_header(
                 }
 
                 if l_marker_size > p_j2k.m_specific_param.m_decoder.m_header_data_size {
-                    if l_marker_size as i64 > p_stream.remaining() {
+                    if l_marker_size as i64 > p_stream.remaining().unwrap_or(0) as i64 {
                         p_manager.emit(
                             event::EventKind::Error,
                             "Marker size inconsistent with stream length",
@@ -7124,13 +7092,10 @@ pub fn opj_j2k_read_tile_header(
                     p_j2k.m_specific_param.m_decoder.m_header_data_size = l_marker_size;
                 }
 
-                if p_stream.read(
-                    core::slice::from_raw_parts_mut(
+                if p_stream.read_exact(core::slice::from_raw_parts_mut(
                         p_j2k.m_specific_param.m_decoder.m_header_data,
                         l_marker_size as usize,
-                    ),
-                    p_manager,
-                ) != Ok(l_marker_size as usize)
+                    )).is_err()
                 {
                     p_manager.emit(event::EventKind::Error, "Stream too short");
                     return Err(());
@@ -7156,37 +7121,33 @@ pub fn opj_j2k_read_tile_header(
                     p_j2k.m_current_tile_number,
                     &mut *p_j2k.cstr_index,
                     l_marker_handler.id,
-                    p_stream.tell() - l_marker_size as i64 - 4,
+                    p_stream.stream_position().unwrap_or(0) as i64 - l_marker_size as i64 - 4,
                     l_marker_size + 4,
                 );
 
                 if l_marker_handler.id == J2K_MS_SOT {
-                    let sot_pos = p_stream.tell() - l_marker_size as i64 - 4;
+                    let sot_pos = p_stream.stream_position().unwrap_or(0) as i64 - l_marker_size as i64 - 4;
                     if sot_pos > p_j2k.m_specific_param.m_decoder.m_last_sot_read_pos {
                         p_j2k.m_specific_param.m_decoder.m_last_sot_read_pos = sot_pos;
                     }
                 }
 
                 if p_j2k.m_specific_param.m_decoder.m_skip_data {
-                    if !matches!(
-                        p_stream.skip(
+                    if p_stream
+                        .seek(SeekFrom::Current(
                             p_j2k.m_specific_param.m_decoder.m_sot_length as i64,
-                            p_manager,
-                        ),
-                        Ok(skip) if skip.bytes == p_j2k.m_specific_param.m_decoder.m_sot_length as i64
-                    ) {
+                        ))
+                        .is_err()
+                    {
                         p_manager.emit(event::EventKind::Error, "Stream too short");
                         return Err(());
                     }
                     l_current_marker = J2K_MS_SOD;
                 } else {
-                    if p_stream.read(
-                        core::slice::from_raw_parts_mut(
+                    if p_stream.read_exact(core::slice::from_raw_parts_mut(
                             p_j2k.m_specific_param.m_decoder.m_header_data,
                             2,
-                        ),
-                        p_manager,
-                    ) != Ok(2)
+                        )).is_err()
                     {
                         p_manager.emit(event::EventKind::Error, "Stream too short");
                         return Err(());
@@ -7201,7 +7162,7 @@ pub fn opj_j2k_read_tile_header(
                 }
             }
 
-            if p_stream.remaining() == 0
+            if p_stream.remaining().unwrap_or(0) == 0
                 && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC
             {
                 break;
@@ -7217,7 +7178,6 @@ pub fn opj_j2k_read_tile_header(
                     && p_j2k.m_current_tile_number
                         == p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32
                     && !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid
-                    && p_stream.has_seek()
                 {
                     let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
                     let tile_index = (*(p_j2k.cstr_index))
@@ -7233,20 +7193,17 @@ pub fn opj_j2k_read_tile_header(
                             .as_mut_ptr()
                             .add(((*l_tcp).m_current_tile_part_number + 1) as usize))
                         .start_pos;
-                        if next_tp_sot_pos != p_stream.tell()
-                            && p_stream.seek(next_tp_sot_pos, p_manager).is_err()
+                        if next_tp_sot_pos != p_stream.stream_position().unwrap_or(0) as i64
+                            && p_stream.seek(SeekFrom::Start((next_tp_sot_pos) as u64)).is_err()
                         {
                             p_manager
                                 .emit(event::EventKind::Error, "Problem with seek function");
                             return Err(());
                         }
-                        if p_stream.read(
-                            core::slice::from_raw_parts_mut(
+                        if p_stream.read_exact(core::slice::from_raw_parts_mut(
                                 p_j2k.m_specific_param.m_decoder.m_header_data,
                                 2,
-                            ),
-                            p_manager,
-                        ) != Ok(2)
+                            )).is_err()
                         {
                             p_manager.emit(event::EventKind::Error, "Stream too short");
                             return Err(());
@@ -7321,13 +7278,10 @@ pub fn opj_j2k_read_tile_header(
             }
 
             if !p_j2k.m_specific_param.m_decoder.m_can_decode {
-                if p_stream.read(
-                    core::slice::from_raw_parts_mut(
+                if p_stream.read_exact(core::slice::from_raw_parts_mut(
                         p_j2k.m_specific_param.m_decoder.m_header_data,
                         2,
-                    ),
-                    p_manager,
-                ) != Ok(2)
+                    )).is_err()
                 {
                     if p_j2k.m_current_tile_number + 1 == l_nb_tiles {
                         let mut l_tile_no = 0u32;
@@ -7508,12 +7462,12 @@ pub fn opj_j2k_decode_tile(
         p_j2k.m_specific_param.m_decoder.m_can_decode = false;
         p_j2k.m_specific_param.m_decoder.m_state &= !J2K_STATE_DATA;
 
-        if p_stream.remaining() == 0 && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC {
+        if p_stream.remaining().unwrap_or(0) == 0 && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC {
             return true;
         }
 
         if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_EOC {
-            if p_stream.read(&mut l_data[..2], p_manager) != Ok(2) {
+            if p_stream.read_exact(&mut l_data[..2]).is_err() {
                 p_manager.emit(
                     if p_j2k.m_cp.strict {
                         event::EventKind::Error
@@ -7530,7 +7484,7 @@ pub fn opj_j2k_decode_tile(
                 p_j2k.m_current_tile_number = 0;
                 p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
             } else if l_current_marker != J2K_MS_SOT {
-                if p_stream.remaining() == 0 {
+                if p_stream.remaining().unwrap_or(0) == 0 {
                     p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
                     p_manager.emit(event::EventKind::Warning, "Stream does not end with EOC");
                     return true;
@@ -9170,7 +9124,6 @@ pub fn opj_j2k_decode_tiles(
             && p_j2k.m_specific_param.m_decoder.m_end_tile_x == p_j2k.m_cp.tw
             && p_j2k.m_specific_param.m_decoder.m_end_tile_y == p_j2k.m_cp.th)
             && !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid
-            && p_stream.has_seek()
         {
             let mut m_num_intersecting_tile_parts = 0u32;
             let cstr_index = p_j2k.cstr_index;
@@ -9318,7 +9271,7 @@ pub fn opj_j2k_decode_tiles(
                 "Image data has been updated with tile.",
             );
 
-            if p_stream.remaining() == 0
+            if p_stream.remaining().unwrap_or(0) == 0
                 && p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_NEOC
             {
                 break;
@@ -9341,7 +9294,7 @@ pub fn opj_j2k_decode_tiles(
                         .m_decoder
                         .m_num_intersecting_tile_parts
             {
-                let _ = p_stream.seek(end_pos + 2, p_manager);
+                let _ = p_stream.seek(SeekFrom::Start((end_pos + 2) as u64));
                 break;
             }
         }
@@ -9380,7 +9333,7 @@ pub fn opj_j2k_decode_one_tile(
                 .add(l_tile_no_to_dec as usize);
             if (*tile_index).nb_tps == 0 {
                 if p_stream
-                    .seek((*cstr_index).main_head_end + 2, p_manager)
+                    .seek(SeekFrom::Start(((*cstr_index).main_head_end + 2) as u64))
                     .is_err()
                 {
                     p_manager.emit(event::EventKind::Error, "Problem with seek function");
@@ -9389,17 +9342,14 @@ pub fn opj_j2k_decode_one_tile(
             } else {
                 let sot_pos = (*(*tile_index).tp_index_storage.as_ptr()).start_pos;
 
-                if p_stream.seek(sot_pos, p_manager).is_err() {
+                if p_stream.seek(SeekFrom::Start((sot_pos) as u64)).is_err() {
                     p_manager.emit(event::EventKind::Error, "Problem with seek function");
                     return false;
                 }
-                if p_stream.read(
-                    core::slice::from_raw_parts_mut(
+                if p_stream.read_exact(core::slice::from_raw_parts_mut(
                         p_j2k.m_specific_param.m_decoder.m_header_data,
                         2,
-                    ),
-                    p_manager,
-                ) != Ok(2)
+                    )).is_err()
                 {
                     p_manager.emit(event::EventKind::Error, "Stream too short");
                     return false;
@@ -9466,7 +9416,7 @@ pub fn opj_j2k_decode_one_tile(
 
             if l_current_tile_no == l_tile_no_to_dec {
                 if p_stream
-                    .seek((*cstr_index).main_head_end + 2, p_manager)
+                    .seek(SeekFrom::Start(((*cstr_index).main_head_end + 2) as u64))
                     .is_err()
                 {
                     p_manager.emit(event::EventKind::Error, "Problem with seek function");
@@ -10257,7 +10207,7 @@ fn opj_j2k_post_write_tile_body(
     l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
     l_nb_bytes_written = l_tile_size - l_available_data;
 
-    if p_stream.write(&encoded_tile[..l_nb_bytes_written], p_manager) != Ok(l_nb_bytes_written) {
+    if p_stream.write_all(&encoded_tile[..l_nb_bytes_written]).is_err() {
         return false;
     }
 
@@ -10577,21 +10527,20 @@ pub fn opj_j2k_write_updated_tlm(
     let l_tlm_size =
         size_per_tile_part * p_j2k.m_specific_param.m_encoder.m_total_tile_parts as usize;
     let l_tlm_position = 6 + p_j2k.m_specific_param.m_encoder.m_tlm_start;
-    let l_current_position = p_stream.tell();
+    let l_current_position = p_stream.stream_position().unwrap_or(0) as i64;
 
-    if p_stream.seek(l_tlm_position, p_manager).is_err() {
+    if p_stream.seek(SeekFrom::Start((l_tlm_position) as u64)).is_err() {
         return false;
     }
 
-    if p_stream.write(
-        &p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_storage[..l_tlm_size],
-        p_manager,
-    ) != Ok(l_tlm_size)
+    if p_stream
+        .write_all(&p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_storage[..l_tlm_size])
+        .is_err()
     {
         return false;
     }
 
-    if p_stream.seek(l_current_position, p_manager).is_err() {
+    if p_stream.seek(SeekFrom::Start((l_current_position) as u64)).is_err() {
         return false;
     }
 

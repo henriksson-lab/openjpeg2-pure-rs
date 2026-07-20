@@ -7,7 +7,7 @@
 //! decode-only parity gate does not cover) during refactoring.
 
 use openjp2::openjp2::openjpeg::*;
-use openjp2::openjp2::{cio, event, image as img_mod, j2k, openjpeg};
+use openjp2::openjp2::{event, image as img_mod, j2k, openjpeg};
 
 /// Deterministic per-pixel sample pattern within `[0, 2^prec)`.
 fn pattern(x: u32, y: u32, c: u32, prec: u32) -> i32 {
@@ -80,13 +80,11 @@ fn encode(image: &mut opj_image, irreversible: bool, use_mct: bool) -> Vec<u8> {
     };
     openjpeg::opj_setup_encoder(&mut codec, &mut params, image).expect("setup_encoder");
 
-    let mut stream = cio::MemoryOutputStream::new();
+    let mut stream = std::io::Cursor::new(Vec::<u8>::new());
     openjpeg::opj_start_compress(&mut codec, image, &mut stream).expect("start_compress");
     openjpeg::opj_encode(&mut codec, &mut stream).expect("encode");
     openjpeg::opj_end_compress(&mut codec, &mut stream).expect("end_compress");
-    stream
-        .into_inner(&mut event::NoopEventReporter)
-        .expect("into_inner")
+    stream.into_inner()
 }
 
 /// Encode at a real compression *rate* (not rate 0 / lossless) with multiple
@@ -119,13 +117,11 @@ fn encode_rate(image: &mut opj_image, rates: &[f32]) -> Vec<u8> {
     };
     openjpeg::opj_setup_encoder(&mut codec, &mut params, image).expect("setup_encoder");
 
-    let mut stream = cio::MemoryOutputStream::new();
+    let mut stream = std::io::Cursor::new(Vec::<u8>::new());
     openjpeg::opj_start_compress(&mut codec, image, &mut stream).expect("start_compress");
     openjpeg::opj_encode(&mut codec, &mut stream).expect("encode");
     openjpeg::opj_end_compress(&mut codec, &mut stream).expect("end_compress");
-    stream
-        .into_inner(&mut event::NoopEventReporter)
-        .expect("into_inner")
+    stream.into_inner()
 }
 
 fn decode(bytes: Vec<u8>) -> Box<opj_image> {
@@ -138,7 +134,7 @@ fn decode(bytes: Vec<u8>) -> Box<opj_image> {
     openjpeg::opj_set_default_decoder_parameters(&mut params);
     openjpeg::opj_setup_decoder(&mut codec, &params).expect("setup_decoder");
 
-    let mut stream = cio::MemoryInputStream::new(bytes);
+    let mut stream = std::io::Cursor::new(bytes);
     let mut image = openjpeg::opj_read_header(&mut stream, &mut codec)
         .expect("read_header")
         .expect("image");

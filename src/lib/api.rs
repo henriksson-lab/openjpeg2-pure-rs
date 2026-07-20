@@ -12,7 +12,7 @@
 //! `opj_*` functions the parity/round-trip gates cover, so it changes no
 //! byte of codec behaviour.
 
-use super::{cio, event, j2k, jp2, openjpeg};
+use super::{event, j2k, jp2, openjpeg};
 use openjpeg::{opj_codec_private, opj_image, CodecPayload, OpenJpegError};
 
 /// JPEG 2000 container format.
@@ -99,7 +99,7 @@ impl Decoder {
             openjpeg::opj_codec_set_threads(&mut self.codec, self.num_threads)?;
         }
 
-        let mut stream = cio::MemoryInputStream::new(data);
+        let mut stream = std::io::Cursor::new(data);
         let mut image = openjpeg::opj_read_header(&mut stream, &mut self.codec)?
             .ok_or(Error::NoImage)?;
         openjpeg::opj_decode(&mut self.codec, &mut stream, &mut image)?;
@@ -138,12 +138,10 @@ impl Encoder {
     ) -> Result<Vec<u8>, Error> {
         openjpeg::opj_setup_encoder(&mut self.codec, parameters, image)?;
 
-        let mut stream = cio::MemoryOutputStream::new();
+        let mut stream = std::io::Cursor::new(Vec::<u8>::new());
         openjpeg::opj_start_compress(&mut self.codec, image, &mut stream)?;
         openjpeg::opj_encode(&mut self.codec, &mut stream)?;
         openjpeg::opj_end_compress(&mut self.codec, &mut stream)?;
-        stream
-            .into_inner(&mut event::NoopEventReporter)
-            .map_err(|_| Error::StreamFinalize)
+        Ok(stream.into_inner())
     }
 }
