@@ -41,36 +41,12 @@ impl Format {
 }
 
 /// Error returned by the safe facade.
-#[derive(Debug)]
-pub enum Error {
-    /// The underlying codec reported a failure.
-    Codec(OpenJpegError),
-    /// The codec object could not be constructed.
-    CodecCreation,
-    /// `read_header` returned no image.
-    NoImage,
-    /// The output stream could not be finalized into a byte buffer.
-    StreamFinalize,
-}
-
-impl From<OpenJpegError> for Error {
-    fn from(err: OpenJpegError) -> Self {
-        Error::Codec(err)
-    }
-}
-
-impl core::fmt::Display for Error {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Error::Codec(err) => write!(f, "codec error: {err:?}"),
-            Error::CodecCreation => write!(f, "failed to create code"),
-            Error::NoImage => write!(f, "decoder returned no image"),
-            Error::StreamFinalize => write!(f, "failed to finalize output stream"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
+///
+/// This is the crate's single error type: the same [`OpenJpegError`] the
+/// lower-level `opj_*` functions return, extended with the facade's own cases
+/// (`CodecCreation`, `NoImage`, `StreamFinalize`). Re-exported as `Error` for
+/// ergonomic use alongside [`Decoder`] / [`Encoder`].
+pub use openjpeg::OpenJpegError as Error;
 
 /// A safe JPEG 2000 decoder.
 ///

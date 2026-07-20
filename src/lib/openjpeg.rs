@@ -75,7 +75,22 @@ pub enum OpenJpegError {
     ThreadSetupFailed,
     UnsupportedColorTransforms,
     WriteTileFailed,
+    /// A codec object could not be constructed (facade).
+    CodecCreation,
+    /// `read_header` returned no image (facade).
+    NoImage,
+    /// The output stream could not be finalized into a byte buffer (facade).
+    StreamFinalize,
 }
+
+impl core::fmt::Display for OpenJpegError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        // The Debug name is a concise, stable description for each variant.
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for OpenJpegError {}
 
 /// Tile-header information returned while incrementally reading a codestream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
