@@ -585,8 +585,7 @@ pub struct opj_tp_info {
 #[derive(Clone, Debug)]
 /// Legacy per-tile codestream information and marker/packet indexes.
 pub struct opj_tile_info {
-    /// C type: `double *`
-    pub thresh: *mut f64,
+    /// C type: `double *` (owns the per-layer thresholds; empty == C null)
     pub thresh_storage: Vec<f64>,
     /// C type: `int`
     pub tileno: i32,
@@ -604,7 +603,9 @@ pub struct opj_tile_info {
     pub pdx: [i32; OPJ_J2K_MAXRLVLS],
     /// C type: `int[]`
     pub pdy: [i32; OPJ_J2K_MAXRLVLS],
-    /// C type: `opj_packet_info_t *`
+    /// C type: `opj_packet_info_t *`. Kept as a raw pointer: aliases an
+    /// externally-managed packet array reached via `opj_codestream_info.tile`
+    /// (written by t2.rs when legacy info is requested), not an owned Vec.
     pub packet: *mut opj_packet_info,
     /// C type: `int`
     pub numpix: i32,
@@ -612,20 +613,21 @@ pub struct opj_tile_info {
     pub distotile: f64,
     /// C type: `int`
     pub marknum: i32,
-    /// C type: `opj_marker_info_t *`
+    /// C type: `opj_marker_info_t *`. Kept as a raw pointer: parallels `packet`
+    /// as part of the externally-managed legacy tile-info block.
     pub marker: *mut opj_marker_info,
     /// C type: `int`
     pub maxmarknum: i32,
     /// C type: `int`
     pub num_tps: i32,
-    /// C type: `opj_tp_info_t *`
+    /// C type: `opj_tp_info_t *`. Kept as a raw pointer: parallels `packet`
+    /// as part of the externally-managed legacy tile-info block.
     pub tp: *mut opj_tp_info,
 }
 
 impl Default for opj_tile_info {
     fn default() -> Self {
         Self {
-            thresh: ptr::null_mut(),
             thresh_storage: Vec::new(),
             tileno: 0,
             start_pos: 0,
@@ -678,12 +680,8 @@ pub struct opj_codestream_info {
     pub numcomps: i32,
     /// C type: `int`
     pub numlayers: i32,
-    /// C type: `int *`
-    pub numdecompos: *mut i32,
     /// C type: `int`
     pub marknum: i32,
-    /// C type: `opj_marker_info_t *`
-    pub marker: *mut opj_marker_info,
     /// C type: `int`
     pub maxmarknum: i32,
     /// C type: `int`
@@ -692,7 +690,11 @@ pub struct opj_codestream_info {
     pub main_head_end: i32,
     /// C type: `int`
     pub codestream_size: i32,
-    /// C type: `opj_tile_info_t *`
+    /// C type: `opj_tile_info_t *`. Kept as a raw pointer: this aliases an
+    /// externally-managed tile-info array supplied by the caller (see
+    /// tcd.rs), not an owned `_storage` Vec, so it cannot become a Vec. Only
+    /// touched when the caller requested legacy codestream info (not exercised
+    /// by the gates).
     pub tile: *mut opj_tile_info,
 }
 
@@ -763,8 +765,7 @@ pub struct opj_tile_v2_info {
     pub numlayers: u32,
     /// C type: `u32`
     pub mct: u32,
-    /// C type: `opj_tccp_info_t *`
-    pub tccp_info: *mut opj_tccp_info,
+    /// C type: `opj_tccp_info_t *` (owns the per-component tccp info; empty == C null)
     pub tccp_info_storage: Vec<opj_tccp_info>,
 }
 
@@ -787,8 +788,8 @@ pub struct opj_codestream_info_v2 {
     pub nbcomps: u32,
     /// C type: `opj_tile_info_v2_t`
     pub m_default_tile_info: opj_tile_v2_info,
-    /// C type: `opj_tile_info_v2_t *`
-    pub tile_info: *mut opj_tile_v2_info,
+    /// C type: `opj_tile_info_v2_t *` (owns per-tile info; unused by codec, kept for API parity)
+    pub tile_info: Vec<opj_tile_v2_info>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -813,20 +814,18 @@ pub struct opj_tile_index {
     pub current_nb_tps: u32,
     /// C type: `u32`
     pub current_tpsno: u32,
-    /// C type: `opj_tp_index_t *`
-    pub tp_index: *mut opj_tp_index,
+    /// C type: `opj_tp_index_t *` (owns the tile-part index; empty == C null)
     pub tp_index_storage: Vec<opj_tp_index>,
     /// C type: `u32`
     pub marknum: u32,
-    /// C type: `opj_marker_info_t *`
-    pub marker: *mut opj_marker_info,
+    /// C type: `opj_marker_info_t *` (owns the marker list; empty == C null)
     pub marker_storage: Vec<opj_marker_info>,
     /// C type: `u32`
     pub maxmarknum: u32,
     /// C type: `u32`
     pub nb_packet: u32,
-    /// C type: `opj_packet_info_t *`
-    pub packet_index: *mut opj_packet_info,
+    /// C type: `opj_packet_info_t *` (owns the packet index; unused by codec, kept for API parity)
+    pub packet_index: Vec<opj_packet_info>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -840,15 +839,13 @@ pub struct opj_codestream_index {
     pub codestream_size: u64,
     /// C type: `u32`
     pub marknum: u32,
-    /// C type: `opj_marker_info_t *`
-    pub marker: *mut opj_marker_info,
+    /// C type: `opj_marker_info_t *` (owns the marker list; empty == C null)
     pub marker_storage: Vec<opj_marker_info>,
     /// C type: `u32`
     pub maxmarknum: u32,
     /// C type: `u32`
     pub nb_of_tiles: u32,
-    /// C type: `opj_tile_index_t *`
-    pub tile_index: *mut opj_tile_index,
+    /// C type: `opj_tile_index_t *` (owns the per-tile index; empty == C null)
     pub tile_index_storage: Vec<opj_tile_index>,
 }
 

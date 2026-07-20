@@ -3142,15 +3142,13 @@ pub fn opj_j2k_read_sot(
         tile_index
             .tp_index_storage
             .resize(l_num_parts as usize, openjpeg::opj_tp_index::default());
-        tile_index.tp_index = tile_index.tp_index_storage.as_mut_ptr();
     } else {
-        if tile_index.tp_index.is_null() {
+        if tile_index.tp_index_storage.is_empty() {
             tile_index.current_nb_tps = 10;
             tile_index.tp_index_storage.resize(
                 tile_index.current_nb_tps as usize,
                 openjpeg::opj_tp_index::default(),
             );
-            tile_index.tp_index = tile_index.tp_index_storage.as_mut_ptr();
         }
 
         if l_current_part >= tile_index.current_nb_tps {
@@ -3159,7 +3157,6 @@ pub fn opj_j2k_read_sot(
                 tile_index.current_nb_tps as usize,
                 openjpeg::opj_tp_index::default(),
             );
-            tile_index.tp_index = tile_index.tp_index_storage.as_mut_ptr();
         }
     }
 
@@ -3407,11 +3404,17 @@ pub fn opj_j2k_read_sod(
         let l_cstr_index = p_j2k.cstr_index;
         let l_current_pos = p_stream.tell() - 2;
         let l_tile_index = (*l_cstr_index)
-            .tile_index
+            .tile_index_storage
+            .as_mut_ptr()
             .add(p_j2k.m_current_tile_number as usize);
         let l_current_tile_part = (*l_tile_index).current_tpsno;
-        if !(*l_tile_index).tp_index.is_null() && l_current_tile_part < (*l_tile_index).nb_tps {
-            let l_tp_index = (*l_tile_index).tp_index.add(l_current_tile_part as usize);
+        if !(*l_tile_index).tp_index_storage.is_empty()
+            && l_current_tile_part < (*l_tile_index).nb_tps
+        {
+            let l_tp_index = (*l_tile_index)
+                .tp_index_storage
+                .as_mut_ptr()
+                .add(l_current_tile_part as usize);
             (*l_tp_index).end_header = l_current_pos;
             (*l_tp_index).end_pos =
                 l_current_pos + p_j2k.m_specific_param.m_decoder.m_sot_length as i64 + 2;
@@ -6179,7 +6182,6 @@ pub fn opj_j2k_add_mhmarker(
             cstr_index.maxmarknum as usize,
             openjpeg::opj_marker_info::default(),
         );
-        cstr_index.marker = cstr_index.marker_storage.as_mut_ptr();
     }
 
     let marknum = cstr_index.marknum as usize;
@@ -6205,7 +6207,6 @@ pub fn opj_j2k_add_tlmarker(
             tile_index.maxmarknum as usize,
             openjpeg::opj_marker_info::default(),
         );
-        tile_index.marker = tile_index.marker_storage.as_mut_ptr();
     }
 
     let marknum = tile_index.marknum as usize;
@@ -6531,7 +6532,7 @@ pub fn opj_j2k_build_tp_index_from_tlm(
     let cstr_index = p_j2k.cstr_index_storage.as_deref_mut().unwrap();
     debug_assert!(cstr_index.main_head_end > 0);
     debug_assert!(cstr_index.nb_of_tiles > 0);
-    debug_assert!(!cstr_index.tile_index.is_null());
+    debug_assert!(!cstr_index.tile_index_storage.is_empty());
     let nb_of_tiles = cstr_index.nb_of_tiles;
     let main_head_end = cstr_index.main_head_end;
     let tlm = &mut p_j2k.m_specific_param.m_decoder.m_tlm;
@@ -6553,7 +6554,6 @@ pub fn opj_j2k_build_tp_index_from_tlm(
                 let l_tile_index = &mut cstr_index.tile_index_storage[idx];
                 l_tile_index.current_nb_tps = 0;
                 l_tile_index.tp_index_storage.clear();
-                l_tile_index.tp_index = core::ptr::null_mut();
             }
             return;
         }
@@ -6564,11 +6564,10 @@ pub fn opj_j2k_build_tp_index_from_tlm(
         let idx = tlm.m_tile_part_infos_storage[i].m_tile_index as usize;
         let length = tlm.m_tile_part_infos_storage[i].m_length as i64;
         let l_tile_index = &mut cstr_index.tile_index_storage[idx];
-        if l_tile_index.tp_index.is_null() {
+        if l_tile_index.tp_index_storage.is_empty() {
             l_tile_index
                 .tp_index_storage
                 .resize(l_tile_index.current_nb_tps as usize, openjpeg::opj_tp_index::default());
-            l_tile_index.tp_index = l_tile_index.tp_index_storage.as_mut_ptr();
         }
 
         debug_assert!(l_tile_index.nb_tps < l_tile_index.current_nb_tps);
@@ -7342,14 +7341,16 @@ pub fn opj_j2k_read_tile_header(
                 {
                     let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
                     let tile_index = (*(p_j2k.cstr_index))
-                        .tile_index
+                        .tile_index_storage
+                        .as_mut_ptr()
                         .add(p_j2k.m_current_tile_number as usize);
                     if (*l_tcp).m_nb_tile_parts == (*tile_index).nb_tps
                         && ((*l_tcp).m_current_tile_part_number as u32) + 1
                             < (*l_tcp).m_nb_tile_parts
                     {
                         let next_tp_sot_pos = (*(*tile_index)
-                            .tp_index
+                            .tp_index_storage
+                            .as_mut_ptr()
                             .add(((*l_tcp).m_current_tile_part_number + 1) as usize))
                         .start_pos;
                         if next_tp_sot_pos != p_stream.tell()
@@ -8193,9 +8194,7 @@ pub fn opj_j2k_create_cstr_index() -> Box<openjpeg::opj_codestream_index> {
         cstr_index.maxmarknum as usize,
         openjpeg::opj_marker_info::default(),
     );
-    cstr_index.marker = cstr_index.marker_storage.as_mut_ptr();
 
-    cstr_index.tile_index = core::ptr::null_mut();
     cstr_index
 }
 
@@ -8839,7 +8838,7 @@ pub fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
 
     let _ = writeln!(out_stream, "\t Marker list: {{");
 
-    if !cstr_index.marker.is_null() {
+    if !cstr_index.marker_storage.is_empty() {
         for it_marker in 0..cstr_index.marknum as usize {
             let marker = &cstr_index.marker_storage[it_marker];
             let _ = writeln!(
@@ -8852,13 +8851,13 @@ pub fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
 
     let _ = writeln!(out_stream, "\t }}");
 
-    if !cstr_index.tile_index.is_null() {
+    if !cstr_index.tile_index_storage.is_empty() {
         let mut l_acc_nb_of_tile_part = 0u32;
         for it_tile in 0..cstr_index.nb_of_tiles as usize {
             let tile_index = &cstr_index.tile_index_storage[it_tile];
             l_acc_nb_of_tile_part = l_acc_nb_of_tile_part.wrapping_add(tile_index.nb_tps);
             if tile_index.nb_tps != 0
-                && !tile_index.tp_index.is_null()
+                && !tile_index.tp_index_storage.is_empty()
                 && tile_index.tp_index_storage[0].start_pos > 0
                 && tile_index.tp_index_storage[0].end_header == 0
                 && std::env::var_os("OJP_DO_NOT_DISPLAY_TILE_INDEX_IF_TLM").is_some()
@@ -8881,7 +8880,7 @@ pub fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
                     it_tile as i32, nb_of_tile_part as i32,
                 );
 
-                if !tile_index.tp_index.is_null() {
+                if !tile_index.tp_index_storage.is_empty() {
                     for it_tile_part in 0..nb_of_tile_part as usize {
                         let tp_index = &tile_index.tp_index_storage[it_tile_part];
                         let _ = writeln!(
@@ -8895,7 +8894,7 @@ pub fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
                     }
                 }
 
-                if !tile_index.marker.is_null() {
+                if !tile_index.marker_storage.is_empty() {
                     for it_marker in 0..tile_index.marknum as usize {
                         let marker = &tile_index.marker_storage[it_marker];
                         let _ = writeln!(
@@ -9027,7 +9026,6 @@ pub fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_in
         (*cstr_info_ptr).tdy = p_j2k.m_cp.tdy;
         (*cstr_info_ptr).tw = p_j2k.m_cp.tw;
         (*cstr_info_ptr).th = p_j2k.m_cp.th;
-        (*cstr_info_ptr).tile_info = core::ptr::null_mut();
 
         let l_default_tile = p_j2k
             .m_specific_param
@@ -9047,16 +9045,12 @@ pub fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_in
                 (*cstr_info_ptr).nbcomps as usize,
                 openjpeg::opj_tccp_info::default(),
             );
-        (*cstr_info_ptr).m_default_tile_info.tccp_info = (*cstr_info_ptr)
-            .m_default_tile_info
-            .tccp_info_storage
-            .as_mut_ptr();
-
         for compno in 0..numcomps {
             let l_tccp = (*l_default_tile).tccps.add(compno as usize);
             let l_tccp_info = (*cstr_info_ptr)
                 .m_default_tile_info
-                .tccp_info
+                .tccp_info_storage
+                .as_mut_ptr()
                 .add(compno as usize);
 
             (*l_tccp_info).csty = (*l_tccp).csty;
@@ -9114,12 +9108,11 @@ pub fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_i
         ..openjpeg::opj_codestream_index::default()
     });
 
-    if !src.marker.is_null() {
+    if !src.marker_storage.is_empty() {
         dst.marker_storage = src.marker_storage[..src.marknum as usize].to_vec();
-        dst.marker = dst.marker_storage.as_mut_ptr();
     }
 
-    if !src.tile_index.is_null() {
+    if !src.tile_index_storage.is_empty() {
         dst.tile_index_storage =
             vec![openjpeg::opj_tile_index::default(); src.nb_of_tiles as usize];
         for it_tile in 0..src.nb_of_tiles as usize {
@@ -9127,20 +9120,17 @@ pub fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_i
             let dst_tile = &mut dst.tile_index_storage[it_tile];
 
             dst_tile.marknum = src_tile.marknum;
-            if !src_tile.marker.is_null() {
+            if !src_tile.marker_storage.is_empty() {
                 dst_tile.marker_storage =
                     src_tile.marker_storage[..src_tile.marknum as usize].to_vec();
-                dst_tile.marker = dst_tile.marker_storage.as_mut_ptr();
             }
 
             dst_tile.nb_tps = src_tile.nb_tps;
-            if !src_tile.tp_index.is_null() {
+            if !src_tile.tp_index_storage.is_empty() {
                 dst_tile.tp_index_storage =
                     src_tile.tp_index_storage[..src_tile.nb_tps as usize].to_vec();
-                dst_tile.tp_index = dst_tile.tp_index_storage.as_mut_ptr();
             }
         }
-        dst.tile_index = dst.tile_index_storage.as_mut_ptr();
     }
 
     dst
@@ -9155,7 +9145,6 @@ pub fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
     cstr_index
         .tile_index_storage
         .resize(nb_of_tiles as usize, openjpeg::opj_tile_index::default());
-    cstr_index.tile_index = cstr_index.tile_index_storage.as_mut_ptr();
 
     for it_tile in 0..nb_of_tiles as usize {
         let tile_index = &mut cstr_index.tile_index_storage[it_tile];
@@ -9165,7 +9154,6 @@ pub fn opj_j2k_allocate_tile_element_cstr_index(p_j2k: &mut opj_j2k) {
             tile_index.maxmarknum as usize,
             openjpeg::opj_marker_info::default(),
         );
-        tile_index.marker = tile_index.marker_storage.as_mut_ptr();
     }
 }
 
@@ -9309,10 +9297,11 @@ pub fn opj_j2k_decode_tiles(
 
             let mut j = 0u32;
             while j < p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
-                let tile_index = (*cstr_index).tile_index.add(j as usize);
+                let tile_index = (*cstr_index).tile_index_storage.as_mut_ptr().add(j as usize);
                 if (*tile_index).nb_tps > 0 {
                     let last_tp = (*tile_index)
-                        .tp_index
+                        .tp_index_storage
+                        .as_mut_ptr()
                         .add((*tile_index).nb_tps.wrapping_sub(1) as usize);
                     if (*last_tp).end_pos > end_pos {
                         end_pos = (*last_tp).end_pos;
@@ -9327,7 +9316,13 @@ pub fn opj_j2k_decode_tiles(
                 while i < p_j2k.m_specific_param.m_decoder.m_end_tile_x {
                     let tile_number = j.wrapping_mul(p_j2k.m_cp.tw).wrapping_add(i);
                     m_num_intersecting_tile_parts = m_num_intersecting_tile_parts
-                        .wrapping_add((*(*cstr_index).tile_index.add(tile_number as usize)).nb_tps);
+                        .wrapping_add(
+                            (*(*cstr_index)
+                                .tile_index_storage
+                                .as_mut_ptr()
+                                .add(tile_number as usize))
+                            .nb_tps,
+                        );
                     i += 1;
                 }
                 j += 1;
@@ -9345,11 +9340,17 @@ pub fn opj_j2k_decode_tiles(
                     let mut i = p_j2k.m_specific_param.m_decoder.m_start_tile_x;
                     while i < p_j2k.m_specific_param.m_decoder.m_end_tile_x {
                         let tile_number = j.wrapping_mul(p_j2k.m_cp.tw).wrapping_add(i);
-                        let tile_index = (*cstr_index).tile_index.add(tile_number as usize);
+                        let tile_index = (*cstr_index)
+                            .tile_index_storage
+                            .as_mut_ptr()
+                            .add(tile_number as usize);
                         let mut k = 0u32;
                         while k < (*tile_index).nb_tps {
-                            let next_tp_sot_pos =
-                                (*(*tile_index).tp_index.add(k as usize)).start_pos;
+                            let next_tp_sot_pos = (*(*tile_index)
+                                .tp_index_storage
+                                .as_mut_ptr()
+                                .add(k as usize))
+                            .start_pos;
                             p_j2k
                                 .m_specific_param
                                 .m_decoder
@@ -9488,8 +9489,15 @@ pub fn opj_j2k_decode_one_tile(
         let l_tile_no_to_dec = p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec as u32;
 
         let cstr_index = p_j2k.cstr_index;
-        if !(*cstr_index).tile_index.is_null() && !(*(*cstr_index).tile_index).tp_index.is_null() {
-            let tile_index = (*cstr_index).tile_index.add(l_tile_no_to_dec as usize);
+        if !(*cstr_index).tile_index_storage.is_empty()
+            && !(*(*cstr_index).tile_index_storage.as_ptr())
+                .tp_index_storage
+                .is_empty()
+        {
+            let tile_index = (*cstr_index)
+                .tile_index_storage
+                .as_mut_ptr()
+                .add(l_tile_no_to_dec as usize);
             if (*tile_index).nb_tps == 0 {
                 if p_stream
                     .seek((*cstr_index).main_head_end + 2, p_manager)
@@ -9499,7 +9507,7 @@ pub fn opj_j2k_decode_one_tile(
                     return false;
                 }
             } else {
-                let sot_pos = (*(*tile_index).tp_index).start_pos;
+                let sot_pos = (*(*tile_index).tp_index_storage.as_ptr()).start_pos;
 
                 if p_stream.seek(sot_pos, p_manager).is_err() {
                     p_manager.emit(event::EventKind::Error, "Problem with seek function");

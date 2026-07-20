@@ -815,7 +815,6 @@ pub fn opj_tcd_rateallocate(
             (*tile_info).numpix = numpix as i32;
             (*tile_info).distotile = distotile;
             (*tile_info).thresh_storage.resize(numlayers as usize, 0.0);
-            (*tile_info).thresh = (*tile_info).thresh_storage.as_mut_ptr();
         }
     }
 
@@ -968,7 +967,7 @@ pub fn opj_tcd_rateallocate(
         if let Some(cstr_info) = cstr_info.as_deref_mut() {
             unsafe {
                 let tile_info = cstr_info.tile.add(tileno as usize);
-                *(*tile_info).thresh.add(layno as usize) = goodthresh;
+                *(*tile_info).thresh_storage.as_mut_ptr().add(layno as usize) = goodthresh;
             }
         }
 
