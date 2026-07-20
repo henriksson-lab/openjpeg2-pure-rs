@@ -2314,8 +2314,8 @@ pub fn opj_jpip_write_iptr(
     let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_IPTR, 4);
-    cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
-    cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
+    l_data_header[8..16].copy_from_slice(&0.0f64.to_be_bytes());
+    l_data_header[16..24].copy_from_slice(&0.0f64.to_be_bytes());
 
     if cio.seek(SeekFrom::Start(jp2.jpip_iptr_offset as u64)).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
@@ -2342,8 +2342,8 @@ pub fn opj_jpip_write_fidx(
     let mut l_data_header = [0u8; 24];
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_FIDX, 4);
-    cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
-    cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
+    l_data_header[8..16].copy_from_slice(&0.0f64.to_be_bytes());
+    l_data_header[16..24].copy_from_slice(&0.0f64.to_be_bytes());
 
     if cio.write_all(&l_data_header[..24]).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
@@ -2368,8 +2368,8 @@ pub fn opj_jpip_write_cidx(
     let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
     cio::opj_write_bytes_be_buf(&mut l_data_header[..], 24, 4);
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JPIP_CIDX, 4);
-    cio::opj_write_double_be(&mut l_data_header[8..16], 0.0);
-    cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
+    l_data_header[8..16].copy_from_slice(&0.0f64.to_be_bytes());
+    l_data_header[16..24].copy_from_slice(&0.0f64.to_be_bytes());
 
     if cio.seek(SeekFrom::Start(j2k_codestream_exit as u64)).is_err() {
         p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");

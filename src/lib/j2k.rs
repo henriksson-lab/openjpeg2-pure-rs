@@ -931,7 +931,7 @@ pub fn opj_j2k_read_float32_to_float(p_src_data: &[u8], p_dest_data: &mut [f32])
         .chunks_exact(core::mem::size_of::<f32>())
         .zip(p_dest_data)
     {
-        *dest = cio::opj_read_float_be(src);
+        *dest = f32::from_be_bytes(src.try_into().unwrap());
     }
 }
 
@@ -942,7 +942,7 @@ pub fn opj_j2k_read_float64_to_float(p_src_data: &[u8], p_dest_data: &mut [f32])
         .chunks_exact(core::mem::size_of::<f64>())
         .zip(p_dest_data)
     {
-        *dest = cio::opj_read_double_be(src) as f32;
+        *dest = f64::from_be_bytes(src.try_into().unwrap()) as f32;
     }
 }
 
@@ -975,7 +975,7 @@ pub fn opj_j2k_read_float32_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32])
         .chunks_exact(core::mem::size_of::<f32>())
         .zip(p_dest_data)
     {
-        *dest = cio::opj_read_float_be(src) as i32;
+        *dest = f32::from_be_bytes(src.try_into().unwrap()) as i32;
     }
 }
 
@@ -986,7 +986,7 @@ pub fn opj_j2k_read_float64_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32])
         .chunks_exact(core::mem::size_of::<f64>())
         .zip(p_dest_data)
     {
-        *dest = cio::opj_read_double_be(src) as i32;
+        *dest = f64::from_be_bytes(src.try_into().unwrap()) as i32;
     }
 }
 
@@ -1019,7 +1019,7 @@ pub fn opj_j2k_write_float_to_float(p_src_data: &[f32], p_dest_data: &mut [u8]) 
         .iter()
         .zip(p_dest_data.chunks_exact_mut(core::mem::size_of::<f32>()))
     {
-        cio::opj_write_float_be(dest, *src);
+        dest.copy_from_slice(&src.to_be_bytes());
     }
 }
 
@@ -1030,7 +1030,7 @@ pub fn opj_j2k_write_float_to_float64(p_src_data: &[f32], p_dest_data: &mut [u8]
         .iter()
         .zip(p_dest_data.chunks_exact_mut(core::mem::size_of::<f64>()))
     {
-        cio::opj_write_double_be(dest, *src as f64);
+        dest.copy_from_slice(&(*src as f64).to_be_bytes());
     }
 }
 
