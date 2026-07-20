@@ -603,221 +603,219 @@ static MQC_STATES: [MqcState; 94] = [
     },
 ];
 
-/// Original C function: `opj_mqc_setbits` (openjpeg/src/lib/openjp2/mqc.c:164).
-pub fn opj_mqc_setbits(mqc: &mut Mqc) {
-    let tempc = mqc.c + mqc.a;
-    mqc.c |= 0xffff;
-    if mqc.c >= tempc {
-        mqc.c -= 0x8000;
-    }
-}
-
-/// Original C function: `opj_mqc_numbytes` (openjpeg/src/lib/openjp2/mqc.c:179).
-pub fn opj_mqc_numbytes(mqc: &Mqc) -> u32 {
-    (mqc.bp as usize).wrapping_sub(mqc.start as usize) as u32
-}
-
-/// Original C function: `opj_mqc_init_enc` (openjpeg/src/lib/openjp2/mqc.c:188).
-pub fn opj_mqc_init_enc(mqc: &mut Mqc, buffer: &mut [u8], start_offset: usize) {
-    assert!(start_offset > 0);
-    assert!(start_offset < buffer.len());
-    let bp = buffer.as_mut_ptr().wrapping_add(start_offset);
-    mqc.curctx = 0;
-    mqc.a = 0x8000;
-    mqc.c = 0;
-    mqc.bp = bp.wrapping_sub(1);
-    mqc.ct = 12;
-    debug_assert!(buffer[start_offset - 1] != 0xff);
-    mqc.start = bp;
-    mqc.end_of_byte_stream_counter = 0;
-}
-
-/// Original C function: `opj_mqc_flush` (openjpeg/src/lib/openjp2/mqc.c:212).
-///
-/// # Safety
-///
-/// `mqc` must have been initialized with a live writable MQC byte buffer whose
-/// cursor fields remain inside the allocation for all bytes emitted here.
-pub fn opj_mqc_flush(mqc: &mut Mqc) {
-    unsafe {
-        opj_mqc_setbits(mqc);
-        mqc.c <<= mqc.ct;
-        opj_mqc_byteout(mqc);
-        mqc.c <<= mqc.ct;
-        opj_mqc_byteout(mqc);
-
-        if *mqc.bp != 0xff {
-            mqc.bp = mqc.bp.add(1);
+impl Mqc {
+    /// Original C function: `opj_mqc_setbits` (openjpeg/src/lib/openjp2/mqc.c:164).
+    pub fn setbits(&mut self) {
+        let tempc = self.c + self.a;
+        self.c |= 0xffff;
+        if self.c >= tempc {
+            self.c -= 0x8000;
         }
     }
-}
 
-/// Original C function: `opj_mqc_bypass_init_enc` (openjpeg/src/lib/openjp2/mqc.c:229).
-///
-/// # Safety
-///
-/// `mqc` must have been initialized for encoding and its cursor must still have
-/// the one-byte pre-start sentinel required by the translated MQC code.
-pub fn opj_mqc_bypass_init_enc(mqc: &mut Mqc) {
-    unsafe {
-        debug_assert!(mqc.bp >= mqc.start);
-        mqc.c = 0;
-        mqc.ct = BYPASS_CT_INIT;
-        debug_assert!(*mqc.bp.sub(1) != 0xff);
+    /// Original C function: `opj_mqc_numbytes` (openjpeg/src/lib/openjp2/mqc.c:179).
+    pub fn numbytes(&self) -> u32 {
+        (self.bp as usize).wrapping_sub(self.start as usize) as u32
     }
-}
 
-/// Original C function: `opj_mqc_bypass_enc` (openjpeg/src/lib/openjp2/mqc.c:247).
-///
-/// # Safety
-///
-/// `mqc` must reference a live writable MQC byte buffer large enough for the
-/// emitted bypass byte and any cursor advance.
-pub fn opj_mqc_bypass_enc(mqc: &mut Mqc, d: u32) {
-    unsafe {
-        if mqc.ct == BYPASS_CT_INIT {
-            mqc.ct = 8;
-        }
-        mqc.ct -= 1;
-        mqc.c += d << mqc.ct;
-        if mqc.ct == 0 {
-            *mqc.bp = mqc.c as u8;
-            mqc.ct = 8;
-            if *mqc.bp == 0xff {
-                mqc.ct = 7;
+    /// Original C function: `opj_mqc_init_enc` (openjpeg/src/lib/openjp2/mqc.c:188).
+    pub fn init_enc(&mut self, buffer: &mut [u8], start_offset: usize) {
+        assert!(start_offset > 0);
+        assert!(start_offset < buffer.len());
+        let bp = buffer.as_mut_ptr().wrapping_add(start_offset);
+        self.curctx = 0;
+        self.a = 0x8000;
+        self.c = 0;
+        self.bp = bp.wrapping_sub(1);
+        self.ct = 12;
+        debug_assert!(buffer[start_offset - 1] != 0xff);
+        self.start = bp;
+        self.end_of_byte_stream_counter = 0;
+    }
+
+    /// Original C function: `opj_mqc_flush` (openjpeg/src/lib/openjp2/mqc.c:212).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must have been initialized with a live writable MQC byte buffer whose
+    /// cursor fields remain inside the allocation for all bytes emitted here.
+    pub fn flush(&mut self) {
+        unsafe {
+            self.setbits();
+            self.c <<= self.ct;
+            self.byteout();
+            self.c <<= self.ct;
+            self.byteout();
+
+            if *self.bp != 0xff {
+                self.bp = self.bp.add(1);
             }
-            mqc.bp = mqc.bp.add(1);
-            mqc.c = 0;
         }
     }
-}
 
-/// Original C function: `opj_mqc_bypass_get_extra_bytes` (openjpeg/src/lib/openjp2/mqc.c:266).
-///
-/// # Safety
-///
-/// `mqc.bp` must point into a live MQC buffer with the previous byte readable.
-pub fn opj_mqc_bypass_get_extra_bytes(mqc: &Mqc, erterm: bool) -> u32 {
-    unsafe {
-        let needs_extra_byte = mqc.ct < 7 || (mqc.ct == 7 && (erterm || *mqc.bp.sub(1) != 0xff));
-        u32::from(needs_extra_byte)
+    /// Original C function: `opj_mqc_bypass_init_enc` (openjpeg/src/lib/openjp2/mqc.c:229).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must have been initialized for encoding and its cursor must still have
+    /// the one-byte pre-start sentinel required by the translated MQC code.
+    pub fn bypass_init_enc(&mut self) {
+        unsafe {
+            debug_assert!(self.bp >= self.start);
+            self.c = 0;
+            self.ct = BYPASS_CT_INIT;
+            debug_assert!(*self.bp.sub(1) != 0xff);
+        }
     }
-}
 
-/// Original C function: `opj_mqc_bypass_flush_enc` (openjpeg/src/lib/openjp2/mqc.c:272).
-///
-/// # Safety
-///
-/// `mqc` must reference a live writable MQC byte buffer with the translated
-/// previous-byte sentinel readable and enough capacity for final bypass bytes.
-pub fn opj_mqc_bypass_flush_enc(mqc: &mut Mqc, erterm: bool) {
-    unsafe {
-        let needs_extra_byte = mqc.ct < 7 || (mqc.ct == 7 && (erterm || *mqc.bp.sub(1) != 0xff));
-        if needs_extra_byte {
-            let mut bit_value = false;
-            while mqc.ct > 0 {
-                mqc.ct -= 1;
-                mqc.c += u32::from(bit_value) << mqc.ct;
-                bit_value = !bit_value;
+    /// Original C function: `opj_mqc_bypass_enc` (openjpeg/src/lib/openjp2/mqc.c:247).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must reference a live writable MQC byte buffer large enough for the
+    /// emitted bypass byte and any cursor advance.
+    pub fn bypass_enc(&mut self, d: u32) {
+        unsafe {
+            if self.ct == BYPASS_CT_INIT {
+                self.ct = 8;
             }
-            *mqc.bp = mqc.c as u8;
-            mqc.bp = mqc.bp.add(1);
-        } else if mqc.ct == 7 && *mqc.bp.sub(1) == 0xff {
-            debug_assert!(!erterm);
-            mqc.bp = mqc.bp.sub(1);
-        } else if mqc.ct == 8 && !erterm && *mqc.bp.sub(1) == 0x7f && *mqc.bp.sub(2) == 0xff {
-            mqc.bp = mqc.bp.sub(2);
+            self.ct -= 1;
+            self.c += d << self.ct;
+            if self.ct == 0 {
+                *self.bp = self.c as u8;
+                self.ct = 8;
+                if *self.bp == 0xff {
+                    self.ct = 7;
+                }
+                self.bp = self.bp.add(1);
+                self.c = 0;
+            }
         }
-
-        debug_assert!(*mqc.bp.sub(1) != 0xff);
     }
-}
 
-/// Original C function: `opj_mqc_reset_enc` (openjpeg/src/lib/openjp2/mqc.c:310).
-pub fn opj_mqc_reset_enc(mqc: &mut Mqc) {
-    opj_mqc_resetstates(mqc);
-    opj_mqc_setstate(mqc, T1_CTXNO_UNI, 0, 46);
-    opj_mqc_setstate(mqc, T1_CTXNO_AGG, 0, 3);
-    opj_mqc_setstate(mqc, T1_CTXNO_ZC, 0, 4);
-}
+    /// Original C function: `opj_mqc_bypass_get_extra_bytes` (openjpeg/src/lib/openjp2/mqc.c:266).
+    ///
+    /// # Safety
+    ///
+    /// `mqc.bp` must point into a live MQC buffer with the previous byte readable.
+    pub fn bypass_get_extra_bytes(&self, erterm: bool) -> u32 {
+        unsafe {
+            let needs_extra_byte = self.ct < 7 || (self.ct == 7 && (erterm || *self.bp.sub(1) != 0xff));
+            u32::from(needs_extra_byte)
+        }
+    }
 
-/// Original C function: `opj_mqc_restart_enc` (openjpeg/src/lib/openjp2/mqc.c:319).
-///
-/// # Safety
-///
-/// `mqc` must reference a live writable MQC byte buffer large enough for the
-/// restart bytes emitted through `opj_mqc_byteout`.
-pub fn opj_mqc_restart_enc(mqc: &mut Mqc) -> u32 {
-    {
-        let mut n = 27 - 15 - mqc.ct as i32;
-        mqc.c <<= mqc.ct;
+    /// Original C function: `opj_mqc_bypass_flush_enc` (openjpeg/src/lib/openjp2/mqc.c:272).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must reference a live writable MQC byte buffer with the translated
+    /// previous-byte sentinel readable and enough capacity for final bypass bytes.
+    pub fn bypass_flush_enc(&mut self, erterm: bool) {
+        unsafe {
+            let needs_extra_byte = self.ct < 7 || (self.ct == 7 && (erterm || *self.bp.sub(1) != 0xff));
+            if needs_extra_byte {
+                let mut bit_value = false;
+                while self.ct > 0 {
+                    self.ct -= 1;
+                    self.c += u32::from(bit_value) << self.ct;
+                    bit_value = !bit_value;
+                }
+                *self.bp = self.c as u8;
+                self.bp = self.bp.add(1);
+            } else if self.ct == 7 && *self.bp.sub(1) == 0xff {
+                debug_assert!(!erterm);
+                self.bp = self.bp.sub(1);
+            } else if self.ct == 8 && !erterm && *self.bp.sub(1) == 0x7f && *self.bp.sub(2) == 0xff {
+                self.bp = self.bp.sub(2);
+            }
+
+            debug_assert!(*self.bp.sub(1) != 0xff);
+        }
+    }
+
+    /// Original C function: `opj_mqc_reset_enc` (openjpeg/src/lib/openjp2/mqc.c:310).
+    pub fn reset_enc(&mut self) {
+        self.resetstates();
+        self.setstate(T1_CTXNO_UNI, 0, 46);
+        self.setstate(T1_CTXNO_AGG, 0, 3);
+        self.setstate(T1_CTXNO_ZC, 0, 4);
+    }
+
+    /// Original C function: `opj_mqc_restart_enc` (openjpeg/src/lib/openjp2/mqc.c:319).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must reference a live writable MQC byte buffer large enough for the
+    /// restart bytes emitted through `opj_mqc_byteout`.
+    pub fn restart_enc(&mut self) -> u32 {
+        let mut n = 27 - 15 - self.ct as i32;
+        self.c <<= self.ct;
         while n > 0 {
-            opj_mqc_byteout(mqc);
-            n -= mqc.ct as i32;
-            mqc.c <<= mqc.ct;
+            self.byteout();
+            n -= self.ct as i32;
+            self.c <<= self.ct;
         }
-        opj_mqc_byteout(mqc);
+        self.byteout();
 
         1
     }
-}
 
-/// Original C function: `opj_mqc_restart_init_enc` (openjpeg/src/lib/openjp2/mqc.c:337).
-///
-/// # Safety
-///
-/// `mqc` must have been initialized for encoding and its cursor must have the
-/// one-byte pre-start sentinel readable.
-pub fn opj_mqc_restart_init_enc(mqc: &mut Mqc) {
-    unsafe {
-        mqc.a = 0x8000;
-        mqc.c = 0;
-        mqc.ct = 12;
-        mqc.bp = mqc.bp.sub(1);
-        debug_assert!(mqc.bp >= mqc.start.sub(1));
-        debug_assert!(*mqc.bp != 0xff);
-        if *mqc.bp == 0xff {
-            mqc.ct = 13;
+    /// Original C function: `opj_mqc_restart_init_enc` (openjpeg/src/lib/openjp2/mqc.c:337).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must have been initialized for encoding and its cursor must have the
+    /// one-byte pre-start sentinel readable.
+    pub fn restart_init_enc(&mut self) {
+        unsafe {
+            self.a = 0x8000;
+            self.c = 0;
+            self.ct = 12;
+            self.bp = self.bp.sub(1);
+            debug_assert!(self.bp >= self.start.sub(1));
+            debug_assert!(*self.bp != 0xff);
+            if *self.bp == 0xff {
+                self.ct = 13;
+            }
         }
     }
-}
 
-/// Original C function: `opj_mqc_erterm_enc` (openjpeg/src/lib/openjp2/mqc.c:357).
-///
-/// # Safety
-///
-/// `mqc` must reference a live writable MQC byte buffer large enough for all
-/// termination bytes emitted through `opj_mqc_byteout`.
-pub fn opj_mqc_erterm_enc(mqc: &mut Mqc) {
-    unsafe {
-        let mut k = 11 - mqc.ct as i32 + 1;
+    /// Original C function: `opj_mqc_erterm_enc` (openjpeg/src/lib/openjp2/mqc.c:357).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must reference a live writable MQC byte buffer large enough for all
+    /// termination bytes emitted through `opj_mqc_byteout`.
+    pub fn erterm_enc(&mut self) {
+        unsafe {
+            let mut k = 11 - self.ct as i32 + 1;
 
-        while k > 0 {
-            mqc.c <<= mqc.ct;
-            mqc.ct = 0;
-            opj_mqc_byteout(mqc);
-            k -= mqc.ct as i32;
-        }
+            while k > 0 {
+                self.c <<= self.ct;
+                self.ct = 0;
+                self.byteout();
+                k -= self.ct as i32;
+            }
 
-        if *mqc.bp != 0xff {
-            opj_mqc_byteout(mqc);
+            if *self.bp != 0xff {
+                self.byteout();
+            }
         }
     }
-}
 
-/// Original C function: `opj_mqc_codemps` (openjpeg/src/lib/openjp2/mqc.c:377).
-///
-/// # Safety
-///
-/// `mqc` must reference a live writable MQC byte buffer when renormalization
-/// emits bytes through `opj_mqc_byteout`.
-pub fn opj_mqc_codemps(mqc: &mut Mqc) {
-    {
-        let curctx = mqc.curctx;
-        let mut a = mqc.a;
-        let mut c = mqc.c;
-        let mut ct = mqc.ct;
-        let state = MQC_STATES[mqc.ctxs[curctx]];
+    /// Original C function: `opj_mqc_codemps` (openjpeg/src/lib/openjp2/mqc.c:377).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must reference a live writable MQC byte buffer when renormalization
+    /// emits bytes through `opj_mqc_byteout`.
+    pub fn codemps(&mut self) {
+        let curctx = self.curctx;
+        let mut a = self.a;
+        let mut c = self.c;
+        let mut ct = self.ct;
+        let state = MQC_STATES[self.ctxs[curctx]];
 
         a -= state.qeval;
         if (a & 0x8000) == 0 {
@@ -826,16 +824,16 @@ pub fn opj_mqc_codemps(mqc: &mut Mqc) {
             } else {
                 c += state.qeval;
             }
-            mqc.ctxs[curctx] = state.nmps;
+            self.ctxs[curctx] = state.nmps;
             loop {
                 a <<= 1;
                 c <<= 1;
                 ct -= 1;
                 if ct == 0 {
-                    mqc.c = c;
-                    opj_mqc_byteout(mqc);
-                    c = mqc.c;
-                    ct = mqc.ct;
+                    self.c = c;
+                    self.byteout();
+                    c = self.c;
+                    ct = self.ct;
                 }
                 if (a & 0x8000) != 0 {
                     break;
@@ -845,25 +843,23 @@ pub fn opj_mqc_codemps(mqc: &mut Mqc) {
             c += state.qeval;
         }
 
-        mqc.a = a;
-        mqc.c = c;
-        mqc.ct = ct;
+        self.a = a;
+        self.c = c;
+        self.ct = ct;
     }
-}
 
-/// Original C function: `opj_mqc_codelps` (openjpeg/src/lib/openjp2/mqc.c:386).
-///
-/// # Safety
-///
-/// `mqc` must reference a live writable MQC byte buffer when renormalization
-/// emits bytes through `opj_mqc_byteout`.
-pub fn opj_mqc_codelps(mqc: &mut Mqc) {
-    {
-        let curctx = mqc.curctx;
-        let mut a = mqc.a;
-        let mut c = mqc.c;
-        let mut ct = mqc.ct;
-        let state = MQC_STATES[mqc.ctxs[curctx]];
+    /// Original C function: `opj_mqc_codelps` (openjpeg/src/lib/openjp2/mqc.c:386).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must reference a live writable MQC byte buffer when renormalization
+    /// emits bytes through `opj_mqc_byteout`.
+    pub fn codelps(&mut self) {
+        let curctx = self.curctx;
+        let mut a = self.a;
+        let mut c = self.c;
+        let mut ct = self.ct;
+        let state = MQC_STATES[self.ctxs[curctx]];
 
         a -= state.qeval;
         if a < state.qeval {
@@ -871,236 +867,228 @@ pub fn opj_mqc_codelps(mqc: &mut Mqc) {
         } else {
             a = state.qeval;
         }
-        mqc.ctxs[curctx] = state.nlps;
+        self.ctxs[curctx] = state.nlps;
         loop {
             a <<= 1;
             c <<= 1;
             ct -= 1;
             if ct == 0 {
-                mqc.c = c;
-                opj_mqc_byteout(mqc);
-                c = mqc.c;
-                ct = mqc.ct;
+                self.c = c;
+                self.byteout();
+                c = self.c;
+                ct = self.ct;
             }
             if (a & 0x8000) != 0 {
                 break;
             }
         }
 
-        mqc.a = a;
-        mqc.c = c;
-        mqc.ct = ct;
+        self.a = a;
+        self.c = c;
+        self.ct = ct;
     }
-}
 
-/// Original C function: `opj_mqc_encode` (openjpeg/src/lib/openjp2/mqc.c:396).
-///
-/// # Safety
-///
-/// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
-pub fn opj_mqc_encode(mqc: &mut Mqc, d: u32) {
-    {
-        if MQC_STATES[mqc.ctxs[mqc.curctx]].mps == d {
-            opj_mqc_codemps(mqc);
+    /// Original C function: `opj_mqc_encode` (openjpeg/src/lib/openjp2/mqc.c:396).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
+    pub fn encode(&mut self, d: u32) {
+        if MQC_STATES[self.ctxs[self.curctx]].mps == d {
+            self.codemps();
         } else {
-            opj_mqc_codelps(mqc);
+            self.codelps();
         }
     }
-}
 
-/// Original C function: `opj_mqc_segmark_enc` (openjpeg/src/lib/openjp2/mqc.c:405).
-///
-/// # Safety
-///
-/// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
-pub fn opj_mqc_segmark_enc(mqc: &mut Mqc) {
-    {
-        mqc.curctx = T1_CTXNO_UNI as usize;
+    /// Original C function: `opj_mqc_segmark_enc` (openjpeg/src/lib/openjp2/mqc.c:405).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
+    pub fn segmark_enc(&mut self) {
+        self.curctx = T1_CTXNO_UNI as usize;
 
         for i in 1..5 {
-            opj_mqc_encode(mqc, i % 2);
+            self.encode(i % 2);
         }
     }
-}
 
-/// Original C function: `opj_mqc_init_dec_common` (openjpeg/src/lib/openjp2/mqc.c:415).
-pub fn opj_mqc_init_dec_common(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
-    let len = len as usize;
-    assert!(buffer.len() >= len + OPJ_COMMON_CBLK_DATA_EXTRA);
-    let bp = buffer.as_mut_ptr();
-    mqc.start = bp;
-    let tail = &mut buffer[len..len + OPJ_COMMON_CBLK_DATA_EXTRA];
-    mqc.backup.copy_from_slice(tail);
-    tail.fill(0xff);
-    mqc.bp = bp;
-}
-
-/// Original C function: `opj_mqc_init_dec` (openjpeg/src/lib/openjp2/mqc.c:434).
-pub fn opj_mqc_init_dec(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
-    opj_mqc_init_dec_common(mqc, buffer, len);
-    mqc.curctx = 0;
-    mqc.end_of_byte_stream_counter = 0;
-    let first_byte = if len == 0 { 0xff } else { buffer[0] };
-    mqc.c = (first_byte as u32) << 16;
-
-    {
-        opj_mqc_bytein(mqc);
+    /// Original C function: `opj_mqc_init_dec_common` (openjpeg/src/lib/openjp2/mqc.c:415).
+    pub fn init_dec_common(&mut self, buffer: &mut [u8], len: u32) {
+        let len = len as usize;
+        assert!(buffer.len() >= len + OPJ_COMMON_CBLK_DATA_EXTRA);
+        let bp = buffer.as_mut_ptr();
+        self.start = bp;
+        let tail = &mut buffer[len..len + OPJ_COMMON_CBLK_DATA_EXTRA];
+        self.backup.copy_from_slice(tail);
+        tail.fill(0xff);
+        self.bp = bp;
     }
-    mqc.c <<= 7;
-    mqc.ct -= 7;
-    mqc.a = 0x8000;
-}
 
-/// Original C function: `opj_mqc_raw_init_dec` (openjpeg/src/lib/openjp2/mqc.c:458).
-pub fn opj_mqc_raw_init_dec(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
-    opj_mqc_init_dec_common(mqc, buffer, len);
-    mqc.c = 0;
-    mqc.ct = 0;
-}
+    /// Original C function: `opj_mqc_init_dec` (openjpeg/src/lib/openjp2/mqc.c:434).
+    pub fn init_dec(&mut self, buffer: &mut [u8], len: u32) {
+        self.init_dec_common(buffer, len);
+        self.curctx = 0;
+        self.end_of_byte_stream_counter = 0;
+        let first_byte = if len == 0 { 0xff } else { buffer[0] };
+        self.c = (first_byte as u32) << 16;
 
-/// Original C function: `opq_mqc_finish_dec` (openjpeg/src/lib/openjp2/mqc.c:467).
-pub fn opq_mqc_finish_dec(mqc: &mut Mqc, buffer: &mut [u8], len: u32) {
-    let len = len as usize;
-    assert!(buffer.len() >= len + OPJ_COMMON_CBLK_DATA_EXTRA);
-    buffer[len..len + OPJ_COMMON_CBLK_DATA_EXTRA].copy_from_slice(&mqc.backup);
-}
+        self.bytein();
+        self.c <<= 7;
+        self.ct -= 7;
+        self.a = 0x8000;
+    }
 
-/// Original C function: `opj_mqc_resetstates` (openjpeg/src/lib/openjp2/mqc.c:473).
-pub fn opj_mqc_resetstates(mqc: &mut Mqc) {
-    mqc.ctxs.fill(0);
-}
+    /// Original C function: `opj_mqc_raw_init_dec` (openjpeg/src/lib/openjp2/mqc.c:458).
+    pub fn raw_init_dec(&mut self, buffer: &mut [u8], len: u32) {
+        self.init_dec_common(buffer, len);
+        self.c = 0;
+        self.ct = 0;
+    }
 
-/// Original C function: `opj_mqc_setstate` (openjpeg/src/lib/openjp2/mqc.c:481).
-pub fn opj_mqc_setstate(mqc: &mut Mqc, ctxno: u32, msb: u32, prob: i32) {
-    let state = msb + ((prob as u32) << 1);
-    mqc.ctxs[ctxno as usize] = state as usize;
-}
+    /// Original C function: `opq_mqc_finish_dec` (openjpeg/src/lib/openjp2/mqc.c:467).
+    pub fn finish_dec(&mut self, buffer: &mut [u8], len: u32) {
+        let len = len as usize;
+        assert!(buffer.len() >= len + OPJ_COMMON_CBLK_DATA_EXTRA);
+        buffer[len..len + OPJ_COMMON_CBLK_DATA_EXTRA].copy_from_slice(&self.backup);
+    }
 
-/// Original C function: `opj_mqc_byteout` (openjpeg/src/lib/openjp2/mqc.c:487).
-///
-/// # Safety
-///
-/// `mqc` must reference a live writable MQC byte buffer with any translated
-/// sentinel byte readable and enough room for cursor advancement.
-pub fn opj_mqc_byteout(mqc: &mut Mqc) {
-    unsafe {
-        debug_assert!(mqc.bp >= mqc.start.sub(1));
-        if *mqc.bp == 0xff {
-            mqc.bp = mqc.bp.add(1);
-            *mqc.bp = (mqc.c >> 20) as u8;
-            mqc.c &= 0xfffff;
-            mqc.ct = 7;
-        } else if (mqc.c & 0x8000000) == 0 {
-            mqc.bp = mqc.bp.add(1);
-            *mqc.bp = (mqc.c >> 19) as u8;
-            mqc.c &= 0x7ffff;
-            mqc.ct = 8;
-        } else {
-            *mqc.bp = (*mqc.bp).wrapping_add(1);
-            if *mqc.bp == 0xff {
-                mqc.c &= 0x7ffffff;
-                mqc.bp = mqc.bp.add(1);
-                *mqc.bp = (mqc.c >> 20) as u8;
-                mqc.c &= 0xfffff;
-                mqc.ct = 7;
+    /// Original C function: `opj_mqc_resetstates` (openjpeg/src/lib/openjp2/mqc.c:473).
+    pub fn resetstates(&mut self) {
+        self.ctxs.fill(0);
+    }
+
+    /// Original C function: `opj_mqc_setstate` (openjpeg/src/lib/openjp2/mqc.c:481).
+    pub fn setstate(&mut self, ctxno: u32, msb: u32, prob: i32) {
+        let state = msb + ((prob as u32) << 1);
+        self.ctxs[ctxno as usize] = state as usize;
+    }
+
+    /// Original C function: `opj_mqc_byteout` (openjpeg/src/lib/openjp2/mqc.c:487).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must reference a live writable MQC byte buffer with any translated
+    /// sentinel byte readable and enough room for cursor advancement.
+    pub fn byteout(&mut self) {
+        unsafe {
+            debug_assert!(self.bp >= self.start.sub(1));
+            if *self.bp == 0xff {
+                self.bp = self.bp.add(1);
+                *self.bp = (self.c >> 20) as u8;
+                self.c &= 0xfffff;
+                self.ct = 7;
+            } else if (self.c & 0x8000000) == 0 {
+                self.bp = self.bp.add(1);
+                *self.bp = (self.c >> 19) as u8;
+                self.c &= 0x7ffff;
+                self.ct = 8;
             } else {
-                mqc.bp = mqc.bp.add(1);
-                *mqc.bp = (mqc.c >> 19) as u8;
-                mqc.c &= 0x7ffff;
-                mqc.ct = 8;
+                *self.bp = (*self.bp).wrapping_add(1);
+                if *self.bp == 0xff {
+                    self.c &= 0x7ffffff;
+                    self.bp = self.bp.add(1);
+                    *self.bp = (self.c >> 20) as u8;
+                    self.c &= 0xfffff;
+                    self.ct = 7;
+                } else {
+                    self.bp = self.bp.add(1);
+                    *self.bp = (self.c >> 19) as u8;
+                    self.c &= 0x7ffff;
+                    self.ct = 8;
+                }
             }
         }
     }
-}
 
-/// Original C function: `opj_mqc_raw_decode` (openjpeg/src/lib/openjp2/mqc_inl.h:74).
-///
-/// # Safety
-///
-/// `mqc` must be initialized for raw decoding and its byte cursor must remain
-/// inside the readable decode buffer plus the temporary 0xff tail bytes.
-pub fn opj_mqc_raw_decode(mqc: &mut Mqc) -> u32 {
-    unsafe {
-        if mqc.ct == 0 {
-            if mqc.c == 0xff {
-                if *mqc.bp > 0x8f {
-                    mqc.c = 0xff;
-                    mqc.ct = 8;
+    /// Original C function: `opj_mqc_raw_decode` (openjpeg/src/lib/openjp2/mqc_inl.h:74).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must be initialized for raw decoding and its byte cursor must remain
+    /// inside the readable decode buffer plus the temporary 0xff tail bytes.
+    pub fn raw_decode(&mut self) -> u32 {
+        unsafe {
+            if self.ct == 0 {
+                if self.c == 0xff {
+                    if *self.bp > 0x8f {
+                        self.c = 0xff;
+                        self.ct = 8;
+                    } else {
+                        self.c = *self.bp as u32;
+                        self.bp = self.bp.add(1);
+                        self.ct = 7;
+                    }
                 } else {
-                    mqc.c = *mqc.bp as u32;
-                    mqc.bp = mqc.bp.add(1);
-                    mqc.ct = 7;
+                    self.c = *self.bp as u32;
+                    self.bp = self.bp.add(1);
+                    self.ct = 8;
+                }
+            }
+            self.ct -= 1;
+            (self.c >> self.ct) & 0x01
+        }
+    }
+
+    /// Original C function: `opj_mqc_bytein` (openjpeg/src/lib/openjp2/mqc_inl.h:175).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must be initialized for decoding and `bp + 1` must be readable, either
+    /// in the original input or in the temporary 0xff tail bytes.
+    pub fn bytein(&mut self) {
+        unsafe {
+            let l_c = *self.bp.add(1) as u32;
+            if *self.bp == 0xff {
+                if l_c > 0x8f {
+                    self.c += 0xff00;
+                    self.ct = 8;
+                    self.end_of_byte_stream_counter += 1;
+                } else {
+                    self.bp = self.bp.add(1);
+                    self.c += l_c << 9;
+                    self.ct = 7;
                 }
             } else {
-                mqc.c = *mqc.bp as u32;
-                mqc.bp = mqc.bp.add(1);
-                mqc.ct = 8;
+                self.bp = self.bp.add(1);
+                self.c += l_c << 8;
+                self.ct = 8;
             }
         }
-        mqc.ct -= 1;
-        (mqc.c >> mqc.ct) & 0x01
     }
-}
 
-/// Original C function: `opj_mqc_bytein` (openjpeg/src/lib/openjp2/mqc_inl.h:175).
-///
-/// # Safety
-///
-/// `mqc` must be initialized for decoding and `bp + 1` must be readable, either
-/// in the original input or in the temporary 0xff tail bytes.
-pub fn opj_mqc_bytein(mqc: &mut Mqc) {
-    unsafe {
-        let l_c = *mqc.bp.add(1) as u32;
-        if *mqc.bp == 0xff {
-            if l_c > 0x8f {
-                mqc.c += 0xff00;
-                mqc.ct = 8;
-                mqc.end_of_byte_stream_counter += 1;
-            } else {
-                mqc.bp = mqc.bp.add(1);
-                mqc.c += l_c << 9;
-                mqc.ct = 7;
-            }
-        } else {
-            mqc.bp = mqc.bp.add(1);
-            mqc.c += l_c << 8;
-            mqc.ct = 8;
-        }
-    }
-}
-
-/// Original C macro: `opj_mqc_decode` (openjpeg/src/lib/openjp2/mqc_inl.h:193).
-///
-/// # Safety
-///
-/// `mqc` must be initialized for MQ decoding and its byte cursor must remain
-/// inside the readable decode buffer plus the temporary 0xff tail bytes.
-pub fn opj_mqc_decode(mqc: &mut Mqc) -> u32 {
-    {
-        let curctx = mqc.curctx;
-        let mut a = mqc.a;
-        let mut c = mqc.c;
-        let mut ct = mqc.ct;
-        let state = MQC_STATES[mqc.ctxs[curctx]];
+    /// Original C macro: `opj_mqc_decode` (openjpeg/src/lib/openjp2/mqc_inl.h:193).
+    ///
+    /// # Safety
+    ///
+    /// `mqc` must be initialized for MQ decoding and its byte cursor must remain
+    /// inside the readable decode buffer plus the temporary 0xff tail bytes.
+    pub fn decode(&mut self) -> u32 {
+        let curctx = self.curctx;
+        let mut a = self.a;
+        let mut c = self.c;
+        let mut ct = self.ct;
+        let state = MQC_STATES[self.ctxs[curctx]];
 
         a -= state.qeval;
         let d = if (c >> 16) < state.qeval {
             let d = if a < state.qeval {
                 a = state.qeval;
-                mqc.ctxs[curctx] = state.nmps;
+                self.ctxs[curctx] = state.nmps;
                 state.mps
             } else {
                 a = state.qeval;
-                mqc.ctxs[curctx] = state.nlps;
+                self.ctxs[curctx] = state.nlps;
                 1 - state.mps
             };
             loop {
                 if ct == 0 {
-                    mqc.c = c;
-                    mqc.ct = ct;
-                    opj_mqc_bytein(mqc);
-                    c = mqc.c;
-                    ct = mqc.ct;
+                    self.c = c;
+                    self.ct = ct;
+                    self.bytein();
+                    c = self.c;
+                    ct = self.ct;
                 }
                 a <<= 1;
                 c <<= 1;
@@ -1114,19 +1102,19 @@ pub fn opj_mqc_decode(mqc: &mut Mqc) -> u32 {
             c -= state.qeval << 16;
             if (a & 0x8000) == 0 {
                 let d = if a < state.qeval {
-                    mqc.ctxs[curctx] = state.nlps;
+                    self.ctxs[curctx] = state.nlps;
                     1 - state.mps
                 } else {
-                    mqc.ctxs[curctx] = state.nmps;
+                    self.ctxs[curctx] = state.nmps;
                     state.mps
                 };
                 loop {
                     if ct == 0 {
-                        mqc.c = c;
-                        mqc.ct = ct;
-                        opj_mqc_bytein(mqc);
-                        c = mqc.c;
-                        ct = mqc.ct;
+                        self.c = c;
+                        self.ct = ct;
+                        self.bytein();
+                        c = self.c;
+                        ct = self.ct;
                     }
                     a <<= 1;
                     c <<= 1;
@@ -1141,9 +1129,9 @@ pub fn opj_mqc_decode(mqc: &mut Mqc) -> u32 {
             }
         };
 
-        mqc.a = a;
-        mqc.c = c;
-        mqc.ct = ct;
+        self.a = a;
+        self.c = c;
+        self.ct = ct;
 
         d
     }

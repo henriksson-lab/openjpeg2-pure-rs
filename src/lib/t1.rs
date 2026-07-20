@@ -328,8 +328,8 @@ pub fn opj_t1_dec_sigpass_step_raw(
     if (f & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0
         && (f & (T1_SIGMA_NEIGHBOURS << (ci * 3))) != 0
     {
-        if mqc::opj_mqc_raw_decode(mqc) != 0 {
-            let v = mqc::opj_mqc_raw_decode(mqc);
+        if mqc.raw_decode() != 0 {
+            let v = mqc.raw_decode();
             data[dp] = if v != 0 { -oneplushalf } else { oneplushalf };
             opj_t1_update_flags(flags, fp, ci, v, flags_stride, vsc);
         }
@@ -356,13 +356,13 @@ pub fn opj_t1_dec_sigpass_step_mqc(
     {
         let ctxt1 = opj_t1_getctxno_zc(mqc, f >> (ci * 3));
         mqc.curctx = ctxt1 as usize;
-        let mut v = mqc::opj_mqc_decode(mqc);
+        let mut v = mqc.decode();
         if v != 0 {
             let lu = opj_t1_getctxtno_sc_or_spb_index(f, flags[fp - 1], flags[fp + 1], ci);
             let ctxt2 = opj_t1_getctxno_sc(lu);
             let spb = opj_t1_getspb(lu);
             mqc.curctx = ctxt2 as usize;
-            v = mqc::opj_mqc_decode(mqc) ^ spb as u32;
+            v = mqc.decode() ^ spb as u32;
             data[dp] = if v != 0 { -oneplushalf } else { oneplushalf };
             opj_t1_update_flags(flags, fp, ci, v, flags_stride, vsc);
         }
@@ -410,9 +410,9 @@ pub fn opj_t1_enc_sigpass(
                                 & one as u32
                                 != 0) as u32;
                             if type_ == T1_TYPE_RAW {
-                                mqc::opj_mqc_bypass_enc(mqc, v);
+                                mqc.bypass_enc(v);
                             } else {
-                                mqc::opj_mqc_encode(mqc, v);
+                                mqc.encode(v);
                             }
                             if v != 0 {
                                 let lu = opj_t1_getctxtno_sc_or_spb_index(
@@ -429,10 +429,10 @@ pub fn opj_t1_enc_sigpass(
                                 ) as i32;
                                 mqc.curctx = ctxt2 as usize;
                                 if type_ == T1_TYPE_RAW {
-                                    mqc::opj_mqc_bypass_enc(mqc, v);
+                                    mqc.bypass_enc(v);
                                 } else {
                                     let spb = opj_t1_getspb(lu);
-                                    mqc::opj_mqc_encode(mqc, v ^ spb as u32);
+                                    mqc.encode(v ^ spb as u32);
                                 }
                                 {
                                     let fp_u = f.offset_from(flags_base) as usize;
@@ -472,9 +472,9 @@ pub fn opj_t1_enc_sigpass(
                             mqc.curctx = ctxt1 as usize;
                             let mut v = (((*datap as u32) & 0x7fff_ffff) & one as u32 != 0) as u32;
                             if type_ == T1_TYPE_RAW {
-                                mqc::opj_mqc_bypass_enc(mqc, v);
+                                mqc.bypass_enc(v);
                             } else {
-                                mqc::opj_mqc_encode(mqc, v);
+                                mqc.encode(v);
                             }
                             if v != 0 {
                                 let lu = opj_t1_getctxtno_sc_or_spb_index(
@@ -491,10 +491,10 @@ pub fn opj_t1_enc_sigpass(
                                 ) as i32;
                                 mqc.curctx = ctxt2 as usize;
                                 if type_ == T1_TYPE_RAW {
-                                    mqc::opj_mqc_bypass_enc(mqc, v);
+                                    mqc.bypass_enc(v);
                                 } else {
                                     let spb = opj_t1_getspb(lu);
-                                    mqc::opj_mqc_encode(mqc, v ^ spb as u32);
+                                    mqc.encode(v ^ spb as u32);
                                 }
                                 {
                                     let fp_u = f.offset_from(flags_base) as usize;
@@ -953,7 +953,7 @@ pub fn opj_t1_dec_refpass_step_raw(
     ci: u32,
 ) {
     if (flags[fp] & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == (T1_SIGMA_THIS << (ci * 3)) {
-        let v = mqc::opj_mqc_raw_decode(mqc);
+        let v = mqc.raw_decode();
         data[dp] += if (v ^ (data[dp] < 0) as u32) != 0 {
             poshalf
         } else {
@@ -978,7 +978,7 @@ pub fn opj_t1_dec_refpass_step_mqc(
     if (f & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == (T1_SIGMA_THIS << (ci * 3)) {
         let ctxt = opj_t1_getctxno_mag(f >> (ci * 3));
         mqc.curctx = ctxt as usize;
-        let v = mqc::opj_mqc_decode(mqc);
+        let v = mqc.decode();
         data[dp] += if (v ^ (data[dp] < 0) as u32) != 0 {
             poshalf
         } else {
@@ -1023,9 +1023,9 @@ pub fn opj_t1_enc_refpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, type_: u8) 
                             let v = ((abs_data & one as u32) != 0) as u32;
                             mqc.curctx = ctxt as usize;
                             if type_ == T1_TYPE_RAW {
-                                mqc::opj_mqc_bypass_enc(mqc, v);
+                                mqc.bypass_enc(v);
                             } else {
-                                mqc::opj_mqc_encode(mqc, v);
+                                mqc.encode(v);
                             }
                             flags_updated |= T1_MU_THIS << (ci * 3);
                         }
@@ -1060,9 +1060,9 @@ pub fn opj_t1_enc_refpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, type_: u8) 
                             let v = ((abs_data & one as u32) != 0) as u32;
                             mqc.curctx = ctxt as usize;
                             if type_ == T1_TYPE_RAW {
-                                mqc::opj_mqc_bypass_enc(mqc, v);
+                                mqc.bypass_enc(v);
                             } else {
-                                mqc::opj_mqc_encode(mqc, v);
+                                mqc.encode(v);
                             }
                             *f |= T1_MU_THIS << (j * 3);
                         }
@@ -1241,11 +1241,11 @@ pub fn opj_t1_dec_clnpass_step(
     if (f & ((T1_SIGMA_THIS | T1_PI_THIS) << (ci * 3))) == 0 {
         let ctxt1 = opj_t1_getctxno_zc(mqc, f >> (ci * 3));
         mqc.curctx = ctxt1 as usize;
-        let mut v = mqc::opj_mqc_decode(mqc);
+        let mut v = mqc.decode();
         if v != 0 {
             let lu = opj_t1_getctxtno_sc_or_spb_index(f, flags[fp - 1], flags[fp + 1], ci);
             mqc.curctx = opj_t1_getctxno_sc(lu) as usize;
-            v = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+            v = mqc.decode() ^ opj_t1_getspb(lu) as u32;
             data[dp] = if v != 0 { -oneplushalf } else { oneplushalf };
             opj_t1_update_flags(flags, fp, ci, v, flags_stride, vsc);
         }
@@ -1289,7 +1289,7 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
                         runlen += 1;
                     }
                     mqc.curctx = T1_CTXNO_AGG as usize;
-                    mqc::opj_mqc_encode(mqc, (runlen != 4) as u32);
+                    mqc.encode((runlen != 4) as u32);
                     if runlen == 4 {
                         datap = datap.add(4);
                         f = f.add(1);
@@ -1297,8 +1297,8 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
                         continue;
                     }
                     mqc.curctx = T1_CTXNO_UNI as usize;
-                    mqc::opj_mqc_encode(mqc, runlen >> 1);
-                    mqc::opj_mqc_encode(mqc, runlen & 1);
+                    mqc.encode(runlen >> 1);
+                    mqc.encode(runlen & 1);
                 }
 
                 if (*f & check) == check {
@@ -1322,7 +1322,7 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
                             mqc.curctx = ctxt1 as usize;
                             let v = (((*datap.add(ci as usize) as u32) & 0x7fff_ffff) & one as u32
                                 != 0) as u32;
-                            mqc::opj_mqc_encode(mqc, v);
+                            mqc.encode(v);
                             if v != 0 {
                                 goto_partial = true;
                             }
@@ -1342,7 +1342,7 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
                             mqc.curctx = ctxt2 as usize;
                             let v = ((*datap.add(ci as usize) as u32) >> 31) & 1;
                             let spb = opj_t1_getspb(lu);
-                            mqc::opj_mqc_encode(mqc, v ^ spb as u32);
+                            mqc.encode(v ^ spb as u32);
                             let vsc = (cblksty & J2K_CCP_CBLKSTY_VSC) != 0 && ci == 0;
                             {
                                 let fp_u = f.offset_from(flags_base) as usize;
@@ -1382,7 +1382,7 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
                             mqc.curctx = ctxt1 as usize;
                             let v = (((*datap.add(ci as usize) as u32) & 0x7fff_ffff) & one as u32
                                 != 0) as u32;
-                            mqc::opj_mqc_encode(mqc, v);
+                            mqc.encode(v);
                             if v != 0 {
                                 goto_partial = true;
                             }
@@ -1402,7 +1402,7 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
                             mqc.curctx = ctxt2 as usize;
                             let v = ((*datap.add(ci as usize) as u32) >> 31) & 1;
                             let spb = opj_t1_getspb(lu);
-                            mqc::opj_mqc_encode(mqc, v ^ spb as u32);
+                            mqc.encode(v ^ spb as u32);
                             let vsc = (cblksty & J2K_CCP_CBLKSTY_VSC) != 0 && ci == 0;
                             {
                                 let fp_u = f.offset_from(flags_base) as usize;
@@ -1429,12 +1429,12 @@ pub fn opj_t1_dec_clnpass_check_segsym(t1: &mut T1, cblksty: i32) {
         if (cblksty as u32 & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
             let mqc = &mut t1.mqc;
             mqc.curctx = T1_CTXNO_UNI as usize;
-            let mut v = mqc::opj_mqc_decode(mqc);
-            let mut v2 = mqc::opj_mqc_decode(mqc);
+            let mut v = mqc.decode();
+            let mut v2 = mqc.decode();
             v = (v << 1) | v2;
-            v2 = mqc::opj_mqc_decode(mqc);
+            v2 = mqc.decode();
             v = (v << 1) | v2;
-            v2 = mqc::opj_mqc_decode(mqc);
+            v2 = mqc.decode();
             let _ = (v << 1) | v2;
         }
     }
@@ -1460,10 +1460,10 @@ pub fn opj_t1_dec_clnpass_64x64_novsc(t1: &mut T1, bpno: i32) {
             while i < l_w {
                 if flags[fp] == 0 {
                     mqc.curctx = T1_CTXNO_AGG as usize;
-                    if mqc::opj_mqc_decode(mqc) != 0 {
+                    if mqc.decode() != 0 {
                         mqc.curctx = T1_CTXNO_UNI as usize;
-                        let mut runlen = mqc::opj_mqc_decode(mqc);
-                        let v = mqc::opj_mqc_decode(mqc);
+                        let mut runlen = mqc.decode();
+                        let v = mqc.decode();
                         runlen = (runlen << 1) | v;
                         let mut partial = true;
                         let mut ci = runlen;
@@ -1471,7 +1471,7 @@ pub fn opj_t1_dec_clnpass_64x64_novsc(t1: &mut T1, bpno: i32) {
                             if !partial {
                                 let ctxt1 = opj_t1_getctxno_zc(mqc, flags[fp] >> (ci * 3));
                                 mqc.curctx = ctxt1 as usize;
-                                if mqc::opj_mqc_decode(mqc) == 0 {
+                                if mqc.decode() == 0 {
                                     ci += 1;
                                     continue;
                                 }
@@ -1483,7 +1483,7 @@ pub fn opj_t1_dec_clnpass_64x64_novsc(t1: &mut T1, bpno: i32) {
                                 ci,
                             );
                             mqc.curctx = opj_t1_getctxno_sc(lu) as usize;
-                            let sign = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+                            let sign = mqc.decode() ^ opj_t1_getspb(lu) as u32;
                             data[dp + ci as usize * lw] =
                                 if sign != 0 { -oneplushalf } else { oneplushalf };
                             opj_t1_update_flags(flags, fp, ci, sign, flags_stride, false);
@@ -1559,10 +1559,10 @@ pub fn opj_t1_dec_clnpass_64x64_vsc(t1: &mut T1, bpno: i32) {
             while i < l_w {
                 if flags[fp] == 0 {
                     mqc.curctx = T1_CTXNO_AGG as usize;
-                    if mqc::opj_mqc_decode(mqc) != 0 {
+                    if mqc.decode() != 0 {
                         mqc.curctx = T1_CTXNO_UNI as usize;
-                        let mut runlen = mqc::opj_mqc_decode(mqc);
-                        let v = mqc::opj_mqc_decode(mqc);
+                        let mut runlen = mqc.decode();
+                        let v = mqc.decode();
                         runlen = (runlen << 1) | v;
                         let mut partial = true;
                         let mut ci = runlen;
@@ -1570,7 +1570,7 @@ pub fn opj_t1_dec_clnpass_64x64_vsc(t1: &mut T1, bpno: i32) {
                             if !partial {
                                 let ctxt1 = opj_t1_getctxno_zc(mqc, flags[fp] >> (ci * 3));
                                 mqc.curctx = ctxt1 as usize;
-                                if mqc::opj_mqc_decode(mqc) == 0 {
+                                if mqc.decode() == 0 {
                                     ci += 1;
                                     continue;
                                 }
@@ -1582,7 +1582,7 @@ pub fn opj_t1_dec_clnpass_64x64_vsc(t1: &mut T1, bpno: i32) {
                                 ci,
                             );
                             mqc.curctx = opj_t1_getctxno_sc(lu) as usize;
-                            let sign = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+                            let sign = mqc.decode() ^ opj_t1_getspb(lu) as u32;
                             data[dp + ci as usize * lw] =
                                 if sign != 0 { -oneplushalf } else { oneplushalf };
                             let vsc = ci == 0;
@@ -1660,10 +1660,10 @@ pub fn opj_t1_dec_clnpass_generic_novsc(t1: &mut T1, bpno: i32) {
             while i < l_w {
                 if flags[fp] == 0 {
                     mqc.curctx = T1_CTXNO_AGG as usize;
-                    if mqc::opj_mqc_decode(mqc) != 0 {
+                    if mqc.decode() != 0 {
                         mqc.curctx = T1_CTXNO_UNI as usize;
-                        let mut runlen = mqc::opj_mqc_decode(mqc);
-                        let v = mqc::opj_mqc_decode(mqc);
+                        let mut runlen = mqc.decode();
+                        let v = mqc.decode();
                         runlen = (runlen << 1) | v;
                         let mut partial = true;
                         let mut ci = runlen;
@@ -1671,7 +1671,7 @@ pub fn opj_t1_dec_clnpass_generic_novsc(t1: &mut T1, bpno: i32) {
                             if !partial {
                                 let ctxt1 = opj_t1_getctxno_zc(mqc, flags[fp] >> (ci * 3));
                                 mqc.curctx = ctxt1 as usize;
-                                if mqc::opj_mqc_decode(mqc) == 0 {
+                                if mqc.decode() == 0 {
                                     ci += 1;
                                     continue;
                                 }
@@ -1683,7 +1683,7 @@ pub fn opj_t1_dec_clnpass_generic_novsc(t1: &mut T1, bpno: i32) {
                                 ci,
                             );
                             mqc.curctx = opj_t1_getctxno_sc(lu) as usize;
-                            let sign = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+                            let sign = mqc.decode() ^ opj_t1_getspb(lu) as u32;
                             data[dp + ci as usize * lw] =
                                 if sign != 0 { -oneplushalf } else { oneplushalf };
                             opj_t1_update_flags(flags, fp, ci, sign, flags_stride, false);
@@ -1784,10 +1784,10 @@ pub fn opj_t1_dec_clnpass_generic_vsc(t1: &mut T1, bpno: i32) {
             while i < l_w {
                 if flags[fp] == 0 {
                     mqc.curctx = T1_CTXNO_AGG as usize;
-                    if mqc::opj_mqc_decode(mqc) != 0 {
+                    if mqc.decode() != 0 {
                         mqc.curctx = T1_CTXNO_UNI as usize;
-                        let mut runlen = mqc::opj_mqc_decode(mqc);
-                        let v = mqc::opj_mqc_decode(mqc);
+                        let mut runlen = mqc.decode();
+                        let v = mqc.decode();
                         runlen = (runlen << 1) | v;
                         let mut partial = true;
                         let mut ci = runlen;
@@ -1795,7 +1795,7 @@ pub fn opj_t1_dec_clnpass_generic_vsc(t1: &mut T1, bpno: i32) {
                             if !partial {
                                 let ctxt1 = opj_t1_getctxno_zc(mqc, flags[fp] >> (ci * 3));
                                 mqc.curctx = ctxt1 as usize;
-                                if mqc::opj_mqc_decode(mqc) == 0 {
+                                if mqc.decode() == 0 {
                                     ci += 1;
                                     continue;
                                 }
@@ -1807,7 +1807,7 @@ pub fn opj_t1_dec_clnpass_generic_vsc(t1: &mut T1, bpno: i32) {
                                 ci,
                             );
                             mqc.curctx = opj_t1_getctxno_sc(lu) as usize;
-                            let sign = mqc::opj_mqc_decode(mqc) ^ opj_t1_getspb(lu) as u32;
+                            let sign = mqc.decode() ^ opj_t1_getspb(lu) as u32;
                             data[dp + ci as usize * lw] =
                                 if sign != 0 { -oneplushalf } else { oneplushalf };
                             let vsc = ci == 0;
@@ -2443,10 +2443,10 @@ pub fn opj_t1_decode_cblk(
         }
         passtype = 2;
 
-        mqc::opj_mqc_resetstates(&mut t1.mqc);
-        mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_UNI, 0, 46);
-        mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_AGG, 0, 3);
-        mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_ZC, 0, 4);
+        t1.mqc.resetstates();
+        t1.mqc.setstate(T1_CTXNO_UNI, 0, 46);
+        t1.mqc.setstate(T1_CTXNO_AGG, 0, 3);
+        t1.mqc.setstate(T1_CTXNO_ZC, 0, 4);
 
         if (*cblk).corrupted {
             debug_assert!((*cblk).numchunks == 0);
@@ -2515,9 +2515,9 @@ pub fn opj_t1_decode_cblk(
                 ((*seg).len + OPJ_COMMON_CBLK_DATA_EXTRA) as usize,
             );
             if type_ == T1_TYPE_RAW {
-                mqc::opj_mqc_raw_init_dec(&mut t1.mqc, segment_buffer, (*seg).len);
+                t1.mqc.raw_init_dec(segment_buffer, (*seg).len);
             } else {
-                mqc::opj_mqc_init_dec(&mut t1.mqc, segment_buffer, (*seg).len);
+                t1.mqc.init_dec(segment_buffer, (*seg).len);
             }
             cblkdataindex = cblkdataindex.wrapping_add((*seg).len);
 
@@ -2540,10 +2540,10 @@ pub fn opj_t1_decode_cblk(
                 }
 
                 if (cblksty & J2K_CCP_CBLKSTY_RESET) != 0 && type_ == T1_TYPE_MQ {
-                    mqc::opj_mqc_resetstates(&mut t1.mqc);
-                    mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_UNI, 0, 46);
-                    mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_AGG, 0, 3);
-                    mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_ZC, 0, 4);
+                    t1.mqc.resetstates();
+                    t1.mqc.setstate(T1_CTXNO_UNI, 0, 46);
+                    t1.mqc.setstate(T1_CTXNO_AGG, 0, 3);
+                    t1.mqc.setstate(T1_CTXNO_ZC, 0, 4);
                 }
                 passtype += 1;
                 if passtype == 3 {
@@ -2555,7 +2555,7 @@ pub fn opj_t1_decode_cblk(
 
             let segment_end = segment_buffer.as_ptr() as usize + (*seg).len as usize;
             pterm_has_remaining_bytes = (t1.mqc.bp as usize).wrapping_add(2) < segment_end;
-            mqc::opq_mqc_finish_dec(&mut t1.mqc, segment_buffer, (*seg).len);
+            t1.mqc.finish_dec(segment_buffer, (*seg).len);
             segno += 1;
         }
 
@@ -2926,11 +2926,11 @@ pub fn opj_t1_encode_cblk(
         bpno = (*cblk).numbps as i32 - 1;
         passtype = 2;
 
-        mqc::opj_mqc_resetstates(&mut t1.mqc);
-        mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_UNI, 0, 46);
-        mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_AGG, 0, 3);
-        mqc::opj_mqc_setstate(&mut t1.mqc, T1_CTXNO_ZC, 0, 4);
-        mqc::opj_mqc_init_enc(&mut t1.mqc, &mut (*cblk).data_storage, 1);
+        t1.mqc.resetstates();
+        t1.mqc.setstate(T1_CTXNO_UNI, 0, 46);
+        t1.mqc.setstate(T1_CTXNO_AGG, 0, 3);
+        t1.mqc.setstate(T1_CTXNO_ZC, 0, 4);
+        t1.mqc.init_enc(&mut (*cblk).data_storage, 1);
 
         passno = 0;
         while bpno >= 0 {
@@ -2946,9 +2946,9 @@ pub fn opj_t1_encode_cblk(
 
             if passno > 0 && (*(*cblk).passes_storage.as_mut_ptr().add(passno as usize - 1)).term != 0 {
                 if type_ == T1_TYPE_RAW {
-                    mqc::opj_mqc_bypass_init_enc(&mut t1.mqc);
+                    t1.mqc.bypass_init_enc();
                 } else {
-                    mqc::opj_mqc_restart_init_enc(&mut t1.mqc);
+                    t1.mqc.restart_init_enc();
                 }
             }
 
@@ -2959,7 +2959,7 @@ pub fn opj_t1_encode_cblk(
             } else {
                 opj_t1_enc_clnpass(t1, bpno, &mut nmsedec, cblksty);
                 if (cblksty & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
-                    mqc::opj_mqc_segmark_enc(&mut t1.mqc);
+                    t1.mqc.segmark_enc();
                 }
             }
 
@@ -2980,28 +2980,22 @@ pub fn opj_t1_encode_cblk(
 
             if opj_t1_enc_is_term_pass(&*cblk, cblksty, bpno, passtype) {
                 if type_ == T1_TYPE_RAW {
-                    mqc::opj_mqc_bypass_flush_enc(
-                        &mut t1.mqc,
-                        (cblksty & J2K_CCP_CBLKSTY_PTERM) != 0,
-                    );
+                    t1.mqc.bypass_flush_enc((cblksty & J2K_CCP_CBLKSTY_PTERM) != 0);
                 } else if (cblksty & J2K_CCP_CBLKSTY_PTERM) != 0 {
-                    mqc::opj_mqc_erterm_enc(&mut t1.mqc);
+                    t1.mqc.erterm_enc();
                 } else {
-                    mqc::opj_mqc_flush(&mut t1.mqc);
+                    t1.mqc.flush();
                 }
                 (*pass).term = 1;
-                (*pass).rate = mqc::opj_mqc_numbytes(&t1.mqc);
+                (*pass).rate = t1.mqc.numbytes();
             } else {
                 let rate_extra_bytes = if type_ == T1_TYPE_RAW {
-                    mqc::opj_mqc_bypass_get_extra_bytes(
-                        &t1.mqc,
-                        (cblksty & J2K_CCP_CBLKSTY_PTERM) != 0,
-                    )
+                    t1.mqc.bypass_get_extra_bytes((cblksty & J2K_CCP_CBLKSTY_PTERM) != 0)
                 } else {
                     3
                 };
                 (*pass).term = 0;
-                (*pass).rate = mqc::opj_mqc_numbytes(&t1.mqc).wrapping_add(rate_extra_bytes);
+                (*pass).rate = t1.mqc.numbytes().wrapping_add(rate_extra_bytes);
             }
 
             passtype += 1;
@@ -3011,7 +3005,7 @@ pub fn opj_t1_encode_cblk(
             }
 
             if (cblksty & J2K_CCP_CBLKSTY_RESET) != 0 {
-                mqc::opj_mqc_reset_enc(&mut t1.mqc);
+                t1.mqc.reset_enc();
             }
 
             passno += 1;
@@ -3020,7 +3014,7 @@ pub fn opj_t1_encode_cblk(
         (*cblk).totalpasses = passno;
 
         if (*cblk).totalpasses != 0 {
-            let mut last_pass_rate = mqc::opj_mqc_numbytes(&t1.mqc);
+            let mut last_pass_rate = t1.mqc.numbytes();
             passno = (*cblk).totalpasses;
             while passno > 0 {
                 passno -= 1;
