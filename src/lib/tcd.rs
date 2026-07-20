@@ -2186,27 +2186,34 @@ impl opj_tcd {
                 } else {
                     &mut l_tile_comp.data_storage[..]
                 };
-                let mut idx = 0usize;
-                for _ in 0..l_height {
-                    for _ in 0..l_width {
-                        if qmfbid == 1 {
-                            data[idx] = data[idx].wrapping_add(shift).clamp(l_min, l_max);
-                        } else {
-                            // The i32 slot holds an f32 bit-pattern (C `*(float*)ptr`).
-                            let l_value = f32::from_bits(data[idx] as u32);
-                            data[idx] = if l_value > i32::MAX as f32 {
-                                l_max
-                            } else if l_value < i32::MIN as f32 {
-                                l_min
-                            } else {
-                                (opj_includes::opj_lrintf(l_value) as i64 + shift as i64)
-                                    .clamp(l_min as i64, l_max as i64)
-                                    as i32
-                            };
+                let w = l_width as usize;
+                let row_stride = w + l_stride as usize;
+                // Hoist the per-component `qmfbid` branch out of the pixel loop, and
+                // walk each row as a slice (`iter_mut`) so the inner loop has no
+                // per-pixel bounds check. Math is identical to the C reference.
+                if qmfbid == 1 {
+                    for row in 0..l_height as usize {
+                        let base = row * row_stride;
+                        for v in &mut data[base..base + w] {
+                            *v = v.wrapping_add(shift).clamp(l_min, l_max);
                         }
-                        idx += 1;
                     }
-                    idx += l_stride as usize;
+                } else {
+                    for row in 0..l_height as usize {
+                        let base = row * row_stride;
+                        for v in &mut data[base..base + w] {
+                            // The i32 slot holds an f32 bit-pattern (C `*(float*)ptr`).
+                            // saturating_add + clamp replaces the explicit >i32::MAX /
+                            // <i32::MIN guards: f32->i64 saturates, saturating_add avoids
+                            // the i64 overflow the guards guarded against, and the final
+                            // clamp yields the same value — byte-identical, branch-free.
+                            let l_value = f32::from_bits(*v as u32);
+                            *v = (opj_includes::opj_lrintf(l_value) as i64)
+                                .saturating_add(shift as i64)
+                                .clamp(l_min as i64, l_max as i64)
+                                as i32;
+                        }
+                    }
                 }
             }
         }
