@@ -31,5 +31,5 @@
     clippy::type_complexity
 )]
 
-#[path = "lib/openjp2/mod.rs"]
+#[path = "lib/mod.rs"]
 pub mod openjp2;

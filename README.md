@@ -122,13 +122,13 @@ target/release/openjp2 decode input.jp2  output.ppm  --threads 4
 
 The encode path is driven through the library API (and exercised by
 `tests/roundtrip.rs`). Library entry points live in
-`src/lib/openjp2/openjpeg.rs` (`opj_setup_decoder`, `opj_read_header`,
+`src/lib/openjpeg.rs` (`opj_setup_decoder`, `opj_read_header`,
 `opj_decode`, `opj_setup_encoder`, `opj_encode`, …), retaining the upstream C API
 shape during the translation.
 
 ## Architecture
 
-One Rust module per upstream `.c`/`.h` basename under `src/lib/openjp2/`: `j2k`
+One Rust module per upstream `.c`/`.h` basename under `src/lib/`: `j2k`
 (codestream), `jp2` (file format), `dwt` (wavelet), `mct` (color transform), `mqc`
 (arithmetic coder), `t1`/`t2` (tier-1/tier-2), `ht_dec` (HTJ2K), `tcd` (tile
 coder/decoder), `pi` (packet iterator), `tgt` (tag tree), `cio`/`bio` (I/O),
@@ -143,8 +143,8 @@ coder/decoder), `pi` (packet iterator), `tgt` (tag tree), `cio`/`bio` (I/O),
 
 ## Translation Rules
 
-- Preserve the original code organization under `src/lib/openjp2`.
-- Merge each original `.c`/`.h` basename into one Rust module, for example `bio.c` and `bio.h` become `src/lib/openjp2/bio.rs`.
+- Preserve the original code organization under `src/lib`.
+- Merge each original `.c`/`.h` basename into one Rust module, for example `bio.c` and `bio.h` become `src/lib/bio.rs`.
 - Keep one Rust function stub for each input C function discovered in core scope.
 - Map names systematically to Rust snake case. Duplicate C symbols from preprocessor alternatives receive a `_line_N` suffix and are pinned in `ccc_mapping.toml`.
 - Treat new helper functions as bugs unless a later audit explicitly justifies them.
@@ -164,7 +164,7 @@ Typical commands:
 ```sh
 /data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs analyze openjpeg/src/lib/openjp2 -l c --recurse -o c.full.json
 python3 tools/filter_ccc_core.py c.full.json c.json
-/data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs analyze src/lib/openjp2 -l rust --recurse -o rust.json
+/data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs analyze src/lib -l rust --recurse -o rust.json
 /data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs missing rust.json c.json --mapping ccc_mapping.toml
 /data/henriksson/github/claude/code-complexity-comparator/target/release/ccc-rs order openjpeg/src/lib/openjp2 -l c --recurse -o openjp2_core_order.csv
 ```

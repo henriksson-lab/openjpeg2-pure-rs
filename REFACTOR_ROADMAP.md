@@ -335,7 +335,7 @@ gates after every wave).
 - [~] **P5 — Types & public API.** Rename `opj_*`/snake_case-C structs to Rust
   conventions; encapsulate fields; expose a small safe API (`Decoder`, `Image`,
   `Codec`); make the CLI a thin client of it.
-  - [x] **safe facade STARTED** — `src/lib/openjp2/api.rs` exposes
+  - [x] **safe facade STARTED** — `src/lib/api.rs` exposes
     `Format::{J2k,Jp2}` (+ `detect()`), `Decoder` (`new`/`with_threads`/`decode`)
     and `Encoder` (`new_j2k`/`encode`), hiding the `opj_codec_private` +
     `CodecStream` + `EventReporter` plumbing behind a `Result`-returning surface.
