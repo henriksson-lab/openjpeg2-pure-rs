@@ -159,134 +159,19 @@ pub enum QualityLayerAllocationStrategy {
     FixedLayer,
 }
 
+/// Reader callback for a bounded marker payload (`None` for delimiter/unknown
+/// markers that carry no in-header segment to parse).
+type MarkerReader = Option<unsafe fn(&mut opj_j2k, &mut [u8], &mut dyn event::EventReporter) -> i32>;
+
 #[derive(Clone, Copy, Debug, Default)]
-/// Decoder marker dispatch entry for an in-memory marker segment.
+/// Decoder marker dispatch entry: the marker id, the decoder states in which it
+/// is valid, and its reader callback. Produced by [`opj_j2k_get_marker_handler`].
 struct MarkerHandler {
-    /// C type: `u32`
     id: u32,
-    /// C type: `u32`
     states: u32,
-    /// Rust marker reader callback for a bounded marker payload.
-    handler: Option<unsafe fn(&mut opj_j2k, &mut [u8], &mut dyn event::EventReporter) -> i32>,
+    handler: MarkerReader,
 }
 
-static J2K_MEMORY_MARKER_HANDLER_TAB: [MarkerHandler; 23] = [
-    MarkerHandler {
-        id: J2K_MS_SOT,
-        states: J2K_STATE_MH | J2K_STATE_TPHSOT,
-        handler: Some(opj_j2k_read_sot),
-    },
-    MarkerHandler {
-        id: J2K_MS_COD,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_cod),
-    },
-    MarkerHandler {
-        id: J2K_MS_COC,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_coc),
-    },
-    MarkerHandler {
-        id: J2K_MS_RGN,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_rgn),
-    },
-    MarkerHandler {
-        id: J2K_MS_QCD,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_qcd),
-    },
-    MarkerHandler {
-        id: J2K_MS_QCC,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_qcc),
-    },
-    MarkerHandler {
-        id: J2K_MS_POC,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_poc),
-    },
-    MarkerHandler {
-        id: J2K_MS_SIZ,
-        states: J2K_STATE_MHSIZ,
-        handler: Some(opj_j2k_read_siz),
-    },
-    MarkerHandler {
-        id: J2K_MS_TLM,
-        states: J2K_STATE_MH,
-        handler: Some(opj_j2k_read_tlm),
-    },
-    MarkerHandler {
-        id: J2K_MS_PLM,
-        states: J2K_STATE_MH,
-        handler: Some(opj_j2k_read_plm),
-    },
-    MarkerHandler {
-        id: J2K_MS_PLT,
-        states: J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_plt),
-    },
-    MarkerHandler {
-        id: J2K_MS_PPM,
-        states: J2K_STATE_MH,
-        handler: Some(opj_j2k_read_ppm),
-    },
-    MarkerHandler {
-        id: J2K_MS_PPT,
-        states: J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_ppt),
-    },
-    MarkerHandler {
-        id: J2K_MS_SOP,
-        states: 0,
-        handler: None,
-    },
-    MarkerHandler {
-        id: J2K_MS_CRG,
-        states: J2K_STATE_MH,
-        handler: Some(opj_j2k_read_crg),
-    },
-    MarkerHandler {
-        id: J2K_MS_COM,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_com),
-    },
-    MarkerHandler {
-        id: J2K_MS_MCT,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_mct),
-    },
-    MarkerHandler {
-        id: J2K_MS_CBD,
-        states: J2K_STATE_MH,
-        handler: Some(opj_j2k_read_cbd),
-    },
-    MarkerHandler {
-        id: J2K_MS_CAP,
-        states: J2K_STATE_MH,
-        handler: Some(opj_j2k_read_cap),
-    },
-    MarkerHandler {
-        id: J2K_MS_CPF,
-        states: J2K_STATE_MH,
-        handler: Some(opj_j2k_read_cpf),
-    },
-    MarkerHandler {
-        id: J2K_MS_MCC,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_mcc),
-    },
-    MarkerHandler {
-        id: J2K_MS_MCO,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: Some(opj_j2k_read_mco),
-    },
-    MarkerHandler {
-        id: J2K_MS_UNK,
-        states: J2K_STATE_MH | J2K_STATE_TPH,
-        handler: None,
-    },
-];
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Quantization exponent/mantissa pair for one subband.
@@ -1805,6 +1690,15 @@ pub fn opj_j2k_write_com(
     true
 }
 
+/// Read (and intentionally discard) a COM comment-marker segment.
+///
+/// This is a deliberate no-op, faithful to the C reference (`opj_j2k_read_com`
+/// `OPJ_UNUSED`s all inputs and returns true): on decode the comment payload is
+/// consumed by the generic marker-length skip and its content is ignored. The
+/// function still has to exist because the marker dispatcher requires a
+/// `Some(handler)` for COM — a `None` handler is treated as an error
+/// ("Marker handler function is missing"). Returns `1` (success).
+///
 /// Original C function: `opj_j2k_read_com` (openjpeg/src/lib/openjp2/j2k.c:2563).
 pub fn opj_j2k_read_com(
     _p_j2k: &mut opj_j2k,
@@ -3972,7 +3866,7 @@ fn opj_j2k_read_unk(
 
     p_manager.emit(event::EventKind::Warning, "Unknown marker");
 
-    let mut l_marker_handler: &MarkerHandler;
+    let mut l_marker_handler: MarkerHandler;
     loop {
         if p_stream.read(
             &mut p_j2k.m_specific_param.m_decoder.m_header_data_storage[..2],
@@ -7127,11 +7021,41 @@ pub fn opj_j2k_copy_default_tcp_and_create_tcd(
 }
 
 /// Original C function: `opj_j2k_get_marker_handler` (openjpeg/src/lib/openjp2/j2k.c:9343).
-fn opj_j2k_get_marker_handler(p_id: u32) -> &'static MarkerHandler {
-    J2K_MEMORY_MARKER_HANDLER_TAB
-        .iter()
-        .find(|handler| handler.id == p_id)
-        .unwrap_or_else(|| J2K_MEMORY_MARKER_HANDLER_TAB.last().unwrap())
+/// Return the decoder marker handler (valid states + reader callback) for a
+/// codestream marker id, or the `J2K_MS_UNK` entry for any unrecognized marker.
+///
+/// Original C: the `j2k_memory_marker_handler_tab` table + linear scan in
+/// `opj_j2k_get_marker_handler` (openjpeg/src/lib/openjp2/j2k.c). Expressed here
+/// as a `match` so the compiler builds a jump table instead of a 23-entry scan.
+fn opj_j2k_get_marker_handler(p_id: u32) -> MarkerHandler {
+    const MH_TPH: u32 = J2K_STATE_MH | J2K_STATE_TPH;
+    let (states, handler): (u32, MarkerReader) = match p_id {
+        J2K_MS_SOT => (J2K_STATE_MH | J2K_STATE_TPHSOT, Some(opj_j2k_read_sot)),
+        J2K_MS_COD => (MH_TPH, Some(opj_j2k_read_cod)),
+        J2K_MS_COC => (MH_TPH, Some(opj_j2k_read_coc)),
+        J2K_MS_RGN => (MH_TPH, Some(opj_j2k_read_rgn)),
+        J2K_MS_QCD => (MH_TPH, Some(opj_j2k_read_qcd)),
+        J2K_MS_QCC => (MH_TPH, Some(opj_j2k_read_qcc)),
+        J2K_MS_POC => (MH_TPH, Some(opj_j2k_read_poc)),
+        J2K_MS_SIZ => (J2K_STATE_MHSIZ, Some(opj_j2k_read_siz)),
+        J2K_MS_TLM => (J2K_STATE_MH, Some(opj_j2k_read_tlm)),
+        J2K_MS_PLM => (J2K_STATE_MH, Some(opj_j2k_read_plm)),
+        J2K_MS_PLT => (J2K_STATE_TPH, Some(opj_j2k_read_plt)),
+        J2K_MS_PPM => (J2K_STATE_MH, Some(opj_j2k_read_ppm)),
+        J2K_MS_PPT => (J2K_STATE_TPH, Some(opj_j2k_read_ppt)),
+        J2K_MS_SOP => (0, None),
+        J2K_MS_CRG => (J2K_STATE_MH, Some(opj_j2k_read_crg)),
+        J2K_MS_COM => (MH_TPH, Some(opj_j2k_read_com)),
+        J2K_MS_MCT => (MH_TPH, Some(opj_j2k_read_mct)),
+        J2K_MS_CBD => (J2K_STATE_MH, Some(opj_j2k_read_cbd)),
+        J2K_MS_CAP => (J2K_STATE_MH, Some(opj_j2k_read_cap)),
+        J2K_MS_CPF => (J2K_STATE_MH, Some(opj_j2k_read_cpf)),
+        J2K_MS_MCC => (MH_TPH, Some(opj_j2k_read_mcc)),
+        J2K_MS_MCO => (MH_TPH, Some(opj_j2k_read_mco)),
+        // Unknown marker: the `J2K_MS_UNK` fallback entry.
+        _ => return MarkerHandler { id: J2K_MS_UNK, states: MH_TPH, handler: None },
+    };
+    MarkerHandler { id: p_id, states, handler }
 }
 
 /// Original C function: `opj_j2k_need_nb_tile_parts_correction` (openjpeg/src/lib/openjp2/j2k.c:9593).
