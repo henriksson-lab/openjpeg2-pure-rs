@@ -508,7 +508,7 @@ pub fn opj_t2_encode_packet(
                 if p_t2_mode == T2Mode::FinalPass {
                     manager.as_mut().emit(
                         event::EventKind::Error,
-                        c"opj_t2_encode_packet(): insufficient output buffer\n",
+                        "opj_t2_encode_packet(): insufficient output buffer",
                     );
                 }
                 return Err(T2Error::InsufficientOutputBuffer);
@@ -531,7 +531,7 @@ pub fn opj_t2_encode_packet(
                     if precno >= (*res).pw * (*res).ph {
                         manager.as_mut().emit(
                             event::EventKind::Error,
-                            c"opj_t2_encode_packet(): invalid precinct\n",
+                            "opj_t2_encode_packet(): invalid precinct",
                         );
                         return Err(T2Error::InvalidPrecinct);
                     }
@@ -578,7 +578,7 @@ pub fn opj_t2_encode_packet(
                 if precno >= (*res).pw * (*res).ph {
                     manager.as_mut().emit(
                         event::EventKind::Error,
-                        c"opj_t2_encode_packet(): invalid precinct\n",
+                        "opj_t2_encode_packet(): invalid precinct",
                     );
                     return Err(T2Error::InvalidPrecinct);
                 }
@@ -721,7 +721,7 @@ pub fn opj_t2_encode_packet(
                 if p_t2_mode == T2Mode::FinalPass {
                     manager.as_mut().emit(
                         event::EventKind::Error,
-                        c"opj_t2_encode_packet(): insufficient output buffer\n",
+                        "opj_t2_encode_packet(): insufficient output buffer",
                     );
                 }
                 return Err(T2Error::InsufficientOutputBuffer);
@@ -762,7 +762,7 @@ pub fn opj_t2_encode_packet(
                         if p_t2_mode == T2Mode::FinalPass {
                             manager.as_mut().emit(
                                 event::EventKind::Error,
-                                c"opj_t2_encode_packet(): insufficient output buffer\n",
+                                "opj_t2_encode_packet(): insufficient output buffer",
                             );
                         }
                         return Err(T2Error::InsufficientOutputBuffer);
@@ -869,7 +869,7 @@ pub fn opj_t2_read_packet_header(
                     {
                         manager
                             .as_mut()
-                            .emit(event::EventKind::Error, c"Invalid precinct\n");
+                            .emit(event::EventKind::Error, "Invalid precinct");
                         return Err(T2Error::PacketHeader);
                     }
                     let l_prc = (*l_band).precincts.add(p_pi.precno as usize);
@@ -897,12 +897,12 @@ pub fn opj_t2_read_packet_header(
             if p_max_length < 6 {
                 manager.as_mut().emit(
                     event::EventKind::Warning,
-                    c"Not enough space for expected SOP marker\n",
+                    "Not enough space for expected SOP marker",
                 );
             } else if *l_current_data != 0xff || *l_current_data.add(1) != 0x91 {
                 manager
                     .as_mut()
-                    .emit(event::EventKind::Warning, c"Expected SOP marker\n");
+                    .emit(event::EventKind::Warning, "Expected SOP marker");
             } else {
                 l_current_data = l_current_data.add(6);
             }
@@ -932,7 +932,7 @@ pub fn opj_t2_read_packet_header(
         if l_header_data.is_null() && *l_modified_length_ptr != 0 {
             manager.as_mut().emit(
                 event::EventKind::Error,
-                c"opj_t2_decode_packet(): null packet header buffer\n",
+                "opj_t2_decode_packet(): null packet header buffer",
             );
             return Err(T2Error::PacketHeader);
         }
@@ -958,13 +958,13 @@ pub fn opj_t2_read_packet_header(
                 {
                     manager.as_mut().emit(
                         event::EventKind::Error,
-                        c"Not enough space for required EPH marker\n",
+                        "Not enough space for required EPH marker",
                     );
                     return Err(T2Error::PacketHeader);
                 } else if *l_header_data != 0xff || *l_header_data.add(1) != 0x92 {
                     manager
                         .as_mut()
-                        .emit(event::EventKind::Error, c"Expected EPH marker\n");
+                        .emit(event::EventKind::Error, "Expected EPH marker");
                     return Err(T2Error::PacketHeader);
                 } else {
                     l_header_data = l_header_data.add(2);
@@ -1078,7 +1078,7 @@ pub fn opj_t2_read_packet_header(
                     if bit_number > 32 {
                         manager.as_mut().emit(
                             event::EventKind::Error,
-                            c"Invalid bit number in opj_t2_read_packet_header()\n",
+                            "Invalid bit number in opj_t2_read_packet_header()",
                         );
                         return Err(T2Error::PacketHeader);
                     }
@@ -1110,13 +1110,13 @@ pub fn opj_t2_read_packet_header(
             {
                 manager.as_mut().emit(
                     event::EventKind::Error,
-                    c"Not enough space for required EPH marker\n",
+                    "Not enough space for required EPH marker",
                 );
                 return Err(T2Error::PacketHeader);
             } else if *l_header_data != 0xff || *l_header_data.add(1) != 0x92 {
                 manager
                     .as_mut()
-                    .emit(event::EventKind::Error, c"Expected EPH marker\n");
+                    .emit(event::EventKind::Error, "Expected EPH marker");
                 return Err(T2Error::PacketHeader);
             } else {
                 l_header_data = l_header_data.add(2);
@@ -1209,12 +1209,12 @@ pub fn opj_t2_read_packet_data(
                         if p_t2.cp.strict {
                             manager
                                 .as_mut()
-                                .emit(event::EventKind::Error, c"read: segment too long\n");
+                                .emit(event::EventKind::Error, "read: segment too long");
                             return Err(T2Error::SegmentTooLong);
                         } else {
                             manager
                                 .as_mut()
-                                .emit(event::EventKind::Warning, c"read: segment too long\n");
+                                .emit(event::EventKind::Warning, "read: segment too long");
                             partial_buffer = true;
                             (*l_cblk).corrupted = true;
                             (*l_cblk).numchunks = 0;
@@ -1326,12 +1326,12 @@ pub fn opj_t2_skip_packet_data(
                         if p_t2.cp.strict {
                             manager
                                 .as_mut()
-                                .emit(event::EventKind::Error, c"skip: segment too long\n");
+                                .emit(event::EventKind::Error, "skip: segment too long");
                             return Err(T2Error::SegmentTooLong);
                         } else {
                             manager
                                 .as_mut()
-                                .emit(event::EventKind::Warning, c"skip: segment too long\n");
+                                .emit(event::EventKind::Warning, "skip: segment too long");
                             return Ok(p_max_length);
                         }
                     }

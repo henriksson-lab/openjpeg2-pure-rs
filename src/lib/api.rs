@@ -63,7 +63,7 @@ impl core::fmt::Display for Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Error::Codec(err) => write!(f, "codec error: {err:?}"),
-            Error::CodecCreation => write!(f, "failed to create codec"),
+            Error::CodecCreation => write!(f, "failed to create code"),
             Error::NoImage => write!(f, "decoder returned no image"),
             Error::StreamFinalize => write!(f, "failed to finalize output stream"),
         }

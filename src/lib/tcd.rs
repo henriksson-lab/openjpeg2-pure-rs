@@ -1052,7 +1052,7 @@ pub fn opj_tcd_init_tile(
         if (*l_tile).x0 < 0 || (*l_tile).x1 <= (*l_tile).x0 {
             manager.emit(
                 event::EventKind::Error,
-                c"Tile X coordinates are not supported\n",
+                "Tile X coordinates are not supported",
             );
             return false;
         }
@@ -1063,7 +1063,7 @@ pub fn opj_tcd_init_tile(
         if (*l_tile).y0 < 0 || (*l_tile).y1 <= (*l_tile).y0 {
             manager.emit(
                 event::EventKind::Error,
-                c"Tile Y coordinates are not supported\n",
+                "Tile Y coordinates are not supported",
             );
             return false;
         }
@@ -1071,7 +1071,7 @@ pub fn opj_tcd_init_tile(
         if (*l_tccp).numresolutions == 0 {
             manager.emit(
                 event::EventKind::Error,
-                c"tiles require at least one resolution\n",
+                "tiles require at least one resolution",
             );
             return false;
         }
@@ -1103,7 +1103,7 @@ pub fn opj_tcd_init_tile(
                 if h > 0 && w > usize::MAX / h {
                     manager.emit(
                         event::EventKind::Error,
-                        c"Size of tile data exceeds system limits\n",
+                        "Size of tile data exceeds system limits",
                     );
                     return false;
                 }
@@ -1111,7 +1111,7 @@ pub fn opj_tcd_init_tile(
                 if usize::MAX / size_of::<u32>() < l_tile_data_size {
                     manager.emit(
                         event::EventKind::Error,
-                        c"Size of tile data exceeds system limits\n",
+                        "Size of tile data exceeds system limits",
                     );
                     return false;
                 }
@@ -1162,7 +1162,7 @@ pub fn opj_tcd_init_tile(
                 let tmp_x =
                     (((i64::from((*l_res).x1) + precinct_scale_x - 1) >> l_pdx) as u32) << l_pdx;
                 if tmp_x > i32::MAX as u32 {
-                    manager.emit(event::EventKind::Error, c"Integer overflow\n");
+                    manager.emit(event::EventKind::Error, "Integer overflow");
                     return false;
                 }
                 let l_br_prc_x_end = tmp_x as i32;
@@ -1170,7 +1170,7 @@ pub fn opj_tcd_init_tile(
                 let tmp_y =
                     (((i64::from((*l_res).y1) + precinct_scale_y - 1) >> l_pdy) as u32) << l_pdy;
                 if tmp_y > i32::MAX as u32 {
-                    manager.emit(event::EventKind::Error, c"Integer overflow\n");
+                    manager.emit(event::EventKind::Error, "Integer overflow");
                     return false;
                 }
                 let l_br_prc_y_end = tmp_y as i32;
@@ -1189,7 +1189,7 @@ pub fn opj_tcd_init_tile(
                 if (*l_res).pw != 0 && u32::MAX / (*l_res).pw < (*l_res).ph {
                     manager.emit(
                         event::EventKind::Error,
-                        c"Size of tile data exceeds system limits\n",
+                        "Size of tile data exceeds system limits",
                     );
                     return false;
                 }
@@ -1197,7 +1197,7 @@ pub fn opj_tcd_init_tile(
                 if u32::MAX / (size_of::<opj_tcd_precinct>() as u32) < l_nb_precincts {
                     manager.emit(
                         event::EventKind::Error,
-                        c"Size of tile data exceeds system limits\n",
+                        "Size of tile data exceeds system limits",
                     );
                     return false;
                 }
@@ -1330,7 +1330,7 @@ pub fn opj_tcd_init_tile(
                         if u32::MAX / (sizeof_block as u32) < l_nb_code_blocks {
                             manager.emit(
                                 event::EventKind::Error,
-                                c"Size of code block data exceeds system limits\n",
+                                "Size of code block data exceeds system limits",
                             );
                             return false;
                         }
@@ -1412,7 +1412,7 @@ pub fn opj_tcd_init_tile(
                         {
                             manager.emit(
                                 event::EventKind::Error,
-                                c"Failed to allocate tag-tree data\n",
+                                "Failed to allocate tag-tree data",
                             );
                             return false;
                         }
@@ -1745,7 +1745,7 @@ pub fn opj_tcd_decode_tile(
                 if res_h > 0 && res_w > usize::MAX / res_h {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Size of tile data exceeds system limits\n",
+                        "Size of tile data exceeds system limits",
                     );
                     return Err(TcdError::TileDataSizeExceedsSystemLimits);
                 }
@@ -1753,7 +1753,7 @@ pub fn opj_tcd_decode_tile(
                 if l_data_size > usize::MAX / size_of::<u32>() {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Size of tile data exceeds system limits\n",
+                        "Size of tile data exceeds system limits",
                     );
                     return Err(TcdError::TileDataSizeExceedsSystemLimits);
                 }
@@ -1780,7 +1780,7 @@ pub fn opj_tcd_decode_tile(
                 (*tilec).win_x1 = ((*tilec).x1 as u32).min(p_tcd.win_x1.div_ceil((*image_comp).dx));
                 (*tilec).win_y1 = ((*tilec).y1 as u32).min(p_tcd.win_y1.div_ceil((*image_comp).dy));
                 if (*tilec).win_x1 < (*tilec).win_x0 || (*tilec).win_y1 < (*tilec).win_y0 {
-                    p_manager.emit(event::EventKind::Error, c"Invalid tilec->win_xxx values\n");
+                    p_manager.emit(event::EventKind::Error, "Invalid tilec->win_xxx values");
                     return Err(TcdError::InvalidTileWindow);
                 }
 
@@ -1836,7 +1836,7 @@ pub fn opj_tcd_decode_tile(
                     if w > usize::MAX / h {
                         p_manager.emit(
                             event::EventKind::Error,
-                            c"Size of tile data exceeds system limits\n",
+                            "Size of tile data exceeds system limits",
                         );
                         return Err(TcdError::TileDataSizeExceedsSystemLimits);
                     }
@@ -1844,7 +1844,7 @@ pub fn opj_tcd_decode_tile(
                     if l_data_size > usize::MAX / size_of::<i32>() {
                         p_manager.emit(
                             event::EventKind::Error,
-                            c"Size of tile data exceeds system limits\n",
+                            "Size of tile data exceeds system limits",
                         );
                         return Err(TcdError::TileDataSizeExceedsSystemLimits);
                     }
@@ -2150,7 +2150,7 @@ pub fn opj_tcd_mct_decode(p_tcd: &mut opj_tcd, p_manager: &mut dyn event::EventR
             {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Tiles don't all have the same dimension. Skip the MCT step.\n",
+                    "Tiles don't all have the same dimension. Skip the MCT step.",
                 );
                 return false;
             }
@@ -2163,7 +2163,7 @@ pub fn opj_tcd_mct_decode(p_tcd: &mut opj_tcd, p_manager: &mut dyn event::EventR
             {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Tiles don't all have the same dimension. Skip the MCT step.\n",
+                    "Tiles don't all have the same dimension. Skip the MCT step.",
                 );
                 return false;
             }
@@ -2182,7 +2182,7 @@ pub fn opj_tcd_mct_decode(p_tcd: &mut opj_tcd, p_manager: &mut dyn event::EventR
             {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Tiles don't all have the same dimension. Skip the MCT step.\n",
+                    "Tiles don't all have the same dimension. Skip the MCT step.",
                 );
                 return false;
             }
@@ -2240,7 +2240,7 @@ pub fn opj_tcd_mct_decode(p_tcd: &mut opj_tcd, p_manager: &mut dyn event::EventR
     } else {
         p_manager.emit(
             event::EventKind::Error,
-            c"Number of components is inconsistent with a MCT. Skip the MCT step.\n",
+            "Number of components is inconsistent with a MCT. Skip the MCT step.",
         );
     }
 

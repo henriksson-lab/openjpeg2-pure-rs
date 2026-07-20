@@ -131,7 +131,7 @@ impl CodecStream for MemoryInputStream {
         let count = available.min(buffer.len());
         if count == 0 {
             self.status = StreamInputStatus::End;
-            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            events.emit(event::EventKind::Info, "Stream reached its end !");
             return Err(StreamError::End { completed: 0 });
         }
 
@@ -141,7 +141,7 @@ impl CodecStream for MemoryInputStream {
 
         if count < buffer.len() {
             self.status = StreamInputStatus::End;
-            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            events.emit(event::EventKind::Info, "Stream reached its end !");
         }
 
         Ok(count)
@@ -177,7 +177,7 @@ impl CodecStream for MemoryInputStream {
 
         if count < byte_count {
             self.status = StreamInputStatus::End;
-            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            events.emit(event::EventKind::Info, "Stream reached its end !");
             if count == 0 {
                 Err(StreamError::End { completed: 0 })
             } else {
@@ -248,20 +248,20 @@ impl CodecStream for FileInputStream {
         match self.file.read(buffer) {
             Ok(0) => {
                 self.status = StreamInputStatus::End;
-                events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+                events.emit(event::EventKind::Info, "Stream reached its end !");
                 Err(StreamError::End { completed: 0 })
             }
             Ok(count) => {
                 self.byte_offset += count as i64;
                 if count < buffer.len() {
                     self.status = StreamInputStatus::End;
-                    events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+                    events.emit(event::EventKind::Info, "Stream reached its end !");
                 }
                 Ok(count)
             }
             Err(_) => {
                 self.status = StreamInputStatus::End;
-                events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+                events.emit(event::EventKind::Info, "Stream reached its end !");
                 Err(StreamError::End { completed: 0 })
             }
         }
@@ -295,14 +295,14 @@ impl CodecStream for FileInputStream {
         let target = self.byte_offset + count;
         if self.file.seek(SeekFrom::Start(target as u64)).is_err() {
             self.status = StreamInputStatus::End;
-            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            events.emit(event::EventKind::Info, "Stream reached its end !");
             return Err(StreamError::End { completed: 0 });
         }
         self.byte_offset = target;
 
         if count < byte_count {
             self.status = StreamInputStatus::End;
-            events.emit(event::EventKind::Info, c"Stream reached its end !\n");
+            events.emit(event::EventKind::Info, "Stream reached its end !");
             if count == 0 {
                 Err(StreamError::End { completed: 0 })
             } else {
@@ -621,7 +621,7 @@ impl CodecStream for FileOutputStream {
             }
             Err(_) => {
                 self.status = StreamOutputStatus::Error;
-                events.emit(event::EventKind::Info, c"Stream error!\n");
+                events.emit(event::EventKind::Info, "Stream error!");
                 Err(StreamError::Error { completed: 0 })
             }
         }
@@ -634,7 +634,7 @@ impl CodecStream for FileOutputStream {
 
         if self.file.flush().is_err() {
             self.status = StreamOutputStatus::Error;
-            events.emit(event::EventKind::Info, c"Error on writing stream!\n");
+            events.emit(event::EventKind::Info, "Error on writing stream!");
             Err(StreamError::Error { completed: 0 })
         } else {
             Ok(())
@@ -664,7 +664,7 @@ impl CodecStream for FileOutputStream {
 
         if self.file.seek(SeekFrom::Start(byte_offset as u64)).is_err() {
             self.status = StreamOutputStatus::Error;
-            events.emit(event::EventKind::Info, c"Stream error!\n");
+            events.emit(event::EventKind::Info, "Stream error!");
             Err(StreamError::Error { completed: 0 })
         } else {
             self.byte_offset = byte_offset;

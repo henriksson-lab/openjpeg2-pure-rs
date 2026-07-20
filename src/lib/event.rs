@@ -2,10 +2,6 @@
 //!
 //! Translated from the OpenJPEG core module `event`.
 
-use core::ffi::CStr;
-
-// Translation scaffold for OpenJPEG core module `event`.
-
 /// Diagnostic category emitted by codec parsing, encoding, and container logic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EventKind {
@@ -16,7 +12,7 @@ pub enum EventKind {
 
 /// Sink for codec diagnostics.
 pub trait EventReporter {
-    fn emit(&mut self, event_type: EventKind, msg: &CStr);
+    fn emit(&mut self, event_type: EventKind, msg: &str);
 }
 
 /// Event reporter used by transitional call paths that still omit diagnostics.
@@ -24,7 +20,7 @@ pub trait EventReporter {
 pub struct NoopEventReporter;
 
 impl EventReporter for NoopEventReporter {
-    fn emit(&mut self, _event_type: EventKind, _msg: &CStr) {}
+    fn emit(&mut self, _event_type: EventKind, _msg: &str) {}
 }
 
 /// Event reporter backed by one Rust callback that receives the event kind.
@@ -39,9 +35,8 @@ impl<F> EventReporter for CallbackEventReporter<F>
 where
     F: FnMut(EventKind, &str),
 {
-    fn emit(&mut self, event_type: EventKind, msg: &CStr) {
-        let message = msg.to_string_lossy();
-        (self.callback)(event_type, message.as_ref());
+    fn emit(&mut self, event_type: EventKind, msg: &str) {
+        (self.callback)(event_type, msg);
     }
 }
 

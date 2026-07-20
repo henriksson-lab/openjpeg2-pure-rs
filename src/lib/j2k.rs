@@ -1267,14 +1267,14 @@ pub fn opj_j2k_write_float_to_float64(p_src_data: &[f32], p_dest_data: &mut [u8]
 }
 
 /// Original C function: `opj_j2k_convert_progression_order` (openjpeg/src/lib/openjp2/j2k.c:1651).
-pub fn opj_j2k_convert_progression_order(prg_order: openjpeg::opj_prog_order) -> &'static CStr {
+pub fn opj_j2k_convert_progression_order(prg_order: openjpeg::opj_prog_order) -> &'static str {
     match prg_order {
-        Cprl => c"CPRL",
-        Lrcp => c"LRCP",
-        Pcrl => c"PCRL",
-        Rlcp => c"RLCP",
-        Rpcl => c"RPCL",
-        _ => c"",
+        Cprl => "CPRL",
+        Lrcp => "LRCP",
+        Pcrl => "PCRL",
+        Rlcp => "RLCP",
+        Rpcl => "RPCL",
+        _ => "",
     }
 }
 
@@ -1334,7 +1334,7 @@ pub fn opj_j2k_check_poc_val(
     if loss {
         p_manager.emit(
             event::EventKind::Error,
-            c"Missing packets possible loss of data\n",
+            "Missing packets possible loss of data",
         );
     }
 
@@ -1355,7 +1355,7 @@ pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
     );
 
     if cp.m_specific_param.m_enc.m_tp_on {
-        let prog = prog.to_bytes();
+        let prog = prog.as_bytes();
         let mut i = 0usize;
         while i < 4 {
             let prog_ch = prog[i];
@@ -1445,7 +1445,7 @@ pub fn opj_j2k_read_soc(
     let cstr_index = p_j2k.cstr_index_storage.as_mut().unwrap();
     cstr_index.main_head_start = main_head_start;
 
-    p_manager.emit(event::EventKind::Info, c"Start to read j2k main header.\n");
+    p_manager.emit(event::EventKind::Info, "Start to read j2k main header.");
 
     opj_j2k_add_mhmarker(cstr_index, J2K_MS_SOC, main_head_start, 2);
 
@@ -1522,7 +1522,7 @@ pub fn opj_j2k_read_siz(
     let l_cp = &mut p_j2k.m_cp;
 
     if p_header_size < 36 {
-        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
+        p_manager.emit(event::EventKind::Error, "Error with SIZ marker size");
         return 0;
     }
 
@@ -1530,7 +1530,7 @@ pub fn opj_j2k_read_siz(
     let l_nb_comp = l_remaining_size / 3;
     let l_nb_comp_remain = l_remaining_size % 3;
     if l_nb_comp_remain != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker size\n");
+        p_manager.emit(event::EventKind::Error, "Error with SIZ marker size");
         return 0;
     }
 
@@ -1562,20 +1562,20 @@ pub fn opj_j2k_read_siz(
     } else {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error with SIZ marker: number of component is illegal\n",
+            "Error with SIZ marker: number of component is illegal",
         );
         return 0;
     }
 
     if l_image.numcomps != l_nb_comp {
-        p_manager.emit(event::EventKind::Error, c"Error with SIZ marker: number of component is not compatible with the remaining number of parameters\n");
+        p_manager.emit(event::EventKind::Error, "Error with SIZ marker: number of component is not compatible with the remaining number of parameters");
         return 0;
     }
 
     if l_image.x0 >= l_image.x1 || l_image.y0 >= l_image.y1 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error with SIZ marker: negative or zero image size\n",
+            "Error with SIZ marker: negative or zero image size",
         );
         return 0;
     }
@@ -1583,7 +1583,7 @@ pub fn opj_j2k_read_siz(
     if l_cp.tdx == 0 || l_cp.tdy == 0 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error with SIZ marker: invalid tile size\n",
+            "Error with SIZ marker: invalid tile size",
         );
         return 0;
     }
@@ -1594,7 +1594,7 @@ pub fn opj_j2k_read_siz(
     {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error with SIZ marker: illegal tile offset\n",
+            "Error with SIZ marker: illegal tile offset",
         );
         return 0;
     }
@@ -1606,7 +1606,7 @@ pub fn opj_j2k_read_siz(
         {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error with SIZ marker: IHDR dimensions do not match SIZ dimensions\n",
+                "Error with SIZ marker: IHDR dimensions do not match SIZ dimensions",
             );
             return 0;
         }
@@ -1631,7 +1631,7 @@ pub fn opj_j2k_read_siz(
             } else if !l_cp.allow_different_bit_depth_sign
                 && (l_img_comp.prec != l_prec0 || l_img_comp.sgnd != l_sgnd0)
             {
-                p_manager.emit(event::EventKind::Warning, c"Despite JP2 BPC!=255, precision and/or sgnd values differ between components\n");
+                p_manager.emit(event::EventKind::Warning, "Despite JP2 BPC!=255, precision and/or sgnd values differ between components");
             }
         }
 
@@ -1645,7 +1645,7 @@ pub fn opj_j2k_read_siz(
         if l_img_comp.dx < 1 || l_img_comp.dx > 255 || l_img_comp.dy < 1 || l_img_comp.dy > 255 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Invalid component dx/dy values in SIZ marker\n",
+                "Invalid component dx/dy values in SIZ marker",
             );
             return 0;
         }
@@ -1653,7 +1653,7 @@ pub fn opj_j2k_read_siz(
         if l_img_comp.prec > 31 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Invalid component precision in SIZ marker\n",
+                "Invalid component precision in SIZ marker",
             );
             return 0;
         }
@@ -1670,7 +1670,7 @@ pub fn opj_j2k_read_siz(
     l_cp.th = (l_image.y1 - l_cp.ty0).div_ceil(l_cp.tdy);
 
     if l_cp.tw == 0 || l_cp.th == 0 || l_cp.tw > 65535 / l_cp.th {
-        p_manager.emit(event::EventKind::Error, c"Invalid number of tiles\n");
+        p_manager.emit(event::EventKind::Error, "Invalid number of tiles");
         return 0;
     }
     let l_nb_tiles = l_cp.tw.wrapping_mul(l_cp.th);
@@ -1855,12 +1855,12 @@ pub fn opj_j2k_write_cod(
         p_manager,
     );
     if !ok {
-        p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
+        p_manager.emit(event::EventKind::Error, "Error writing COD marker");
         return false;
     }
 
     if l_remaining_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error writing COD marker\n");
+        p_manager.emit(event::EventKind::Error, "Error writing COD marker");
         return false;
     }
 
@@ -1902,7 +1902,7 @@ pub fn opj_j2k_read_cod(
         l_tcp.cod = true;
 
         if p_header_size < 5 {
-            p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
+            p_manager.emit(event::EventKind::Error, "Error reading COD marker");
             return 0;
         }
 
@@ -1911,7 +1911,7 @@ pub fn opj_j2k_read_cod(
         if (l_tcp.csty & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH)) != 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Unknown Scod value in COD marker\n",
+                "Unknown Scod value in COD marker",
             );
             return 0;
         }
@@ -1929,7 +1929,7 @@ pub fn opj_j2k_read_cod(
         if l_tcp.prg == Unknown {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Unknown progression order in COD marker\n",
+                "Unknown progression order in COD marker",
             );
             l_tcp.prg = Unknown;
         }
@@ -1939,7 +1939,7 @@ pub fn opj_j2k_read_cod(
         if l_tcp.numlayers < 1 || l_tcp.numlayers > 65535 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Invalid number of layers in COD marker\n",
+                "Invalid number of layers in COD marker",
             );
             return 0;
         }
@@ -1955,7 +1955,7 @@ pub fn opj_j2k_read_cod(
         if l_tcp.mct > 1 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Invalid multiple component transformation\n",
+                "Invalid multiple component transformation",
             );
             return 0;
         }
@@ -1975,12 +1975,12 @@ pub fn opj_j2k_read_cod(
         p_manager,
     );
     if ok == 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading COD marker");
         return 0;
     }
 
     if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading COD marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading COD marker");
         return 0;
     }
 
@@ -2120,7 +2120,7 @@ pub fn opj_j2k_read_coc(
     let mut p_header_size = p_header_size;
 
     if p_header_size < l_comp_room + 1 {
-        p_manager.emit(event::EventKind::Error, c"Error reading COC marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading COC marker");
         return 0;
     }
     let mut offset = 0usize;
@@ -2130,7 +2130,7 @@ pub fn opj_j2k_read_coc(
     if l_comp_no >= l_nb_comp {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error reading COC marker (bad number of components)\n",
+            "Error reading COC marker (bad number of components)",
         );
         return 0;
     }
@@ -2164,12 +2164,12 @@ pub fn opj_j2k_read_coc(
         p_manager,
     );
     if sp_ok == 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading COC marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading COC marker");
         return 0;
     }
 
     if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading COC marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading COC marker");
         return 0;
     }
 
@@ -2202,12 +2202,12 @@ pub fn opj_j2k_write_qcd(
         p_manager,
     );
     if !ok {
-        p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
+        p_manager.emit(event::EventKind::Error, "Error writing QCD marker");
         return false;
     }
 
     if l_remaining_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error writing QCD marker\n");
+        p_manager.emit(event::EventKind::Error, "Error writing QCD marker");
         return false;
     }
 
@@ -2227,12 +2227,12 @@ pub fn opj_j2k_read_qcd(
     let mut p_header_size = p_header_data.len() as u32;
     let ok = opj_j2k_read_s_qcd_s_qcc(p_j2k, 0, p_header_data, &mut p_header_size, p_manager);
     if ok == 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading QCD marker");
         return 0;
     }
 
     if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCD marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading QCD marker");
         return 0;
     }
 
@@ -2358,7 +2358,7 @@ pub fn opj_j2k_read_qcc(
     let comp_room = if l_num_comp <= 256 { 1 } else { 2 };
 
     if p_header_size < comp_room {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading QCC marker");
         return 0;
     }
     let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], comp_room);
@@ -2367,7 +2367,7 @@ pub fn opj_j2k_read_qcc(
     if l_comp_no >= l_num_comp {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid component number regarding the number of components\n",
+            "Invalid component number regarding the number of components",
         );
         return 0;
     }
@@ -2380,12 +2380,12 @@ pub fn opj_j2k_read_qcc(
         p_manager,
     );
     if ok == 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading QCC marker");
         return 0;
     }
 
     if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading QCC marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading QCC marker");
         return 0;
     }
 
@@ -2570,7 +2570,7 @@ pub fn opj_j2k_read_poc(
     let l_current_poc_remaining = p_header_size % l_chunk_size;
 
     if l_current_poc_nb == 0 || l_current_poc_remaining != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading POC marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading POC marker");
         return 0;
     }
 
@@ -2593,7 +2593,7 @@ pub fn opj_j2k_read_poc(
     l_current_poc_nb = l_current_poc_nb.wrapping_add(l_old_poc_nb);
 
     if l_current_poc_nb >= J2K_MAX_POCS {
-        p_manager.emit(event::EventKind::Error, c"Too many POCs\n");
+        p_manager.emit(event::EventKind::Error, "Too many POCs");
         return 0;
     }
 
@@ -2641,7 +2641,7 @@ pub fn opj_j2k_read_crg(
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
 
     if p_header_size != l_nb_comp.wrapping_mul(4) {
-        p_manager.emit(event::EventKind::Error, c"Error reading CRG marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading CRG marker");
         return 0;
     }
 
@@ -2658,7 +2658,7 @@ pub fn opj_j2k_read_tlm(
     let l_tlm = &mut p_j2k.m_specific_param.m_decoder.m_tlm;
 
     if p_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, c"Error reading TLM marker.\n");
+        p_manager.emit(event::EventKind::Error, "Error reading TLM marker.");
         return 0;
     }
     p_header_size = p_header_size.wrapping_sub(2);
@@ -2678,7 +2678,7 @@ pub fn opj_j2k_read_tlm(
         l_tlm.m_is_invalid = true;
         p_manager.emit(
             event::EventKind::Warning,
-            c"opj_j2k_read_tlm(): ST = 3 is invalid.\n",
+            "opj_j2k_read_tlm(): ST = 3 is invalid.",
         );
         return 1;
     }
@@ -2691,7 +2691,7 @@ pub fn opj_j2k_read_tlm(
         l_tlm.m_is_invalid = true;
         p_manager.emit(
             event::EventKind::Warning,
-            c"opj_j2k_read_tlm(): TLM marker not of expected size.\n",
+            "opj_j2k_read_tlm(): TLM marker not of expected size.",
         );
         return 1;
     }
@@ -2708,7 +2708,7 @@ pub fn opj_j2k_read_tlm(
         l_tlm.m_is_invalid = true;
         p_manager.emit(
             event::EventKind::Warning,
-            c"opj_j2k_read_tlm(): too many TLM markers.\n",
+            "opj_j2k_read_tlm(): too many TLM markers.",
         );
         return 1;
     }
@@ -2732,7 +2732,7 @@ pub fn opj_j2k_read_tlm(
             l_tlm.m_is_invalid = true;
             p_manager.emit(
                 event::EventKind::Warning,
-                c"opj_j2k_read_tlm(): invalid tile number\n",
+                "opj_j2k_read_tlm(): invalid tile number",
             );
             return 1;
         }
@@ -2758,7 +2758,7 @@ pub fn opj_j2k_read_plm(
     let p_header_size = p_header_data.len() as u32;
 
     if p_header_size < 1 {
-        p_manager.emit(event::EventKind::Error, c"Error reading PLM marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading PLM marker");
         return 0;
     }
 
@@ -2775,7 +2775,7 @@ pub fn opj_j2k_read_plt(
     let mut l_packet_len = 0u32;
 
     if p_header_size < 1 {
-        p_manager.emit(event::EventKind::Error, c"Error reading PLT marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading PLT marker");
         return 0;
     }
 
@@ -2795,7 +2795,7 @@ pub fn opj_j2k_read_plt(
     }
 
     if l_packet_len != 0 {
-        p_manager.emit(event::EventKind::Error, c"Error reading PLT marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading PLT marker");
         return 0;
     }
 
@@ -2811,7 +2811,7 @@ pub fn opj_j2k_read_ppm(
     {
         let p_header_size = p_header_data.len() as u32;
         if p_header_size < 2 {
-            p_manager.emit(event::EventKind::Error, c"Error reading PPM marker\n");
+            p_manager.emit(event::EventKind::Error, "Error reading PPM marker");
             return 0;
         }
 
@@ -2842,7 +2842,7 @@ pub fn opj_j2k_read_ppm(
         }
 
         if !l_cp.ppm_markers_storage[l_z_ppm as usize].m_data.is_null() {
-            p_manager.emit(event::EventKind::Error, c"Zppm already read\n");
+            p_manager.emit(event::EventKind::Error, "Zppm already read");
             return 0;
         }
 
@@ -2884,13 +2884,13 @@ pub fn opj_j2k_merge_ppm(cp: &mut opj_cp, p_manager: &mut dyn event::EventReport
 
             while offset < marker_data.len() {
                 if marker_data.len() - offset < 4 {
-                    p_manager.emit(event::EventKind::Error, c"Not enough bytes to read Nppm\n");
+                    p_manager.emit(event::EventKind::Error, "Not enough bytes to read Nppm");
                     return false;
                 }
                 let l_n_ppm = cio::opj_read_bytes_be_buf(&marker_data[offset..], 4);
                 offset += 4;
                 if ppm_buffer_storage.len() > (u32::MAX.wrapping_sub(l_n_ppm)) as usize {
-                    p_manager.emit(event::EventKind::Error, c"Too large value for Nppm\n");
+                    p_manager.emit(event::EventKind::Error, "Too large value for Nppm");
                     return false;
                 }
 
@@ -2909,7 +2909,7 @@ pub fn opj_j2k_merge_ppm(cp: &mut opj_cp, p_manager: &mut dyn event::EventReport
     }
 
     if l_n_ppm_remaining != 0 {
-        p_manager.emit(event::EventKind::Error, c"Corrupted PPM markers\n");
+        p_manager.emit(event::EventKind::Error, "Corrupted PPM markers");
         return false;
     }
 
@@ -2934,12 +2934,12 @@ pub fn opj_j2k_read_ppt(
 ) -> i32 {
     let p_header_size = p_header_data.len() as u32;
     if p_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, c"Error reading PPT marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading PPT marker");
         return 0;
     }
 
     if p_j2k.m_cp.ppm {
-        p_manager.emit(event::EventKind::Error, c"Error reading PPT marker: packet header have been previously found in the main header (PPM marker).\n");
+        p_manager.emit(event::EventKind::Error, "Error reading PPT marker: packet header have been previously found in the main header (PPM marker).");
         return 0;
     }
 
@@ -2965,7 +2965,7 @@ pub fn opj_j2k_read_ppt(
     }
 
     if !l_tcp.ppt_markers_storage[l_z_ppt as usize].m_data.is_null() {
-        p_manager.emit(event::EventKind::Error, c"Zppt already read\n");
+        p_manager.emit(event::EventKind::Error, "Zppt already read");
         return 0;
     }
 
@@ -2983,7 +2983,7 @@ pub fn opj_j2k_merge_ppt(tcp: &mut opj_tcp, p_manager: &mut dyn event::EventRepo
     if !tcp.ppt_buffer.is_null() {
         p_manager.emit(
             event::EventKind::Error,
-            c"opj_j2k_merge_ppt() has already been called\n",
+            "opj_j2k_merge_ppt() has already been called",
         );
         return false;
     }
@@ -3027,7 +3027,7 @@ pub fn opj_j2k_write_tlm(
     if encoder.m_total_tile_parts > 10921 {
         p_manager.emit(
             event::EventKind::Error,
-            c"A maximum of 10921 tile-parts are supported currently when writing TLM marker\n",
+            "A maximum of 10921 tile-parts are supported currently when writing TLM marker",
         );
         return false;
     }
@@ -3089,7 +3089,7 @@ pub fn opj_j2k_write_sot(
     if p_data.len() < 12 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Not enough bytes in output buffer to write SOT marker\n",
+            "Not enough bytes in output buffer to write SOT marker",
         );
         return false;
     }
@@ -3123,7 +3123,7 @@ pub fn opj_j2k_get_sot_values(
     p_manager: &mut dyn event::EventReporter,
 ) -> Option<(u32, u32, u32, u32)> {
     if p_header_data.len() != 8 {
-        p_manager.emit(event::EventKind::Error, c"Error reading SOT marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading SOT marker");
         return None;
     }
 
@@ -3147,14 +3147,14 @@ pub fn opj_j2k_read_sot(
     let Some((current_tile_number, l_tot_len, l_current_part, mut l_num_parts)) =
         opj_j2k_get_sot_values(p_header_data, p_manager)
     else {
-        p_manager.emit(event::EventKind::Error, c"Error reading SOT marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading SOT marker");
         return 0;
     };
     p_j2k.m_current_tile_number = current_tile_number;
     let tile = current_tile_number as usize;
 
     if p_j2k.m_current_tile_number >= p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
-        p_manager.emit(event::EventKind::Error, c"Invalid tile number\n");
+        p_manager.emit(event::EventKind::Error, "Invalid tile number");
         return 0;
     }
 
@@ -3167,7 +3167,7 @@ pub fn opj_j2k_read_sot(
     {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid tile part index for tile number\n",
+            "Invalid tile part index for tile number",
         );
         return 0;
     }
@@ -3178,26 +3178,26 @@ pub fn opj_j2k_read_sot(
         if l_tot_len == 12 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Empty SOT marker detected: Psot=12.\n",
+                "Empty SOT marker detected: Psot=12.",
             );
         } else {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Psot value is not correct regards to the JPEG2000 norm.\n",
+                "Psot value is not correct regards to the JPEG2000 norm.",
             );
             return 0;
         }
     }
 
     if l_tot_len == 0 {
-        p_manager.emit(event::EventKind::Info, c"Psot value of the current tile-part is equal to zero, we assuming it is the last tile-part of the codestream.\n");
+        p_manager.emit(event::EventKind::Info, "Psot value of the current tile-part is equal to zero, we assuming it is the last tile-part of the codestream.");
         p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
     }
 
     if p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts != 0
         && l_current_part >= p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts
     {
-        p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the previous number of tile-part, giving up\n");
+        p_manager.emit(event::EventKind::Error, "In SOT marker, TPSot is not valid regards to the previous number of tile-part, giving up");
         p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
         return 0;
     }
@@ -3209,12 +3209,12 @@ pub fn opj_j2k_read_sot(
         if p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts != 0
             && l_current_part >= p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts
         {
-            p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part, giving up\n");
+            p_manager.emit(event::EventKind::Error, "In SOT marker, TPSot is not valid regards to the current number of tile-part, giving up");
             p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
             return 0;
         }
         if l_current_part >= l_num_parts {
-            p_manager.emit(event::EventKind::Error, c"In SOT marker, TPSot is not valid regards to the current number of tile-part (header), giving up\n");
+            p_manager.emit(event::EventKind::Error, "In SOT marker, TPSot is not valid regards to the current number of tile-part (header), giving up");
             p_j2k.m_specific_param.m_decoder.m_last_tile_part = true;
             return 0;
         }
@@ -3258,7 +3258,7 @@ pub fn opj_j2k_read_sot(
     if !p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid && l_num_parts > tile_index.nb_tps {
         p_manager.emit(
             event::EventKind::Warning,
-            c"SOT marker for tile declares more tile-parts than found in TLM marker.",
+            "SOT marker for tile declares more tile-parts than found in TLM marker.",
         );
         p_j2k.m_specific_param.m_decoder.m_tlm.m_is_invalid = true;
     }
@@ -3334,7 +3334,7 @@ pub fn opj_j2k_write_plt_in_memory(
             if zplt == 255 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"More than 255 PLT markers would be needed for current tile-part !\n",
+                    "More than 255 PLT markers would be needed for current tile-part !",
                 );
                 return false;
             }
@@ -3386,7 +3386,7 @@ pub fn opj_j2k_write_sod(
         if p_data.len() < 4 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Not enough bytes in output buffer to write SOD marker\n",
+                "Not enough bytes in output buffer to write SOD marker",
             );
             return Err(J2kSodError::OutputBufferTooSmall);
         }
@@ -3414,7 +3414,7 @@ pub fn opj_j2k_write_sod(
         if l_remaining_data < reserved_bytes_for_plt {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Not enough bytes in output buffer to write SOD marker\n",
+                "Not enough bytes in output buffer to write SOD marker",
             );
             return Err(J2kSodError::OutputBufferTooSmall);
         }
@@ -3430,7 +3430,7 @@ pub fn opj_j2k_write_sod(
         ) {
             Ok(bytes_written) => bytes_written,
             Err(_) => {
-                p_manager.emit(event::EventKind::Error, c"Cannot encode tile\n");
+                p_manager.emit(event::EventKind::Error, "Cannot encode tile");
                 return Err(J2kSodError::TileEncodeFailed);
             }
         };
@@ -3488,13 +3488,13 @@ pub fn opj_j2k_read_sod(
                 if p_j2k.m_cp.strict {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Tile part length size inconsistent with stream length\n",
+                        "Tile part length size inconsistent with stream length",
                     );
                     return 0;
                 } else {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"Tile part length size inconsistent with stream length\n",
+                        "Tile part length size inconsistent with stream length",
                     );
                 }
             }
@@ -3504,7 +3504,7 @@ pub fn opj_j2k_read_sod(
             {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"m_sot_length > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA",
+                    "m_sot_length > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA",
                 );
                 return 0;
             }
@@ -3516,7 +3516,7 @@ pub fn opj_j2k_read_sod(
             {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"*l_tile_len > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA - m_sot_length",
+                    "*l_tile_len > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA - m_sot_length",
                 );
                 return 0;
             }
@@ -3571,7 +3571,7 @@ pub fn opj_j2k_read_sod(
         let l_current_read_size = match l_current_read_size_result {
             Ok(size) => size,
             Err(_) => {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                p_manager.emit(event::EventKind::Error, "Stream too short");
                 return 0;
             }
         };
@@ -3654,7 +3654,7 @@ pub fn opj_j2k_read_rgn(
     let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
 
     if p_header_size != 2u32.wrapping_add(l_comp_room) {
-        p_manager.emit(event::EventKind::Error, c"Error reading RGN marker\n");
+        p_manager.emit(event::EventKind::Error, "Error reading RGN marker");
         return 0;
     }
 
@@ -3666,7 +3666,7 @@ pub fn opj_j2k_read_rgn(
     offset += 1;
 
     if l_comp_no >= l_nb_comp {
-        p_manager.emit(event::EventKind::Error, c"bad component number in RGN\n");
+        p_manager.emit(event::EventKind::Error, "bad component number in RGN");
         return 0;
     }
 
@@ -3970,7 +3970,7 @@ fn opj_j2k_read_unk(
 ) -> Result<u32, ()> {
     let mut l_size_unk = 2u32;
 
-    p_manager.emit(event::EventKind::Warning, c"Unknown marker\n");
+    p_manager.emit(event::EventKind::Warning, "Unknown marker");
 
     let mut l_marker_handler: &MarkerHandler;
     loop {
@@ -3979,7 +3979,7 @@ fn opj_j2k_read_unk(
             p_manager,
         ) != Ok(2)
         {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+            p_manager.emit(event::EventKind::Error, "Stream too short");
             return Err(());
         }
 
@@ -3994,7 +3994,7 @@ fn opj_j2k_read_unk(
             if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Marker is not compliant with its position\n",
+                    "Marker is not compliant with its position",
                 );
                 return Err(());
             } else if l_marker_handler.id != J2K_MS_UNK {
@@ -4097,7 +4097,7 @@ pub fn opj_j2k_read_mct(
         };
 
         if p_header_size < 2 {
-            p_manager.emit(event::EventKind::Error, c"Error reading MCT marker\n");
+            p_manager.emit(event::EventKind::Error, "Error reading MCT marker");
             return 0;
         }
 
@@ -4107,13 +4107,13 @@ pub fn opj_j2k_read_mct(
         if l_tmp != 0 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Cannot take in charge mct data within multiple MCT records\n",
+                "Cannot take in charge mct data within multiple MCT records",
             );
             return 1;
         }
 
         if p_header_size <= 6 {
-            p_manager.emit(event::EventKind::Error, c"Error reading MCT marker\n");
+            p_manager.emit(event::EventKind::Error, "Error reading MCT marker");
             return 0;
         }
 
@@ -4183,7 +4183,7 @@ pub fn opj_j2k_read_mct(
         if l_tmp != 0 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Cannot take in charge multiple MCT markers\n",
+                "Cannot take in charge multiple MCT markers",
             );
             return 1;
         }
@@ -4312,7 +4312,7 @@ pub fn opj_j2k_read_mcc(
         };
 
         if p_header_size < 2 {
-            p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+            p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
             return 0;
         }
 
@@ -4322,13 +4322,13 @@ pub fn opj_j2k_read_mcc(
         if l_tmp != 0 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Cannot take in charge multiple data spanning\n",
+                "Cannot take in charge multiple data spanning",
             );
             return 1;
         }
 
         if p_header_size < 7 {
-            p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+            p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
             return 0;
         }
 
@@ -4368,7 +4368,7 @@ pub fn opj_j2k_read_mcc(
         if l_tmp != 0 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Cannot take in charge multiple data spanning\n",
+                "Cannot take in charge multiple data spanning",
             );
             return 1;
         }
@@ -4379,7 +4379,7 @@ pub fn opj_j2k_read_mcc(
         if l_nb_collections > 1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Cannot take in charge multiple collections\n",
+                "Cannot take in charge multiple collections",
             );
             return 1;
         }
@@ -4389,7 +4389,7 @@ pub fn opj_j2k_read_mcc(
         i = 0;
         while i < l_nb_collections {
             if p_header_size < 3 {
-                p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
                 return 0;
             }
 
@@ -4399,7 +4399,7 @@ pub fn opj_j2k_read_mcc(
             if l_tmp != 1 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Cannot take in charge collections other than array decorrelation\n",
+                    "Cannot take in charge collections other than array decorrelation",
                 );
                 return 1;
             }
@@ -4416,7 +4416,7 @@ pub fn opj_j2k_read_mcc(
                     .wrapping_mul((*l_mcc_record).m_nb_comps)
                     .wrapping_add(2)
             {
-                p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
                 return 0;
             }
 
@@ -4434,7 +4434,7 @@ pub fn opj_j2k_read_mcc(
                 if l_tmp != j {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"Cannot take in charge collections with indix shuffle\n",
+                        "Cannot take in charge collections with indix shuffle",
                     );
                     return 1;
                 }
@@ -4450,7 +4450,7 @@ pub fn opj_j2k_read_mcc(
             if l_nb_comps != (*l_mcc_record).m_nb_comps {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Cannot take in charge collections without same number of indixes\n",
+                    "Cannot take in charge collections without same number of indixes",
                 );
                 return 1;
             }
@@ -4460,7 +4460,7 @@ pub fn opj_j2k_read_mcc(
                     .wrapping_mul((*l_mcc_record).m_nb_comps)
                     .wrapping_add(3)
             {
-                p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
                 return 0;
             }
 
@@ -4478,7 +4478,7 @@ pub fn opj_j2k_read_mcc(
                 if l_tmp != j {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"Cannot take in charge collections with indix shuffle\n",
+                        "Cannot take in charge collections with indix shuffle",
                     );
                     return 1;
                 }
@@ -4506,7 +4506,7 @@ pub fn opj_j2k_read_mcc(
                 }
 
                 if (*l_mcc_record).m_decorrelation_array.is_null() {
-                    p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                    p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
                     return 0;
                 }
             }
@@ -4525,7 +4525,7 @@ pub fn opj_j2k_read_mcc(
                 }
 
                 if (*l_mcc_record).m_offset_array.is_null() {
-                    p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+                    p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
                     return 0;
                 }
             }
@@ -4534,7 +4534,7 @@ pub fn opj_j2k_read_mcc(
         }
 
         if p_header_size != 0 {
-            p_manager.emit(event::EventKind::Error, c"Error reading MCC marker\n");
+            p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
             return 0;
         }
 
@@ -4620,7 +4620,7 @@ pub fn opj_j2k_read_mco(
         };
 
         if p_header_size < 1 {
-            p_manager.emit(event::EventKind::Error, c"Error reading MCO marker\n");
+            p_manager.emit(event::EventKind::Error, "Error reading MCO marker");
             return 0;
         }
 
@@ -4631,13 +4631,13 @@ pub fn opj_j2k_read_mco(
         if l_nb_stages > 1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Cannot take in charge multiple transformation stages.\n",
+                "Cannot take in charge multiple transformation stages.",
             );
             return 1;
         }
 
         if p_header_size != l_nb_stages.wrapping_add(1) {
-            p_manager.emit(event::EventKind::Warning, c"Error reading MCO marker\n");
+            p_manager.emit(event::EventKind::Warning, "Error reading MCO marker");
             return 0;
         }
 
@@ -4850,7 +4850,7 @@ pub fn opj_j2k_read_cbd(
     let l_num_comp = l_image.numcomps;
 
     if p_header_size != l_num_comp.wrapping_add(2) {
-        p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
+        p_manager.emit(event::EventKind::Error, "Crror reading CBD marker");
         return 0;
     }
 
@@ -4859,7 +4859,7 @@ pub fn opj_j2k_read_cbd(
     offset += 2;
 
     if l_nb_comp != l_num_comp {
-        p_manager.emit(event::EventKind::Error, c"Crror reading CBD marker\n");
+        p_manager.emit(event::EventKind::Error, "Crror reading CBD marker");
         return 0;
     }
 
@@ -4874,7 +4874,7 @@ pub fn opj_j2k_read_cbd(
         if l_comp.prec > 31 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Invalid values for component precision in CBD marker\n",
+                "Invalid values for component precision in CBD marker",
             );
             return 0;
         }
@@ -5041,7 +5041,7 @@ pub fn opj_j2k_set_cinema_parameters(
     if parameters.tcp_numlayers > 1 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"JPEG 2000 cinema profile requires one quality layer.\n",
+            "JPEG 2000 cinema profile requires one quality layer.",
         );
         parameters.tcp_rates[0] = parameters.tcp_rates[(parameters.tcp_numlayers - 1) as usize];
         parameters.tcp_numlayers = 1;
@@ -5052,7 +5052,7 @@ pub fn opj_j2k_set_cinema_parameters(
             if parameters.numresolution > 6 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"JPEG 2000 cinema 2K profile requires <= 5 decomposition levels.\n",
+                    "JPEG 2000 cinema 2K profile requires <= 5 decomposition levels.",
                 );
                 parameters.numresolution = 6;
             }
@@ -5061,13 +5061,13 @@ pub fn opj_j2k_set_cinema_parameters(
             if parameters.numresolution < 2 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"JPEG 2000 cinema 4K profile requires at least one decomposition level.\n",
+                    "JPEG 2000 cinema 4K profile requires at least one decomposition level.",
                 );
                 parameters.numresolution = 1;
             } else if parameters.numresolution > 7 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"JPEG 2000 cinema 4K profile requires <= 6 decomposition levels.\n",
+                    "JPEG 2000 cinema 4K profile requires <= 6 decomposition levels.",
                 );
                 parameters.numresolution = 7;
             }
@@ -5104,12 +5104,12 @@ pub fn opj_j2k_set_cinema_parameters(
         parameters.max_cs_size = OPJ_CINEMA_24_CS;
         p_manager.emit(
             event::EventKind::Warning,
-            c"JPEG 2000 cinema profile codestream size limit will be used.\n",
+            "JPEG 2000 cinema profile codestream size limit will be used.",
         );
     } else if parameters.max_cs_size > OPJ_CINEMA_24_CS {
         p_manager.emit(
             event::EventKind::Warning,
-            c"JPEG 2000 cinema profile codestream size exceeds the limit.\n",
+            "JPEG 2000 cinema profile codestream size exceeds the limit.",
         );
         parameters.max_cs_size = OPJ_CINEMA_24_CS;
     }
@@ -5118,12 +5118,12 @@ pub fn opj_j2k_set_cinema_parameters(
         parameters.max_comp_size = OPJ_CINEMA_24_COMP;
         p_manager.emit(
             event::EventKind::Warning,
-            c"JPEG 2000 cinema profile component size limit will be used.\n",
+            "JPEG 2000 cinema profile component size limit will be used.",
         );
     } else if parameters.max_comp_size > OPJ_CINEMA_24_COMP {
         p_manager.emit(
             event::EventKind::Warning,
-            c"JPEG 2000 cinema profile component size exceeds the limit.\n",
+            "JPEG 2000 cinema profile component size exceeds the limit.",
         );
         parameters.max_comp_size = OPJ_CINEMA_24_COMP;
     }
@@ -5150,7 +5150,7 @@ pub fn opj_j2k_is_cinema_compliant(
     if image.numcomps != 3 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"JPEG 2000 cinema profile requires 3 components.\n",
+            "JPEG 2000 cinema profile requires 3 components.",
         );
         return false;
     }
@@ -5160,7 +5160,7 @@ pub fn opj_j2k_is_cinema_compliant(
         if (comp.prec != 12) | (comp.sgnd != 0) {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"JPEG 2000 cinema profile requires 12-bit unsigned components.\n",
+                "JPEG 2000 cinema profile requires 12-bit unsigned components.",
             );
             return false;
         }
@@ -5175,7 +5175,7 @@ pub fn opj_j2k_is_cinema_compliant(
             if (first_comp.w > 2048) | (first_comp.h > 1080) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"JPEG 2000 cinema 2K profile requires width <= 2048 and height <= 1080.\n",
+                    "JPEG 2000 cinema 2K profile requires width <= 2048 and height <= 1080.",
                 );
                 return false;
             }
@@ -5184,7 +5184,7 @@ pub fn opj_j2k_is_cinema_compliant(
             if (first_comp.w > 4096) | (first_comp.h > 2160) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"JPEG 2000 cinema 4K profile requires width <= 4096 and height <= 2160.\n",
+                    "JPEG 2000 cinema 4K profile requires width <= 4096 and height <= 2160.",
                 );
                 return false;
             }
@@ -5341,7 +5341,7 @@ pub fn opj_j2k_is_imf_compliant(
     if mainlevel > OPJ_IMF_MAINLEVEL_MAX {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profile requires mainlevel <= 11.\n",
+            "IMF profile requires mainlevel <= 11.",
         );
         ret = false;
     } else {
@@ -5352,7 +5352,7 @@ pub fn opj_j2k_is_imf_compliant(
         if sublevel > TAB_MAX_SUBLEVEL_FROM_MAINLEVEL[mainlevel as usize] {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF profile sublevel is not compliant with mainlevel.\n",
+                "IMF profile sublevel is not compliant with mainlevel.",
             );
             ret = false;
         }
@@ -5361,7 +5361,7 @@ pub fn opj_j2k_is_imf_compliant(
     if image.numcomps > 3 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profiles require at most 3 components.\n",
+            "IMF profiles require at most 3 components.",
         );
         ret = false;
     }
@@ -5369,7 +5369,7 @@ pub fn opj_j2k_is_imf_compliant(
     if image.x0 != 0 || image.y0 != 0 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profiles require image origin to be at 0,0.\n",
+            "IMF profiles require image origin to be at 0,0.",
         );
         ret = false;
     }
@@ -5377,7 +5377,7 @@ pub fn opj_j2k_is_imf_compliant(
     if parameters.cp_tx0 != 0 || parameters.cp_ty0 != 0 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profiles require tile origin to be at 0,0.\n",
+            "IMF profiles require tile origin to be at 0,0.",
         );
         ret = false;
     }
@@ -5390,7 +5390,7 @@ pub fn opj_j2k_is_imf_compliant(
             if (parameters.cp_tdx as u32) < image.x1 || (parameters.cp_tdy as u32) < image.y1 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 2K/4K/8K single tile profiles require tile size >= image size.\n",
+                    "IMF 2K/4K/8K single tile profiles require tile size >= image size.",
                 );
                 ret = false;
             }
@@ -5406,7 +5406,7 @@ pub fn opj_j2k_is_imf_compliant(
         } else {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF reversible profile tile size is not conformant.\n",
+                "IMF reversible profile tile size is not conformant.",
             );
             ret = false;
         }
@@ -5417,7 +5417,7 @@ pub fn opj_j2k_is_imf_compliant(
         if !(comp.prec >= 8 && comp.prec <= 16) || comp.sgnd != 0 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF profiles require 8-16 bit unsigned components.\n",
+                "IMF profiles require 8-16 bit unsigned components.",
             );
             ret = false;
         }
@@ -5427,28 +5427,28 @@ pub fn opj_j2k_is_imf_compliant(
         if i == 0 && comp.dx != 1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF profiles require XRSiz1 == 1.\n",
+                "IMF profiles require XRSiz1 == 1.",
             );
             ret = false;
         }
         if i == 1 && comp.dx != 1 && comp.dx != 2 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF profiles require XRSiz2 == 1 or 2.\n",
+                "IMF profiles require XRSiz2 == 1 or 2.",
             );
             ret = false;
         }
         if i > 1 && comp.dx != comps[i - 1].dx {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF profiles require XRSiz values after component 2 to match XRSiz2.\n",
+                "IMF profiles require XRSiz values after component 2 to match XRSiz2.",
             );
             ret = false;
         }
         if comp.dy != 1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF profiles require YRsiz == 1.\n",
+                "IMF profiles require YRsiz == 1.",
             );
             ret = false;
         }
@@ -5463,7 +5463,7 @@ pub fn opj_j2k_is_imf_compliant(
             if first_comp.w > 2048 || first_comp.h > 1556 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 2K/2K_R profile requires width <= 2048 and height <= 1556.\n",
+                    "IMF 2K/2K_R profile requires width <= 2048 and height <= 1556.",
                 );
                 ret = false;
             }
@@ -5472,7 +5472,7 @@ pub fn opj_j2k_is_imf_compliant(
             if first_comp.w > 4096 || first_comp.h > 3112 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 4K/4K_R profile requires width <= 4096 and height <= 3112.\n",
+                    "IMF 4K/4K_R profile requires width <= 4096 and height <= 3112.",
                 );
                 ret = false;
             }
@@ -5481,7 +5481,7 @@ pub fn opj_j2k_is_imf_compliant(
             if first_comp.w > 8192 || first_comp.h > 6224 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 8K/8K_R profile requires width <= 8192 and height <= 6224.\n",
+                    "IMF 8K/8K_R profile requires width <= 8192 and height <= 6224.",
                 );
                 ret = false;
             }
@@ -5495,7 +5495,7 @@ pub fn opj_j2k_is_imf_compliant(
     if parameters.roi_compno != -1 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profile forbids RGN / region of interest marker.\n",
+            "IMF profile forbids RGN / region of interest marker.",
         );
         ret = false;
     }
@@ -5503,7 +5503,7 @@ pub fn opj_j2k_is_imf_compliant(
     if parameters.cblockw_init != 32 || parameters.cblockh_init != 32 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profile requires code block size 32x32.\n",
+            "IMF profile requires code block size 32x32.",
         );
         ret = false;
     }
@@ -5511,7 +5511,7 @@ pub fn opj_j2k_is_imf_compliant(
     if parameters.prog_order != Cprl {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profile requires CPRL progression order.\n",
+            "IMF profile requires CPRL progression order.",
         );
         ret = false;
     }
@@ -5519,7 +5519,7 @@ pub fn opj_j2k_is_imf_compliant(
     if parameters.numpocs != 0 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profile forbids POC markers.\n",
+            "IMF profile forbids POC markers.",
         );
         ret = false;
     }
@@ -5527,7 +5527,7 @@ pub fn opj_j2k_is_imf_compliant(
     if parameters.mode != 0 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profile forbids mode switch in code block style.\n",
+            "IMF profile forbids mode switch in code block style.",
         );
         ret = false;
     }
@@ -5539,14 +5539,14 @@ pub fn opj_j2k_is_imf_compliant(
         if !parameters.irreversible {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF 2K/4K/8K profiles require 9-7 irreversible transform.\n",
+                "IMF 2K/4K/8K profiles require 9-7 irreversible transform.",
             );
             ret = false;
         }
     } else if parameters.irreversible {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF reversible profiles require 5-3 reversible transform.\n",
+            "IMF reversible profiles require 5-3 reversible transform.",
         );
         ret = false;
     }
@@ -5554,7 +5554,7 @@ pub fn opj_j2k_is_imf_compliant(
     if parameters.tcp_numlayers != 1 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"IMF profiles require one quality layer.\n",
+            "IMF profiles require one quality layer.",
         );
         ret = false;
     }
@@ -5564,7 +5564,7 @@ pub fn opj_j2k_is_imf_compliant(
             if !(1..=5).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 2K profile requires 1 <= NL <= 5.\n",
+                    "IMF 2K profile requires 1 <= NL <= 5.",
                 );
                 ret = false;
             }
@@ -5573,7 +5573,7 @@ pub fn opj_j2k_is_imf_compliant(
             if !(1..=6).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 4K profile requires 1 <= NL <= 6.\n",
+                    "IMF 4K profile requires 1 <= NL <= 6.",
                 );
                 ret = false;
             }
@@ -5582,7 +5582,7 @@ pub fn opj_j2k_is_imf_compliant(
             if !(1..=7).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 8K profile requires 1 <= NL <= 7.\n",
+                    "IMF 8K profile requires 1 <= NL <= 7.",
                 );
                 ret = false;
             }
@@ -5592,14 +5592,14 @@ pub fn opj_j2k_is_imf_compliant(
                 if !(1..=5).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"IMF 2K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.\n",
+                        "IMF 2K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.",
                     );
                     ret = false;
                 }
             } else if xtsiz >= 1024 && !(1..=4).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 2K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.\n",
+                    "IMF 2K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.",
                 );
                 ret = false;
             }
@@ -5609,7 +5609,7 @@ pub fn opj_j2k_is_imf_compliant(
                 if !(1..=6).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"IMF 4K_R profile requires 1 <= NL <= 6 for XTsiz >= 4096.\n",
+                        "IMF 4K_R profile requires 1 <= NL <= 6 for XTsiz >= 4096.",
                     );
                     ret = false;
                 }
@@ -5617,14 +5617,14 @@ pub fn opj_j2k_is_imf_compliant(
                 if !(1..=5).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"IMF 4K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.\n",
+                        "IMF 4K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.",
                     );
                     ret = false;
                 }
             } else if xtsiz >= 1024 && !(1..=4).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 4K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.\n",
+                    "IMF 4K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.",
                 );
                 ret = false;
             }
@@ -5634,7 +5634,7 @@ pub fn opj_j2k_is_imf_compliant(
                 if !(1..=7).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"IMF 8K_R profile requires 1 <= NL <= 7 for XTsiz >= 8192.\n",
+                        "IMF 8K_R profile requires 1 <= NL <= 7 for XTsiz >= 8192.",
                     );
                     ret = false;
                 }
@@ -5642,7 +5642,7 @@ pub fn opj_j2k_is_imf_compliant(
                 if !(1..=6).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"IMF 8K_R profile requires 1 <= NL <= 6 for XTsiz >= 4096.\n",
+                        "IMF 8K_R profile requires 1 <= NL <= 6 for XTsiz >= 4096.",
                     );
                     ret = false;
                 }
@@ -5650,14 +5650,14 @@ pub fn opj_j2k_is_imf_compliant(
                 if !(1..=5).contains(&nl) {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"IMF 8K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.\n",
+                        "IMF 8K_R profile requires 1 <= NL <= 5 for XTsiz >= 2048.",
                     );
                     ret = false;
                 }
             } else if xtsiz >= 1024 && !(1..=4).contains(&nl) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF 8K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.\n",
+                    "IMF 8K_R profile requires 1 <= NL <= 4 for XTsiz >= 1024.",
                 );
                 ret = false;
             }
@@ -5672,7 +5672,7 @@ pub fn opj_j2k_is_imf_compliant(
         {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"IMF profiles require PPx = PPy = 7 for NLLL band, else 8.\n",
+                "IMF profiles require PPx = PPy = 7 for NLLL band, else 8.",
             );
             ret = false;
         }
@@ -5684,7 +5684,7 @@ pub fn opj_j2k_is_imf_compliant(
             {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"IMF profiles require PPx = PPy = 7 for NLLL band, else 8.\n",
+                    "IMF profiles require PPx = PPy = 7 for NLLL band, else 8.",
                 );
                 ret = false;
             }
@@ -5704,21 +5704,21 @@ pub fn opj_j2k_setup_encoder(
 ) -> bool {
     unsafe {
         if parameters.numresolution <= 0 || parameters.numresolution > OPJ_J2K_MAXRLVLS as i32 {
-            p_manager.emit(event::EventKind::Error, c"Invalid number of resolutions\n");
+            p_manager.emit(event::EventKind::Error, "Invalid number of resolutions");
             return false;
         }
         if parameters.cblockw_init < 4 || parameters.cblockw_init > 1024 {
-            p_manager.emit(event::EventKind::Error, c"Invalid value for cblockw_init\n");
+            p_manager.emit(event::EventKind::Error, "Invalid value for cblockw_init");
             return false;
         }
         if parameters.cblockh_init < 4 || parameters.cblockh_init > 1024 {
-            p_manager.emit(event::EventKind::Error, c"Invalid value for cblockh_init\n");
+            p_manager.emit(event::EventKind::Error, "Invalid value for cblockh_init");
             return false;
         }
         if parameters.cblockw_init * parameters.cblockh_init > 4096 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Invalid value for cblockw_init * cblockh_init\n",
+                "Invalid value for cblockw_init * cblockh_init",
             );
             return false;
         }
@@ -5726,11 +5726,11 @@ pub fn opj_j2k_setup_encoder(
         let cblkw = parameters.cblockw_init.checked_ilog2().unwrap_or(0);
         let cblkh = parameters.cblockh_init.checked_ilog2().unwrap_or(0);
         if parameters.cblockw_init != (1 << cblkw) {
-            p_manager.emit(event::EventKind::Error, c"Invalid value for cblockw_init\n");
+            p_manager.emit(event::EventKind::Error, "Invalid value for cblockw_init");
             return false;
         }
         if parameters.cblockh_init != (1 << cblkh) {
-            p_manager.emit(event::EventKind::Error, c"Invalid value for cblockh_init\n");
+            p_manager.emit(event::EventKind::Error, "Invalid value for cblockh_init");
             return false;
         }
 
@@ -5738,21 +5738,21 @@ pub fn opj_j2k_setup_encoder(
             if parameters.cp_matrice.is_null() {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"cp_fixed_alloc set, but cp_matrice missing\n",
+                    "cp_fixed_alloc set, but cp_matrice missing",
                 );
                 return false;
             }
             if parameters.tcp_numlayers > J2K_TCD_MATRIX_MAX_LAYER_COUNT {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"tcp_numlayers is too large for fixed allocation\n",
+                    "tcp_numlayers is too large for fixed allocation",
                 );
                 return false;
             }
             if parameters.numresolution > J2K_TCD_MATRIX_MAX_RESOLUTION_COUNT {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"numresolution is too large for fixed allocation\n",
+                    "numresolution is too large for fixed allocation",
                 );
                 return false;
             }
@@ -5805,7 +5805,7 @@ pub fn opj_j2k_setup_encoder(
             if deprecated_used != 0 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Deprecated fields cp_cinema or cp_rsiz are used\n",
+                    "Deprecated fields cp_cinema or cp_rsiz are used",
                 );
             }
         }
@@ -5830,7 +5830,7 @@ pub fn opj_j2k_setup_encoder(
                 if rate_i_corr >= rate_i_m_1_corr {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"tcp_rates should be strictly decreasing\n",
+                        "tcp_rates should be strictly decreasing",
                     );
                 }
                 i += 1;
@@ -5844,7 +5844,7 @@ pub fn opj_j2k_setup_encoder(
                 {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"tcp_distoratio should be strictly increasing\n",
+                        "tcp_distoratio should be strictly increasing",
                     );
                 }
                 i += 1;
@@ -5911,7 +5911,7 @@ pub fn opj_j2k_setup_encoder(
             if cap != 0 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"The desired maximum codestream size has limited at least one quality layer\n",
+                    "The desired maximum codestream size has limited at least one quality layer",
                 );
             }
         }
@@ -5929,7 +5929,7 @@ pub fn opj_j2k_setup_encoder(
             {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"JPEG 2000 Scalable Digital Cinema profiles not yet supported\n",
+                    "JPEG 2000 Scalable Digital Cinema profiles not yet supported",
                 );
                 parameters.rsiz = OPJ_PROFILE_NONE;
             } else {
@@ -5941,7 +5941,7 @@ pub fn opj_j2k_setup_encoder(
         } else if parameters.rsiz == OPJ_PROFILE_CINEMA_LTS {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"JPEG 2000 Long Term Storage profile not yet supported\n",
+                "JPEG 2000 Long Term Storage profile not yet supported",
             );
             parameters.rsiz = OPJ_PROFILE_NONE;
         } else if parameters.rsiz >= OPJ_PROFILE_BC_SINGLE
@@ -5949,7 +5949,7 @@ pub fn opj_j2k_setup_encoder(
         {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"JPEG 2000 Broadcast profiles not yet supported\n",
+                "JPEG 2000 Broadcast profiles not yet supported",
             );
             parameters.rsiz = OPJ_PROFILE_NONE;
         } else if parameters.rsiz >= OPJ_PROFILE_IMF_2K
@@ -5963,13 +5963,13 @@ pub fn opj_j2k_setup_encoder(
             if parameters.rsiz == (OPJ_PROFILE_PART2 | OPJ_EXTENSION_NONE) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"JPEG 2000 Part-2 profile defined but no Part-2 extension enabled\n",
+                    "JPEG 2000 Part-2 profile defined but no Part-2 extension enabled",
                 );
                 parameters.rsiz = OPJ_PROFILE_NONE;
             } else if parameters.rsiz != (OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT) {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Unsupported Part-2 extension enabled\n",
+                    "Unsupported Part-2 extension enabled",
                 );
                 parameters.rsiz = OPJ_PROFILE_NONE;
             }
@@ -6009,24 +6009,27 @@ pub fn opj_j2k_setup_encoder(
                 .to_vec();
             cp.comment = cp.comment_storage.as_mut_ptr();
         } else {
-            let comment = c"Created by OpenJPEG version 2.5.4";
-            cp.comment_storage = comment.to_bytes_with_nul().to_vec();
+            let comment = "Created by OpenJPEG version 2.5.4";
+            // comment_storage keeps the C convention of a NUL-terminated buffer.
+            let mut bytes = comment.as_bytes().to_vec();
+            bytes.push(0);
+            cp.comment_storage = bytes;
             cp.comment = cp.comment_storage.as_mut_ptr();
         }
 
         if parameters.tile_size_on {
             if cp.tdx == 0 {
-                p_manager.emit(event::EventKind::Error, c"Invalid tile width\n");
+                p_manager.emit(event::EventKind::Error, "Invalid tile width");
                 return false;
             }
             if cp.tdy == 0 {
-                p_manager.emit(event::EventKind::Error, c"Invalid tile height\n");
+                p_manager.emit(event::EventKind::Error, "Invalid tile height");
                 return false;
             }
             cp.tw = (image.x1 - cp.tx0).div_ceil(cp.tdx);
             cp.th = (image.y1 - cp.ty0).div_ceil(cp.tdy);
             if cp.tw > 65535 / cp.th {
-                p_manager.emit(event::EventKind::Error, c"Invalid number of tiles\n");
+                p_manager.emit(event::EventKind::Error, "Invalid number of tiles");
                 return false;
             }
         } else {
@@ -6086,7 +6089,7 @@ pub fn opj_j2k_setup_encoder(
                     if tileno + 1 == parameters.poc[i as usize].tile {
                         let tcp_poc = (*tcp).pocs.as_mut_ptr().add(numpocs_tile as usize);
                         if parameters.poc[numpocs_tile as usize].compno0 >= image.numcomps {
-                            p_manager.emit(event::EventKind::Error, c"Invalid compno0 for POC\n");
+                            p_manager.emit(event::EventKind::Error, "Invalid compno0 for POC");
                             return false;
                         }
                         (*tcp_poc).resno0 = parameters.poc[numpocs_tile as usize].resno0;
@@ -6176,7 +6179,7 @@ pub fn opj_j2k_setup_encoder(
                 {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Failed to inverse encoder MCT decoding matrix\n",
+                        "Failed to inverse encoder MCT decoding matrix",
                     );
                     return false;
                 }
@@ -6204,7 +6207,7 @@ pub fn opj_j2k_setup_encoder(
                 if !opj_j2k_setup_mct_encoding(&mut *tcp, image) {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Failed to setup j2k mct encoding\n",
+                        "Failed to setup j2k mct encoding",
                     );
                     return false;
                 }
@@ -6216,7 +6219,7 @@ pub fn opj_j2k_setup_encoder(
                     if c0.dx != c1.dx || c0.dx != c2.dx || c0.dy != c1.dy || c0.dy != c2.dy {
                         p_manager.emit(
                         event::EventKind::Warning,
-                        c"Cannot perform MCT on components with different sizes. Disabling MCT.\n",
+                        "Cannot perform MCT on components with different sizes. Disabling MCT.",
                     );
                         (*tcp).mct = 0;
                     }
@@ -6623,7 +6626,7 @@ pub fn opj_j2k_encoding_validation(
     if numresolutions == 0 || numresolutions > 32 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Number of resolutions is too high in comparison to the size of tiles\n",
+            "Number of resolutions is too high in comparison to the size of tiles",
         );
         return false;
     }
@@ -6631,7 +6634,7 @@ pub fn opj_j2k_encoding_validation(
     if p_j2k.m_cp.tdx < (1u32 << (numresolutions - 1)) {
         p_manager.emit(
             event::EventKind::Error,
-            c"Number of resolutions is too high in comparison to the size of tiles\n",
+            "Number of resolutions is too high in comparison to the size of tiles",
         );
         return false;
     }
@@ -6639,7 +6642,7 @@ pub fn opj_j2k_encoding_validation(
     if p_j2k.m_cp.tdy < (1u32 << (numresolutions - 1)) {
         p_manager.emit(
             event::EventKind::Error,
-            c"Number of resolutions is too high in comparison to the size of tiles\n",
+            "Number of resolutions is too high in comparison to the size of tiles",
         );
         return false;
     }
@@ -6659,16 +6662,16 @@ pub fn opj_j2k_decoding_validation(
     if p_j2k.m_specific_param.m_decoder.m_state != 0 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid J2K decoder state for validation\n",
+            "Invalid J2K decoder state for validation",
         );
         l_is_valid = false;
     }
     if p_j2k.m_procedure_list.is_none() {
-        p_manager.emit(event::EventKind::Error, c"Missing J2K procedure list\n");
+        p_manager.emit(event::EventKind::Error, "Missing J2K procedure list");
         l_is_valid = false;
     }
     if p_j2k.m_validation_list.is_none() {
-        p_manager.emit(event::EventKind::Error, c"Missing J2K validation list\n");
+        p_manager.emit(event::EventKind::Error, "Missing J2K validation list");
         l_is_valid = false;
     }
     l_is_valid
@@ -6709,7 +6712,7 @@ pub fn opj_j2k_build_tp_index_from_tlm(
 
     for i in 0..nb_of_tiles as usize {
         if cstr_index.tile_index_storage[i].current_nb_tps == 0 {
-            p_manager.emit(event::EventKind::Error, c"opj_j2k_build_tp_index_from_tlm(): tile has no registered tile-part in TLM marker segments.\n");
+            p_manager.emit(event::EventKind::Error, "opj_j2k_build_tp_index_from_tlm(): tile has no registered tile-part in TLM marker segments.");
             tlm.m_is_invalid = true;
             for j in 0..entries_count as usize {
                 let idx = tlm.m_tile_part_infos_storage[j].m_tile_index as usize;
@@ -6760,7 +6763,7 @@ pub fn opj_j2k_read_header_procedure(
         p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSOC;
 
         if !opj_j2k_read_soc(p_j2k, p_stream, p_manager) {
-            p_manager.emit(event::EventKind::Error, c"Expected a SOC marker \n");
+            p_manager.emit(event::EventKind::Error, "Expected a SOC marker ");
             return false;
         }
 
@@ -6769,7 +6772,7 @@ pub fn opj_j2k_read_header_procedure(
             p_manager,
         ) != Ok(2)
         {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+            p_manager.emit(event::EventKind::Error, "Stream too short");
             return false;
         }
 
@@ -6785,7 +6788,7 @@ pub fn opj_j2k_read_header_procedure(
             if l_current_marker < 0xff00 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"A marker ID was expected (0xff--) instead of %.8x\n",
+                    "A marker ID was expected (0xff--) instead of %.8x",
                 );
                 return false;
             }
@@ -6798,7 +6801,7 @@ pub fn opj_j2k_read_header_procedure(
                     Err(()) => {
                         p_manager.emit(
                             event::EventKind::Error,
-                            c"Unknown marker has been detected and generated error.\n",
+                            "Unknown marker has been detected and generated error.",
                         );
                         return false;
                     }
@@ -6824,7 +6827,7 @@ pub fn opj_j2k_read_header_procedure(
             if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Marker is not compliant with its position\n",
+                    "Marker is not compliant with its position",
                 );
                 return false;
             }
@@ -6834,7 +6837,7 @@ pub fn opj_j2k_read_header_procedure(
                 p_manager,
             ) != Ok(2)
             {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                p_manager.emit(event::EventKind::Error, "Stream too short");
                 return false;
             }
 
@@ -6846,7 +6849,7 @@ pub fn opj_j2k_read_header_procedure(
                 2,
             );
             if l_marker_size < 2 {
-                p_manager.emit(event::EventKind::Error, c"Invalid marker size\n");
+                p_manager.emit(event::EventKind::Error, "Invalid marker size");
                 return false;
             }
             l_marker_size -= 2;
@@ -6873,14 +6876,14 @@ pub fn opj_j2k_read_header_procedure(
                 p_manager,
             ) != Ok(l_marker_size as usize)
             {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                p_manager.emit(event::EventKind::Error, "Stream too short");
                 return false;
             }
 
             let Some(handler) = l_marker_handler.handler else {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Marker handler function is missing\n",
+                    "Marker handler function is missing",
                 );
                 return false;
             };
@@ -6891,7 +6894,7 @@ pub fn opj_j2k_read_header_procedure(
             if handler(p_j2k, marker_payload, p_manager) == 0 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Marker handler function failed to read the marker segment\n",
+                    "Marker handler function failed to read the marker segment",
                 );
                 return false;
             }
@@ -6908,7 +6911,7 @@ pub fn opj_j2k_read_header_procedure(
                 p_manager,
             ) != Ok(2)
             {
-                p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                p_manager.emit(event::EventKind::Error, "Stream too short");
                 return false;
             }
 
@@ -6924,33 +6927,33 @@ pub fn opj_j2k_read_header_procedure(
         if l_has_siz == 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"required SIZ marker not found in main header\n",
+                "required SIZ marker not found in main header",
             );
             return false;
         }
         if l_has_cod == 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"required COD marker not found in main header\n",
+                "required COD marker not found in main header",
             );
             return false;
         }
         if l_has_qcd == 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"required QCD marker not found in main header\n",
+                "required QCD marker not found in main header",
             );
             return false;
         }
 
         if !opj_j2k_merge_ppm(&mut p_j2k.m_cp, p_manager) {
-            p_manager.emit(event::EventKind::Error, c"Failed to merge PPM data\n");
+            p_manager.emit(event::EventKind::Error, "Failed to merge PPM data");
             return false;
         }
 
         p_manager.emit(
             event::EventKind::Info,
-            c"Main header has been correctly decoded.\n",
+            "Main header has been correctly decoded.",
         );
 
         (*(p_j2k.cstr_index)).main_head_end = p_stream.tell() - 2;
@@ -7168,14 +7171,14 @@ fn opj_j2k_need_nb_tile_parts_correction(
         }
 
         if p_stream.read(&mut l_header_data[..2], p_manager) != Ok(2) {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+            p_manager.emit(event::EventKind::Error, "Stream too short");
             return Err(());
         }
 
         let mut l_marker_size = cio::opj_read_bytes_be_buf(&l_header_data, 2);
 
         if l_marker_size != 10 {
-            p_manager.emit(event::EventKind::Error, c"Inconsistent marker size\n");
+            p_manager.emit(event::EventKind::Error, "Inconsistent marker size");
             return Err(());
         }
         l_marker_size = l_marker_size.wrapping_sub(2);
@@ -7183,7 +7186,7 @@ fn opj_j2k_need_nb_tile_parts_correction(
         if p_stream.read(&mut l_header_data[..l_marker_size as usize], p_manager)
             != Ok(l_marker_size as usize)
         {
-            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+            p_manager.emit(event::EventKind::Error, "Stream too short");
             return Err(());
         }
 
@@ -7273,7 +7276,7 @@ pub fn opj_j2k_read_tile_header(
                     .m_decoder
                     .m_idx_intersecting_tile_parts += 1;
                 if p_stream.seek(next_tp_sot_pos, p_manager).is_err() {
-                    p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+                    p_manager.emit(event::EventKind::Error, "Problem with seek function");
                     return Err(());
                 }
                 if p_stream.read(
@@ -7284,7 +7287,7 @@ pub fn opj_j2k_read_tile_header(
                     p_manager,
                 ) != Ok(2)
                 {
-                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    p_manager.emit(event::EventKind::Error, "Stream too short");
                     return Err(());
                 }
                 l_current_marker = cio::opj_read_bytes_be_buf(
@@ -7297,7 +7300,7 @@ pub fn opj_j2k_read_tile_header(
                 if l_current_marker != J2K_MS_SOT {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Did not get expected SOT marker\n",
+                        "Did not get expected SOT marker",
                     );
                     return Err(());
                 }
@@ -7317,7 +7320,7 @@ pub fn opj_j2k_read_tile_header(
                     p_manager,
                 ) != Ok(2)
                 {
-                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    p_manager.emit(event::EventKind::Error, "Stream too short");
                     return Err(());
                 }
                 l_marker_size = cio::opj_read_bytes_be_buf(
@@ -7328,7 +7331,7 @@ pub fn opj_j2k_read_tile_header(
                     2,
                 );
                 if l_marker_size < 2 {
-                    p_manager.emit(event::EventKind::Error, c"Inconsistent marker size\n");
+                    p_manager.emit(event::EventKind::Error, "Inconsistent marker size");
                     return Err(());
                 }
 
@@ -7343,7 +7346,7 @@ pub fn opj_j2k_read_tile_header(
                     if p_j2k.m_specific_param.m_decoder.m_sot_length < l_marker_size + 2 {
                         p_manager.emit(
                             event::EventKind::Error,
-                            c"Sot length is less than marker size + marker ID\n",
+                            "Sot length is less than marker size + marker ID",
                         );
                         return Err(());
                     }
@@ -7355,7 +7358,7 @@ pub fn opj_j2k_read_tile_header(
                 if (p_j2k.m_specific_param.m_decoder.m_state & l_marker_handler.states) == 0 {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Marker is not compliant with its position\n",
+                        "Marker is not compliant with its position",
                     );
                     return Err(());
                 }
@@ -7364,7 +7367,7 @@ pub fn opj_j2k_read_tile_header(
                     if l_marker_size as i64 > p_stream.remaining() {
                         p_manager.emit(
                             event::EventKind::Error,
-                            c"Marker size inconsistent with stream length\n",
+                            "Marker size inconsistent with stream length",
                         );
                         return Err(());
                     }
@@ -7389,12 +7392,12 @@ pub fn opj_j2k_read_tile_header(
                     p_manager,
                 ) != Ok(l_marker_size as usize)
                 {
-                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    p_manager.emit(event::EventKind::Error, "Stream too short");
                     return Err(());
                 }
 
                 let Some(handler) = l_marker_handler.handler else {
-                    p_manager.emit(event::EventKind::Error, c"Not sure how that happened.\n");
+                    p_manager.emit(event::EventKind::Error, "Not sure how that happened.");
                     return Err(());
                 };
                 let marker_payload = core::slice::from_raw_parts_mut(
@@ -7404,7 +7407,7 @@ pub fn opj_j2k_read_tile_header(
                 if handler(p_j2k, marker_payload, p_manager) == 0 {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Fail to read the current marker segment\n",
+                        "Fail to read the current marker segment",
                     );
                     return Err(());
                 }
@@ -7432,7 +7435,7 @@ pub fn opj_j2k_read_tile_header(
                         ),
                         Ok(skip) if skip.bytes == p_j2k.m_specific_param.m_decoder.m_sot_length as i64
                     ) {
-                        p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                        p_manager.emit(event::EventKind::Error, "Stream too short");
                         return Err(());
                     }
                     l_current_marker = J2K_MS_SOD;
@@ -7445,7 +7448,7 @@ pub fn opj_j2k_read_tile_header(
                         p_manager,
                     ) != Ok(2)
                     {
-                        p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                        p_manager.emit(event::EventKind::Error, "Stream too short");
                         return Err(());
                     }
                     l_current_marker = cio::opj_read_bytes_be_buf(
@@ -7492,7 +7495,7 @@ pub fn opj_j2k_read_tile_header(
                             && p_stream.seek(next_tp_sot_pos, p_manager).is_err()
                         {
                             p_manager
-                                .emit(event::EventKind::Error, c"Problem with seek function\n");
+                                .emit(event::EventKind::Error, "Problem with seek function");
                             return Err(());
                         }
                         if p_stream.read(
@@ -7503,7 +7506,7 @@ pub fn opj_j2k_read_tile_header(
                             p_manager,
                         ) != Ok(2)
                         {
-                            p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                            p_manager.emit(event::EventKind::Error, "Stream too short");
                             return Err(());
                         }
                         l_current_marker = cio::opj_read_bytes_be_buf(
@@ -7516,7 +7519,7 @@ pub fn opj_j2k_read_tile_header(
                         if l_current_marker != J2K_MS_SOT {
                             p_manager.emit(
                                 event::EventKind::Error,
-                                c"Did not get expected SOT marker\n",
+                                "Did not get expected SOT marker",
                             );
                             return Err(());
                         }
@@ -7546,7 +7549,7 @@ pub fn opj_j2k_read_tile_header(
                             Err(()) => {
                                 p_manager.emit(
                                     event::EventKind::Error,
-                                    c"opj_j2k_apply_nb_tile_parts_correction error\n",
+                                    "opj_j2k_apply_nb_tile_parts_correction error",
                                 );
                                 return Err(());
                             }
@@ -7565,7 +7568,7 @@ pub fn opj_j2k_read_tile_header(
                         }
                         p_manager.emit(
                             event::EventKind::Warning,
-                            c"Non conformant codestream TPsot==TNsot.\n",
+                            "Non conformant codestream TPsot==TNsot.",
                         );
                     }
                 }
@@ -7595,14 +7598,14 @@ pub fn opj_j2k_read_tile_header(
                             l_tile_no += 1;
                         }
                         if l_tile_no < l_nb_tiles {
-                            p_manager.emit(event::EventKind::Info, c"Tile has TPsot == 0 and TNsot == 0, but no other tile-parts were found. EOC is also missing.\n");
+                            p_manager.emit(event::EventKind::Info, "Tile has TPsot == 0 and TNsot == 0, but no other tile-parts were found. EOC is also missing.");
                             p_j2k.m_current_tile_number = l_tile_no;
                             l_current_marker = J2K_MS_EOC;
                             p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
                             break;
                         }
                     }
-                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    p_manager.emit(event::EventKind::Error, "Stream too short");
                     return Err(());
                 }
                 l_current_marker = cio::opj_read_bytes_be_buf(
@@ -7644,7 +7647,7 @@ pub fn opj_j2k_read_tile_header(
 
         let current_tcp = &mut *p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
         if !opj_j2k_merge_ppt(current_tcp, p_manager) {
-            p_manager.emit(event::EventKind::Error, c"Failed to merge PPT data\n");
+            p_manager.emit(event::EventKind::Error, "Failed to merge PPT data");
             return Err(());
         }
 
@@ -7655,12 +7658,12 @@ pub fn opj_j2k_read_tile_header(
         ) {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Cannot decode tile, memory error\n",
+                "Cannot decode tile, memory error",
             );
             return Err(());
         }
 
-        p_manager.emit(event::EventKind::Info, c"Header of tile has been read.\n");
+        p_manager.emit(event::EventKind::Info, "Header of tile has been read.");
 
         let data_size = if read_data_size {
             let Ok(data_size) =
@@ -7744,7 +7747,7 @@ pub fn opj_j2k_decode_tile(
             (*l_tcp).m_data = core::ptr::null_mut();
             (*l_tcp).m_data_size = 0;
             p_j2k.m_specific_param.m_decoder.m_state |= J2K_DEC_STATE_ERR;
-            p_manager.emit(event::EventKind::Error, c"Failed to decode.\n");
+            p_manager.emit(event::EventKind::Error, "Failed to decode.");
             return false;
         }
 
@@ -7775,7 +7778,7 @@ pub fn opj_j2k_decode_tile(
                     } else {
                         event::EventKind::Warning
                     },
-                    c"Stream too short\n",
+                    "Stream too short",
                 );
                 return !p_j2k.m_cp.strict;
             }
@@ -7787,10 +7790,10 @@ pub fn opj_j2k_decode_tile(
             } else if l_current_marker != J2K_MS_SOT {
                 if p_stream.remaining() == 0 {
                     p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
-                    p_manager.emit(event::EventKind::Warning, c"Stream does not end with EOC\n");
+                    p_manager.emit(event::EventKind::Warning, "Stream does not end with EOC");
                     return true;
                 }
-                p_manager.emit(event::EventKind::Error, c"Stream too short, expected SOT\n");
+                p_manager.emit(event::EventKind::Error, "Stream too short, expected SOT");
                 return false;
             }
         }
@@ -8036,7 +8039,7 @@ pub fn opj_j2k_update_image_dimensions(
         {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Image coordinates above INT_MAX are not supported\n",
+                "Image coordinates above INT_MAX are not supported",
             );
             return false;
         }
@@ -8055,7 +8058,7 @@ pub fn opj_j2k_update_image_dimensions(
         if l_w < 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Size x of the decoded component image is incorrect.\n",
+                "Size x of the decoded component image is incorrect.",
             );
             return false;
         }
@@ -8066,7 +8069,7 @@ pub fn opj_j2k_update_image_dimensions(
         if l_h < 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Size y of the decoded component image is incorrect.\n",
+                "Size y of the decoded component image is incorrect.",
             );
             return false;
         }
@@ -8085,7 +8088,7 @@ pub fn opj_j2k_set_decoded_components(
     if p_j2k.m_private_image_storage.is_none() {
         p_manager.emit(
             event::EventKind::Error,
-            c"opj_read_header() should be called before opj_set_decoded_components().\n",
+            "opj_read_header() should be called before opj_set_decoded_components().",
         );
         return false;
     }
@@ -8095,13 +8098,13 @@ pub fn opj_j2k_set_decoded_components(
 
     for &comp_index in comps_indices {
         if comp_index >= private_image.numcomps {
-            p_manager.emit(event::EventKind::Error, c"Invalid component index\n");
+            p_manager.emit(event::EventKind::Error, "Invalid component index");
             return false;
         }
         if already_mapped_storage[comp_index as usize] {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Component index used several times\n",
+                "Component index used several times",
             );
             return false;
         }
@@ -8146,7 +8149,7 @@ pub fn opj_j2k_set_decode_area(
         } else if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_TPHSOT {
             p_manager.emit(
             event::EventKind::Error,
-            c"Need to decode the main header before begin to decode the remaining codestream.\n",
+            "Need to decode the main header before begin to decode the remaining codestream.",
         );
             return false;
         }
@@ -8163,7 +8166,7 @@ pub fn opj_j2k_set_decode_area(
         if p_start_x == 0 && p_start_y == 0 && p_end_x == 0 && p_end_y == 0 {
             p_manager.emit(
                 event::EventKind::Info,
-                c"No decoded area parameters, set the decoded area to the whole image\n",
+                "No decoded area parameters, set the decoded area to the whole image",
             );
 
             decoder.m_start_tile_x = 0;
@@ -8182,19 +8185,19 @@ pub fn opj_j2k_set_decode_area(
         if p_start_x < 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Left position of the decoded area should be >= 0.\n",
+                "Left position of the decoded area should be >= 0.",
             );
             return false;
         } else if p_start_x as u32 > (*l_image).x1 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Left position of the decoded area is outside the image area.\n",
+                "Left position of the decoded area is outside the image area.",
             );
             return false;
         } else if (p_start_x as u32) < (*l_image).x0 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Left position of the decoded area is outside the image area.\n",
+                "Left position of the decoded area is outside the image area.",
             );
             decoder.m_start_tile_x = 0;
             (*p_image).x0 = (*l_image).x0;
@@ -8206,19 +8209,19 @@ pub fn opj_j2k_set_decode_area(
         if p_start_y < 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Up position of the decoded area should be >= 0.\n",
+                "Up position of the decoded area should be >= 0.",
             );
             return false;
         } else if p_start_y as u32 > (*l_image).y1 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Up position of the decoded area is outside the image area.\n",
+                "Up position of the decoded area is outside the image area.",
             );
             return false;
         } else if (p_start_y as u32) < (*l_image).y0 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Up position of the decoded area is outside the image area.\n",
+                "Up position of the decoded area is outside the image area.",
             );
             decoder.m_start_tile_y = 0;
             (*p_image).y0 = (*l_image).y0;
@@ -8230,19 +8233,19 @@ pub fn opj_j2k_set_decode_area(
         if p_end_x <= 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Right position of the decoded area should be > 0.\n",
+                "Right position of the decoded area should be > 0.",
             );
             return false;
         } else if (p_end_x as u32) < (*l_image).x0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Right position of the decoded area is outside the image area.\n",
+                "Right position of the decoded area is outside the image area.",
             );
             return false;
         } else if p_end_x as u32 > (*l_image).x1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Right position of the decoded area is outside the image area.\n",
+                "Right position of the decoded area is outside the image area.",
             );
             decoder.m_end_tile_x = (*l_cp).tw;
             (*p_image).x1 = (*l_image).x1;
@@ -8256,13 +8259,13 @@ pub fn opj_j2k_set_decode_area(
         if p_end_y <= 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Bottom position of the decoded area should be > 0.\n",
+                "Bottom position of the decoded area should be > 0.",
             );
             return false;
         } else if (p_end_y as u32) < (*l_image).y0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Bottom position of the decoded area is outside the image area.\n",
+                "Bottom position of the decoded area is outside the image area.",
             );
             return false;
         }
@@ -8270,7 +8273,7 @@ pub fn opj_j2k_set_decode_area(
         if p_end_y as u32 > (*l_image).y1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Bottom position of the decoded area is outside the image area.\n",
+                "Bottom position of the decoded area is outside the image area.",
             );
             decoder.m_end_tile_y = (*l_cp).th;
             (*p_image).y1 = (*l_image).y1;
@@ -8285,7 +8288,7 @@ pub fn opj_j2k_set_decode_area(
 
         let ret = opj_j2k_update_image_dimensions(&mut *p_image, p_manager);
         if ret {
-            p_manager.emit(event::EventKind::Info, c"Setting decoding area\n");
+            p_manager.emit(event::EventKind::Info, "Setting decoding area");
         }
 
         ret
@@ -8418,7 +8421,7 @@ pub fn opj_j2k_write_sp_cod_sp_coc(
     if *p_header_size < 5 || p_data.len() < 5 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error writing SPCod SPCoc element\n",
+            "Error writing SPCod SPCoc element",
         );
         return false;
     }
@@ -8442,7 +8445,7 @@ pub fn opj_j2k_write_sp_cod_sp_coc(
         {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error writing SPCod SPCoc element\n",
+                "Error writing SPCod SPCoc element",
             );
             return false;
         }
@@ -8475,7 +8478,7 @@ pub fn opj_j2k_read_sp_cod_sp_coc(
     if *p_header_size < 5 || p_header_data.len() < 5 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error reading SPCod SPCoc element\n",
+            "Error reading SPCod SPCoc element",
         );
         return 0;
     }
@@ -8487,14 +8490,14 @@ pub fn opj_j2k_read_sp_cod_sp_coc(
     if numresolutions > OPJ_J2K_MAXRLVLS {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid value for numresolutions\n",
+            "Invalid value for numresolutions",
         );
         return 0;
     }
     if reduce >= numresolutions {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error decoding component: reduce is greater or equal than component resolutions\n",
+            "Error decoding component: reduce is greater or equal than component resolutions",
         );
         p_j2k.m_specific_param.m_decoder.m_state |= J2K_DEC_STATE_ERR;
         return 0;
@@ -8527,7 +8530,7 @@ pub fn opj_j2k_read_sp_cod_sp_coc(
     if l_tccp.cblkw > 10 || l_tccp.cblkh > 10 || (l_tccp.cblkw + l_tccp.cblkh) > 12 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error reading SPCod SPCoc element, Invalid cblkw/cblkh combination\n",
+            "Error reading SPCod SPCoc element, Invalid cblkw/cblkh combination",
         );
         return 0;
     }
@@ -8537,7 +8540,7 @@ pub fn opj_j2k_read_sp_cod_sp_coc(
     if l_tccp.cblksty & J2K_CCP_CBLKSTY_HTMIXED != 0 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error reading SPCod SPCoc element. Unsupported Mixed HT code-block style found\n",
+            "Error reading SPCod SPCoc element. Unsupported Mixed HT code-block style found",
         );
         return 0;
     }
@@ -8548,7 +8551,7 @@ pub fn opj_j2k_read_sp_cod_sp_coc(
     if l_tccp.qmfbid > 1 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error reading SPCod SPCoc element, Invalid transformation found\n",
+            "Error reading SPCod SPCoc element, Invalid transformation found",
         );
         return 0;
     }
@@ -8561,7 +8564,7 @@ pub fn opj_j2k_read_sp_cod_sp_coc(
         {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error reading SPCod SPCoc element\n",
+                "Error reading SPCod SPCoc element",
             );
             return 0;
         }
@@ -8570,7 +8573,7 @@ pub fn opj_j2k_read_sp_cod_sp_coc(
             let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
             offset += 1;
             if i != 0 && ((l_tmp & 0xf) == 0 || (l_tmp >> 4) == 0) {
-                p_manager.emit(event::EventKind::Error, c"Invalid precinct size\n");
+                p_manager.emit(event::EventKind::Error, "Invalid precinct size");
                 return 0;
             }
             l_tccp.prcw_storage[i] = l_tmp & 0xf;
@@ -8706,7 +8709,7 @@ pub fn opj_j2k_write_s_qcd_s_qcc(
         if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error writing SQcd SQcc element\n",
+                "Error writing SQcd SQcc element",
             );
             return false;
         }
@@ -8730,7 +8733,7 @@ pub fn opj_j2k_write_s_qcd_s_qcc(
         if *p_header_size < l_header_size || p_data.len() < l_header_size as usize {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error writing SQcd SQcc element\n",
+                "Error writing SQcd SQcc element",
             );
             return false;
         }
@@ -8781,7 +8784,7 @@ pub fn opj_j2k_read_s_qcd_s_qcc(
     if *p_header_size < 1 || p_header_data.is_empty() {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error reading SQcd or SQcc element\n",
+            "Error reading SQcd or SQcc element",
         );
         return 0;
     }
@@ -8801,7 +8804,7 @@ pub fn opj_j2k_read_s_qcd_s_qcc(
             *p_header_size / 2
         };
         if l_num_band > OPJ_J2K_MAXBANDS {
-            p_manager.emit(event::EventKind::Warning, c"While reading CCP_QNTSTY element inside QCD or QCC marker segment, number of subbands is greater than OPJ_J2K_MAXBANDS; skipping the rest.\n");
+            p_manager.emit(event::EventKind::Warning, "While reading CCP_QNTSTY element inside QCD or QCC marker segment, number of subbands is greater than OPJ_J2K_MAXBANDS; skipping the rest.");
         }
         l_num_band
     };
@@ -9334,14 +9337,14 @@ pub fn opj_j2k_are_all_used_components_decoded(
         for compno in 0..p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode as usize {
             let dec_compno = comps_indices[compno] as usize;
             if output_image.comps_storage[dec_compno].data.is_null() {
-                p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
+                p_manager.emit(event::EventKind::Warning, "Failed to decode component");
                 decoded_all_used_components = false;
             }
         }
     } else {
         for compno in 0..output_image.numcomps as usize {
             if output_image.comps_storage[compno].data.is_null() {
-                p_manager.emit(event::EventKind::Warning, c"Failed to decode component\n");
+                p_manager.emit(event::EventKind::Warning, "Failed to decode component");
                 decoded_all_used_components = false;
             }
         }
@@ -9350,7 +9353,7 @@ pub fn opj_j2k_are_all_used_components_decoded(
     if !decoded_all_used_components {
         p_manager.emit(
             event::EventKind::Error,
-            c"Failed to decode all used components\n",
+            "Failed to decode all used components",
         );
         return false;
     }
@@ -9399,7 +9402,7 @@ pub fn opj_j2k_decode_tiles(
             if !tile_header.should_go_on
                 || !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager)
             {
-                p_manager.emit(event::EventKind::Error, c"Failed to decode tile 1/1\n");
+                p_manager.emit(event::EventKind::Error, "Failed to decode tile 1/1");
                 return false;
             }
 
@@ -9573,11 +9576,11 @@ pub fn opj_j2k_decode_tiles(
                 };
 
             if !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager) {
-                p_manager.emit(event::EventKind::Error, c"Failed to decode tile\n");
+                p_manager.emit(event::EventKind::Error, "Failed to decode tile");
                 return false;
             }
 
-            p_manager.emit(event::EventKind::Info, c"Tile has been decoded.\n");
+            p_manager.emit(event::EventKind::Info, "Tile has been decoded.");
 
             if !opj_j2k_update_image_data(
                 p_j2k.m_tcd_storage.as_deref().unwrap(),
@@ -9604,7 +9607,7 @@ pub fn opj_j2k_decode_tiles(
 
             p_manager.emit(
                 event::EventKind::Info,
-                c"Image data has been updated with tile.\n\n",
+                "Image data has been updated with tile.\n",
             );
 
             if p_stream.remaining() == 0
@@ -9665,14 +9668,14 @@ pub fn opj_j2k_decode_one_tile(
                     .seek((*cstr_index).main_head_end + 2, p_manager)
                     .is_err()
                 {
-                    p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+                    p_manager.emit(event::EventKind::Error, "Problem with seek function");
                     return false;
                 }
             } else {
                 let sot_pos = (*(*tile_index).tp_index).start_pos;
 
                 if p_stream.seek(sot_pos, p_manager).is_err() {
-                    p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+                    p_manager.emit(event::EventKind::Error, "Problem with seek function");
                     return false;
                 }
                 if p_stream.read(
@@ -9683,7 +9686,7 @@ pub fn opj_j2k_decode_one_tile(
                     p_manager,
                 ) != Ok(2)
                 {
-                    p_manager.emit(event::EventKind::Error, c"Stream too short\n");
+                    p_manager.emit(event::EventKind::Error, "Stream too short");
                     return false;
                 }
                 let l_marker = cio::opj_read_bytes_be_buf(
@@ -9696,7 +9699,7 @@ pub fn opj_j2k_decode_one_tile(
                 if l_marker != J2K_MS_SOT {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Did not get expected SOT marker\n",
+                        "Did not get expected SOT marker",
                     );
                     return false;
                 }
@@ -9728,7 +9731,7 @@ pub fn opj_j2k_decode_one_tile(
             if !opj_j2k_decode_tile(p_j2k, l_current_tile_no, None, p_stream, p_manager) {
                 return false;
             }
-            p_manager.emit(event::EventKind::Info, c"Tile has been decoded.\n");
+            p_manager.emit(event::EventKind::Info, "Tile has been decoded.");
 
             if !opj_j2k_update_image_data(
                 p_j2k.m_tcd_storage.as_deref().unwrap(),
@@ -9743,7 +9746,7 @@ pub fn opj_j2k_decode_one_tile(
 
             p_manager.emit(
                 event::EventKind::Info,
-                c"Image data has been updated with tile.\n\n",
+                "Image data has been updated with tile.\n",
             );
 
             if l_current_tile_no == l_tile_no_to_dec {
@@ -9751,14 +9754,14 @@ pub fn opj_j2k_decode_one_tile(
                     .seek((*cstr_index).main_head_end + 2, p_manager)
                     .is_err()
                 {
-                    p_manager.emit(event::EventKind::Error, c"Problem with seek function\n");
+                    p_manager.emit(event::EventKind::Error, "Problem with seek function");
                     return false;
                 }
                 break;
             } else {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Tile read, decoded and updated is not the desired one.\n",
+                    "Tile read, decoded and updated is not the desired one.",
                 );
             }
         }
@@ -9922,7 +9925,7 @@ pub fn opj_j2k_get_tile(
         if (*p_image).numcomps < (*private_image).numcomps {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Image has less components than codestream.\n",
+                "Image has less components than codestream.",
             );
             return false;
         }
@@ -9930,7 +9933,7 @@ pub fn opj_j2k_get_tile(
         if tile_index >= p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Tile index provided by the user is incorrect.\n",
+                "Tile index provided by the user is incorrect.",
             );
             return false;
         }
@@ -10056,7 +10059,7 @@ pub fn opj_j2k_set_decoded_resolution_factor(
             if res_factor >= max_res {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Resolution factor is greater than the maximum resolution in the component.\n",
+                    "Resolution factor is greater than the maximum resolution in the component.",
                 );
                 return false;
             }
@@ -10071,7 +10074,7 @@ pub fn opj_j2k_set_decoded_resolution_factor(
 /// Original C function: `opj_j2k_encoder_set_extra_options` (openjpeg/src/lib/openjp2/j2k.c:12590).
 pub fn opj_j2k_encoder_set_extra_options(
     p_j2k: &mut opj_j2k,
-    p_options: &[&CStr],
+    p_options: &[&str],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
     unsafe {
@@ -10080,7 +10083,7 @@ pub fn opj_j2k_encoder_set_extra_options(
         }
 
         for option in p_options {
-            let option_bytes = option.to_bytes();
+            let option_bytes = option.as_bytes();
 
             if option_bytes.starts_with(b"PLT=") {
                 if option_bytes == b"PLT=YES" {
@@ -10088,7 +10091,7 @@ pub fn opj_j2k_encoder_set_extra_options(
                 } else if option_bytes == b"PLT=NO" {
                     p_j2k.m_specific_param.m_encoder.m_plt = false;
                 } else {
-                    p_manager.emit(event::EventKind::Error, c"Invalid value for option.\n");
+                    p_manager.emit(event::EventKind::Error, "Invalid value for option.");
                     return false;
                 }
             } else if option_bytes.starts_with(b"TLM=") {
@@ -10097,7 +10100,7 @@ pub fn opj_j2k_encoder_set_extra_options(
                 } else if option_bytes == b"TLM=NO" {
                     p_j2k.m_specific_param.m_encoder.m_tlm = false;
                 } else {
-                    p_manager.emit(event::EventKind::Error, c"Invalid value for option.\n");
+                    p_manager.emit(event::EventKind::Error, "Invalid value for option.");
                     return false;
                 }
             } else if option_bytes.starts_with(b"GUARD_BITS=") {
@@ -10126,7 +10129,7 @@ pub fn opj_j2k_encoder_set_extra_options(
                 if !(0..=7).contains(&numgbits) {
                     p_manager.emit(
                         event::EventKind::Error,
-                        c"Invalid value for option. Should be in [0,7]\n",
+                        "Invalid value for option. Should be in [0,7]",
                     );
                     return false;
                 }
@@ -10140,7 +10143,7 @@ pub fn opj_j2k_encoder_set_extra_options(
                     }
                 }
             } else {
-                p_manager.emit(event::EventKind::Error, c"Invalid option.\n");
+                p_manager.emit(event::EventKind::Error, "Invalid option.");
                 return false;
             }
         }
@@ -10213,7 +10216,7 @@ pub fn opj_j2k_encode(
                     {
                         p_manager.emit(
                             event::EventKind::Error,
-                            c"Size mismatch between tile data and sent data.",
+                            "Size mismatch between tile data and sent data.",
                         );
                         return false;
                     }
@@ -10319,12 +10322,12 @@ pub fn opj_j2k_pre_write_tile(
         if p_tile_index != p_j2k.m_current_tile_number {
             p_manager.emit(
                 event::EventKind::Error,
-                c"The given tile index does not match.",
+                "The given tile index does not match.",
             );
             return false;
         }
 
-        p_manager.emit(event::EventKind::Info, c"tile number\n");
+        p_manager.emit(event::EventKind::Info, "tile number");
 
         p_j2k.m_specific_param.m_encoder.m_current_tile_part_number = 0;
         let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
@@ -10923,7 +10926,7 @@ pub fn opj_j2k_write_tile(
         if !opj_j2k_pre_write_tile(p_j2k, p_tile_index, p_stream, p_manager) {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error while opj_j2k_pre_write_tile with tile index\n",
+                "Error while opj_j2k_pre_write_tile with tile index",
             );
             return false;
         }
@@ -10942,7 +10945,7 @@ pub fn opj_j2k_write_tile(
         if tcd::opj_tcd_copy_tile_data(p_tcd, p_data).is_err() {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Size mismatch between tile data and sent data.",
+                "Size mismatch between tile data and sent data.",
             );
             return false;
         }
@@ -10950,7 +10953,7 @@ pub fn opj_j2k_write_tile(
         if !opj_j2k_post_write_tile(p_j2k, p_stream, p_manager) {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Error while opj_j2k_post_write_tile with tile index\n",
+                "Error while opj_j2k_post_write_tile with tile index",
             );
             return false;
         }

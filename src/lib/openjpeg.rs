@@ -5,7 +5,6 @@
 use super::{cio, event, j2k, jp2};
 use core::mem::size_of;
 use core::ptr::{self, NonNull};
-use std::ffi::CStr;
 use std::io::Write;
 
 // Translation scaffold for OpenJPEG core module `openjpeg`.
@@ -899,7 +898,7 @@ pub fn opj_setup_decoder(
     if !l_codec.is_decompressor {
         l_codec.m_event_reporter.emit(
             event::EventKind::Error,
-            c"Codec provided to the opj_setup_decoder function is not a decompressor handler.\n",
+            "Codec provided to the opj_setup_decoder function is not a decompressor handler.",
         );
         return Err(OpenJpegError::NotADecompressor);
     }
@@ -927,7 +926,7 @@ pub fn opj_decoder_set_strict_mode(
     if !l_codec.is_decompressor {
         l_codec.m_event_reporter.emit(
             event::EventKind::Error,
-            c"Codec provided to the opj_decoder_set_strict_mode function is not a decompressor handler.\n",
+            "Codec provided to the opj_decoder_set_strict_mode function is not a decompressor handler.",
         );
         return Err(OpenJpegError::NotADecompressor);
     }
@@ -955,7 +954,7 @@ pub fn opj_read_header(
     if !l_codec.is_decompressor {
         l_codec.m_event_reporter.emit(
             event::EventKind::Error,
-            c"Codec provided to the opj_read_header function is not a decompressor handler.\n",
+            "Codec provided to the opj_read_header function is not a decompressor handler.",
         );
         return Err(OpenJpegError::NotADecompressor);
     }
@@ -984,7 +983,7 @@ pub fn opj_set_decoded_components(
     if !l_codec.is_decompressor {
         l_codec.m_event_reporter.emit(
             event::EventKind::Error,
-            c"Codec provided to the opj_set_decoded_components function is not a decompressor handler.\n",
+            "Codec provided to the opj_set_decoded_components function is not a decompressor handler.",
         );
         return Err(OpenJpegError::NotADecompressor);
     }
@@ -992,7 +991,7 @@ pub fn opj_set_decoded_components(
     if apply_color_transforms {
         l_codec.m_event_reporter.emit(
             event::EventKind::Error,
-            c"apply_color_transforms = true is not supported.\n",
+            "apply_color_transforms = true is not supported.",
         );
         return Err(OpenJpegError::UnsupportedColorTransforms);
     }
@@ -1347,7 +1346,7 @@ pub fn opj_setup_encoder(
 /// Original C function: `opj_encoder_set_extra_options` (openjpeg/src/lib/openjp2/openjpeg.c:852).
 pub fn opj_encoder_set_extra_options(
     p_codec: &mut opj_codec_private,
-    options: &[&CStr],
+    options: &[&str],
 ) -> Result<(), OpenJpegError> {
     let l_codec = p_codec;
 

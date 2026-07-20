@@ -102,7 +102,7 @@ impl PiIterator<'_> {
     /// Emits an event through the borrowed reporter handle.
     ///
     /// Encapsulates the single `manager` dereference so callers need no `unsafe`.
-    fn emit(&self, kind: event::EventKind, message: &core::ffi::CStr) {
+    fn emit(&self, kind: event::EventKind, message: &str) {
         // Safety: `manager` is built (in the pi constructors) from a live
         // `&mut dyn EventReporter` that outlives this iterator.
         unsafe { &mut *self.manager.as_ptr() }.emit(kind, message);
@@ -134,7 +134,7 @@ pub fn opj_pi_next_lrcp(pi: &mut PiIterator<'_>) -> bool {
     if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         pi.emit(
             event::EventKind::Error,
-            c"opj_pi_next_lrcp(): invalid compno0/compno1\n",
+            "opj_pi_next_lrcp(): invalid compno0/compno1",
         );
         return false;
     }
@@ -165,7 +165,7 @@ pub fn opj_pi_next_lrcp(pi: &mut PiIterator<'_>) -> bool {
                         + pi.compno * pi.step_c
                         + pi.precno * pi.step_p;
                     if index >= pi.include_size {
-                        pi.emit(event::EventKind::Error, c"Invalid access to pi->include");
+                        pi.emit(event::EventKind::Error, "Invalid access to pi->include");
                         return false;
                     }
                     if pi.include_storage[index as usize] == 0 {
@@ -199,7 +199,7 @@ pub fn opj_pi_next_rlcp(pi: &mut PiIterator<'_>) -> bool {
     if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         pi.emit(
             event::EventKind::Error,
-            c"opj_pi_next_rlcp(): invalid compno0/compno1\n",
+            "opj_pi_next_rlcp(): invalid compno0/compno1",
         );
         return false;
     }
@@ -230,7 +230,7 @@ pub fn opj_pi_next_rlcp(pi: &mut PiIterator<'_>) -> bool {
                         + pi.compno * pi.step_c
                         + pi.precno * pi.step_p;
                     if index >= pi.include_size {
-                        pi.emit(event::EventKind::Error, c"Invalid access to pi->include");
+                        pi.emit(event::EventKind::Error, "Invalid access to pi->include");
                         return false;
                     }
                     if pi.include_storage[index as usize] == 0 {
@@ -264,7 +264,7 @@ pub fn opj_pi_next_rpcl(pi: &mut PiIterator<'_>) -> bool {
     if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         pi.emit(
             event::EventKind::Error,
-            c"opj_pi_next_rpcl(): invalid compno0/compno1\n",
+            "opj_pi_next_rpcl(): invalid compno0/compno1",
         );
         return false;
     }
@@ -371,7 +371,7 @@ pub fn opj_pi_next_rpcl(pi: &mut PiIterator<'_>) -> bool {
                             + pi.compno * pi.step_c
                             + pi.precno * pi.step_p;
                         if index >= pi.include_size {
-                            pi.emit(event::EventKind::Error, c"Invalid access to pi->include");
+                            pi.emit(event::EventKind::Error, "Invalid access to pi->include");
                             return false;
                         }
                         if pi.include_storage[index as usize] == 0 {
@@ -409,7 +409,7 @@ pub fn opj_pi_next_pcrl(pi: &mut PiIterator<'_>) -> bool {
     if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         pi.emit(
             event::EventKind::Error,
-            c"opj_pi_next_pcrl(): invalid compno0/compno1\n",
+            "opj_pi_next_pcrl(): invalid compno0/compno1",
         );
         return false;
     }
@@ -523,7 +523,7 @@ pub fn opj_pi_next_pcrl(pi: &mut PiIterator<'_>) -> bool {
                             + pi.compno * pi.step_c
                             + pi.precno * pi.step_p;
                         if index >= pi.include_size {
-                            pi.emit(event::EventKind::Error, c"Invalid access to pi->include");
+                            pi.emit(event::EventKind::Error, "Invalid access to pi->include");
                             return false;
                         }
                         if pi.include_storage[index as usize] == 0 {
@@ -560,7 +560,7 @@ pub fn opj_pi_next_cprl(pi: &mut PiIterator<'_>) -> bool {
     if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
         pi.emit(
             event::EventKind::Error,
-            c"opj_pi_next_cprl(): invalid compno0/compno1\n",
+            "opj_pi_next_cprl(): invalid compno0/compno1",
         );
         return false;
     }
@@ -651,7 +651,7 @@ pub fn opj_pi_next_cprl(pi: &mut PiIterator<'_>) -> bool {
                             + pi.compno * pi.step_c
                             + pi.precno * pi.step_p;
                         if index >= pi.include_size {
-                            pi.emit(event::EventKind::Error, c"Invalid access to pi->include");
+                            pi.emit(event::EventKind::Error, "Invalid access to pi->include");
                             return false;
                         }
                         if pi.include_storage[index as usize] == 0 {
@@ -1289,7 +1289,7 @@ pub fn opj_pi_create_encode(
         let tcp = (*tcps).pocs.as_mut_ptr().add(pino as usize);
         let current_pi = &mut pi[pino as usize];
         let prog_cstr = j2k::opj_j2k_convert_progression_order((*tcp).prg);
-        let prog = prog_cstr.to_bytes();
+        let prog = prog_cstr.as_bytes();
         let mut incr_top = 1;
         let mut reset_x: u32;
         current_pi.first = true;

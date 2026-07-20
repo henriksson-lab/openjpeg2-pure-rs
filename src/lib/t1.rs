@@ -2124,7 +2124,7 @@ pub fn opj_t1_clbl_decode_processor(
                 let mut manager = job.p_manager;
                 manager
                     .as_mut()
-                    .emit(event::EventKind::Error, c"Unable to set t1 handle as TLS\n");
+                    .emit(event::EventKind::Error, "Unable to set t1 handle as TLS");
                 *job.pret.as_mut() = false;
                 return;
             }
@@ -2466,7 +2466,7 @@ pub fn opj_t1_decode_cblk(
             let mut manager = p_manager;
             manager.as_mut().emit(
                 event::EventKind::Warning,
-                c"opj_t1_decode_cblk(): unsupported bpno_plus_one >= 31\n",
+                "opj_t1_decode_cblk(): unsupported bpno_plus_one >= 31",
             );
             return Err(T1DecodeError::UnsupportedBitPlane);
         }
@@ -2594,14 +2594,14 @@ pub fn opj_t1_decode_cblk(
                 let mut manager = p_manager;
                 manager.as_mut().emit(
                     event::EventKind::Warning,
-                    c"PTERM check failure: remaining bytes in code block\n",
+                    "PTERM check failure: remaining bytes in code block",
                 );
             } else if t1.mqc.end_of_byte_stream_counter > 2 {
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
                 let mut manager = p_manager;
                 manager.as_mut().emit(
                     event::EventKind::Warning,
-                    c"PTERM check failure: synthesized markers read\n",
+                    "PTERM check failure: synthesized markers read",
                 );
             }
         }

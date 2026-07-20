@@ -4,7 +4,6 @@
 
 use super::{cio, event, function_list, j2k, openjpeg};
 use core::ptr;
-use std::ffi::CStr;
 use std::io::Write;
 
 // Translation scaffold for OpenJPEG core module `jp2`.
@@ -288,7 +287,7 @@ pub fn opj_jp2_read_boxhdr(
         if bleft > (0xffff_ffffu32 - 8) as i64 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Cannot handle box sizes higher than 2^32\n",
+                "Cannot handle box sizes higher than 2^32",
             );
             return None;
         }
@@ -309,7 +308,7 @@ pub fn opj_jp2_read_boxhdr(
         if l_xl_part_size != 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Cannot handle box sizes higher than 2^32\n",
+                "Cannot handle box sizes higher than 2^32",
             );
             return None;
         }
@@ -329,7 +328,7 @@ pub fn opj_jp2_read_ihdr(
     if !jp2.comps.is_null() {
         p_manager.emit(
             event::EventKind::Warning,
-            c"Ignoring ihdr box. First ihdr box already read\n",
+            "Ignoring ihdr box. First ihdr box already read",
         );
         return true;
     }
@@ -337,7 +336,7 @@ pub fn opj_jp2_read_ihdr(
     if p_image_header_size != 14 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Bad image header box (bad size)\n",
+            "Bad image header box (bad size)",
         );
         return false;
     }
@@ -353,14 +352,14 @@ pub fn opj_jp2_read_ihdr(
     if jp2.h < 1 || jp2.w < 1 || jp2.numcomps < 1 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Wrong values for w, h or numcomps (ihdr)\n",
+            "Wrong values for w, h or numcomps (ihdr)",
         );
         return false;
     }
     if (jp2.numcomps - 1) >= 16384 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid number of components (ihdr)\n",
+            "Invalid number of components (ihdr)",
         );
         return false;
     }
@@ -377,7 +376,7 @@ pub fn opj_jp2_read_ihdr(
     if jp2.c != 7 {
         p_manager.emit(
             event::EventKind::Info,
-            c"JP2 IHDR box: compression type indicates non-conforming JP2 file\n",
+            "JP2 IHDR box: compression type indicates non-conforming JP2 file",
         );
     }
 
@@ -458,12 +457,12 @@ pub fn opj_jp2_read_bpcc(
     if jp2.bpc != 255 {
         p_manager.emit(
             event::EventKind::Warning,
-            c"A BPCC header box is available although IHDR indicates constant bit depth\n",
+            "A BPCC header box is available although IHDR indicates constant bit depth",
         );
     }
 
     if p_bpc_header_size != jp2.numcomps {
-        p_manager.emit(event::EventKind::Error, c"Bad BPCC header box (bad size)\n");
+        p_manager.emit(event::EventKind::Error, "Bad BPCC header box (bad size)");
         return false;
     }
 
@@ -572,14 +571,14 @@ pub fn opj_jp2_check_color(
 
         for i in 0..n as usize {
             if cdef.info_storage[i].cn as u32 >= nr_channels {
-                p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
+                p_manager.emit(event::EventKind::Error, "Invalid component index.");
                 return false;
             }
             if cdef.info_storage[i].asoc != 65535
                 && cdef.info_storage[i].asoc > 0
                 && (cdef.info_storage[i].asoc - 1) as u32 >= nr_channels
             {
-                p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
+                p_manager.emit(event::EventKind::Error, "Invalid component index.");
                 return false;
             }
         }
@@ -589,7 +588,7 @@ pub fn opj_jp2_check_color(
             if !found {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Incomplete channel definitions.\n",
+                    "Incomplete channel definitions.",
                 );
                 return false;
             }
@@ -606,7 +605,7 @@ pub fn opj_jp2_check_color(
 
         for i in 0..nr_channels {
             if pclr.cmap_storage[i].cmp as u32 >= image.numcomps {
-                p_manager.emit(event::EventKind::Error, c"Invalid component index.\n");
+                p_manager.emit(event::EventKind::Error, "Invalid component index.");
                 is_sane = false;
             }
         }
@@ -617,24 +616,24 @@ pub fn opj_jp2_check_color(
             let mtyp = pclr.cmap_storage[i].mtyp;
             let pcol = pclr.cmap_storage[i].pcol;
             if mtyp != 0 && mtyp != 1 {
-                p_manager.emit(event::EventKind::Error, c"Invalid cmap mtyp.\n");
+                p_manager.emit(event::EventKind::Error, "Invalid cmap mtyp.");
                 is_sane = false;
             } else if pcol as usize >= nr_channels {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Invalid component/palette index for direct mapping.\n",
+                    "Invalid component/palette index for direct mapping.",
                 );
                 is_sane = false;
             } else if pcol_usage[pcol as usize] && mtyp == 1 {
-                p_manager.emit(event::EventKind::Error, c"Component is mapped twice.\n");
+                p_manager.emit(event::EventKind::Error, "Component is mapped twice.");
                 is_sane = false;
             } else if mtyp == 0 && pcol != 0 {
-                p_manager.emit(event::EventKind::Error, c"Direct use has non-zero pcol.\n");
+                p_manager.emit(event::EventKind::Error, "Direct use has non-zero pcol.");
                 is_sane = false;
             } else if mtyp == 1 && pcol as usize != i {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Implementation limitation: palette pcol should equal channel index.\n",
+                    "Implementation limitation: palette pcol should equal channel index.",
                 );
                 is_sane = false;
             } else {
@@ -646,7 +645,7 @@ pub fn opj_jp2_check_color(
             if !pcol_usage[i] && pclr.cmap_storage[i].mtyp != 0 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Component doesn't have a mapping.\n",
+                    "Component doesn't have a mapping.",
                 );
                 is_sane = false;
             }
@@ -657,7 +656,7 @@ pub fn opj_jp2_check_color(
             if !all_used {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Component mapping seems wrong. Trying to correct.\n",
+                    "Component mapping seems wrong. Trying to correct.",
                 );
                 for i in 0..nr_channels {
                     pclr.cmap_storage[i].mtyp = 1;
@@ -696,7 +695,7 @@ pub fn opj_jp2_apply_pclr(
             if (*comps.add(cmp as usize)).data.is_null() {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"image component data is NULL in opj_jp2_apply_pclr().\n",
+                    "image component data is NULL in opj_jp2_apply_pclr().",
                 );
                 return false;
             }
@@ -731,7 +730,7 @@ pub fn opj_jp2_apply_pclr(
             let Some(samples) = samples else {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Memory allocation failure in opj_jp2_apply_pclr().\n",
+                    "Memory allocation failure in opj_jp2_apply_pclr().",
                 );
                 return false;
             };
@@ -810,7 +809,7 @@ pub fn opj_jp2_read_pclr(
     offset += 2;
     let nr_entries = l_value as u16;
     if nr_entries == 0 || nr_entries > 1024 {
-        p_manager.emit(event::EventKind::Error, c"Invalid PCLR box entries\n");
+        p_manager.emit(event::EventKind::Error, "Invalid PCLR box entries");
         return false;
     }
 
@@ -820,7 +819,7 @@ pub fn opj_jp2_read_pclr(
     if nr_channels == 0 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid PCLR box. Reports 0 palette columns\n",
+            "Invalid PCLR box. Reports 0 palette columns",
         );
         return false;
     }
@@ -882,13 +881,13 @@ pub fn opj_jp2_read_cmap(
     let Some(pclr) = jp2.color.jp2_pclr.as_mut() else {
         p_manager.emit(
             event::EventKind::Error,
-            c"Need to read a PCLR box before the CMAP box.\n",
+            "Need to read a PCLR box before the CMAP box.",
         );
         return false;
     };
 
     if !pclr.cmap.is_null() {
-        p_manager.emit(event::EventKind::Error, c"Only one CMAP box is allowed.\n");
+        p_manager.emit(event::EventKind::Error, "Only one CMAP box is allowed.");
         return false;
     }
 
@@ -896,7 +895,7 @@ pub fn opj_jp2_read_cmap(
     if p_cmap_header_size < nr_channels as u32 * 4 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Insufficient data for CMAP box.\n",
+            "Insufficient data for CMAP box.",
         );
         return false;
     }
@@ -937,7 +936,7 @@ pub fn opj_jp2_apply_cdef(
         if cn as u32 >= image.numcomps {
             manager.emit(
                 event::EventKind::Warning,
-                c"opj_jp2_apply_cdef: cn >= numcomps\n",
+                "opj_jp2_apply_cdef: cn >= numcomps",
             );
             continue;
         }
@@ -950,7 +949,7 @@ pub fn opj_jp2_apply_cdef(
         if acn as u32 >= image.numcomps {
             manager.emit(
                 event::EventKind::Warning,
-                c"opj_jp2_apply_cdef: acn >= numcomps\n",
+                "opj_jp2_apply_cdef: acn >= numcomps",
             );
             continue;
         }
@@ -988,7 +987,7 @@ pub fn opj_jp2_read_cdef(
     if p_cdef_header_size < 2 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Insufficient data for CDEF box.\n",
+            "Insufficient data for CDEF box.",
         );
         return false;
     }
@@ -1001,7 +1000,7 @@ pub fn opj_jp2_read_cdef(
     if l_value as u16 == 0 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Number of channel description is equal to zero in CDEF box.\n",
+            "Number of channel description is equal to zero in CDEF box.",
         );
         return false;
     }
@@ -1009,7 +1008,7 @@ pub fn opj_jp2_read_cdef(
     if p_cdef_header_size < 2 + (l_value as u16 as u32) * 6 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Insufficient data for CDEF box.\n",
+            "Insufficient data for CDEF box.",
         );
         return false;
     }
@@ -1045,14 +1044,14 @@ pub fn opj_jp2_read_colr(
     let p_colr_header_size = p_colr_header_data.len() as u32;
 
     if p_colr_header_size < 3 {
-        p_manager.emit(event::EventKind::Error, c"Bad COLR header box (bad size)\n");
+        p_manager.emit(event::EventKind::Error, "Bad COLR header box (bad size)");
         return false;
     }
 
     if jp2.color.jp2_has_colr != 0 {
         p_manager.emit(
             event::EventKind::Info,
-            c"Ignoring Colour Specification boxes after the first.\n",
+            "Ignoring Colour Specification boxes after the first.",
         );
         return true;
     }
@@ -1068,7 +1067,7 @@ pub fn opj_jp2_read_colr(
 
     if jp2.meth == 1 {
         if p_colr_header_size < 7 {
-            p_manager.emit(event::EventKind::Error, c"Bad COLR header box (bad size)\n");
+            p_manager.emit(event::EventKind::Error, "Bad COLR header box (bad size)");
             return false;
         }
         jp2.enumcs = cio::opj_read_bytes_be_buf(&p_colr_header_data[offset..], 4);
@@ -1076,7 +1075,7 @@ pub fn opj_jp2_read_colr(
         if p_colr_header_size > 7 && jp2.enumcs != 14 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Bad COLR header box (bad size)\n",
+                "Bad COLR header box (bad size)",
             );
         }
 
@@ -1106,7 +1105,7 @@ pub fn opj_jp2_read_colr(
             } else if p_colr_header_size != 7 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Bad COLR header box (CIELab, bad size)\n",
+                    "Bad COLR header box (CIELab, bad size)",
                 );
             }
             let def = if p_colr_header_size == 35 {
@@ -1135,7 +1134,7 @@ pub fn opj_jp2_read_colr(
     } else if jp2.meth > 2 {
         p_manager.emit(
             event::EventKind::Info,
-            c"COLR BOX meth value is not regular; ignoring Colour Specification box.\n",
+            "COLR BOX meth value is not regular; ignoring Colour Specification box.",
         );
     }
 
@@ -1186,7 +1185,7 @@ pub fn opj_jp2_decode(
     if !ok {
         p_manager.emit(
             event::EventKind::Error,
-            c"Failed to decode the codestream in the JP2 file\n",
+            "Failed to decode the codestream in the JP2 file",
         );
         return false;
     }
@@ -1233,7 +1232,7 @@ pub fn opj_jp2_write_jp2h(
         if l_writers[i as usize].m_data.is_empty() {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Not enough memory to hold JP2 Header data\n",
+                "Not enough memory to hold JP2 Header data",
             );
             l_result = false;
             break;
@@ -1250,7 +1249,7 @@ pub fn opj_jp2_write_jp2h(
     if stream.write(&l_jp2h_data[..8], p_manager) != Ok(8) {
         p_manager.emit(
             event::EventKind::Error,
-            c"Stream error while writing JP2 Header box\n",
+            "Stream error while writing JP2 Header box",
         );
         l_result = false;
     }
@@ -1265,7 +1264,7 @@ pub fn opj_jp2_write_jp2h(
             {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Stream error while writing JP2 Header box\n",
+                    "Stream error while writing JP2 Header box",
                 );
                 l_result = false;
                 break;
@@ -1306,7 +1305,7 @@ pub fn opj_jp2_write_ftyp(
     if !l_result {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error while writing ftyp data to stream\n",
+            "Error while writing ftyp data to stream",
         );
     }
 
@@ -1331,15 +1330,15 @@ pub fn opj_jp2_write_jp2c(
     cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JP2_JP2C, 4);
 
     if cio.seek(jp2.j2k_codestream_offset, p_manager).is_err() {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     if cio.write(&l_data_header[..8], p_manager) != Ok(8) {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     if cio.seek(j2k_codestream_exit, p_manager).is_err() {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     true
@@ -1394,7 +1393,7 @@ pub fn opj_jp2_setup_encoder(
         if image.numcomps < 1 || image.numcomps > 16384 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Invalid number of components specified while setting up JP2 encoder\n",
+                "Invalid number of components specified while setting up JP2 encoder",
             );
             return false;
         }
@@ -1488,25 +1487,25 @@ pub fn opj_jp2_setup_encoder(
             if alpha_count == 0 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Alpha channel specified but unknown enumcs. No cdef box will be created.\n",
+                    "Alpha channel specified but unknown enumcs. No cdef box will be created.",
                 );
             } else if image.numcomps < color_channels + 1 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Alpha channel specified but not enough image components for cdef.\n",
+                    "Alpha channel specified but not enough image components for cdef.",
                 );
                 alpha_count = 0;
             } else if alpha_channel < color_channels {
                 p_manager.emit(
                 event::EventKind::Warning,
-                c"Alpha channel position conflicts with color channel. No cdef box will be created.\n",
+                "Alpha channel position conflicts with color channel. No cdef box will be created.",
             );
                 alpha_count = 0;
             }
         } else if alpha_count > 1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                c"Multiple alpha channels specified. No cdef box will be created.\n",
+                "Multiple alpha channels specified. No cdef box will be created.",
             );
         }
 
@@ -1620,36 +1619,36 @@ pub fn opj_jp2_default_validation(
     if jp2.jp2_state != JP2_STATE_NONE {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid JP2 codec state for validation\n",
+            "Invalid JP2 codec state for validation",
         );
         l_is_valid = false;
     }
     if jp2.jp2_img_state != JP2_IMG_STATE_NONE {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid JP2 image state for validation\n",
+            "Invalid JP2 image state for validation",
         );
         l_is_valid = false;
     }
     if jp2.j2k.is_none() {
         p_manager.emit(
             event::EventKind::Error,
-            c"Missing J2K codec in JP2 validation\n",
+            "Missing J2K codec in JP2 validation",
         );
         l_is_valid = false;
     }
     if jp2.m_procedure_list.is_none() {
-        p_manager.emit(event::EventKind::Error, c"Missing JP2 procedure list\n");
+        p_manager.emit(event::EventKind::Error, "Missing JP2 procedure list");
         l_is_valid = false;
     }
     if jp2.m_validation_list.is_none() {
-        p_manager.emit(event::EventKind::Error, c"Missing JP2 validation list\n");
+        p_manager.emit(event::EventKind::Error, "Missing JP2 validation list");
         l_is_valid = false;
     }
     if jp2.numcl == 0 || jp2.h == 0 || jp2.w == 0 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid JP2 image dimensions or component count\n",
+            "Invalid JP2 image dimensions or component count",
         );
         l_is_valid = false;
     }
@@ -1657,7 +1656,7 @@ pub fn opj_jp2_default_validation(
         if (jp2.comps_storage[i].bpcc & 0x7f) >= 38 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Invalid JP2 component precision\n",
+                "Invalid JP2 component precision",
             );
             l_is_valid = false;
         }
@@ -1665,14 +1664,14 @@ pub fn opj_jp2_default_validation(
     if jp2.meth == 0 || jp2.meth >= 3 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Invalid JP2 colour specification method\n",
+            "Invalid JP2 colour specification method",
         );
         l_is_valid = false;
     }
     if !cio.has_seek() {
         p_manager.emit(
             event::EventKind::Error,
-            c"JP2 validation requires a seekable stream\n",
+            "JP2 validation requires a seekable stream",
         );
         l_is_valid = false;
     }
@@ -1696,16 +1695,16 @@ pub fn opj_jp2_read_header_procedure(
                 jp2.jp2_state |= JP2_STATE_CODESTREAM;
                 return true;
             }
-            p_manager.emit(event::EventKind::Error, c"bad placed jpeg codestream\n");
+            p_manager.emit(event::EventKind::Error, "bad placed jpeg codestream");
             return false;
         } else if box_.length == 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Cannot handle box of undefined sizes\n",
+                "Cannot handle box of undefined sizes",
             );
             return false;
         } else if box_.length < header_bytes_read {
-            p_manager.emit(event::EventKind::Error, c"invalid box size\n");
+            p_manager.emit(event::EventKind::Error, "invalid box size");
             return false;
         }
 
@@ -1718,7 +1717,7 @@ pub fn opj_jp2_read_header_procedure(
             if handler.is_none() {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    c"Found a misplaced JP2 box outside jp2h box\n",
+                    "Found a misplaced JP2 box outside jp2h box",
                 );
                 if (jp2.jp2_state & JP2_STATE_HEADER) != 0 {
                     handler = l_current_handler_misplaced;
@@ -1730,7 +1729,7 @@ pub fn opj_jp2_read_header_procedure(
                     ) {
                         p_manager.emit(
                             event::EventKind::Error,
-                            c"Problem with skipping JPEG2000 box, stream error\n",
+                            "Problem with skipping JPEG2000 box, stream error",
                         );
                         return false;
                     }
@@ -1740,7 +1739,7 @@ pub fn opj_jp2_read_header_procedure(
             if l_current_data_size as i64 > stream.remaining() {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Invalid box size for remaining stream data\n",
+                    "Invalid box size for remaining stream data",
                 );
                 return false;
             }
@@ -1757,7 +1756,7 @@ pub fn opj_jp2_read_header_procedure(
             if l_nb_bytes_read != l_current_data_size {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Problem with reading JPEG2000 box, stream error\n",
+                    "Problem with reading JPEG2000 box, stream error",
                 );
                 return false;
             }
@@ -1773,14 +1772,14 @@ pub fn opj_jp2_read_header_procedure(
             if (jp2.jp2_state & JP2_STATE_SIGNATURE) == 0 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Malformed JP2 file format: first box must be signature box\n",
+                    "Malformed JP2 file format: first box must be signature box",
                 );
                 return false;
             }
             if (jp2.jp2_state & JP2_STATE_FILE_TYPE) == 0 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Malformed JP2 file format: second box must be file type box\n",
+                    "Malformed JP2 file format: second box must be file type box",
                 );
                 return false;
             }
@@ -1792,13 +1791,13 @@ pub fn opj_jp2_read_header_procedure(
                 if (jp2.jp2_state & JP2_STATE_CODESTREAM) != 0 {
                     p_manager.emit(
                         event::EventKind::Warning,
-                        c"Problem with skipping JPEG2000 box, stream error\n",
+                        "Problem with skipping JPEG2000 box, stream error",
                     );
                     return true;
                 }
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Problem with skipping JPEG2000 box, stream error\n",
+                    "Problem with skipping JPEG2000 box, stream error",
                 );
                 return false;
             }
@@ -1921,14 +1920,14 @@ pub fn opj_jp2_read_jp(
     if jp2.jp2_state != JP2_STATE_NONE {
         p_manager.emit(
             event::EventKind::Error,
-            c"The signature box must be the first box in the file.\n",
+            "The signature box must be the first box in the file.",
         );
         return false;
     }
     if p_header_size != 4 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error with JP signature Box size\n",
+            "Error with JP signature Box size",
         );
         return false;
     }
@@ -1937,7 +1936,7 @@ pub fn opj_jp2_read_jp(
     if l_magic_number != 0x0d0a_870a {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error with JP Signature : bad magic number\n",
+            "Error with JP Signature : bad magic number",
         );
         return false;
     }
@@ -1957,14 +1956,14 @@ pub fn opj_jp2_read_ftyp(
     if jp2.jp2_state != JP2_STATE_SIGNATURE {
         p_manager.emit(
             event::EventKind::Error,
-            c"The ftyp box must be the second box in the file.\n",
+            "The ftyp box must be the second box in the file.",
         );
         return false;
     }
     if p_header_size < 8 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error with FTYP signature Box size\n",
+            "Error with FTYP signature Box size",
         );
         return false;
     }
@@ -1979,7 +1978,7 @@ pub fn opj_jp2_read_ftyp(
     if (l_remaining_bytes & 0x3) != 0 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Error with FTYP signature Box size\n",
+            "Error with FTYP signature Box size",
         );
         return false;
     }
@@ -2034,7 +2033,7 @@ pub fn opj_jp2_read_jp2h(
     if (jp2.jp2_state & JP2_STATE_FILE_TYPE) != JP2_STATE_FILE_TYPE {
         p_manager.emit(
             event::EventKind::Error,
-            c"The JP2 Header box must be after the file type box.\n",
+            "The JP2 Header box must be after the file type box.",
         );
         return false;
     }
@@ -2048,7 +2047,7 @@ pub fn opj_jp2_read_jp2h(
         else {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Stream error while reading JP2 Header box\n",
+                "Stream error while reading JP2 Header box",
             );
             return false;
         };
@@ -2057,7 +2056,7 @@ pub fn opj_jp2_read_jp2h(
         if box_.length > remaining_size {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Stream error while reading JP2 Header box: box length is inconsistent.\n",
+                "Stream error while reading JP2 Header box: box length is inconsistent.",
             );
             return false;
         }
@@ -2082,7 +2081,7 @@ pub fn opj_jp2_read_jp2h(
     if !l_has_ihdr {
         p_manager.emit(
             event::EventKind::Error,
-            c"Stream error while reading JP2 Header box: no 'ihdr' box.\n",
+            "Stream error while reading JP2 Header box: no 'ihdr' box.",
         );
         return false;
     }
@@ -2100,7 +2099,7 @@ pub fn opj_jp2_read_boxhdr_char(
     if p_box_max_size < 8 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Cannot handle box of less than 8 bytes\n",
+            "Cannot handle box of less than 8 bytes",
         );
         return None;
     }
@@ -2120,7 +2119,7 @@ pub fn opj_jp2_read_boxhdr_char(
         if p_box_max_size < 16 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Cannot handle XL box of less than 16 bytes\n",
+                "Cannot handle XL box of less than 16 bytes",
             );
             return None;
         }
@@ -2130,7 +2129,7 @@ pub fn opj_jp2_read_boxhdr_char(
         if l_xl_part_size != 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Cannot handle box sizes higher than 2^32\n",
+                "Cannot handle box sizes higher than 2^32",
             );
             return None;
         }
@@ -2139,20 +2138,20 @@ pub fn opj_jp2_read_boxhdr_char(
         if box_.length == 0 {
             p_manager.emit(
                 event::EventKind::Error,
-                c"Cannot handle box of undefined sizes\n",
+                "Cannot handle box of undefined sizes",
             );
             return None;
         }
     } else if box_.length == 0 {
         p_manager.emit(
             event::EventKind::Error,
-            c"Cannot handle box of undefined sizes\n",
+            "Cannot handle box of undefined sizes",
         );
         return None;
     }
 
     if box_.length < bytes_read {
-        p_manager.emit(event::EventKind::Error, c"Box length is inconsistent.\n");
+        p_manager.emit(event::EventKind::Error, "Box length is inconsistent.");
         return None;
     }
     Some(BoxHeaderRead { box_, bytes_read })
@@ -2189,11 +2188,11 @@ pub fn opj_jp2_read_header(
     }
 
     if jp2.has_jp2h == 0 {
-        p_manager.emit(event::EventKind::Error, c"JP2H box missing. Required.\n");
+        p_manager.emit(event::EventKind::Error, "JP2H box missing. Required.");
         return None;
     }
     if jp2.has_ihdr == 0 {
-        p_manager.emit(event::EventKind::Error, c"IHDR box_missing. Required.\n");
+        p_manager.emit(event::EventKind::Error, "IHDR box_missing. Required.");
         return None;
     }
 
@@ -2326,7 +2325,7 @@ pub fn opj_jp2_get_tile(
 ) -> bool {
     p_manager.emit(
         event::EventKind::Warning,
-        c"JP2 boxes after the codestream will not be read by this function.\n",
+        "JP2 boxes after the codestream will not be read by this function.",
     );
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_get_tile is still an unsafe function.
@@ -2334,7 +2333,7 @@ pub fn opj_jp2_get_tile(
     if !ok {
         p_manager.emit(
             event::EventKind::Error,
-            c"Failed to decode the codestream in the JP2 file\n",
+            "Failed to decode the codestream in the JP2 file",
         );
         return false;
     }
@@ -2396,7 +2395,7 @@ pub fn opj_jp2_set_decoded_resolution_factor(
 /// Original C function: `opj_jp2_encoder_set_extra_options` (openjpeg/src/lib/openjp2/jp2.c:3226).
 pub fn opj_jp2_encoder_set_extra_options(
     p_jp2: &mut opj_jp2,
-    p_options: &[&CStr],
+    p_options: &[&str],
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
@@ -2418,15 +2417,15 @@ pub fn opj_jpip_write_iptr(
     cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
     if cio.seek(jp2.jpip_iptr_offset, p_manager).is_err() {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     if cio.write(&l_data_header[..24], p_manager) != Ok(24) {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     if cio.seek(j2k_codestream_exit, p_manager).is_err() {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     true
@@ -2446,12 +2445,12 @@ pub fn opj_jpip_write_fidx(
     cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
     if cio.write(&l_data_header[..24], p_manager) != Ok(24) {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     let j2k_codestream_exit = cio.tell();
     if cio.seek(j2k_codestream_exit, p_manager).is_err() {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     true
@@ -2472,16 +2471,16 @@ pub fn opj_jpip_write_cidx(
     cio::opj_write_double_be(&mut l_data_header[16..24], 0.0);
 
     if cio.seek(j2k_codestream_exit, p_manager).is_err() {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     if cio.write(&l_data_header[..24], p_manager) != Ok(24) {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     let j2k_codestream_exit = cio.tell();
     if cio.seek(j2k_codestream_exit, p_manager).is_err() {
-        p_manager.emit(event::EventKind::Error, c"Failed to seek in the stream.\n");
+        p_manager.emit(event::EventKind::Error, "Failed to seek in the stream.");
         return false;
     }
     true

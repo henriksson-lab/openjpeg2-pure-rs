@@ -759,7 +759,7 @@ pub fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread
     unsafe {
         let _ = tls;
         let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt_encode_h_func");
+            panic!("unexpected thread job payload for opj_dwt_encode_h_fun");
         };
         job.h.mem = job.h.mem_storage.as_mut_ptr();
         let (rw, w) = (job.rw, job.w);
@@ -780,7 +780,7 @@ pub fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread
     unsafe {
         let _ = tls;
         let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt_encode_v_func");
+            panic!("unexpected thread job payload for opj_dwt_encode_v_fun");
         };
         job.v.mem = job.v.mem_storage.as_mut_ptr();
         let (rh, w) = (job.rh, job.w);
@@ -1403,7 +1403,7 @@ pub fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread
     unsafe {
         let _ = tls;
         let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt_decode_h_func");
+            panic!("unexpected thread job payload for opj_dwt_decode_h_fun");
         };
         job.h.mem = job.h.mem_storage.as_mut_ptr();
         let w = job.w as usize;
@@ -1421,7 +1421,7 @@ pub fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread
     unsafe {
         let _ = tls;
         let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt_decode_v_func");
+            panic!("unexpected thread job payload for opj_dwt_decode_v_fun");
         };
         job.v.mem = job.v.mem_storage.as_mut_ptr();
         let w = job.w as usize;
@@ -2737,7 +2737,7 @@ pub fn opj_dwt97_decode_h_func(
     unsafe {
         let _ = tls;
         let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt97_decode_h_func");
+            panic!("unexpected thread job payload for opj_dwt97_decode_h_fun");
         };
         job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
         let w = job.w;
@@ -2782,7 +2782,7 @@ pub fn opj_dwt97_decode_v_func(
     unsafe {
         let _ = tls;
         let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt97_decode_v_func");
+            panic!("unexpected thread job payload for opj_dwt97_decode_v_fun");
         };
         job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
         assert!((job.nb_columns % NB_ELTS_V8 as u32) == 0);

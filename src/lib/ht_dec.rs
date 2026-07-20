@@ -936,7 +936,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             p_manager.emit(
                 event::EventKind::Error,
-                c"We do not support ROI in decoding HT codeblocks
+                "We do not support ROI in decoding HT codeblocks
 ",
             );
             return false;
@@ -1015,7 +1015,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             p_manager.emit(
             event::EventKind::Warning,
-            c"A malformed codeblock that has more than one coding pass, but zero length for 2nd and potentially the 3rd pass in an HT codeblock.
+            "A malformed codeblock that has more than one coding pass, but zero length for 2nd and potentially the 3rd pass in an HT codeblock.
 ",
         );
             num_passes = 1;
@@ -1024,7 +1024,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             p_manager.emit(
             event::EventKind::Error,
-            c"We do not support more than 3 coding passes in an HT codeblock; This codeblocks has %d passes.
+            "We do not support more than 3 coding passes in an HT codeblock; This codeblocks has %d passes.
 ",
         );
             return false;
@@ -1033,7 +1033,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             p_manager.emit(
             event::EventKind::Error,
-            c"32 bits are not enough to decode this codeblock, since the number of bitplane, %d, is larger than 30.
+            "32 bits are not enough to decode this codeblock, since the number of bitplane, %d, is larger than 30.
 ",
         );
             return false;
@@ -1042,7 +1042,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             p_manager.emit(
             event::EventKind::Error,
-            c"Malformed HT codeblock. Decoding this codeblock is stopped. There are %d zero bitplanes in %d bitplanes.
+            "Malformed HT codeblock. Decoding this codeblock is stopped. There are %d zero bitplanes in %d bitplanes.
 ",
         );
             return false;
@@ -1053,7 +1053,7 @@ pub fn opj_t1_ht_decode_cblk(
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
                 p_manager.emit(
                 event::EventKind::Warning,
-                c"Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
+                "Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
 ",
             );
             }
@@ -1065,7 +1065,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             p_manager.emit(
                 event::EventKind::Error,
-                c"Malformed HT codeblock. Invalid codeblock length values.
+                "Malformed HT codeblock. Invalid codeblock length values.
 ",
             );
             return false;
@@ -1077,7 +1077,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             p_manager.emit(
             event::EventKind::Error,
-            c"Malformed HT codeblock. One of the following condition is not met: 2 <= Scup <= min(Lcup, 4079)
+            "Malformed HT codeblock. One of the following condition is not met: 2 <= Scup <= min(Lcup, 4079)
 ",
         );
             return false;
@@ -1090,7 +1090,7 @@ pub fn opj_t1_ht_decode_cblk(
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
                 p_manager.emit(
                     event::EventKind::Error,
-                    c"Malformed HT codeblock. Incorrect MEL segment sequence.
+                    "Malformed HT codeblock. Incorrect MEL segment sequence.
 ",
                 );
                 return false;
@@ -1161,7 +1161,7 @@ pub fn opj_t1_ht_decode_cblk(
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
                 p_manager.emit(
                 event::EventKind::Error,
-                c"Malformed HT codeblock. Decoding this codeblock is stopped. U_q is larger than zero bitplanes + 1 
+                "Malformed HT codeblock. Decoding this codeblock is stopped. U_q is larger than zero bitplanes + 1 
 ",
             );
                 return false;
@@ -1176,7 +1176,7 @@ pub fn opj_t1_ht_decode_cblk(
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
                 p_manager.emit(
                 event::EventKind::Error,
-                c"Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
+                "Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
 ",
             );
                 return false;
@@ -1323,7 +1323,7 @@ pub fn opj_t1_ht_decode_cblk(
                     let _manager_guard = thread::lock_manager(p_manager_mutex);
                     p_manager.emit(
                     event::EventKind::Error,
-                    c"Malformed HT codeblock. Decoding this codeblock is stopped. U_q islarger than bitplanes + 1 
+                    "Malformed HT codeblock. Decoding this codeblock is stopped. U_q islarger than bitplanes + 1 
 ",
                 );
                     return false;
@@ -1345,7 +1345,7 @@ pub fn opj_t1_ht_decode_cblk(
                     let _manager_guard = thread::lock_manager(p_manager_mutex);
                     p_manager.emit(
                     event::EventKind::Error,
-                    c"Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
+                    "Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
 ",
                 );
                     return false;
