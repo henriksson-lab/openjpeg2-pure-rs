@@ -199,17 +199,18 @@ pub struct opj_tccp {
     pub qmfbid: u32,
     /// C type: `u32`
     pub qntsty: u32,
-    /// C type: `opj_stepsize_t[]`
+    // KEPT: aliases stepsizes_storage, but is read cross-module (tcd.rs, dwt.rs)
+    // via the raw pointer; removing it would need changes outside j2k.rs.
     pub stepsizes: *mut opj_stepsize,
     pub stepsizes_storage: Vec<opj_stepsize>,
     /// C type: `u32`
     pub numgbits: u32,
     /// C type: `i32`
     pub roishift: i32,
-    /// C type: `u32[]`
+    // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub prcw: *mut u32,
     pub prcw_storage: Vec<u32>,
-    /// C type: `u32[]`
+    // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub prch: *mut u32,
     pub prch_storage: Vec<u32>,
     /// C type: `i32`
@@ -281,7 +282,8 @@ pub struct opj_mct_data {
     pub m_array_type: u8,
     /// C type: `u32`
     pub m_index: u32,
-    /// C type: `u8 *`
+    // KEPT: MCT payload pointer; referenced through raw pointers held in
+    // mcc-record decorrelation/offset arrays and read during encode.
     pub m_data: *mut u8,
     pub m_data_storage: Vec<u8>,
     /// C type: `u32`
@@ -312,9 +314,10 @@ pub struct opj_simple_mcc_decorrelation_data {
     pub m_index: u32,
     /// C type: `u32`
     pub m_nb_comps: u32,
-    /// C type: `opj_mct_data_t *`
+    // KEPT: points INTO the tcp's m_mct_records array (not its own storage);
+    // relocated via offset arithmetic in Clone. No _storage sibling to own it.
     pub m_decorrelation_array: *mut opj_mct_data,
-    /// C type: `opj_mct_data_t *`
+    // KEPT: points INTO the tcp's m_mct_records array; see m_decorrelation_array.
     pub m_offset_array: *mut opj_mct_data,
     /// C type: `OPJ_BITFIELD`
     pub m_is_irreversible: bool,
@@ -323,7 +326,8 @@ pub struct opj_simple_mcc_decorrelation_data {
 #[derive(Clone, Copy, Debug, Default)]
 /// Packed packet-header marker data for PPM/PPT marker handling.
 pub struct opj_ppx_struct {
-    /// C type: `u8 *`
+    // KEPT: points INTO the parent's ppm/ppt_marker_data_storage (Vec<Vec<u8>>);
+    // it has no _storage sibling of its own.
     pub m_data: *mut u8,
     /// C type: `u32`
     pub m_data_size: u32,
@@ -350,13 +354,14 @@ pub struct opj_tcp {
     pub pocs: [openjpeg::opj_poc; J2K_MAX_POCS as usize],
     /// C type: `u32`
     pub ppt_markers_count: u32,
-    /// C type: `opj_ppx *`
-    pub ppt_markers: *mut opj_ppx_struct,
     pub ppt_markers_storage: Vec<opj_ppx_struct>,
     pub ppt_marker_data_storage: Vec<Vec<u8>>,
-    /// C type: `u8 *`
+    /// KEPT: read cursor into `ppt_buffer_storage`, advanced during decode.
     pub ppt_data: *mut u8,
-    /// C type: `u8 *`
+    /// KEPT: distinguishes "merge_ppt already ran" (non-null after merge, even
+    /// for an empty buffer) from "never merged" (null) — a distinction an
+    /// is_empty() check on the storage Vec cannot make. Also compared by pointer
+    /// identity against `ppt_data` in Clone. Aliases `ppt_buffer_storage`.
     pub ppt_buffer: *mut u8,
     pub ppt_buffer_storage: Vec<u8>,
     /// C type: `u32`
@@ -365,35 +370,39 @@ pub struct opj_tcp {
     pub ppt_len: u32,
     /// C type: `f32[]`
     pub distoratio: [f32; 100],
-    /// C type: `opj_tccp_t *`
+    // KEPT: read cross-module (t2.rs, pi.rs, tcd.rs, t1.rs) via the raw pointer.
     pub tccps: *mut opj_tccp,
     pub tccps_storage: Vec<opj_tccp>,
     /// C type: `i32`
     pub m_current_tile_part_number: i32,
     /// C type: `u32`
     pub m_nb_tile_parts: u32,
-    /// C type: `u8 *`
+    // KEPT: decoded tile-data buffer; aliases m_data_storage but is handed off
+    // by raw pointer to the tile decoder across module boundaries.
     pub m_data: *mut u8,
     pub m_data_storage: Vec<u8>,
     /// C type: `u32`
     pub m_data_size: u32,
-    /// C type: `f64 *`
+    // KEPT: read cross-module (tcd.rs, t1.rs) via the raw pointer.
     pub mct_norms: *mut f64,
     pub mct_norms_storage: Vec<f64>,
-    /// C type: `f32 *`
+    // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub m_mct_decoding_matrix: *mut f32,
     pub m_mct_decoding_matrix_storage: Vec<f32>,
-    /// C type: `f32 *`
+    // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub m_mct_coding_matrix: *mut f32,
     pub m_mct_coding_matrix_storage: Vec<f32>,
-    /// C type: `opj_mct_data_t *`
+    // KEPT: aliases m_mct_records_storage, but mcc records store raw pointers
+    // INTO this array and Clone relocates them via offset_from/offset, so the
+    // pointer identity must be preserved. Removing it would break that math.
     pub m_mct_records: *mut opj_mct_data,
     pub m_mct_records_storage: Vec<opj_mct_data>,
     /// C type: `u32`
     pub m_nb_mct_records: u32,
     /// C type: `u32`
     pub m_nb_max_mct_records: u32,
-    /// C type: `opj_simple_mcc_decorrelation_data_t *`
+    // KEPT: aliases m_mcc_records_storage but is iterated via .add()/pointer
+    // arithmetic during encode; kept for parity with the offset-based logic.
     pub m_mcc_records: *mut opj_simple_mcc_decorrelation_data,
     pub m_mcc_records_storage: Vec<opj_simple_mcc_decorrelation_data>,
     /// C type: `u32`
@@ -420,7 +429,6 @@ impl Default for opj_tcp {
             numpocs: 0,
             pocs: [openjpeg::opj_poc::default(); J2K_MAX_POCS as usize],
             ppt_markers_count: 0,
-            ppt_markers: core::ptr::null_mut(),
             ppt_markers_storage: Vec::new(),
             ppt_marker_data_storage: Vec::new(),
             ppt_data: core::ptr::null_mut(),
@@ -469,7 +477,6 @@ impl Clone for opj_tcp {
             numpocs: self.numpocs,
             pocs: self.pocs,
             ppt_markers_count: self.ppt_markers_count,
-            ppt_markers: core::ptr::null_mut(),
             ppt_markers_storage: self.ppt_markers_storage.clone(),
             ppt_marker_data_storage: self.ppt_marker_data_storage.clone(),
             ppt_data: core::ptr::null_mut(),
@@ -507,7 +514,6 @@ impl Clone for opj_tcp {
             cloned.tccps = cloned.tccps_storage.as_mut_ptr();
         }
         if !cloned.ppt_markers_storage.is_empty() {
-            cloned.ppt_markers = cloned.ppt_markers_storage.as_mut_ptr();
             let mut i = 0;
             while i < cloned.ppt_marker_data_storage.len() && i < cloned.ppt_markers_storage.len() {
                 if !cloned.ppt_marker_data_storage[i].is_empty() {
@@ -586,7 +592,7 @@ pub struct opj_encoding_param {
     pub m_max_comp_size: u32,
     /// C type: `i32`
     pub m_tp_pos: i32,
-    /// C type: `i32 *`
+    // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub m_matrice: *mut i32,
     pub m_matrice_storage: Vec<i32>,
     /// C type: `u8`
@@ -628,8 +634,8 @@ pub struct opj_cp {
     pub tdx: u32,
     /// C type: `u32`
     pub tdy: u32,
-    /// C type: `OPJ_CHAR *`
-    pub comment: *mut u8,
+    /// Comment bytes (NUL-terminated, C convention). Owned directly; the COM
+    /// marker writer reads from this Vec.
     pub comment_storage: Vec<u8>,
     /// C type: `u32`
     pub tw: u32,
@@ -637,22 +643,19 @@ pub struct opj_cp {
     pub th: u32,
     /// C type: `u32`
     pub ppm_markers_count: u32,
-    /// C type: `opj_ppx *`
-    pub ppm_markers: *mut opj_ppx_struct,
     pub ppm_markers_storage: Vec<opj_ppx_struct>,
     pub ppm_marker_data_storage: Vec<Vec<u8>>,
-    /// C type: `u8 *`
+    /// KEPT: read cursor pointing into `ppm_buffer_storage`; advanced through
+    /// the merged buffer during decode, so it is not a plain alias of a Vec.
     pub ppm_data: *mut u8,
     /// C type: `u32`
     pub ppm_len: u32,
     /// C type: `u32`
     pub ppm_data_read: u32,
-    /// C type: `u8 *`
+    /// KEPT: read cursor into `ppm_buffer_storage`, advanced during decode.
     pub ppm_data_current: *mut u8,
-    /// C type: `u8 *`
-    pub ppm_buffer: *mut u8,
     pub ppm_buffer_storage: Vec<u8>,
-    /// C type: `u8 *`
+    /// KEPT: saved start pointer into `ppm_buffer_storage` (for reset).
     pub ppm_data_first: *mut u8,
     /// C type: `u32`
     pub ppm_data_size: u32,
@@ -660,7 +663,7 @@ pub struct opj_cp {
     pub ppm_store: i32,
     /// C type: `i32`
     pub ppm_previous: i32,
-    /// C type: `opj_tcp_t *`
+    // KEPT: read cross-module (t2.rs, pi.rs, tcd.rs) via the raw pointer.
     pub tcps: *mut opj_tcp,
     pub tcps_storage: Vec<opj_tcp>,
     /// C type: `union { opj_decoding_param_t m_dec; opj_encoding_param_t m_enc; }`
@@ -689,8 +692,6 @@ pub struct opj_j2k_tlm_tile_part_info {
 pub struct opj_j2k_tlm_info {
     /// C type: `u32`
     pub m_entries_count: u32,
-    /// C type: `opj_j2k_tlm_tile_part_info_t *`
-    pub m_tile_part_infos: *mut opj_j2k_tlm_tile_part_info,
     pub m_tile_part_infos_storage: Vec<opj_j2k_tlm_tile_part_info>,
     /// C type: `OPJ_BOOL`
     pub m_is_invalid: bool,
@@ -703,7 +704,11 @@ pub struct opj_j2k_dec {
     pub m_state: u32,
     /// Default tile-coding parameters owned by the decoder.
     m_default_tcp_storage: Option<Box<opj_tcp>>,
-    /// C type: `u8 *`
+    // KEPT: aliases m_header_data_storage, but the marker payload it points to
+    // is passed to `handler(p_j2k, payload, ...)` — i.e. alongside `&mut p_j2k`
+    // — at ~20 dispatch sites. Removing it would require moving the storage Vec
+    // out with mem::take around every one of those calls; left as a raw pointer
+    // for now to keep this change byte-exact and contained.
     pub m_header_data: *mut u8,
     pub m_header_data_storage: Vec<u8>,
     /// C type: `u32`
@@ -726,8 +731,6 @@ pub struct opj_j2k_dec {
     pub m_last_tile_part: bool,
     /// C type: `u32`
     pub m_numcomps_to_decode: u32,
-    /// C type: `u32 *`
-    pub m_comps_indices_to_decode: *mut u32,
     pub m_comps_indices_to_decode_storage: Vec<u32>,
     /// C type: `opj_j2k_tlm_info_t`
     pub m_tlm: opj_j2k_tlm_info,
@@ -735,8 +738,7 @@ pub struct opj_j2k_dec {
     pub m_idx_intersecting_tile_parts: u32,
     /// C type: `u32`
     pub m_num_intersecting_tile_parts: u32,
-    /// C type: `i64 *`
-    pub m_intersecting_tile_parts_offset: *mut i64,
+    /// Sorted tile-part SOT offsets. Owned directly; indexed/sliced in place.
     pub m_intersecting_tile_parts_offset_storage: Vec<i64>,
     /// C type: `OPJ_BITFIELD`
     pub m_can_decode: bool,
@@ -775,8 +777,8 @@ pub struct opj_j2k_enc {
     pub m_encoded_tile_data_storage: Vec<u8>,
     /// C type: `u32`
     pub m_encoded_tile_size: u32,
-    /// C type: `u8 *`
-    pub m_header_tile_data: *mut u8,
+    /// Encoder header-marker scratch buffer. Owned directly; writers slice this
+    /// Vec (or move it out with mem::take when they also need `&mut p_j2k`).
     pub m_header_tile_data_storage: Vec<u8>,
     /// C type: `u32`
     pub m_header_tile_data_size: u32,
@@ -1666,7 +1668,6 @@ pub fn opj_j2k_write_com(
         encoder
             .m_header_tile_data_storage
             .resize(l_total_com_size as usize, 0);
-        encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
         encoder.m_header_tile_data_size = l_total_com_size;
     }
 
@@ -1901,11 +1902,6 @@ pub fn opj_j2k_write_coc(
             .m_encoder
             .m_header_tile_data_storage
             .resize(l_coc_size as usize, 0);
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .as_mut_ptr();
         p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_coc_size;
     }
 
@@ -2152,11 +2148,6 @@ pub fn opj_j2k_write_qcc(
             .m_encoder
             .m_header_tile_data_storage
             .resize(l_qcc_size as usize, 0);
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .as_mut_ptr();
         p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_qcc_size;
     }
 
@@ -2305,11 +2296,6 @@ pub fn opj_j2k_write_poc(
             .m_encoder
             .m_header_tile_data_storage
             .resize(l_poc_size as usize, 0);
-        p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_header_tile_data_storage
-            .as_mut_ptr();
         p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_poc_size;
     }
 
@@ -2612,7 +2598,6 @@ pub fn opj_j2k_read_tlm(
     l_tlm
         .m_tile_part_infos_storage
         .resize(l_new_count, opj_j2k_tlm_tile_part_info::default());
-    l_tlm.m_tile_part_infos = l_tlm.m_tile_part_infos_storage.as_mut_ptr();
 
     for _ in 0..l_num_tileparts {
         let l_tile_index = if l_st == 0 {
@@ -2718,13 +2703,12 @@ pub fn opj_j2k_read_ppm(
         offset += 1;
         let marker_payload_size = p_header_size.wrapping_sub(1);
 
-        if l_cp.ppm_markers.is_null() {
+        if l_cp.ppm_markers_storage.is_empty() {
             let l_new_count = l_z_ppm.wrapping_add(1);
             l_cp.ppm_markers_storage
                 .resize(l_new_count as usize, opj_ppx_struct::default());
             l_cp.ppm_marker_data_storage
                 .resize(l_new_count as usize, Vec::new());
-            l_cp.ppm_markers = l_cp.ppm_markers_storage.as_mut_ptr();
             l_cp.ppm_markers_count = l_new_count;
         } else if l_cp.ppm_markers_count <= l_z_ppm {
             let l_new_count = l_z_ppm.wrapping_add(1);
@@ -2732,7 +2716,6 @@ pub fn opj_j2k_read_ppm(
                 .resize(l_new_count as usize, opj_ppx_struct::default());
             l_cp.ppm_marker_data_storage
                 .resize(l_new_count as usize, Vec::new());
-            l_cp.ppm_markers = l_cp.ppm_markers_storage.as_mut_ptr();
             l_cp.ppm_markers_count = l_new_count;
         }
 
@@ -2809,14 +2792,13 @@ pub fn opj_j2k_merge_ppm(cp: &mut opj_cp, p_manager: &mut dyn event::EventReport
     }
 
     cp.ppm_buffer_storage = ppm_buffer_storage;
-    cp.ppm_buffer = cp.ppm_buffer_storage.as_mut_ptr();
     cp.ppm_len = cp.ppm_buffer_storage.len() as u32;
-    cp.ppm_data = cp.ppm_buffer;
+    // ppm_data is a KEPT read cursor into the owned ppm_buffer_storage.
+    cp.ppm_data = cp.ppm_buffer_storage.as_mut_ptr();
     cp.ppm_data_size = cp.ppm_len;
     cp.ppm_markers_count = 0;
     cp.ppm_markers_storage.clear();
     cp.ppm_marker_data_storage.clear();
-    cp.ppm_markers = core::ptr::null_mut();
 
     true
 }
@@ -2847,7 +2829,7 @@ pub fn opj_j2k_read_ppt(
     offset += 1;
     let marker_payload_size = p_header_size.wrapping_sub(1);
 
-    if l_tcp.ppt_markers.is_null() || l_tcp.ppt_markers_count <= l_z_ppt {
+    if l_tcp.ppt_markers_storage.is_empty() || l_tcp.ppt_markers_count <= l_z_ppt {
         let l_new_count = l_z_ppt.wrapping_add(1);
         l_tcp
             .ppt_markers_storage
@@ -2855,7 +2837,6 @@ pub fn opj_j2k_read_ppt(
         l_tcp
             .ppt_marker_data_storage
             .resize(l_new_count as usize, Vec::new());
-        l_tcp.ppt_markers = l_tcp.ppt_markers_storage.as_mut_ptr();
         l_tcp.ppt_markers_count = l_new_count;
     }
 
@@ -2903,7 +2884,6 @@ pub fn opj_j2k_merge_ppt(tcp: &mut opj_tcp, p_manager: &mut dyn event::EventRepo
     tcp.ppt_markers_count = 0;
     tcp.ppt_markers_storage.clear();
     tcp.ppt_marker_data_storage.clear();
-    tcp.ppt_markers = core::ptr::null_mut();
 
     tcp.ppt_data = tcp.ppt_buffer;
     tcp.ppt_data_size = tcp.ppt_len;
@@ -2943,7 +2923,6 @@ pub fn opj_j2k_write_tlm(
         encoder
             .m_header_tile_data_storage
             .resize(l_tlm_size as usize, 0);
-        encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
         encoder.m_header_tile_data_size = l_tlm_size;
     }
 
@@ -3922,18 +3901,11 @@ pub fn opj_j2k_write_mct_record(
                 .m_encoder
                 .m_header_tile_data_storage
                 .resize(l_mct_size as usize, 0);
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-                .m_specific_param
-                .m_encoder
-                .m_header_tile_data_storage
-                .as_mut_ptr();
             p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mct_size;
         }
 
-        let l_current_data = core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_mct_size as usize,
-        );
+        let l_current_data =
+            &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage[..l_mct_size as usize];
         let mut offset = 0usize;
         cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCT, 2);
         offset += 2;
@@ -4111,18 +4083,11 @@ pub fn opj_j2k_write_mcc_record(
                 .m_encoder
                 .m_header_tile_data_storage
                 .resize(l_mcc_size as usize, 0);
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-                .m_specific_param
-                .m_encoder
-                .m_header_tile_data_storage
-                .as_mut_ptr();
             p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mcc_size;
         }
 
-        let l_current_data = core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_mcc_size as usize,
-        );
+        let l_current_data =
+            &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage[..l_mcc_size as usize];
         let mut offset = 0usize;
         cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCC, 2);
         offset += 2;
@@ -4452,18 +4417,11 @@ pub fn opj_j2k_write_mco(
                 .m_encoder
                 .m_header_tile_data_storage
                 .resize(l_mco_size as usize, 0);
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-                .m_specific_param
-                .m_encoder
-                .m_header_tile_data_storage
-                .as_mut_ptr();
             p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mco_size;
         }
 
-        let l_current_data = core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_mco_size as usize,
-        );
+        let l_current_data =
+            &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage[..l_mco_size as usize];
         let mut offset = 0usize;
         cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCO, 2);
         offset += 2;
@@ -4688,18 +4646,11 @@ pub fn opj_j2k_write_cbd(
                 .m_encoder
                 .m_header_tile_data_storage
                 .resize(l_cbd_size as usize, 0);
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data = p_j2k
-                .m_specific_param
-                .m_encoder
-                .m_header_tile_data_storage
-                .as_mut_ptr();
             p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_cbd_size;
         }
 
-        let l_current_data = core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_header_tile_data,
-            l_cbd_size as usize,
-        );
+        let l_current_data =
+            &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage[..l_cbd_size as usize];
         let mut offset = 0usize;
         cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_CBD, 2);
         offset += 2;
@@ -4863,7 +4814,6 @@ pub fn opj_j2k_create_compress() -> Box<opj_j2k> {
     encoder
         .m_header_tile_data_storage
         .resize(OPJ_J2K_DEFAULT_HEADER_SIZE, 0);
-    encoder.m_header_tile_data = encoder.m_header_tile_data_storage.as_mut_ptr();
     encoder.m_header_tile_data_size = OPJ_J2K_DEFAULT_HEADER_SIZE as u32;
 
     j2k.m_validation_list = Some(function_list::ProcedureList::default());
@@ -5897,14 +5847,12 @@ pub fn opj_j2k_setup_encoder(
             cp.comment_storage = std::ffi::CStr::from_ptr(comment)
                 .to_bytes_with_nul()
                 .to_vec();
-            cp.comment = cp.comment_storage.as_mut_ptr();
         } else {
             let comment = "Created by OpenJPEG version 2.5.4";
             // comment_storage keeps the C convention of a NUL-terminated buffer.
             let mut bytes = comment.as_bytes().to_vec();
             bytes.push(0);
             cp.comment_storage = bytes;
-            cp.comment = cp.comment_storage.as_mut_ptr();
         }
 
         if parameters.tile_size_on {
@@ -6907,7 +6855,6 @@ pub fn opj_j2k_copy_default_tcp_and_create_tcd(
             (*l_tcp).ppt_markers_count = 0;
             (*l_tcp).ppt_markers_storage.clear();
             (*l_tcp).ppt_marker_data_storage.clear();
-            (*l_tcp).ppt_markers = core::ptr::null_mut();
             (*l_tcp).ppt_data = core::ptr::null_mut();
             (*l_tcp).ppt_buffer_storage.clear();
             (*l_tcp).ppt_buffer = core::ptr::null_mut();
@@ -7181,16 +7128,14 @@ pub fn opj_j2k_read_tile_header(
                         .m_decoder
                         .m_num_intersecting_tile_parts
             {
-                let next_tp_sot_pos = *(p_j2k
+                let next_tp_sot_pos = p_j2k
                     .m_specific_param
                     .m_decoder
-                    .m_intersecting_tile_parts_offset)
-                    .add(
-                        p_j2k
-                            .m_specific_param
-                            .m_decoder
-                            .m_idx_intersecting_tile_parts as usize,
-                    );
+                    .m_intersecting_tile_parts_offset_storage[p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_idx_intersecting_tile_parts
+                    as usize];
                 p_j2k
                     .m_specific_param
                     .m_decoder
@@ -8037,9 +7982,6 @@ pub fn opj_j2k_set_decoded_components(
         decoder
             .m_comps_indices_to_decode_storage
             .extend_from_slice(comps_indices);
-        decoder.m_comps_indices_to_decode = decoder.m_comps_indices_to_decode_storage.as_mut_ptr();
-    } else {
-        decoder.m_comps_indices_to_decode = core::ptr::null_mut();
     }
     decoder.m_numcomps_to_decode = comps_indices.len() as u32;
 
@@ -9373,10 +9315,6 @@ pub fn opj_j2k_decode_tiles(
             .m_decoder
             .m_intersecting_tile_parts_offset_storage
             .clear();
-        p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_intersecting_tile_parts_offset = core::ptr::null_mut();
 
         if !(p_j2k.m_specific_param.m_decoder.m_start_tile_x == 0
             && p_j2k.m_specific_param.m_decoder.m_start_tile_y == 0
@@ -9420,14 +9358,6 @@ pub fn opj_j2k_decode_tiles(
                     .m_decoder
                     .m_intersecting_tile_parts_offset_storage
                     .resize(m_num_intersecting_tile_parts as usize, 0);
-                p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_intersecting_tile_parts_offset = p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_intersecting_tile_parts_offset_storage
-                    .as_mut_ptr();
                 let mut idx = 0u32;
                 j = p_j2k.m_specific_param.m_decoder.m_start_tile_y;
                 while j < p_j2k.m_specific_param.m_decoder.m_end_tile_y {
@@ -9439,11 +9369,11 @@ pub fn opj_j2k_decode_tiles(
                         while k < (*tile_index).nb_tps {
                             let next_tp_sot_pos =
                                 (*(*tile_index).tp_index.add(k as usize)).start_pos;
-                            *p_j2k
+                            p_j2k
                                 .m_specific_param
                                 .m_decoder
-                                .m_intersecting_tile_parts_offset
-                                .add(idx as usize) = next_tp_sot_pos;
+                                .m_intersecting_tile_parts_offset_storage[idx as usize] =
+                                next_tp_sot_pos;
                             idx += 1;
                             k += 1;
                         }
@@ -9457,16 +9387,12 @@ pub fn opj_j2k_decode_tiles(
                     .m_decoder
                     .m_num_intersecting_tile_parts = idx;
 
-                let offsets = core::slice::from_raw_parts_mut(
-                    p_j2k
-                        .m_specific_param
-                        .m_decoder
-                        .m_intersecting_tile_parts_offset,
-                    p_j2k
-                        .m_specific_param
-                        .m_decoder
-                        .m_num_intersecting_tile_parts as usize,
-                );
+                let l_num =
+                    p_j2k.m_specific_param.m_decoder.m_num_intersecting_tile_parts as usize;
+                let offsets = &mut p_j2k
+                    .m_specific_param
+                    .m_decoder
+                    .m_intersecting_tile_parts_offset_storage[..l_num];
                 offsets.sort_by(|a, b| match compare_off_t(a, b) {
                     x if x < 0 => core::cmp::Ordering::Less,
                     0 => core::cmp::Ordering::Equal,
@@ -10533,7 +10459,7 @@ pub fn opj_j2k_setup_header_writing(p_j2k: &mut opj_j2k) {
         .unwrap()
         .add(J2kWriteRegions);
 
-    if !p_j2k.m_cp.comment.is_null() {
+    if !p_j2k.m_cp.comment_storage.is_empty() {
         p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteCom);
     }
 
