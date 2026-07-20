@@ -56,8 +56,8 @@ pub struct opj_jp2_cdef_info {
 #[derive(Clone, Debug, Default)]
 /// JP2 channel-definition box payload.
 pub struct opj_jp2_cdef {
-    /// C type: `opj_jp2_cdef_info_t *`
-    pub info: *mut opj_jp2_cdef_info,
+    /// Channel-definition entries, owned directly (the C `info` raw pointer
+    /// aliased this Vec, so it was removed).
     pub info_storage: Vec<opj_jp2_cdef_info>,
     /// C type: `u16`
     pub n: u16,
@@ -78,17 +78,14 @@ pub struct opj_jp2_cmap_comp {
 #[derive(Clone, Debug, Default)]
 /// JP2 palette box state including palette entries and component mappings.
 pub struct opj_jp2_pclr {
-    /// C type: `u32 *`
-    pub entries: *mut u32,
+    /// Palette entries, owned directly (aliasing raw pointer removed).
     pub entries_storage: Vec<u32>,
-    /// C type: `u8 *`
-    pub channel_sign: *mut u8,
+    /// Per-channel sign flags, owned directly (aliasing raw pointer removed).
     pub channel_sign_storage: Vec<u8>,
-    /// C type: `u8 *`
-    pub channel_size: *mut u8,
+    /// Per-channel bit depths, owned directly (aliasing raw pointer removed).
     pub channel_size_storage: Vec<u8>,
-    /// C type: `opj_jp2_cmap_comp_t *`
-    pub cmap: *mut opj_jp2_cmap_comp,
+    /// Component mappings, owned directly (aliasing raw pointer removed).
+    /// Empty until a CMAP box has been read.
     pub cmap_storage: Vec<opj_jp2_cmap_comp>,
     /// C type: `u16`
     pub nr_entries: u16,
@@ -99,8 +96,9 @@ pub struct opj_jp2_pclr {
 #[derive(Clone, Debug, Default)]
 /// JP2 color metadata collected from COLR, CDEF, PCLR, and CMAP boxes.
 pub struct opj_jp2_color {
-    /// C type: `u8 *`
-    pub icc_profile_buf: *mut u8,
+    /// ICC profile bytes, owned directly. Non-empty exactly when a COLR box
+    /// with a profile has been read (the C `icc_profile_buf` raw pointer that
+    /// aliased this Vec was removed).
     pub icc_profile_storage: Vec<u8>,
     /// C type: `u32`
     pub icc_profile_len: u32,
@@ -161,11 +159,10 @@ pub struct opj_jp2 {
     pub minversion: u32,
     /// C type: `u32`
     pub numcl: u32,
-    /// C type: `u32 *`
-    pub cl: *mut u32,
+    /// Compatibility list, owned directly (aliasing raw pointer removed).
     pub cl_storage: Vec<u32>,
-    /// C type: `opj_jp2_comps_t *`
-    pub comps: *mut opj_jp2_comps,
+    /// Per-component metadata, owned directly (aliasing raw pointer removed).
+    /// Empty until the IHDR box has been read.
     pub comps_storage: Vec<opj_jp2_comps>,
     /// C type: `i64`
     pub j2k_codestream_offset: i64,
@@ -325,7 +322,7 @@ pub fn opj_jp2_read_ihdr(
 ) -> bool {
     let p_image_header_size = p_image_header_data.len() as u32;
 
-    if !jp2.comps.is_null() {
+    if !jp2.comps_storage.is_empty() {
         p_manager.emit(
             event::EventKind::Warning,
             "Ignoring ihdr box. First ihdr box already read",
@@ -366,7 +363,6 @@ pub fn opj_jp2_read_ihdr(
 
     jp2.comps_storage
         .resize(jp2.numcomps as usize, opj_jp2_comps::default());
-    jp2.comps = jp2.comps_storage.as_mut_ptr();
 
     jp2.bpc = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 1);
     offset += 1;
@@ -564,7 +560,7 @@ pub fn opj_jp2_check_color(
         let mut nr_channels = image.numcomps;
 
         if let Some(pclr) = color.jp2_pclr.as_ref() {
-            if !pclr.cmap.is_null() {
+            if !pclr.cmap_storage.is_empty() {
                 nr_channels = pclr.nr_channels as u32;
             }
         }
@@ -597,7 +593,7 @@ pub fn opj_jp2_check_color(
     }
 
     if let Some(pclr) = color.jp2_pclr.as_mut() {
-        if pclr.cmap.is_null() {
+        if pclr.cmap_storage.is_empty() {
             return true;
         }
         let nr_channels = pclr.nr_channels as usize;
@@ -682,15 +678,15 @@ pub fn opj_jp2_apply_pclr(
     unsafe {
         let image = image as *mut openjpeg::opj_image;
         let pclr = color.jp2_pclr.as_ref().unwrap();
-        let channel_size = pclr.channel_size;
-        let channel_sign = pclr.channel_sign;
-        let entries = pclr.entries;
-        let cmap = pclr.cmap;
+        let channel_size = &pclr.channel_size_storage;
+        let channel_sign = &pclr.channel_sign_storage;
+        let entries = &pclr.entries_storage;
+        let cmap = &pclr.cmap_storage;
         let nr_channels = pclr.nr_channels as u16;
 
         let mut i = 0u16;
         while i < nr_channels {
-            let cmp = (*cmap.add(i as usize)).cmp;
+            let cmp = cmap[i as usize].cmp;
             let comps = (*image).comps;
             if (*comps.add(cmp as usize)).data.is_null() {
                 p_manager.emit(
@@ -709,14 +705,14 @@ pub fn opj_jp2_apply_pclr(
 
         i = 0;
         while i < nr_channels {
-            let pcol = (*cmap.add(i as usize)).pcol as u16;
-            let cmp = (*cmap.add(i as usize)).cmp;
-            let dst_index = if (*cmap.add(i as usize)).mtyp == 0 {
+            let pcol = cmap[i as usize].pcol as u16;
+            let cmp = cmap[i as usize].cmp;
+            let dst_index = if cmap[i as usize].mtyp == 0 {
                 i
             } else {
                 pcol
             };
-            if (*cmap.add(i as usize)).mtyp == 0 {
+            if cmap[i as usize].mtyp == 0 {
                 new_components[i as usize] = old_components[cmp as usize].clone();
             } else {
                 new_components[dst_index as usize] = old_components[cmp as usize].clone();
@@ -736,21 +732,21 @@ pub fn opj_jp2_apply_pclr(
             };
             comp.data_storage = vec![0; samples];
             comp.data = comp.data_storage.as_mut_ptr();
-            comp.prec = *channel_size.add(i as usize) as u32;
-            comp.sgnd = *channel_sign.add(i as usize) as u32;
+            comp.prec = channel_size[i as usize] as u32;
+            comp.sgnd = channel_sign[i as usize] as u32;
             i += 1;
         }
 
         let top_k = pclr.nr_entries as i32 - 1;
         i = 0;
         while i < nr_channels {
-            let cmp = (*cmap.add(i as usize)).cmp;
-            let pcol = (*cmap.add(i as usize)).pcol as u16;
+            let cmp = cmap[i as usize].cmp;
+            let pcol = cmap[i as usize].pcol as u16;
             let old_comp = &old_components[cmp as usize];
             let src = old_comp.data;
             let max = new_components[i as usize].w * new_components[i as usize].h;
 
-            if (*cmap.add(i as usize)).mtyp == 0 {
+            if cmap[i as usize].mtyp == 0 {
                 let dst = new_components[i as usize].data;
                 let mut j = 0u32;
                 while j < max {
@@ -776,7 +772,7 @@ pub fn opj_jp2_apply_pclr(
                         k = top_k;
                     }
                     *dst.add(j as usize) =
-                        *entries.add(k as usize * nr_channels as usize + pcol as usize) as i32;
+                        entries[k as usize * nr_channels as usize + pcol as usize] as i32;
                     j += 1;
                 }
             }
@@ -838,12 +834,8 @@ pub fn opj_jp2_read_pclr(
     jp2_pclr
         .channel_sign_storage
         .resize(nr_channels as usize, 0);
-    jp2_pclr.entries = jp2_pclr.entries_storage.as_mut_ptr();
-    jp2_pclr.channel_size = jp2_pclr.channel_size_storage.as_mut_ptr();
-    jp2_pclr.channel_sign = jp2_pclr.channel_sign_storage.as_mut_ptr();
     jp2_pclr.nr_entries = nr_entries;
     jp2_pclr.nr_channels = nr_channels as u8;
-    jp2_pclr.cmap = ptr::null_mut();
 
     for i in 0..nr_channels as usize {
         let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 1);
@@ -886,7 +878,7 @@ pub fn opj_jp2_read_cmap(
         return false;
     };
 
-    if !pclr.cmap.is_null() {
+    if !pclr.cmap_storage.is_empty() {
         p_manager.emit(event::EventKind::Error, "Only one CMAP box is allowed.");
         return false;
     }
@@ -916,7 +908,6 @@ pub fn opj_jp2_read_cmap(
         offset += 1;
     }
 
-    pclr.cmap = pclr.cmap_storage.as_mut_ptr();
     true
 }
 
@@ -1016,7 +1007,6 @@ pub fn opj_jp2_read_cdef(
     let mut cdef = Box::new(opj_jp2_cdef::default());
     cdef.info_storage
         .resize(l_value as usize, opj_jp2_cdef_info::default());
-    cdef.info = cdef.info_storage.as_mut_ptr();
     cdef.n = l_value as u16;
 
     for i in 0..cdef.n as usize {
@@ -1120,7 +1110,6 @@ pub fn opj_jp2_read_colr(
                 icc_profile_storage.extend_from_slice(&value.to_ne_bytes());
             }
             jp2.color.icc_profile_storage = icc_profile_storage;
-            jp2.color.icc_profile_buf = jp2.color.icc_profile_storage.as_mut_ptr();
             jp2.color.icc_profile_len = 0;
         }
         jp2.color.jp2_has_colr = 1;
@@ -1129,7 +1118,6 @@ pub fn opj_jp2_read_colr(
         jp2.color.icc_profile_len = icc_len;
         jp2.color.icc_profile_storage =
             p_colr_header_data[offset..offset + icc_len as usize].to_vec();
-        jp2.color.icc_profile_buf = jp2.color.icc_profile_storage.as_mut_ptr();
         jp2.color.jp2_has_colr = 1;
     } else if jp2.meth > 2 {
         p_manager.emit(
@@ -1153,7 +1141,7 @@ pub fn opj_jp2_apply_color_postprocessing(
         }
 
         if jp2.color.jp2_pclr.is_some() {
-            if jp2.color.jp2_pclr.as_ref().unwrap().cmap.is_null() {
+            if jp2.color.jp2_pclr.as_ref().unwrap().cmap_storage.is_empty() {
                 jp2.color.jp2_pclr.take();
             } else {
                 // Safety: opj_jp2_apply_pclr is still an unsafe function.
@@ -1408,14 +1396,11 @@ pub fn opj_jp2_setup_encoder(
         (*jp2).minversion = 0;
         (*jp2).numcl = 1;
         (*jp2).cl_storage = vec![JP2_JP2];
-        (*jp2).cl = (*jp2).cl_storage.as_mut_ptr();
-        *(*jp2).cl = JP2_JP2;
 
         (*jp2).numcomps = image.numcomps;
         (*jp2)
             .comps_storage
             .resize((*jp2).numcomps as usize, opj_jp2_comps::default());
-        (*jp2).comps = (*jp2).comps_storage.as_mut_ptr();
 
         let comps = image.comps;
         (*jp2).h = image.y1 - image.y0;
@@ -1436,8 +1421,9 @@ pub fn opj_jp2_setup_encoder(
         (*jp2).ipr = 0;
 
         i = 0;
+        let jp2_comps = &mut (*jp2).comps_storage;
         while i < image.numcomps {
-            (*(*jp2).comps.add(i as usize)).bpcc =
+            jp2_comps[i as usize].bpcc =
                 (*comps.add(i as usize)).prec - 1 + ((*comps.add(i as usize)).sgnd << 7);
             i += 1;
         }
@@ -1451,7 +1437,6 @@ pub fn opj_jp2_setup_encoder(
                 image.icc_profile_len as usize,
             )
             .to_vec();
-            (*jp2).color.icc_profile_buf = (*jp2).color.icc_profile_storage.as_mut_ptr();
         } else {
             (*jp2).meth = 1;
             if image.color_space == openjpeg::opj_color_space::Srgb {
@@ -1513,25 +1498,24 @@ pub fn opj_jp2_setup_encoder(
             let mut cdef = Box::new(opj_jp2_cdef::default());
             cdef.info_storage
                 .resize(image.numcomps as usize, opj_jp2_cdef_info::default());
-            cdef.info = cdef.info_storage.as_mut_ptr();
             cdef.n = image.numcomps as u16;
             i = 0;
             while i < color_channels {
-                let info = cdef.info.add(i as usize);
-                (*info).cn = i as u16;
-                (*info).typ = 0;
-                (*info).asoc = (i + 1) as u16;
+                let info = &mut cdef.info_storage[i as usize];
+                info.cn = i as u16;
+                info.typ = 0;
+                info.asoc = (i + 1) as u16;
                 i += 1;
             }
             while i < image.numcomps {
-                let info = cdef.info.add(i as usize);
-                (*info).cn = i as u16;
+                let info = &mut cdef.info_storage[i as usize];
+                info.cn = i as u16;
                 if (*comps.add(i as usize)).alpha != 0 {
-                    (*info).typ = 1;
-                    (*info).asoc = 0;
+                    info.typ = 1;
+                    info.asoc = 0;
                 } else {
-                    (*info).typ = 65535;
-                    (*info).asoc = 65535;
+                    info.typ = 65535;
+                    info.asoc = 65535;
                 }
                 i += 1;
             }
@@ -1986,10 +1970,8 @@ pub fn opj_jp2_read_ftyp(
     jp2.numcl = l_remaining_bytes >> 2;
     if jp2.numcl != 0 {
         jp2.cl_storage.resize(jp2.numcl as usize, 0);
-        jp2.cl = jp2.cl_storage.as_mut_ptr();
     } else {
         jp2.cl_storage.clear();
-        jp2.cl = ptr::null_mut();
     }
 
     for i in 0..jp2.numcl as usize {
@@ -2207,11 +2189,10 @@ pub fn opj_jp2_read_header(
         12 => openjpeg::opj_color_space::Cmyk,
         _ => openjpeg::opj_color_space::Unknown,
     };
-    if !jp2.color.icc_profile_buf.is_null() {
+    if !jp2.color.icc_profile_storage.is_empty() {
         image.icc_profile_len = jp2.color.icc_profile_len;
         image.icc_profile_storage = core::mem::take(&mut jp2.color.icc_profile_storage);
         image.icc_profile_buf = image.icc_profile_storage.as_mut_ptr();
-        jp2.color.icc_profile_buf = ptr::null_mut();
         jp2.color.icc_profile_len = 0;
     }
     Some(image)
@@ -2353,7 +2334,6 @@ pub fn opj_jp2_create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
 
     jp2.j2k.as_ref()?;
 
-    jp2.color.icc_profile_buf = ptr::null_mut();
     jp2.color.icc_profile_len = 0;
     jp2.color.jp2_has_colr = 0;
 
