@@ -171,7 +171,7 @@ pub fn opj_t2_encode_packets(
                     if (*l_current_pi).poc.prg == Unknown {
                         return Err(T2Error::UnknownProgression);
                     }
-                    while pi::opj_pi_next(&mut *l_current_pi) {
+                    while (*l_current_pi).next() {
                         if (*l_current_pi).layno < p_maxlayers {
                             let l_nb_bytes = match opj_t2_encode_packet(
                                 p_tile_no,
@@ -223,7 +223,7 @@ pub fn opj_t2_encode_packets(
                 }
             }
 
-            while pi::opj_pi_next(&mut *l_current_pi) {
+            while (*l_current_pi).next() {
                 if (*l_current_pi).layno < p_maxlayers {
                     let l_nb_bytes = match opj_t2_encode_packet(
                         p_tile_no,
@@ -328,7 +328,7 @@ pub fn opj_t2_decode_packets(
             }
             let mut first_pass_failed = vec![true; (*l_image).numcomps as usize];
 
-            while pi::opj_pi_next(&mut *l_current_pi) {
+            while (*l_current_pi).next() {
                 let mut skip_packet;
 
                 if (*l_current_pi).layno >= (*l_tcp).num_layers_to_decode {

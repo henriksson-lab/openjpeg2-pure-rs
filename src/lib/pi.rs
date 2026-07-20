@@ -90,560 +90,570 @@ pub struct EncodingParameters {
     pub max_res: u32,
 }
 
-/// Original C function: `opj_pi_next_lrcp` (openjpeg/src/lib/openjp2/pi.c:237).
-///
-/// # Safety
-///
-/// `pi` must reference a live packet iterator whose component, resolution, and
-/// include raw views still point into their backing vectors.
-pub fn opj_pi_next_lrcp(pi: &mut PiIterator<'_>) -> bool {
-    let mut index: u32;
+impl PiIterator<'_> {
+    /// Original C function: `opj_pi_next_lrcp` (openjpeg/src/lib/openjp2/pi.c:237).
+    ///
+    /// # Safety
+    ///
+    /// `pi` must reference a live packet iterator whose component, resolution, and
+    /// include raw views still point into their backing vectors.
+    pub fn next_lrcp(&mut self) -> bool {
+        let mut index: u32;
 
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
-        pi.emit(
-            event::EventKind::Error,
-            "opj_pi_next_lrcp(): invalid compno0/compno1",
-        );
-        return false;
-    }
-
-    if !pi.first {
-        pi.precno = pi.precno.wrapping_add(1);
-    } else {
-        pi.first = false;
-    }
-
-    while pi.layno < pi.poc.layno1 {
-        while pi.resno < pi.poc.resno1 {
-            while pi.compno < pi.poc.compno1 {
-                let comp = &pi.comps_storage[pi.compno as usize];
-                if pi.resno >= comp.numresolutions {
-                    pi.compno = pi.compno.wrapping_add(1);
-                    pi.precno = pi.poc.precno0;
-                    continue;
-                }
-                let res = &comp.resolutions_storage[pi.resno as usize];
-                let (pw, ph) = (res.pw, res.ph);
-                if pi.tp_on == 0 {
-                    pi.poc.precno1 = pw.wrapping_mul(ph);
-                }
-                while pi.precno < pi.poc.precno1 {
-                    index = pi.layno * pi.step_l
-                        + pi.resno * pi.step_r
-                        + pi.compno * pi.step_c
-                        + pi.precno * pi.step_p;
-                    if index >= pi.include_size {
-                        pi.emit(event::EventKind::Error, "Invalid access to pi->include");
-                        return false;
-                    }
-                    if pi.include_storage[index as usize] == 0 {
-                        pi.include_storage[index as usize] = 1;
-                        return true;
-                    }
-                    pi.precno = pi.precno.wrapping_add(1);
-                }
-                pi.compno = pi.compno.wrapping_add(1);
-                pi.precno = pi.poc.precno0;
-            }
-            pi.resno = pi.resno.wrapping_add(1);
-            pi.compno = pi.poc.compno0;
-        }
-        pi.layno = pi.layno.wrapping_add(1);
-        pi.resno = pi.poc.resno0;
-    }
-
-    false
-}
-
-/// Original C function: `opj_pi_next_rlcp` (openjpeg/src/lib/openjp2/pi.c:297).
-///
-/// # Safety
-///
-/// `pi` must reference a live packet iterator whose component, resolution, and
-/// include raw views still point into their backing vectors.
-pub fn opj_pi_next_rlcp(pi: &mut PiIterator<'_>) -> bool {
-    let mut index: u32;
-
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
-        pi.emit(
-            event::EventKind::Error,
-            "opj_pi_next_rlcp(): invalid compno0/compno1",
-        );
-        return false;
-    }
-
-    if !pi.first {
-        pi.precno = pi.precno.wrapping_add(1);
-    } else {
-        pi.first = false;
-    }
-
-    while pi.resno < pi.poc.resno1 {
-        while pi.layno < pi.poc.layno1 {
-            while pi.compno < pi.poc.compno1 {
-                let comp = &pi.comps_storage[pi.compno as usize];
-                if pi.resno >= comp.numresolutions {
-                    pi.compno = pi.compno.wrapping_add(1);
-                    pi.precno = pi.poc.precno0;
-                    continue;
-                }
-                let res = &comp.resolutions_storage[pi.resno as usize];
-                let (pw, ph) = (res.pw, res.ph);
-                if pi.tp_on == 0 {
-                    pi.poc.precno1 = pw.wrapping_mul(ph);
-                }
-                while pi.precno < pi.poc.precno1 {
-                    index = pi.layno * pi.step_l
-                        + pi.resno * pi.step_r
-                        + pi.compno * pi.step_c
-                        + pi.precno * pi.step_p;
-                    if index >= pi.include_size {
-                        pi.emit(event::EventKind::Error, "Invalid access to pi->include");
-                        return false;
-                    }
-                    if pi.include_storage[index as usize] == 0 {
-                        pi.include_storage[index as usize] = 1;
-                        return true;
-                    }
-                    pi.precno = pi.precno.wrapping_add(1);
-                }
-                pi.compno = pi.compno.wrapping_add(1);
-                pi.precno = pi.poc.precno0;
-            }
-            pi.layno = pi.layno.wrapping_add(1);
-            pi.compno = pi.poc.compno0;
-        }
-        pi.resno = pi.resno.wrapping_add(1);
-        pi.layno = pi.poc.layno0;
-    }
-
-    false
-}
-
-/// Original C function: `opj_pi_next_rpcl` (openjpeg/src/lib/openjp2/pi.c:350).
-///
-/// # Safety
-///
-/// `pi` must reference a live packet iterator whose component, resolution, and
-/// include raw views still point into their backing vectors.
-pub fn opj_pi_next_rpcl(pi: &mut PiIterator<'_>) -> bool {
-    let mut index: u32;
-
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
-        pi.emit(
-            event::EventKind::Error,
-            "opj_pi_next_rpcl(): invalid compno0/compno1",
-        );
-        return false;
-    }
-
-    if pi.first {
-        pi.first = false;
-        pi.dx = 0;
-        pi.dy = 0;
-        let mut compno = 0;
-        while compno < pi.numcomps {
-            let comp = &pi.comps_storage[compno as usize];
-            let mut resno = 0;
-            while resno < comp.numresolutions {
-                let res = &comp.resolutions_storage[resno as usize];
-                let shift = res.pdx + comp.numresolutions - 1 - resno;
-                if shift < 32 && comp.dx <= u32::MAX / (1u32 << shift) {
-                    let dx = comp.dx * (1u32 << shift);
-                    pi.dx = if pi.dx == 0 { dx } else { pi.dx.min(dx) };
-                }
-                let shift = res.pdy + comp.numresolutions - 1 - resno;
-                if shift < 32 && comp.dy <= u32::MAX / (1u32 << shift) {
-                    let dy = comp.dy * (1u32 << shift);
-                    pi.dy = if pi.dy == 0 { dy } else { pi.dy.min(dy) };
-                }
-                resno += 1;
-            }
-            compno += 1;
-        }
-        if pi.dx == 0 || pi.dy == 0 {
+        if self.poc.compno0 >= self.numcomps || self.poc.compno1 > self.numcomps {
+            self.emit(
+                event::EventKind::Error,
+                "opj_pi_next_lrcp(): invalid compno0/compno1",
+            );
             return false;
         }
-    } else {
-        pi.layno = pi.layno.wrapping_add(1);
-    }
 
-    if pi.tp_on == 0 {
-        pi.poc.ty0 = pi.ty0;
-        pi.poc.tx0 = pi.tx0;
-        pi.poc.ty1 = pi.ty1;
-        pi.poc.tx1 = pi.tx1;
-    }
+        if !self.first {
+            self.precno = self.precno.wrapping_add(1);
+        } else {
+            self.first = false;
+        }
 
-    while pi.resno < pi.poc.resno1 {
-        while pi.y < pi.poc.ty1 {
-            while pi.x < pi.poc.tx1 {
-                while pi.compno < pi.poc.compno1 {
-                    let comp = &pi.comps_storage[pi.compno as usize];
-                    if pi.resno >= comp.numresolutions {
-                        pi.compno = pi.compno.wrapping_add(1);
+        while self.layno < self.poc.layno1 {
+            while self.resno < self.poc.resno1 {
+                while self.compno < self.poc.compno1 {
+                    let comp = &self.comps_storage[self.compno as usize];
+                    if self.resno >= comp.numresolutions {
+                        self.compno = self.compno.wrapping_add(1);
+                        self.precno = self.poc.precno0;
                         continue;
                     }
-                    let res = &comp.resolutions_storage[pi.resno as usize];
-                    let levelno = comp.numresolutions - 1 - pi.resno;
-
-                    if (((comp.dx as u64) << levelno) >> levelno) as u32 != comp.dx
-                        || (((comp.dy as u64) << levelno) >> levelno) as u32 != comp.dy
-                    {
-                        pi.compno = pi.compno.wrapping_add(1);
-                        continue;
+                    let res = &comp.resolutions_storage[self.resno as usize];
+                    let (pw, ph) = (res.pw, res.ph);
+                    if self.tp_on == 0 {
+                        self.poc.precno1 = pw.wrapping_mul(ph);
                     }
-
-                    let trx0 = (pi.tx0 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
-                    let try0 = (pi.ty0 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
-                    let trx1 = (pi.tx1 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
-                    let try1 = (pi.ty1 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
-                    let rpx = res.pdx + levelno;
-                    let rpy = res.pdy + levelno;
-
-                    if (((comp.dx as u64) << rpx) >> rpx) as u32 != comp.dx
-                        || (((comp.dy as u64) << rpy) >> rpy) as u32 != comp.dy
-                    {
-                        pi.compno = pi.compno.wrapping_add(1);
-                        continue;
-                    }
-                    if !((pi.y as u64).is_multiple_of((comp.dy as u64) << rpy)
-                        || (pi.y == pi.ty0
-                            && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
-                    {
-                        pi.compno = pi.compno.wrapping_add(1);
-                        continue;
-                    }
-                    if !((pi.x as u64).is_multiple_of((comp.dx as u64) << rpx)
-                        || (pi.x == pi.tx0
-                            && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
-                    {
-                        pi.compno = pi.compno.wrapping_add(1);
-                        continue;
-                    }
-                    if res.pw == 0 || res.ph == 0 || trx0 == trx1 || try0 == try1 {
-                        pi.compno = pi.compno.wrapping_add(1);
-                        continue;
-                    }
-
-                    let prci = ((pi.x as u64).div_ceil((comp.dx as u64) << levelno) as u32
-                        >> res.pdx)
-                        - (trx0 >> res.pdx);
-                    let prcj = ((pi.y as u64).div_ceil((comp.dy as u64) << levelno) as u32
-                        >> res.pdy)
-                        - (try0 >> res.pdy);
-                    pi.precno = prci + prcj * res.pw;
-                    while pi.layno < pi.poc.layno1 {
-                        index = pi.layno * pi.step_l
-                            + pi.resno * pi.step_r
-                            + pi.compno * pi.step_c
-                            + pi.precno * pi.step_p;
-                        if index >= pi.include_size {
-                            pi.emit(event::EventKind::Error, "Invalid access to pi->include");
+                    while self.precno < self.poc.precno1 {
+                        index = self.layno * self.step_l
+                            + self.resno * self.step_r
+                            + self.compno * self.step_c
+                            + self.precno * self.step_p;
+                        if index >= self.include_size {
+                            self.emit(event::EventKind::Error, "Invalid access to pi->include");
                             return false;
                         }
-                        if pi.include_storage[index as usize] == 0 {
-                            pi.include_storage[index as usize] = 1;
+                        if self.include_storage[index as usize] == 0 {
+                            self.include_storage[index as usize] = 1;
                             return true;
                         }
-                        pi.layno = pi.layno.wrapping_add(1);
+                        self.precno = self.precno.wrapping_add(1);
                     }
-                    pi.layno = pi.poc.layno0;
-                    pi.compno = pi.compno.wrapping_add(1);
+                    self.compno = self.compno.wrapping_add(1);
+                    self.precno = self.poc.precno0;
                 }
-                pi.compno = pi.poc.compno0;
-                pi.x = pi.x.wrapping_add(pi.dx - (pi.x % pi.dx));
+                self.resno = self.resno.wrapping_add(1);
+                self.compno = self.poc.compno0;
             }
-            pi.x = pi.poc.tx0;
-            pi.y = pi.y.wrapping_add(pi.dy - (pi.y % pi.dy));
+            self.layno = self.layno.wrapping_add(1);
+            self.resno = self.poc.resno0;
         }
-        pi.y = pi.poc.ty0;
-        pi.resno = pi.resno.wrapping_add(1);
-    }
 
-    false
+        false
+    }
 }
 
-/// Original C function: `opj_pi_next_pcrl` (openjpeg/src/lib/openjp2/pi.c:485).
-///
-/// # Safety
-///
-/// `pi` must reference a live packet iterator whose component, resolution, and
-/// include raw views still point into their backing vectors.
-pub fn opj_pi_next_pcrl(pi: &mut PiIterator<'_>) -> bool {
-    let mut index: u32;
-    let mut skip_current = 0;
+impl PiIterator<'_> {
+    /// Original C function: `opj_pi_next_rlcp` (openjpeg/src/lib/openjp2/pi.c:297).
+    ///
+    /// # Safety
+    ///
+    /// `pi` must reference a live packet iterator whose component, resolution, and
+    /// include raw views still point into their backing vectors.
+    pub fn next_rlcp(&mut self) -> bool {
+        let mut index: u32;
 
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
-        pi.emit(
-            event::EventKind::Error,
-            "opj_pi_next_pcrl(): invalid compno0/compno1",
-        );
-        return false;
-    }
-
-    if !pi.first {
-        skip_current = 1;
-    } else {
-        pi.first = false;
-        pi.dx = 0;
-        pi.dy = 0;
-        let mut compno = 0u32;
-        while compno < pi.numcomps {
-            let comp = &pi.comps_storage[compno as usize];
-            let mut resno = 0u32;
-            while resno < comp.numresolutions {
-                let res = &comp.resolutions_storage[resno as usize];
-                let shift_x = res.pdx + comp.numresolutions - 1 - resno;
-                if shift_x < 32 && comp.dx <= u32::MAX / (1u32 << shift_x) {
-                    let dx = comp.dx * (1u32 << shift_x);
-                    pi.dx = if pi.dx == 0 { dx } else { pi.dx.min(dx) };
-                }
-                let shift_y = res.pdy + comp.numresolutions - 1 - resno;
-                if shift_y < 32 && comp.dy <= u32::MAX / (1u32 << shift_y) {
-                    let dy = comp.dy * (1u32 << shift_y);
-                    pi.dy = if pi.dy == 0 { dy } else { pi.dy.min(dy) };
-                }
-                resno += 1;
-            }
-            compno += 1;
-        }
-        if pi.dx == 0 || pi.dy == 0 {
+        if self.poc.compno0 >= self.numcomps || self.poc.compno1 > self.numcomps {
+            self.emit(
+                event::EventKind::Error,
+                "opj_pi_next_rlcp(): invalid compno0/compno1",
+            );
             return false;
         }
-        if pi.tp_on == 0 {
-            pi.poc.ty0 = pi.ty0;
-            pi.poc.tx0 = pi.tx0;
-            pi.poc.ty1 = pi.ty1;
-            pi.poc.tx1 = pi.tx1;
+
+        if !self.first {
+            self.precno = self.precno.wrapping_add(1);
+        } else {
+            self.first = false;
         }
-        pi.y = pi.poc.ty0;
-        pi.x = pi.poc.tx0;
-        pi.compno = pi.poc.compno0;
-        pi.resno = pi.poc.resno0;
-        pi.layno = pi.poc.layno0;
-    }
 
-    while pi.y < pi.poc.ty1 {
-        while pi.x < pi.poc.tx1 {
-            while pi.compno < pi.poc.compno1 {
-                let comp = &pi.comps_storage[pi.compno as usize];
-                while pi.resno < pi.poc.resno1.min(comp.numresolutions) {
-                    let res = &comp.resolutions_storage[pi.resno as usize];
-                    let levelno = comp.numresolutions - 1 - pi.resno;
-
-                    if (((comp.dx as u64) << levelno) >> levelno) as u32 != comp.dx
-                        || (((comp.dy as u64) << levelno) >> levelno) as u32 != comp.dy
-                    {
-                        pi.resno = pi.resno.wrapping_add(1);
+        while self.resno < self.poc.resno1 {
+            while self.layno < self.poc.layno1 {
+                while self.compno < self.poc.compno1 {
+                    let comp = &self.comps_storage[self.compno as usize];
+                    if self.resno >= comp.numresolutions {
+                        self.compno = self.compno.wrapping_add(1);
+                        self.precno = self.poc.precno0;
                         continue;
                     }
-
-                    let trx0 = (pi.tx0 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
-                    let try0 = (pi.ty0 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
-                    let trx1 = (pi.tx1 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
-                    let try1 = (pi.ty1 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
-                    let rpx = res.pdx + levelno;
-                    let rpy = res.pdy + levelno;
-
-                    if (((comp.dx as u64) << rpx) >> rpx) as u32 != comp.dx
-                        || (((comp.dy as u64) << rpy) >> rpy) as u32 != comp.dy
-                    {
-                        pi.resno = pi.resno.wrapping_add(1);
-                        continue;
+                    let res = &comp.resolutions_storage[self.resno as usize];
+                    let (pw, ph) = (res.pw, res.ph);
+                    if self.tp_on == 0 {
+                        self.poc.precno1 = pw.wrapping_mul(ph);
                     }
-
-                    if !((pi.y as u64).is_multiple_of((comp.dy as u64) << rpy)
-                        || (pi.y == pi.ty0
-                            && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
-                    {
-                        pi.resno = pi.resno.wrapping_add(1);
-                        continue;
-                    }
-                    if !((pi.x as u64).is_multiple_of((comp.dx as u64) << rpx)
-                        || (pi.x == pi.tx0
-                            && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
-                    {
-                        pi.resno = pi.resno.wrapping_add(1);
-                        continue;
-                    }
-                    if res.pw == 0 || res.ph == 0 || trx0 == trx1 || try0 == try1 {
-                        pi.resno = pi.resno.wrapping_add(1);
-                        continue;
-                    }
-
-                    let prci = ((pi.x as u64).div_ceil((comp.dx as u64) << levelno) as u32
-                        >> res.pdx)
-                        - (trx0 >> res.pdx);
-                    let prcj = ((pi.y as u64).div_ceil((comp.dy as u64) << levelno) as u32
-                        >> res.pdy)
-                        - (try0 >> res.pdy);
-                    pi.precno = prci + prcj * res.pw;
-
-                    while pi.layno < pi.poc.layno1 {
-                        if skip_current != 0 {
-                            skip_current = 0;
-                            pi.layno = pi.layno.wrapping_add(1);
-                            continue;
-                        }
-                        index = pi.layno * pi.step_l
-                            + pi.resno * pi.step_r
-                            + pi.compno * pi.step_c
-                            + pi.precno * pi.step_p;
-                        if index >= pi.include_size {
-                            pi.emit(event::EventKind::Error, "Invalid access to pi->include");
+                    while self.precno < self.poc.precno1 {
+                        index = self.layno * self.step_l
+                            + self.resno * self.step_r
+                            + self.compno * self.step_c
+                            + self.precno * self.step_p;
+                        if index >= self.include_size {
+                            self.emit(event::EventKind::Error, "Invalid access to pi->include");
                             return false;
                         }
-                        if pi.include_storage[index as usize] == 0 {
-                            pi.include_storage[index as usize] = 1;
+                        if self.include_storage[index as usize] == 0 {
+                            self.include_storage[index as usize] = 1;
                             return true;
                         }
-                        pi.layno = pi.layno.wrapping_add(1);
+                        self.precno = self.precno.wrapping_add(1);
                     }
-                    pi.layno = pi.poc.layno0;
-                    pi.resno = pi.resno.wrapping_add(1);
+                    self.compno = self.compno.wrapping_add(1);
+                    self.precno = self.poc.precno0;
                 }
-                pi.resno = pi.poc.resno0;
-                pi.compno = pi.compno.wrapping_add(1);
+                self.layno = self.layno.wrapping_add(1);
+                self.compno = self.poc.compno0;
             }
-            pi.compno = pi.poc.compno0;
-            pi.x = pi.x.wrapping_add(pi.dx - (pi.x % pi.dx));
+            self.resno = self.resno.wrapping_add(1);
+            self.layno = self.poc.layno0;
         }
-        pi.x = pi.poc.tx0;
-        pi.y = pi.y.wrapping_add(pi.dy - (pi.y % pi.dy));
-    }
 
-    false
+        false
+    }
 }
 
-/// Original C function: `opj_pi_next_cprl` (openjpeg/src/lib/openjp2/pi.c:619).
-///
-/// # Safety
-///
-/// `pi` must reference a live packet iterator whose component, resolution, and
-/// include raw views still point into their backing vectors.
-pub fn opj_pi_next_cprl(pi: &mut PiIterator<'_>) -> bool {
-    let mut index: u32;
+impl PiIterator<'_> {
+    /// Original C function: `opj_pi_next_rpcl` (openjpeg/src/lib/openjp2/pi.c:350).
+    ///
+    /// # Safety
+    ///
+    /// `pi` must reference a live packet iterator whose component, resolution, and
+    /// include raw views still point into their backing vectors.
+    pub fn next_rpcl(&mut self) -> bool {
+        let mut index: u32;
 
-    if pi.poc.compno0 >= pi.numcomps || pi.poc.compno1 > pi.numcomps {
-        pi.emit(
-            event::EventKind::Error,
-            "opj_pi_next_cprl(): invalid compno0/compno1",
-        );
-        return false;
-    }
+        if self.poc.compno0 >= self.numcomps || self.poc.compno1 > self.numcomps {
+            self.emit(
+                event::EventKind::Error,
+                "opj_pi_next_rpcl(): invalid compno0/compno1",
+            );
+            return false;
+        }
 
-    if !pi.first {
-        pi.layno = pi.layno.wrapping_add(1);
-    } else {
-        pi.first = false;
-    }
-
-    while pi.compno < pi.poc.compno1 {
-        let comp = &pi.comps_storage[pi.compno as usize];
-        if pi.dx == 0 || pi.dy == 0 {
-            pi.dx = 0;
-            pi.dy = 0;
-            let mut resno = 0;
-            while resno < comp.numresolutions {
-                let res = &comp.resolutions_storage[resno as usize];
-                let shift = res.pdx + comp.numresolutions - 1 - resno;
-                if shift < 32 && comp.dx <= u32::MAX / (1u32 << shift) {
-                    let dx = comp.dx * (1u32 << shift);
-                    pi.dx = if pi.dx == 0 { dx } else { pi.dx.min(dx) };
+        if self.first {
+            self.first = false;
+            self.dx = 0;
+            self.dy = 0;
+            let mut compno = 0;
+            while compno < self.numcomps {
+                let comp = &self.comps_storage[compno as usize];
+                let mut resno = 0;
+                while resno < comp.numresolutions {
+                    let res = &comp.resolutions_storage[resno as usize];
+                    let shift = res.pdx + comp.numresolutions - 1 - resno;
+                    if shift < 32 && comp.dx <= u32::MAX / (1u32 << shift) {
+                        let dx = comp.dx * (1u32 << shift);
+                        self.dx = if self.dx == 0 { dx } else { self.dx.min(dx) };
+                    }
+                    let shift = res.pdy + comp.numresolutions - 1 - resno;
+                    if shift < 32 && comp.dy <= u32::MAX / (1u32 << shift) {
+                        let dy = comp.dy * (1u32 << shift);
+                        self.dy = if self.dy == 0 { dy } else { self.dy.min(dy) };
+                    }
+                    resno += 1;
                 }
-                let shift = res.pdy + comp.numresolutions - 1 - resno;
-                if shift < 32 && comp.dy <= u32::MAX / (1u32 << shift) {
-                    let dy = comp.dy * (1u32 << shift);
-                    pi.dy = if pi.dy == 0 { dy } else { pi.dy.min(dy) };
-                }
-                resno += 1;
+                compno += 1;
             }
-            if pi.dx == 0 || pi.dy == 0 {
+            if self.dx == 0 || self.dy == 0 {
                 return false;
             }
+        } else {
+            self.layno = self.layno.wrapping_add(1);
         }
-        if pi.tp_on == 0 {
-            pi.poc.ty0 = pi.ty0;
-            pi.poc.tx0 = pi.tx0;
-            pi.poc.ty1 = pi.ty1;
-            pi.poc.tx1 = pi.tx1;
-        }
-        while pi.y < pi.poc.ty1 {
-            while pi.x < pi.poc.tx1 {
-                while pi.resno < pi.poc.resno1.min(comp.numresolutions) {
-                    let res = &comp.resolutions_storage[pi.resno as usize];
-                    let levelno = comp.numresolutions - 1 - pi.resno;
-                    if (((comp.dx as u64) << levelno) >> levelno) as u32 != comp.dx
-                        || (((comp.dy as u64) << levelno) >> levelno) as u32 != comp.dy
-                    {
-                        pi.resno = pi.resno.wrapping_add(1);
-                        continue;
-                    }
-                    let trx0 = (pi.tx0 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
-                    let try0 = (pi.ty0 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
-                    let trx1 = (pi.tx1 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
-                    let try1 = (pi.ty1 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
-                    let rpx = res.pdx + levelno;
-                    let rpy = res.pdy + levelno;
-                    if (((comp.dx as u64) << rpx) >> rpx) as u32 != comp.dx
-                        || (((comp.dy as u64) << rpy) >> rpy) as u32 != comp.dy
-                    {
-                        pi.resno = pi.resno.wrapping_add(1);
-                        continue;
-                    }
-                    if !((pi.y as u64).is_multiple_of((comp.dy as u64) << rpy)
-                        || (pi.y == pi.ty0
-                            && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
-                        || !((pi.x as u64).is_multiple_of((comp.dx as u64) << rpx)
-                            || (pi.x == pi.tx0
-                                && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
-                        || res.pw == 0
-                        || res.ph == 0
-                        || trx0 == trx1
-                        || try0 == try1
-                    {
-                        pi.resno = pi.resno.wrapping_add(1);
-                        continue;
-                    }
-                    let prci = ((pi.x as u64).div_ceil((comp.dx as u64) << levelno) as u32
-                        >> res.pdx)
-                        - (trx0 >> res.pdx);
-                    let prcj = ((pi.y as u64).div_ceil((comp.dy as u64) << levelno) as u32
-                        >> res.pdy)
-                        - (try0 >> res.pdy);
-                    pi.precno = prci + prcj * res.pw;
-                    while pi.layno < pi.poc.layno1 {
-                        index = pi.layno * pi.step_l
-                            + pi.resno * pi.step_r
-                            + pi.compno * pi.step_c
-                            + pi.precno * pi.step_p;
-                        if index >= pi.include_size {
-                            pi.emit(event::EventKind::Error, "Invalid access to pi->include");
-                            return false;
-                        }
-                        if pi.include_storage[index as usize] == 0 {
-                            pi.include_storage[index as usize] = 1;
-                            return true;
-                        }
-                        pi.layno = pi.layno.wrapping_add(1);
-                    }
-                    pi.layno = pi.poc.layno0;
-                    pi.resno = pi.resno.wrapping_add(1);
-                }
-                pi.resno = pi.poc.resno0;
-                pi.x = pi.x.wrapping_add(pi.dx - (pi.x % pi.dx));
-            }
-            pi.x = pi.poc.tx0;
-            pi.y = pi.y.wrapping_add(pi.dy - (pi.y % pi.dy));
-        }
-        pi.y = pi.poc.ty0;
-        pi.compno = pi.compno.wrapping_add(1);
-        pi.dx = 0;
-        pi.dy = 0;
-    }
 
-    false
+        if self.tp_on == 0 {
+            self.poc.ty0 = self.ty0;
+            self.poc.tx0 = self.tx0;
+            self.poc.ty1 = self.ty1;
+            self.poc.tx1 = self.tx1;
+        }
+
+        while self.resno < self.poc.resno1 {
+            while self.y < self.poc.ty1 {
+                while self.x < self.poc.tx1 {
+                    while self.compno < self.poc.compno1 {
+                        let comp = &self.comps_storage[self.compno as usize];
+                        if self.resno >= comp.numresolutions {
+                            self.compno = self.compno.wrapping_add(1);
+                            continue;
+                        }
+                        let res = &comp.resolutions_storage[self.resno as usize];
+                        let levelno = comp.numresolutions - 1 - self.resno;
+
+                        if (((comp.dx as u64) << levelno) >> levelno) as u32 != comp.dx
+                            || (((comp.dy as u64) << levelno) >> levelno) as u32 != comp.dy
+                        {
+                            self.compno = self.compno.wrapping_add(1);
+                            continue;
+                        }
+
+                        let trx0 = (self.tx0 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
+                        let try0 = (self.ty0 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
+                        let trx1 = (self.tx1 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
+                        let try1 = (self.ty1 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
+                        let rpx = res.pdx + levelno;
+                        let rpy = res.pdy + levelno;
+
+                        if (((comp.dx as u64) << rpx) >> rpx) as u32 != comp.dx
+                            || (((comp.dy as u64) << rpy) >> rpy) as u32 != comp.dy
+                        {
+                            self.compno = self.compno.wrapping_add(1);
+                            continue;
+                        }
+                        if !((self.y as u64).is_multiple_of((comp.dy as u64) << rpy)
+                            || (self.y == self.ty0
+                                && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
+                        {
+                            self.compno = self.compno.wrapping_add(1);
+                            continue;
+                        }
+                        if !((self.x as u64).is_multiple_of((comp.dx as u64) << rpx)
+                            || (self.x == self.tx0
+                                && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
+                        {
+                            self.compno = self.compno.wrapping_add(1);
+                            continue;
+                        }
+                        if res.pw == 0 || res.ph == 0 || trx0 == trx1 || try0 == try1 {
+                            self.compno = self.compno.wrapping_add(1);
+                            continue;
+                        }
+
+                        let prci = ((self.x as u64).div_ceil((comp.dx as u64) << levelno) as u32
+                            >> res.pdx)
+                            - (trx0 >> res.pdx);
+                        let prcj = ((self.y as u64).div_ceil((comp.dy as u64) << levelno) as u32
+                            >> res.pdy)
+                            - (try0 >> res.pdy);
+                        self.precno = prci + prcj * res.pw;
+                        while self.layno < self.poc.layno1 {
+                            index = self.layno * self.step_l
+                                + self.resno * self.step_r
+                                + self.compno * self.step_c
+                                + self.precno * self.step_p;
+                            if index >= self.include_size {
+                                self.emit(event::EventKind::Error, "Invalid access to pi->include");
+                                return false;
+                            }
+                            if self.include_storage[index as usize] == 0 {
+                                self.include_storage[index as usize] = 1;
+                                return true;
+                            }
+                            self.layno = self.layno.wrapping_add(1);
+                        }
+                        self.layno = self.poc.layno0;
+                        self.compno = self.compno.wrapping_add(1);
+                    }
+                    self.compno = self.poc.compno0;
+                    self.x = self.x.wrapping_add(self.dx - (self.x % self.dx));
+                }
+                self.x = self.poc.tx0;
+                self.y = self.y.wrapping_add(self.dy - (self.y % self.dy));
+            }
+            self.y = self.poc.ty0;
+            self.resno = self.resno.wrapping_add(1);
+        }
+
+        false
+    }
+}
+
+impl PiIterator<'_> {
+    /// Original C function: `opj_pi_next_pcrl` (openjpeg/src/lib/openjp2/pi.c:485).
+    ///
+    /// # Safety
+    ///
+    /// `pi` must reference a live packet iterator whose component, resolution, and
+    /// include raw views still point into their backing vectors.
+    pub fn next_pcrl(&mut self) -> bool {
+        let mut index: u32;
+        let mut skip_current = 0;
+
+        if self.poc.compno0 >= self.numcomps || self.poc.compno1 > self.numcomps {
+            self.emit(
+                event::EventKind::Error,
+                "opj_pi_next_pcrl(): invalid compno0/compno1",
+            );
+            return false;
+        }
+
+        if !self.first {
+            skip_current = 1;
+        } else {
+            self.first = false;
+            self.dx = 0;
+            self.dy = 0;
+            let mut compno = 0u32;
+            while compno < self.numcomps {
+                let comp = &self.comps_storage[compno as usize];
+                let mut resno = 0u32;
+                while resno < comp.numresolutions {
+                    let res = &comp.resolutions_storage[resno as usize];
+                    let shift_x = res.pdx + comp.numresolutions - 1 - resno;
+                    if shift_x < 32 && comp.dx <= u32::MAX / (1u32 << shift_x) {
+                        let dx = comp.dx * (1u32 << shift_x);
+                        self.dx = if self.dx == 0 { dx } else { self.dx.min(dx) };
+                    }
+                    let shift_y = res.pdy + comp.numresolutions - 1 - resno;
+                    if shift_y < 32 && comp.dy <= u32::MAX / (1u32 << shift_y) {
+                        let dy = comp.dy * (1u32 << shift_y);
+                        self.dy = if self.dy == 0 { dy } else { self.dy.min(dy) };
+                    }
+                    resno += 1;
+                }
+                compno += 1;
+            }
+            if self.dx == 0 || self.dy == 0 {
+                return false;
+            }
+            if self.tp_on == 0 {
+                self.poc.ty0 = self.ty0;
+                self.poc.tx0 = self.tx0;
+                self.poc.ty1 = self.ty1;
+                self.poc.tx1 = self.tx1;
+            }
+            self.y = self.poc.ty0;
+            self.x = self.poc.tx0;
+            self.compno = self.poc.compno0;
+            self.resno = self.poc.resno0;
+            self.layno = self.poc.layno0;
+        }
+
+        while self.y < self.poc.ty1 {
+            while self.x < self.poc.tx1 {
+                while self.compno < self.poc.compno1 {
+                    let comp = &self.comps_storage[self.compno as usize];
+                    while self.resno < self.poc.resno1.min(comp.numresolutions) {
+                        let res = &comp.resolutions_storage[self.resno as usize];
+                        let levelno = comp.numresolutions - 1 - self.resno;
+
+                        if (((comp.dx as u64) << levelno) >> levelno) as u32 != comp.dx
+                            || (((comp.dy as u64) << levelno) >> levelno) as u32 != comp.dy
+                        {
+                            self.resno = self.resno.wrapping_add(1);
+                            continue;
+                        }
+
+                        let trx0 = (self.tx0 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
+                        let try0 = (self.ty0 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
+                        let trx1 = (self.tx1 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
+                        let try1 = (self.ty1 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
+                        let rpx = res.pdx + levelno;
+                        let rpy = res.pdy + levelno;
+
+                        if (((comp.dx as u64) << rpx) >> rpx) as u32 != comp.dx
+                            || (((comp.dy as u64) << rpy) >> rpy) as u32 != comp.dy
+                        {
+                            self.resno = self.resno.wrapping_add(1);
+                            continue;
+                        }
+
+                        if !((self.y as u64).is_multiple_of((comp.dy as u64) << rpy)
+                            || (self.y == self.ty0
+                                && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
+                        {
+                            self.resno = self.resno.wrapping_add(1);
+                            continue;
+                        }
+                        if !((self.x as u64).is_multiple_of((comp.dx as u64) << rpx)
+                            || (self.x == self.tx0
+                                && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
+                        {
+                            self.resno = self.resno.wrapping_add(1);
+                            continue;
+                        }
+                        if res.pw == 0 || res.ph == 0 || trx0 == trx1 || try0 == try1 {
+                            self.resno = self.resno.wrapping_add(1);
+                            continue;
+                        }
+
+                        let prci = ((self.x as u64).div_ceil((comp.dx as u64) << levelno) as u32
+                            >> res.pdx)
+                            - (trx0 >> res.pdx);
+                        let prcj = ((self.y as u64).div_ceil((comp.dy as u64) << levelno) as u32
+                            >> res.pdy)
+                            - (try0 >> res.pdy);
+                        self.precno = prci + prcj * res.pw;
+
+                        while self.layno < self.poc.layno1 {
+                            if skip_current != 0 {
+                                skip_current = 0;
+                                self.layno = self.layno.wrapping_add(1);
+                                continue;
+                            }
+                            index = self.layno * self.step_l
+                                + self.resno * self.step_r
+                                + self.compno * self.step_c
+                                + self.precno * self.step_p;
+                            if index >= self.include_size {
+                                self.emit(event::EventKind::Error, "Invalid access to pi->include");
+                                return false;
+                            }
+                            if self.include_storage[index as usize] == 0 {
+                                self.include_storage[index as usize] = 1;
+                                return true;
+                            }
+                            self.layno = self.layno.wrapping_add(1);
+                        }
+                        self.layno = self.poc.layno0;
+                        self.resno = self.resno.wrapping_add(1);
+                    }
+                    self.resno = self.poc.resno0;
+                    self.compno = self.compno.wrapping_add(1);
+                }
+                self.compno = self.poc.compno0;
+                self.x = self.x.wrapping_add(self.dx - (self.x % self.dx));
+            }
+            self.x = self.poc.tx0;
+            self.y = self.y.wrapping_add(self.dy - (self.y % self.dy));
+        }
+
+        false
+    }
+}
+
+impl PiIterator<'_> {
+    /// Original C function: `opj_pi_next_cprl` (openjpeg/src/lib/openjp2/pi.c:619).
+    ///
+    /// # Safety
+    ///
+    /// `pi` must reference a live packet iterator whose component, resolution, and
+    /// include raw views still point into their backing vectors.
+    pub fn next_cprl(&mut self) -> bool {
+        let mut index: u32;
+
+        if self.poc.compno0 >= self.numcomps || self.poc.compno1 > self.numcomps {
+            self.emit(
+                event::EventKind::Error,
+                "opj_pi_next_cprl(): invalid compno0/compno1",
+            );
+            return false;
+        }
+
+        if !self.first {
+            self.layno = self.layno.wrapping_add(1);
+        } else {
+            self.first = false;
+        }
+
+        while self.compno < self.poc.compno1 {
+            let comp = &self.comps_storage[self.compno as usize];
+            if self.dx == 0 || self.dy == 0 {
+                self.dx = 0;
+                self.dy = 0;
+                let mut resno = 0;
+                while resno < comp.numresolutions {
+                    let res = &comp.resolutions_storage[resno as usize];
+                    let shift = res.pdx + comp.numresolutions - 1 - resno;
+                    if shift < 32 && comp.dx <= u32::MAX / (1u32 << shift) {
+                        let dx = comp.dx * (1u32 << shift);
+                        self.dx = if self.dx == 0 { dx } else { self.dx.min(dx) };
+                    }
+                    let shift = res.pdy + comp.numresolutions - 1 - resno;
+                    if shift < 32 && comp.dy <= u32::MAX / (1u32 << shift) {
+                        let dy = comp.dy * (1u32 << shift);
+                        self.dy = if self.dy == 0 { dy } else { self.dy.min(dy) };
+                    }
+                    resno += 1;
+                }
+                if self.dx == 0 || self.dy == 0 {
+                    return false;
+                }
+            }
+            if self.tp_on == 0 {
+                self.poc.ty0 = self.ty0;
+                self.poc.tx0 = self.tx0;
+                self.poc.ty1 = self.ty1;
+                self.poc.tx1 = self.tx1;
+            }
+            while self.y < self.poc.ty1 {
+                while self.x < self.poc.tx1 {
+                    while self.resno < self.poc.resno1.min(comp.numresolutions) {
+                        let res = &comp.resolutions_storage[self.resno as usize];
+                        let levelno = comp.numresolutions - 1 - self.resno;
+                        if (((comp.dx as u64) << levelno) >> levelno) as u32 != comp.dx
+                            || (((comp.dy as u64) << levelno) >> levelno) as u32 != comp.dy
+                        {
+                            self.resno = self.resno.wrapping_add(1);
+                            continue;
+                        }
+                        let trx0 = (self.tx0 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
+                        let try0 = (self.ty0 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
+                        let trx1 = (self.tx1 as u64).div_ceil((comp.dx as u64) << levelno) as u32;
+                        let try1 = (self.ty1 as u64).div_ceil((comp.dy as u64) << levelno) as u32;
+                        let rpx = res.pdx + levelno;
+                        let rpy = res.pdy + levelno;
+                        if (((comp.dx as u64) << rpx) >> rpx) as u32 != comp.dx
+                            || (((comp.dy as u64) << rpy) >> rpy) as u32 != comp.dy
+                        {
+                            self.resno = self.resno.wrapping_add(1);
+                            continue;
+                        }
+                        if !((self.y as u64).is_multiple_of((comp.dy as u64) << rpy)
+                            || (self.y == self.ty0
+                                && !((try0 as u64) << levelno).is_multiple_of(1u64 << rpy)))
+                            || !((self.x as u64).is_multiple_of((comp.dx as u64) << rpx)
+                                || (self.x == self.tx0
+                                    && !((trx0 as u64) << levelno).is_multiple_of(1u64 << rpx)))
+                            || res.pw == 0
+                            || res.ph == 0
+                            || trx0 == trx1
+                            || try0 == try1
+                        {
+                            self.resno = self.resno.wrapping_add(1);
+                            continue;
+                        }
+                        let prci = ((self.x as u64).div_ceil((comp.dx as u64) << levelno) as u32
+                            >> res.pdx)
+                            - (trx0 >> res.pdx);
+                        let prcj = ((self.y as u64).div_ceil((comp.dy as u64) << levelno) as u32
+                            >> res.pdy)
+                            - (try0 >> res.pdy);
+                        self.precno = prci + prcj * res.pw;
+                        while self.layno < self.poc.layno1 {
+                            index = self.layno * self.step_l
+                                + self.resno * self.step_r
+                                + self.compno * self.step_c
+                                + self.precno * self.step_p;
+                            if index >= self.include_size {
+                                self.emit(event::EventKind::Error, "Invalid access to pi->include");
+                                return false;
+                            }
+                            if self.include_storage[index as usize] == 0 {
+                                self.include_storage[index as usize] = 1;
+                                return true;
+                            }
+                            self.layno = self.layno.wrapping_add(1);
+                        }
+                        self.layno = self.poc.layno0;
+                        self.resno = self.resno.wrapping_add(1);
+                    }
+                    self.resno = self.poc.resno0;
+                    self.x = self.x.wrapping_add(self.dx - (self.x % self.dx));
+                }
+                self.x = self.poc.tx0;
+                self.y = self.y.wrapping_add(self.dy - (self.y % self.dy));
+            }
+            self.y = self.poc.ty0;
+            self.compno = self.compno.wrapping_add(1);
+            self.dx = 0;
+            self.dy = 0;
+        }
+
+        false
+    }
 }
 
 /// Original C function: `opj_get_encoding_parameters` (openjpeg/src/lib/openjp2/pi.c:751).
@@ -1561,19 +1571,22 @@ pub fn opj_pi_update_encoding_parameters(
     }
 }
 
-/// Original C function: `opj_pi_next` (openjpeg/src/lib/openjp2/pi.c:2124).
-///
-/// # Safety
-///
-/// `pi` must reference a live packet iterator whose component, resolution, and
-/// include raw views still point into their backing vectors.
-pub fn opj_pi_next(pi: &mut PiIterator<'_>) -> bool {
-    match pi.poc.prg {
-        Lrcp => opj_pi_next_lrcp(pi),
-        Rlcp => opj_pi_next_rlcp(pi),
-        Rpcl => opj_pi_next_rpcl(pi),
-        Pcrl => opj_pi_next_pcrl(pi),
-        Cprl => opj_pi_next_cprl(pi),
-        Unknown => false,
+impl PiIterator<'_> {
+    /// Original C function: `opj_pi_next` (openjpeg/src/lib/openjp2/pi.c:2124).
+    ///
+    /// # Safety
+    ///
+    /// `pi` must reference a live packet iterator whose component, resolution, and
+    /// include raw views still point into their backing vectors.
+    #[allow(clippy::should_implement_trait)]
+    pub fn next(&mut self) -> bool {
+        match self.poc.prg {
+            Lrcp => self.next_lrcp(),
+            Rlcp => self.next_rlcp(),
+            Rpcl => self.next_rpcl(),
+            Pcrl => self.next_pcrl(),
+            Cprl => self.next_cprl(),
+            Unknown => false,
+        }
     }
 }
