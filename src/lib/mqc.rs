@@ -15,37 +15,24 @@ const T1_CTXNO_UNI: u32 = 18;
 /// One MQ arithmetic coder probability-state table entry.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MqcState {
-    /// C type: `u32`
     pub qeval: u32,
-    /// C type: `u32`
     pub mps: u32,
-    /// C type: `struct opj_mqc_state *`
     pub nmps: usize,
-    /// C type: `struct opj_mqc_state *`
     pub nlps: usize,
 }
 
 /// MQ arithmetic coder state for tier-1 code-block coding.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mqc {
-    /// C type: `u32`
     pub c: u32,
-    /// C type: `u32`
     pub a: u32,
-    /// C type: `u32`
     pub ct: u32,
-    /// C type: `u32`
     pub end_of_byte_stream_counter: u32,
-    /// C type: `u8 *`
     pub bp: *mut u8,
-    /// C type: `u8 *`
     pub start: *mut u8,
-    /// C type: `opj_mqc_state_t *`
     pub ctxs: [usize; MQC_NUMCTXS],
-    /// C type: `opj_mqc_state_t *`
     pub curctx: usize,
     pub lut_ctxno_zc_orient: u32,
-    /// C type: `u8[]`
     pub backup: [u8; OPJ_COMMON_CBLK_DATA_EXTRA],
 }
 

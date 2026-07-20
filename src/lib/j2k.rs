@@ -143,9 +143,7 @@ const OPJ_JP2_IND: i32 = 256;
 #[derive(Clone, Copy, Debug, Default)]
 /// Mapping between packet progression enum values and marker strings.
 pub struct j2k_prog_order {
-    /// C type: `OPJ_PROG_ORDER`
     pub enum_prog: openjpeg::opj_prog_order,
-    /// C type: `char[]`
     pub str_prog: &'static str,
 }
 
@@ -175,36 +173,25 @@ struct MarkerHandler {
 #[derive(Clone, Copy, Debug, Default)]
 /// Quantization exponent/mantissa pair for one subband.
 pub struct opj_stepsize {
-    /// C type: `i32`
     pub expn: i32,
-    /// C type: `i32`
     pub mant: i32,
 }
 
 #[derive(Debug)]
 /// Tile-component coding parameters for one component of one tile.
 pub struct opj_tccp {
-    /// C type: `u32`
     pub csty: u32,
-    /// C type: `u32`
     pub numresolutions: u32,
-    /// C type: `u32`
     pub cblkw: u32,
-    /// C type: `u32`
     pub cblkh: u32,
-    /// C type: `u32`
     pub cblksty: u32,
-    /// C type: `u32`
     pub qmfbid: u32,
-    /// C type: `u32`
     pub qntsty: u32,
     // KEPT: aliases stepsizes_storage, but is read cross-module (tcd.rs, dwt.rs)
     // via the raw pointer; removing it would need changes outside j2k.rs.
     pub stepsizes: *mut opj_stepsize,
     pub stepsizes_storage: Vec<opj_stepsize>,
-    /// C type: `u32`
     pub numgbits: u32,
-    /// C type: `i32`
     pub roishift: i32,
     // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub prcw: *mut u32,
@@ -212,7 +199,6 @@ pub struct opj_tccp {
     // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub prch: *mut u32,
     pub prch_storage: Vec<u32>,
-    /// C type: `i32`
     pub m_dc_level_shift: i32,
 }
 
@@ -275,17 +261,13 @@ impl Clone for opj_tccp {
 #[derive(Debug, Default)]
 /// Multi-component transform array payload.
 pub struct opj_mct_data {
-    /// C type: `J2K_MCT_ELEMENT_TYPE`
     pub m_element_type: u8,
-    /// C type: `J2K_MCT_ARRAY_TYPE`
     pub m_array_type: u8,
-    /// C type: `u32`
     pub m_index: u32,
     // KEPT: MCT payload pointer; referenced through raw pointers held in
     // mcc-record decorrelation/offset arrays and read during encode.
     pub m_data: *mut u8,
     pub m_data_storage: Vec<u8>,
-    /// C type: `u32`
     pub m_data_size: u32,
 }
 
@@ -309,16 +291,13 @@ impl Clone for opj_mct_data {
 #[derive(Clone, Copy, Debug, Default)]
 /// Simple MCC decorrelation record linking transform and offset arrays.
 pub struct opj_simple_mcc_decorrelation_data {
-    /// C type: `u32`
     pub m_index: u32,
-    /// C type: `u32`
     pub m_nb_comps: u32,
     // KEPT: points INTO the tcp's m_mct_records array (not its own storage);
     // relocated via offset arithmetic in Clone. No _storage sibling to own it.
     pub m_decorrelation_array: *mut opj_mct_data,
     // KEPT: points INTO the tcp's m_mct_records array; see m_decorrelation_array.
     pub m_offset_array: *mut opj_mct_data,
-    /// C type: `OPJ_BITFIELD`
     pub m_is_irreversible: bool,
 }
 
@@ -328,30 +307,20 @@ pub struct opj_ppx_struct {
     // KEPT: points INTO the parent's ppm/ppt_marker_data_storage (Vec<Vec<u8>>);
     // it has no _storage sibling of its own.
     pub m_data: *mut u8,
-    /// C type: `u32`
     pub m_data_size: u32,
 }
 
 #[derive(Debug)]
 /// Tile coding parameters shared by encoder and decoder paths.
 pub struct opj_tcp {
-    /// C type: `u32`
     pub csty: u32,
-    /// C type: `OPJ_PROG_ORDER`
     pub prg: openjpeg::opj_prog_order,
-    /// C type: `u32`
     pub numlayers: u32,
-    /// C type: `u32`
     pub num_layers_to_decode: u32,
-    /// C type: `u32`
     pub mct: u32,
-    /// C type: `f32[]`
     pub rates: [f32; 100],
-    /// C type: `u32`
     pub numpocs: u32,
-    /// C type: `opj_poc_t[]`
     pub pocs: [openjpeg::opj_poc; J2K_MAX_POCS as usize],
-    /// C type: `u32`
     pub ppt_markers_count: u32,
     pub ppt_markers_storage: Vec<opj_ppx_struct>,
     pub ppt_marker_data_storage: Vec<Vec<u8>>,
@@ -363,24 +332,18 @@ pub struct opj_tcp {
     /// identity against `ppt_data` in Clone. Aliases `ppt_buffer_storage`.
     pub ppt_buffer: *mut u8,
     pub ppt_buffer_storage: Vec<u8>,
-    /// C type: `u32`
     pub ppt_data_size: u32,
-    /// C type: `u32`
     pub ppt_len: u32,
-    /// C type: `f32[]`
     pub distoratio: [f32; 100],
     // KEPT: read cross-module (t2.rs, pi.rs, tcd.rs, t1.rs) via the raw pointer.
     pub tccps: *mut opj_tccp,
     pub tccps_storage: Vec<opj_tccp>,
-    /// C type: `i32`
     pub m_current_tile_part_number: i32,
-    /// C type: `u32`
     pub m_nb_tile_parts: u32,
     // KEPT: decoded tile-data buffer; aliases m_data_storage but is handed off
     // by raw pointer to the tile decoder across module boundaries.
     pub m_data: *mut u8,
     pub m_data_storage: Vec<u8>,
-    /// C type: `u32`
     pub m_data_size: u32,
     // KEPT: read cross-module (tcd.rs, t1.rs) via the raw pointer.
     pub mct_norms: *mut f64,
@@ -396,23 +359,16 @@ pub struct opj_tcp {
     // pointer identity must be preserved. Removing it would break that math.
     pub m_mct_records: *mut opj_mct_data,
     pub m_mct_records_storage: Vec<opj_mct_data>,
-    /// C type: `u32`
     pub m_nb_mct_records: u32,
-    /// C type: `u32`
     pub m_nb_max_mct_records: u32,
     // KEPT: aliases m_mcc_records_storage but is iterated via .add()/pointer
     // arithmetic during encode; kept for parity with the offset-based logic.
     pub m_mcc_records: *mut opj_simple_mcc_decorrelation_data,
     pub m_mcc_records_storage: Vec<opj_simple_mcc_decorrelation_data>,
-    /// C type: `u32`
     pub m_nb_mcc_records: u32,
-    /// C type: `u32`
     pub m_nb_max_mcc_records: u32,
-    /// C type: `OPJ_BITFIELD`
     pub cod: bool,
-    /// C type: `OPJ_BITFIELD`
     pub ppt: bool,
-    /// C type: `OPJ_BITFIELD`
     pub poc: bool,
 }
 
@@ -587,119 +543,87 @@ impl Clone for opj_tcp {
 #[derive(Clone, Debug, Default)]
 /// Encoder-only coding parameters stored in the coding-parameter union.
 pub struct opj_encoding_param {
-    /// C type: `u32`
     pub m_max_comp_size: u32,
-    /// C type: `i32`
     pub m_tp_pos: i32,
     // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub m_matrice: *mut i32,
     pub m_matrice_storage: Vec<i32>,
-    /// C type: `u8`
     pub m_tp_flag: u8,
-    /// C type: `J2K_QUALITY_LAYER_ALLOCATION_STRATEGY`
     pub m_quality_layer_alloc_strategy: QualityLayerAllocationStrategy,
-    /// C type: `OPJ_BITFIELD`
     pub m_tp_on: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Decoder-only reduction and layer selection parameters.
 pub struct opj_decoding_param {
-    /// C type: `u32`
     pub m_reduce: u32,
-    /// C type: `u32`
     pub m_layer: u32,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Rust representation of the coding-parameter encoder/decoder union.
 pub struct opj_cp_specific_param {
-    /// C type: `opj_decoding_param_t m_dec`
     pub m_dec: opj_decoding_param,
-    /// C type: `opj_encoding_param_t m_enc`
     pub m_enc: opj_encoding_param,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Codestream coding parameters and tile coding parameter table.
 pub struct opj_cp {
-    /// C type: `u16`
     pub rsiz: u16,
-    /// C type: `u32`
     pub tx0: u32,
-    /// C type: `u32`
     pub ty0: u32,
-    /// C type: `u32`
     pub tdx: u32,
-    /// C type: `u32`
     pub tdy: u32,
     /// Comment bytes (NUL-terminated, C convention). Owned directly; the COM
     /// marker writer reads from this Vec.
     pub comment_storage: Vec<u8>,
-    /// C type: `u32`
     pub tw: u32,
-    /// C type: `u32`
     pub th: u32,
-    /// C type: `u32`
     pub ppm_markers_count: u32,
     pub ppm_markers_storage: Vec<opj_ppx_struct>,
     pub ppm_marker_data_storage: Vec<Vec<u8>>,
     /// KEPT: read cursor pointing into `ppm_buffer_storage`; advanced through
     /// the merged buffer during decode, so it is not a plain alias of a Vec.
     pub ppm_data: *mut u8,
-    /// C type: `u32`
     pub ppm_len: u32,
-    /// C type: `u32`
     pub ppm_data_read: u32,
     /// KEPT: read cursor into `ppm_buffer_storage`, advanced during decode.
     pub ppm_data_current: *mut u8,
     pub ppm_buffer_storage: Vec<u8>,
     /// KEPT: saved start pointer into `ppm_buffer_storage` (for reset).
     pub ppm_data_first: *mut u8,
-    /// C type: `u32`
     pub ppm_data_size: u32,
-    /// C type: `i32`
     pub ppm_store: i32,
-    /// C type: `i32`
     pub ppm_previous: i32,
     // KEPT: read cross-module (t2.rs, pi.rs, tcd.rs) via the raw pointer.
     pub tcps: *mut opj_tcp,
     pub tcps_storage: Vec<opj_tcp>,
-    /// C type: `union { opj_decoding_param_t m_dec; opj_encoding_param_t m_enc; }`
     pub m_specific_param: opj_cp_specific_param,
-    /// C type: `OPJ_BOOL`
     pub strict: bool,
-    /// C type: `OPJ_BITFIELD`
     pub ppm: bool,
-    /// C type: `OPJ_BITFIELD`
     pub m_is_decoder: bool,
-    /// C type: `OPJ_BITFIELD`
     pub allow_different_bit_depth_sign: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 /// One TLM marker tile-part length entry.
 pub struct opj_j2k_tlm_tile_part_info {
-    /// C type: `u16`
     pub m_tile_index: u16,
-    /// C type: `u32`
     pub m_length: u32,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Parsed TLM marker table for tile-part indexing.
 pub struct opj_j2k_tlm_info {
-    /// C type: `u32`
     pub m_entries_count: u32,
     pub m_tile_part_infos_storage: Vec<opj_j2k_tlm_tile_part_info>,
-    /// C type: `OPJ_BOOL`
     pub m_is_invalid: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Decoder-specific mutable J2K state.
 pub struct opj_j2k_dec {
-    /// C type: `u32`
     pub m_state: u32,
     /// Default tile-coding parameters owned by the decoder.
     m_default_tcp_storage: Option<Box<opj_tcp>>,
@@ -710,126 +634,83 @@ pub struct opj_j2k_dec {
     // for now to keep this change byte-exact and contained.
     pub m_header_data: *mut u8,
     pub m_header_data_storage: Vec<u8>,
-    /// C type: `u32`
     pub m_header_data_size: u32,
-    /// C type: `u32`
     pub m_sot_length: u32,
-    /// C type: `u32`
     pub m_start_tile_x: u32,
-    /// C type: `u32`
     pub m_start_tile_y: u32,
-    /// C type: `u32`
     pub m_end_tile_x: u32,
-    /// C type: `u32`
     pub m_end_tile_y: u32,
-    /// C type: `i32`
     pub m_tile_ind_to_dec: i32,
-    /// C type: `i64`
     pub m_last_sot_read_pos: i64,
-    /// C type: `OPJ_BOOL`
     pub m_last_tile_part: bool,
-    /// C type: `u32`
     pub m_numcomps_to_decode: u32,
     pub m_comps_indices_to_decode_storage: Vec<u32>,
-    /// C type: `opj_j2k_tlm_info_t`
     pub m_tlm: opj_j2k_tlm_info,
-    /// C type: `u32`
     pub m_idx_intersecting_tile_parts: u32,
-    /// C type: `u32`
     pub m_num_intersecting_tile_parts: u32,
     /// Sorted tile-part SOT offsets. Owned directly; indexed/sliced in place.
     pub m_intersecting_tile_parts_offset_storage: Vec<i64>,
-    /// C type: `OPJ_BITFIELD`
     pub m_can_decode: bool,
-    /// C type: `OPJ_BITFIELD`
     pub m_discard_tiles: bool,
-    /// C type: `OPJ_BITFIELD`
     pub m_skip_data: bool,
-    /// C type: `OPJ_BITFIELD`
     pub m_nb_tile_parts_correction_checked: bool,
-    /// C type: `OPJ_BITFIELD`
     pub m_nb_tile_parts_correction: bool,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Encoder-specific mutable J2K state.
 pub struct opj_j2k_enc {
-    /// C type: `u32`
     pub m_current_poc_tile_part_number: u32,
-    /// C type: `u32`
     pub m_current_tile_part_number: u32,
-    /// C type: `OPJ_BOOL`
     pub m_tlm: bool,
-    /// C type: `OPJ_BOOL`
     pub m_ttlmi_is_byte: bool,
-    /// C type: `i64`
     pub m_tlm_start: i64,
     pub m_tlm_sot_offsets_storage: Vec<u8>,
     /// Byte offset of the write cursor into `m_tlm_sot_offsets_storage`
     /// (was `u8 *` in C; the base pointer + `offset_from` collapse to this index).
     pub m_tlm_sot_offsets_current: usize,
-    /// C type: `u32`
     pub m_total_tile_parts: u32,
-    /// C type: `u8 *`
     /// Scratch buffer holding the current encoded tile before it is streamed
     /// out. Owned directly (no aliasing raw pointer).
     pub m_encoded_tile_data_storage: Vec<u8>,
-    /// C type: `u32`
     pub m_encoded_tile_size: u32,
     /// Encoder header-marker scratch buffer. Owned directly; writers slice this
     /// Vec (or move it out with mem::take when they also need `&mut p_j2k`).
     pub m_header_tile_data_storage: Vec<u8>,
-    /// C type: `u32`
     pub m_header_tile_data_size: u32,
-    /// C type: `OPJ_BOOL`
     pub m_plt: bool,
-    /// C type: `u32`
     pub m_reserved_bytes_for_plt: u32,
-    /// C type: `u32`
     pub m_nb_comps: u32,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Rust representation of the J2K encoder/decoder state union.
 pub struct opj_j2k_specific_param {
-    /// C type: `opj_j2k_dec_t m_decoder`
     pub m_decoder: opj_j2k_dec,
-    /// C type: `opj_j2k_enc_t m_encoder`
     pub m_encoder: opj_j2k_enc,
 }
 
 #[derive(Default)]
 /// Top-level J2K codec state for raw codestream encode/decode.
 pub struct opj_j2k {
-    /// C type: `OPJ_BOOL`
     pub m_is_decoder: bool,
-    /// C type: `union { opj_j2k_dec_t m_decoder; opj_j2k_enc_t m_encoder; }`
     pub m_specific_param: opj_j2k_specific_param,
     /// Private image metadata and component storage owned by the codec.
     m_private_image_storage: Option<Box<openjpeg::opj_image>>,
     /// Output image assembled during decode before moving data to the caller image.
     m_output_image_storage: Option<Box<openjpeg::opj_image>>,
-    /// C type: `opj_cp_t`
     pub m_cp: opj_cp,
-    /// C type: `opj_procedure_list_t *`
     pub m_procedure_list: Option<function_list::ProcedureList<opj_j2k>>,
-    /// C type: `opj_procedure_list_t *`
     pub m_validation_list: Option<function_list::ProcedureList<opj_j2k>>,
-    /// C type: `opj_codestream_index_t *`
     cstr_index: *mut openjpeg::opj_codestream_index,
     /// Owned storage backing the transitional raw `cstr_index` view.
     cstr_index_storage: Option<Box<openjpeg::opj_codestream_index>>,
-    /// C type: `u32`
     pub m_current_tile_number: u32,
     /// Tile coder owned by the codec while encoding or decoding.
     m_tcd_storage: Option<Box<tcd::opj_tcd>>,
-    /// C type: `opj_thread_pool_t *`
     pub m_tp: Option<Box<thread::RustThreadPool>>,
-    /// C type: `u32`
     pub ihdr_w: u32,
-    /// C type: `u32`
     pub ihdr_h: u32,
-    /// C type: `unsigned int`
     pub dump_state: u32,
 }
 
@@ -8831,7 +8712,7 @@ pub fn opj_j2k_dump_mh_index(p_j2k: &opj_j2k, out_stream: &mut dyn Write) {
 
     let _ = writeln!(
         out_stream,
-        "\t Main header start position={}\n\t Main header end position={}",
+        "Main header start position={}, end position={}",
         cstr_index.main_head_start, cstr_index.main_head_end,
     );
 
@@ -9434,7 +9315,7 @@ pub fn opj_j2k_decode_tiles(
 
             p_manager.emit(
                 event::EventKind::Info,
-                "Image data has been updated with tile.\n",
+                "Image data has been updated with tile.",
             );
 
             if p_stream.remaining() == 0
@@ -9580,7 +9461,7 @@ pub fn opj_j2k_decode_one_tile(
 
             p_manager.emit(
                 event::EventKind::Info,
-                "Image data has been updated with tile.\n",
+                "Image data has been updated with tile.",
             );
 
             if l_current_tile_no == l_tile_no_to_dec {

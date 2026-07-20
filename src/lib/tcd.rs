@@ -37,26 +37,18 @@ pub enum TcdError {
 /// One coding pass emitted for an encoded code-block.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct opj_tcd_pass {
-    /// C type: `u32`
     pub rate: u32,
-    /// C type: `f64`
     pub distortiondec: f64,
-    /// C type: `u32`
     pub len: u32,
-    /// C type: `OPJ_BITFIELD`
     pub term: u32,
 }
 
 /// One quality layer entry for an encoded code-block.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct opj_tcd_layer {
-    /// C type: `u32`
     pub numpasses: u32,
-    /// C type: `u32`
     pub len: u32,
-    /// C type: `f64`
     pub disto: f64,
-    /// C type: `u8 *`
     // KEPT: borrowed view into the owning code-block's `data` buffer; no
     // `_storage` sibling of its own.
     pub data: *mut u8,
@@ -65,7 +57,6 @@ pub struct opj_tcd_layer {
 /// Encoder-side code-block state, pass table, and compressed bytes.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_cblk_enc {
-    /// C type: `u8 *`
     // KEPT: aliases `data_storage[1..]` (leading byte reserved), and the `data`
     // field name collides across several structs, so it is not part of the
     // mechanical `_storage` rewrite; `opj_tcd_layer.data` points back into it.
@@ -73,53 +64,35 @@ pub struct opj_tcd_cblk_enc {
     pub data_storage: Vec<u8>,
     pub layers_storage: Vec<opj_tcd_layer>,
     pub passes_storage: Vec<opj_tcd_pass>,
-    /// C type: `i32`
     pub x0: i32,
-    /// C type: `i32`
     pub y0: i32,
-    /// C type: `i32`
     pub x1: i32,
-    /// C type: `i32`
     pub y1: i32,
-    /// C type: `u32`
     pub numbps: u32,
-    /// C type: `u32`
     pub numlenbits: u32,
-    /// C type: `u32`
     pub data_size: u32,
-    /// C type: `u32`
     pub numpasses: u32,
-    /// C type: `u32`
     pub numpassesinlayers: u32,
-    /// C type: `u32`
     pub totalpasses: u32,
 }
 
 /// Borrowed chunk of compressed segment data for decoder-side code-block assembly.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct opj_tcd_seg_data_chunk {
-    /// C type: `u8 *`
     // KEPT: borrows a slice of the incoming compressed codestream; no
     // `_storage` sibling of its own.
     pub data: *mut u8,
-    /// C type: `u32`
     pub len: u32,
 }
 
 /// Decoder segment metadata for one code-block contribution.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct opj_tcd_seg {
-    /// C type: `u32`
     pub len: u32,
-    /// C type: `u32`
     pub numpasses: u32,
-    /// C type: `u32`
     pub real_num_passes: u32,
-    /// C type: `u32`
     pub maxpasses: u32,
-    /// C type: `u32`
     pub numnewpasses: u32,
-    /// C type: `u32`
     pub newlen: u32,
 }
 
@@ -128,39 +101,24 @@ pub struct opj_tcd_seg {
 pub struct opj_tcd_cblk_dec {
     pub segs_storage: Vec<opj_tcd_seg>,
     pub chunks_storage: Vec<opj_tcd_seg_data_chunk>,
-    /// C type: `i32`
     pub x0: i32,
-    /// C type: `i32`
     pub y0: i32,
-    /// C type: `i32`
     pub x1: i32,
-    /// C type: `i32`
     pub y1: i32,
-    /// C type: `u32`
     pub mb: u32,
-    /// C type: `u32`
     pub numbps: u32,
-    /// C type: `u32`
     pub numlenbits: u32,
-    /// C type: `u32`
     pub numnewpasses: u32,
-    /// C type: `u32`
     pub numsegs: u32,
-    /// C type: `u32`
     pub real_num_segs: u32,
-    /// C type: `u32`
     pub m_current_max_segs: u32,
-    /// C type: `u32`
     pub numchunks: u32,
-    /// C type: `u32`
     pub numchunksalloc: u32,
-    /// C type: `i32 *`
     // KEPT: managed in t1.rs, where null-vs-non-null is a live decode-path flag
     // (independent of `decoded_data_storage` being populated) and the pointer is
     // consumed cross-module (t1/dwt/ht_dec), so it is not a pure self-alias.
     pub decoded_data: *mut i32,
     pub decoded_data_storage: Vec<i32>,
-    /// C type: `OPJ_BOOL`
     pub corrupted: bool,
 }
 
@@ -176,153 +134,95 @@ pub enum TcdCblks {
 /// Precinct bounds, code-blocks, and tag trees for inclusion/MSB coding.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_precinct {
-    /// C type: `i32`
     pub x0: i32,
-    /// C type: `i32`
     pub y0: i32,
-    /// C type: `i32`
     pub x1: i32,
-    /// C type: `i32`
     pub y1: i32,
-    /// C type: `u32`
     pub cw: u32,
-    /// C type: `u32`
     pub ch: u32,
-    /// C type: `union {                         /* code-blocks information */ opj_tcd_cblk_enc_t* enc; opj_tcd_cblk_dec_t* dec; void*               blocks; }`
     pub cblks: TcdCblks,
     pub cblks_enc_storage: Vec<opj_tcd_cblk_enc>,
     pub cblks_dec_storage: Vec<opj_tcd_cblk_dec>,
-    /// C type: `u32`
     pub block_size: u32,
-    /// C type: `opj_tgt_tree_t *`
     pub incltree: Option<Box<tgt::TgtTree>>,
-    /// C type: `opj_tgt_tree_t *`
     pub imsbtree: Option<Box<tgt::TgtTree>>,
 }
 
 /// Subband bounds, quantization step, and precinct table.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_band {
-    /// C type: `i32`
     pub x0: i32,
-    /// C type: `i32`
     pub y0: i32,
-    /// C type: `i32`
     pub x1: i32,
-    /// C type: `i32`
     pub y1: i32,
-    /// C type: `u32`
     pub bandno: u32,
     pub precincts_storage: Vec<opj_tcd_precinct>,
-    /// C type: `u32`
     pub precincts_data_size: u32,
-    /// C type: `i32`
     pub numbps: i32,
-    /// C type: `f32`
     pub stepsize: f32,
 }
 
 /// Resolution level geometry and subband array for one tile component.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_resolution {
-    /// C type: `i32`
     pub x0: i32,
-    /// C type: `i32`
     pub y0: i32,
-    /// C type: `i32`
     pub x1: i32,
-    /// C type: `i32`
     pub y1: i32,
-    /// C type: `u32`
     pub pw: u32,
-    /// C type: `u32`
     pub ph: u32,
-    /// C type: `u32`
     pub numbands: u32,
-    /// C type: `opj_tcd_band_t[]`
     pub bands: [opj_tcd_band; 3],
-    /// C type: `u32`
     pub win_x0: u32,
-    /// C type: `u32`
     pub win_y0: u32,
-    /// C type: `u32`
     pub win_x1: u32,
-    /// C type: `u32`
     pub win_y1: u32,
 }
 
 /// Tile-component sample buffer and resolution hierarchy.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_tilecomp {
-    /// C type: `i32`
     pub x0: i32,
-    /// C type: `i32`
     pub y0: i32,
-    /// C type: `i32`
     pub x1: i32,
-    /// C type: `i32`
     pub y1: i32,
-    /// C type: `u32`
     pub compno: u32,
-    /// C type: `u32`
     pub numresolutions: u32,
-    /// C type: `u32`
     pub minimum_num_resolutions: u32,
     pub resolutions_storage: Vec<opj_tcd_resolution>,
-    /// C type: `u32`
     pub resolutions_size: u32,
-    /// C type: `i32 *`
     // KEPT: on the encode path this aliases the source image component's buffer
     // (owns_data == false), not always `data_storage`, so it cannot be replaced
     // by a self-alias to `data_storage`.
     pub data: *mut i32,
     pub data_storage: Vec<i32>,
-    /// C type: `OPJ_BOOL`
     pub owns_data: bool,
-    /// C type: `size_t`
     pub data_size_needed: usize,
-    /// C type: `size_t`
     pub data_size: usize,
-    /// C type: `i32 *`
     // KEPT: null-vs-non-null is a live flag (whole-tile vs reduced window) read
     // and cleared cross-module (dwt/j2k), so it is not a pure self-alias to
     // `data_win_storage`.
     pub data_win: *mut i32,
     pub data_win_storage: Vec<i32>,
-    /// C type: `u32`
     pub win_x0: u32,
-    /// C type: `u32`
     pub win_y0: u32,
-    /// C type: `u32`
     pub win_x1: u32,
-    /// C type: `u32`
     pub win_y1: u32,
-    /// C type: `usize`
     pub numpix: usize,
 }
 
 /// Tile coder representation of one tile and its components.
 #[derive(Clone, Debug)]
 pub struct opj_tcd_tile {
-    /// C type: `i32`
     pub x0: i32,
-    /// C type: `i32`
     pub y0: i32,
-    /// C type: `i32`
     pub x1: i32,
-    /// C type: `i32`
     pub y1: i32,
-    /// C type: `u32`
     pub numcomps: u32,
-    /// C type: `opj_tcd_tilecomp_t *`
     pub comps: Vec<opj_tcd_tilecomp>,
-    /// C type: `usize`
     pub numpix: usize,
-    /// C type: `f64`
     pub distotile: f64,
-    /// C type: `f64[]`
     pub distolayer: [f64; 100],
-    /// C type: `u32`
     pub packno: u32,
 }
 
@@ -346,7 +246,6 @@ impl Default for opj_tcd_tile {
 /// Tile coder image wrapper holding the active tile array.
 #[derive(Debug, Default)]
 pub struct opj_tcd_image {
-    /// C type: `opj_tcd_tile_t *`
     pub tiles: *mut opj_tcd_tile,
     /// Owned storage backing the transitional raw `tiles` view.
     pub tile_storage: Option<Box<opj_tcd_tile>>,
@@ -355,54 +254,33 @@ pub struct opj_tcd_image {
 /// Tile coder state connecting image, coding parameters, tile windows, and workers.
 #[derive(Debug, Default)]
 pub struct opj_tcd {
-    /// C type: `i32`
     pub tp_pos: i32,
-    /// C type: `u32`
     pub tp_num: u32,
-    /// C type: `u32`
     pub cur_tp_num: u32,
-    /// C type: `u32`
     pub cur_totnum_tp: u32,
-    /// C type: `u32`
     pub cur_pino: u32,
-    /// C type: `opj_tcd_image_t *`
     pub tcd_image: *mut opj_tcd_image,
     /// Owned storage backing the transitional raw `tcd_image` view.
     pub tcd_image_storage: Option<Box<opj_tcd_image>>,
-    /// C type: `opj_image_t *`
     pub image: *mut openjpeg::opj_image,
-    /// C type: `opj_cp_t *`
     pub cp: *mut j2k::opj_cp,
-    /// C type: `opj_tcp_t *`
     pub tcp: *mut j2k::opj_tcp,
-    /// C type: `u32`
     pub tcd_tileno: u32,
-    /// C type: `OPJ_BITFIELD`
     pub m_is_decoder: bool,
-    /// C type: `opj_thread_pool_t *`
     pub thread_pool: Option<NonNull<thread::RustThreadPool>>,
-    /// C type: `u32`
     pub win_x0: u32,
-    /// C type: `u32`
     pub win_y0: u32,
-    /// C type: `u32`
     pub win_x1: u32,
-    /// C type: `u32`
     pub win_y1: u32,
-    /// C type: `OPJ_BOOL`
     pub whole_tile_decoding: bool,
-    /// C type: `OPJ_BOOL *`
     pub used_component: Vec<bool>,
 }
 
 /// Packet-length marker information collected during tile encoding.
 #[derive(Debug, Default)]
 pub struct opj_tcd_marker_info {
-    /// C type: `OPJ_BOOL`
     pub need_plt: bool,
-    /// C type: `u32`
     pub packet_count: u32,
-    /// C type: `u32 *`
     pub p_packet_size: Vec<u32>,
 }
 

@@ -7,19 +7,12 @@
 /// Sparse two-dimensional i32 tile buffer split into lazily allocated blocks.
 #[derive(Debug, Default)]
 pub struct SparseArrayInt32 {
-    /// C type: `u32`
     pub width: u32,
-    /// C type: `u32`
     pub height: u32,
-    /// C type: `u32`
     pub block_width: u32,
-    /// C type: `u32`
     pub block_height: u32,
-    /// C type: `u32`
     pub block_count_hor: u32,
-    /// C type: `u32`
     pub block_count_ver: u32,
-    /// C type: `i32 **`
     pub data_blocks: Vec<Option<Vec<i32>>>,
 }
 

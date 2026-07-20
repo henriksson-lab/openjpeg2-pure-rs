@@ -110,29 +110,19 @@ const LUT_SPB: [u8; 256] = [
 /// Tier-1 code-block coder state, sample workspace, flags, and MQ coder.
 #[derive(Clone, Debug, Default)]
 pub struct T1 {
-    /// C type: `opj_mqc_t`
     pub mqc: mqc::Mqc,
-    /// C type: `i32 *`
     pub data: *mut i32,
     pub data_storage: Vec<i32>,
     /// Flag plane. C type: `opj_flag_t *`. Owned directly; the C raw pointer
     /// always aliased this Vec, so slices/base pointers are taken from it.
     pub flags_storage: Vec<opj_flag_t>,
-    /// C type: `u32`
     pub w: u32,
-    /// C type: `u32`
     pub h: u32,
-    /// C type: `u32`
     pub datasize: u32,
-    /// C type: `u32`
     pub flagssize: u32,
-    /// C type: `OPJ_BOOL`
     pub encoder: bool,
-    /// C type: `OPJ_BOOL`
     pub mustuse_cblkdatabuffer: bool,
-    /// C type: `u8 *`
     pub cblkdatabuffer: Vec<u8>,
-    /// C type: `u32`
     pub cblkdatabuffersize: u32,
 }
 
@@ -2019,46 +2009,32 @@ pub fn opj_t1_create(is_encoder: bool) -> Box<T1> {
 /// Thread-pool job for encoding one tier-1 code-block.
 #[derive(Clone, Copy, Debug)]
 pub struct T1CblkEncodeProcessingJob {
-    /// C type: `u32`
     pub compno: u32,
-    /// C type: `u32`
     pub resno: u32,
-    /// C type: `opj_tcd_cblk_enc_t *`
     pub cblk: *mut tcd::opj_tcd_cblk_enc,
     /// Number of components in the enclosing tile.
     pub tile_numcomps: u32,
     /// Shared tile distortion accumulator updated under `mutex`.
     pub tile_distortion: NonNull<f64>,
-    /// C type: `opj_tcd_band_t *`
     pub band: *mut tcd::opj_tcd_band,
-    /// C type: `opj_tcd_tilecomp_t *`
     pub tilec: *mut tcd::opj_tcd_tilecomp,
     /// Quantization filter identifier for this component.
     pub qmfbid: u32,
     /// Code-block style flags for this component.
     pub cblksty: u32,
-    /// C type: `const f64 *`
     pub mct_norms: *const f64,
-    /// C type: `u32`
     pub mct_numcomps: u32,
-    /// C type: `volatile OPJ_BOOL *`
     pub pret: NonNull<bool>,
-    /// C type: `opj_mutex_t *`
     pub mutex: thread::MutexHandle,
 }
 
 /// Thread-pool job for decoding one tier-1 code-block.
 #[derive(Clone, Copy, Debug)]
 pub struct T1CblkDecodeProcessingJob {
-    /// C type: `OPJ_BOOL`
     pub whole_tile_decoding: bool,
-    /// C type: `u32`
     pub resno: u32,
-    /// C type: `opj_tcd_cblk_dec_t *`
     pub cblk: *mut tcd::opj_tcd_cblk_dec,
-    /// C type: `opj_tcd_band_t *`
     pub band: *mut tcd::opj_tcd_band,
-    /// C type: `opj_tcd_tilecomp_t *`
     pub tilec: *mut tcd::opj_tcd_tilecomp,
     /// Code-block style flags for this component.
     pub cblksty: u32,
@@ -2066,15 +2042,10 @@ pub struct T1CblkDecodeProcessingJob {
     pub roishift: i32,
     /// Quantization filter identifier for this component.
     pub qmfbid: u32,
-    /// C type: `OPJ_BOOL`
     pub mustuse_cblkdatabuffer: bool,
-    /// C type: `volatile OPJ_BOOL *`
     pub pret: NonNull<bool>,
-    /// C type: event reporter handle
     pub p_manager: NonNull<dyn event::EventReporter>,
-    /// C type: `opj_mutex_t *`
     pub p_manager_mutex: thread::MutexHandle,
-    /// C type: `OPJ_BOOL`
     pub check_pterm: bool,
 }
 

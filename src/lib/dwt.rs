@@ -58,7 +58,6 @@ const OPJ_DWT_NORMS_REAL: [[f64; 10]; 4] = [
 /// Integer 5-3 wavelet line workspace and split low/high dimensions.
 #[derive(Clone, Debug, Default)]
 pub struct DwtLocal {
-    /// C type: `i32 *`
     ///
     /// KEPT (cannot be replaced by `mem_storage`): this raw pointer does NOT
     /// always alias its own `mem_storage`. In the non-threaded 2D 5-3 paths the
@@ -69,18 +68,14 @@ pub struct DwtLocal {
     /// reason. Only the thread-pool jobs self-alias (`mem = mem_storage.as_mut_ptr()`).
     pub mem: *mut i32,
     pub mem_storage: Vec<i32>,
-    /// C type: `i32`
     pub dn: i32,
-    /// C type: `i32`
     pub sn: i32,
-    /// C type: `i32`
     pub cas: i32,
 }
 
 /// Floating-point 9-7 wavelet vector workspace and active window bounds.
 #[derive(Clone, Debug, Default)]
 pub struct V8DwtLocal {
-    /// C type: `V8 *`
     ///
     /// KEPT (cannot be replaced by `wavelet_storage`): same aliasing shape as
     /// `DwtLocal::mem`. In the non-threaded 9-7 paths the vertical pass reuses
@@ -89,19 +84,12 @@ pub struct V8DwtLocal {
     /// `v.wavelet_storage` is left empty. Only the thread-pool jobs self-alias.
     pub wavelet: *mut V8,
     pub wavelet_storage: Vec<V8>,
-    /// C type: `i32`
     pub dn: i32,
-    /// C type: `i32`
     pub sn: i32,
-    /// C type: `i32`
     pub cas: i32,
-    /// C type: `u32`
     pub win_l_x0: u32,
-    /// C type: `u32`
     pub win_l_x1: u32,
-    /// C type: `u32`
     pub win_h_x0: u32,
-    /// C type: `u32`
     pub win_h_x1: u32,
 }
 

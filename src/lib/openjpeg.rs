@@ -108,204 +108,108 @@ pub struct TileHeader {
 /// Progression-order change record used by JPEG 2000 packet iteration.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct opj_poc {
-    /// C type: `u32`
     pub resno0: u32,
-    /// C type: `u32`
     pub compno0: u32,
-    /// C type: `u32`
     pub layno1: u32,
-    /// C type: `u32`
     pub resno1: u32,
-    /// C type: `u32`
     pub compno1: u32,
-    /// C type: `u32`
     pub layno0: u32,
-    /// C type: `u32`
     pub precno0: u32,
-    /// C type: `u32`
     pub precno1: u32,
-    /// C type: `OPJ_PROG_ORDER`
     pub prg1: opj_prog_order,
-    /// C type: `OPJ_PROG_ORDER`
     pub prg: opj_prog_order,
-    /// C type: `OPJ_CHAR[]`
     pub progorder: [i8; 5],
-    /// C type: `u32`
     pub tile: u32,
-    /// C type: `u32`
     pub tx0: u32,
-    /// C type: `u32`
     pub tx1: u32,
-    /// C type: `u32`
     pub ty0: u32,
-    /// C type: `u32`
     pub ty1: u32,
-    /// C type: `u32`
     pub lay_s: u32,
-    /// C type: `u32`
     pub res_s: u32,
-    /// C type: `u32`
     pub comp_s: u32,
-    /// C type: `u32`
     pub prc_s: u32,
-    /// C type: `u32`
     pub lay_e: u32,
-    /// C type: `u32`
     pub res_e: u32,
-    /// C type: `u32`
     pub comp_e: u32,
-    /// C type: `u32`
     pub prc_e: u32,
-    /// C type: `u32`
     pub tx_s: u32,
-    /// C type: `u32`
     pub tx_e: u32,
-    /// C type: `u32`
     pub ty_s: u32,
-    /// C type: `u32`
     pub ty_e: u32,
-    /// C type: `u32`
     pub dx: u32,
-    /// C type: `u32`
     pub dy: u32,
-    /// C type: `u32`
     pub lay_t: u32,
-    /// C type: `u32`
     pub res_t: u32,
-    /// C type: `u32`
     pub comp_t: u32,
-    /// C type: `u32`
     pub prc_t: u32,
-    /// C type: `u32`
     pub tx0_t: u32,
-    /// C type: `u32`
     pub ty0_t: u32,
 }
 
 #[derive(Clone, Debug)]
 /// Encoder configuration translated from OpenJPEG's compression parameters.
 pub struct opj_cparameters {
-    /// C type: `bool`
     pub tile_size_on: bool,
-    /// C type: `int`
     pub cp_tx0: i32,
-    /// C type: `int`
     pub cp_ty0: i32,
-    /// C type: `int`
     pub cp_tdx: i32,
-    /// C type: `int`
     pub cp_tdy: i32,
-    /// C type: `int`
     pub cp_disto_alloc: bool,
-    /// C type: `int`
     pub cp_fixed_alloc: bool,
-    /// C type: `int`
     pub cp_fixed_quality: bool,
-    /// C type: `int *`
     /// Optional fixed-layer allocation matrix (used only when `cp_fixed_alloc`).
     pub cp_matrice: Option<Vec<i32>>,
-    /// C type: `char *`
     /// Optional codestream comment (COM marker). `None` uses a default.
     pub cp_comment: Option<String>,
-    /// C type: `int`
     pub csty: i32,
-    /// C type: `OPJ_PROG_ORDER`
     pub prog_order: opj_prog_order,
-    /// C type: `opj_poc_t[]`
     pub poc: [opj_poc; 32],
-    /// C type: `u32`
     pub numpocs: u32,
-    /// C type: `int`
     pub tcp_numlayers: i32,
-    /// C type: `float[]`
     pub tcp_rates: [f32; 100],
-    /// C type: `float[]`
     pub tcp_distoratio: [f32; 100],
-    /// C type: `int`
     pub numresolution: i32,
-    /// C type: `int`
     pub cblockw_init: i32,
-    /// C type: `int`
     pub cblockh_init: i32,
-    /// C type: `int`
     pub mode: i32,
-    /// C type: `int`
     pub irreversible: bool,
-    /// C type: `int`
     pub roi_compno: i32,
-    /// C type: `int`
     pub roi_shift: i32,
-    /// C type: `int`
     pub res_spec: i32,
-    /// C type: `int[]`
     pub prcw_init: [i32; OPJ_J2K_MAXRLVLS],
-    /// C type: `int[]`
     pub prch_init: [i32; OPJ_J2K_MAXRLVLS],
-    /// C type: `char[]`
     pub infile: [i8; OPJ_PATH_LEN],
-    /// C type: `char[]`
     pub outfile: [i8; OPJ_PATH_LEN],
-    /// C type: `int`
     pub index_on: bool,
-    /// C type: `char[]`
     pub index: [i8; OPJ_PATH_LEN],
-    /// C type: `int`
     pub image_offset_x0: i32,
-    /// C type: `int`
     pub image_offset_y0: i32,
-    /// C type: `int`
     pub subsampling_dx: i32,
-    /// C type: `int`
     pub subsampling_dy: i32,
-    /// C type: `int`
     pub decod_format: i32,
-    /// C type: `int`
     pub cod_format: i32,
-    /// C type: `bool`
     pub jpwl_epc_on: bool,
-    /// C type: `int`
     pub jpwl_hprot_mh: i32,
-    /// C type: `int[]`
     pub jpwl_hprot_tph_tileno: [i32; JPWL_MAX_NO_TILESPECS],
-    /// C type: `int[]`
     pub jpwl_hprot_tph: [i32; JPWL_MAX_NO_TILESPECS],
-    /// C type: `int[]`
     pub jpwl_pprot_tileno: [i32; JPWL_MAX_NO_PACKSPECS],
-    /// C type: `int[]`
     pub jpwl_pprot_packno: [i32; JPWL_MAX_NO_PACKSPECS],
-    /// C type: `int[]`
     pub jpwl_pprot: [i32; JPWL_MAX_NO_PACKSPECS],
-    /// C type: `int`
     pub jpwl_sens_size: i32,
-    /// C type: `int`
     pub jpwl_sens_addr: i32,
-    /// C type: `int`
     pub jpwl_sens_range: i32,
-    /// C type: `int`
     pub jpwl_sens_mh: i32,
-    /// C type: `int[]`
     pub jpwl_sens_tph_tileno: [i32; JPWL_MAX_NO_TILESPECS],
-    /// C type: `int[]`
     pub jpwl_sens_tph: [i32; JPWL_MAX_NO_TILESPECS],
-    /// C type: `OPJ_CINEMA_MODE`
     pub cp_cinema: i32,
-    /// C type: `int`
     pub max_comp_size: i32,
-    /// C type: `OPJ_RSIZ_CAPABILITIES`
     pub cp_rsiz: i32,
-    /// C type: `char`
     pub tp_on: i8,
-    /// C type: `char`
     pub tp_flag: i8,
-    /// C type: `char`
     pub tcp_mct: i8,
-    /// C type: `bool`
     pub jpip_on: bool,
-    /// C type: `void *`
     pub mct_data_storage: Vec<u8>,
-    /// C type: `int`
     pub max_cs_size: i32,
-    /// C type: `u16`
     pub rsiz: u16,
 }
 
@@ -379,39 +283,22 @@ impl Default for opj_cparameters {
 #[derive(Clone, Copy, Debug)]
 /// Decoder configuration translated from OpenJPEG's decompression parameters.
 pub struct opj_dparameters {
-    /// C type: `u32`
     pub cp_reduce: u32,
-    /// C type: `u32`
     pub cp_layer: u32,
-    /// C type: `char[]`
     pub infile: [i8; OPJ_PATH_LEN],
-    /// C type: `char[]`
     pub outfile: [i8; OPJ_PATH_LEN],
-    /// C type: `int`
     pub decod_format: i32,
-    /// C type: `int`
     pub cod_format: i32,
-    /// C type: `u32`
     pub da_x0: u32,
-    /// C type: `u32`
     pub da_x1: u32,
-    /// C type: `u32`
     pub da_y0: u32,
-    /// C type: `u32`
     pub da_y1: u32,
-    /// C type: `bool`
     pub m_verbose: bool,
-    /// C type: `u32`
     pub tile_index: u32,
-    /// C type: `u32`
     pub nb_tile_to_decode: u32,
-    /// C type: `bool`
     pub jpwl_correct: bool,
-    /// C type: `int`
     pub jpwl_exp_comps: i32,
-    /// C type: `int`
     pub jpwl_max_tiles: i32,
-    /// C type: `unsigned int`
     pub flags: u32,
 }
 
@@ -442,52 +329,32 @@ impl Default for opj_dparameters {
 #[derive(Clone, Debug, Default)]
 /// One image component plane with sampling, precision, and owned sample storage.
 pub struct opj_image_comp {
-    /// C type: `u32`
     pub dx: u32,
-    /// C type: `u32`
     pub dy: u32,
-    /// C type: `u32`
     pub w: u32,
-    /// C type: `u32`
     pub h: u32,
-    /// C type: `u32`
     pub x0: u32,
-    /// C type: `u32`
     pub y0: u32,
-    /// C type: `u32`
     pub prec: u32,
-    /// C type: `OPJ_DEPRECATED_STRUCT_MEMBER(u32`
     pub bpp: u32,
-    /// C type: `u32`
     pub sgnd: u32,
-    /// C type: `u32`
     pub resno_decoded: u32,
-    /// C type: `u32`
     pub factor: u32,
     pub data_storage: Vec<i32>,
-    /// C type: `u16`
     pub alpha: u16,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Decoded or input image buffer with component planes and optional ICC profile.
 pub struct opj_image {
-    /// C type: `u32`
     pub x0: u32,
-    /// C type: `u32`
     pub y0: u32,
-    /// C type: `u32`
     pub x1: u32,
-    /// C type: `u32`
     pub y1: u32,
-    /// C type: `u32`
     pub numcomps: u32,
-    /// C type: `OPJ_COLOR_SPACE`
     pub color_space: opj_color_space,
     pub comps_storage: Vec<opj_image_comp>,
-    /// C type: `u8 *`
     pub icc_profile_storage: Vec<u8>,
-    /// C type: `u32`
     pub icc_profile_len: u32,
 }
 
@@ -520,104 +387,66 @@ pub enum opj_prog_order {
 #[derive(Clone, Copy, Debug, Default)]
 /// Parameters used to create one image component.
 pub struct opj_image_comptparm {
-    /// C type: `u32`
     pub dx: u32,
-    /// C type: `u32`
     pub dy: u32,
-    /// C type: `u32`
     pub w: u32,
-    /// C type: `u32`
     pub h: u32,
-    /// C type: `u32`
     pub x0: u32,
-    /// C type: `u32`
     pub y0: u32,
-    /// C type: `u32`
     pub prec: u32,
-    /// C type: `OPJ_DEPRECATED_STRUCT_MEMBER(u32`
     pub bpp: u32,
-    /// C type: `u32`
     pub sgnd: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Packet index entry recording byte positions and distortion contribution.
 pub struct opj_packet_info {
-    /// C type: `i64`
     pub start_pos: i64,
-    /// C type: `i64`
     pub end_ph_pos: i64,
-    /// C type: `i64`
     pub end_pos: i64,
-    /// C type: `double`
     pub disto: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Marker index entry recording marker type, byte position, and length.
 pub struct opj_marker_info {
-    /// C type: `unsigned short int`
     pub type_: u16,
-    /// C type: `i64`
     pub pos: i64,
-    /// C type: `int`
     pub len: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Tile-part index information for legacy codestream info.
 pub struct opj_tp_info {
-    /// C type: `int`
     pub tp_start_pos: i32,
-    /// C type: `int`
     pub tp_end_header: i32,
-    /// C type: `int`
     pub tp_end_pos: i32,
-    /// C type: `int`
     pub tp_start_pack: i32,
-    /// C type: `int`
     pub tp_numpacks: i32,
 }
 
 #[derive(Clone, Debug)]
 /// Legacy per-tile codestream information and marker/packet indexes.
 pub struct opj_tile_info {
-    /// C type: `double *` (owns the per-layer thresholds; empty == C null)
     pub thresh_storage: Vec<f64>,
-    /// C type: `int`
     pub tileno: i32,
-    /// C type: `int`
     pub start_pos: i32,
-    /// C type: `int`
     pub end_header: i32,
-    /// C type: `int`
     pub end_pos: i32,
-    /// C type: `int[]`
     pub pw: [i32; OPJ_J2K_MAXRLVLS],
-    /// C type: `int[]`
     pub ph: [i32; OPJ_J2K_MAXRLVLS],
-    /// C type: `int[]`
     pub pdx: [i32; OPJ_J2K_MAXRLVLS],
-    /// C type: `int[]`
     pub pdy: [i32; OPJ_J2K_MAXRLVLS],
-    /// C type: `opj_packet_info_t *`. Kept as a raw pointer: aliases an
     /// externally-managed packet array reached via `opj_codestream_info.tile`
     /// (written by t2.rs when legacy info is requested), not an owned Vec.
     pub packet: *mut opj_packet_info,
-    /// C type: `int`
     pub numpix: i32,
-    /// C type: `double`
     pub distotile: f64,
-    /// C type: `int`
     pub marknum: i32,
-    /// C type: `opj_marker_info_t *`. Kept as a raw pointer: parallels `packet`
     /// as part of the externally-managed legacy tile-info block.
     pub marker: *mut opj_marker_info,
-    /// C type: `int`
     pub maxmarknum: i32,
-    /// C type: `int`
     pub num_tps: i32,
-    /// C type: `opj_tp_info_t *`. Kept as a raw pointer: parallels `packet`
     /// as part of the externally-managed legacy tile-info block.
     pub tp: *mut opj_tp_info,
 }
@@ -649,45 +478,25 @@ impl Default for opj_tile_info {
 #[derive(Clone, Copy, Debug, Default)]
 /// Legacy codestream information structure populated for diagnostic dumps.
 pub struct opj_codestream_info {
-    /// C type: `double`
     pub d_max: f64,
-    /// C type: `int`
     pub packno: i32,
-    /// C type: `int`
     pub index_write: i32,
-    /// C type: `int`
     pub image_w: i32,
-    /// C type: `int`
     pub image_h: i32,
-    /// C type: `OPJ_PROG_ORDER`
     pub prog: i32,
-    /// C type: `int`
     pub tile_x: i32,
-    /// C type: `int`
     pub tile_y: i32,
-    /// C type: `int`
     pub tile_ox: i32,
-    /// C type: `int`
     pub tile_oy: i32,
-    /// C type: `int`
     pub tw: i32,
-    /// C type: `int`
     pub th: i32,
-    /// C type: `int`
     pub numcomps: i32,
-    /// C type: `int`
     pub numlayers: i32,
-    /// C type: `int`
     pub marknum: i32,
-    /// C type: `int`
     pub maxmarknum: i32,
-    /// C type: `int`
     pub main_head_start: i32,
-    /// C type: `int`
     pub main_head_end: i32,
-    /// C type: `int`
     pub codestream_size: i32,
-    /// C type: `opj_tile_info_t *`. Kept as a raw pointer: this aliases an
     /// externally-managed tile-info array supplied by the caller (see
     /// tcd.rs), not an owned `_storage` Vec, so it cannot become a Vec. Only
     /// touched when the caller requested legacy codestream info (not exercised
@@ -698,33 +507,19 @@ pub struct opj_codestream_info {
 #[derive(Clone, Copy, Debug)]
 /// Tile-component coding parameters exposed in codestream info v2.
 pub struct opj_tccp_info {
-    /// C type: `u32`
     pub compno: u32,
-    /// C type: `u32`
     pub csty: u32,
-    /// C type: `u32`
     pub numresolutions: u32,
-    /// C type: `u32`
     pub cblkw: u32,
-    /// C type: `u32`
     pub cblkh: u32,
-    /// C type: `u32`
     pub cblksty: u32,
-    /// C type: `u32`
     pub qmfbid: u32,
-    /// C type: `u32`
     pub qntsty: u32,
-    /// C type: `u32[]`
     pub stepsizes_mant: [u32; OPJ_J2K_MAXBANDS],
-    /// C type: `u32[]`
     pub stepsizes_expn: [u32; OPJ_J2K_MAXBANDS],
-    /// C type: `u32`
     pub numgbits: u32,
-    /// C type: `i32`
     pub roishift: i32,
-    /// C type: `u32[]`
     pub prcw: [u32; OPJ_J2K_MAXRLVLS],
-    /// C type: `u32[]`
     pub prch: [u32; OPJ_J2K_MAXRLVLS],
 }
 
@@ -752,111 +547,73 @@ impl Default for opj_tccp_info {
 #[derive(Clone, Debug, Default)]
 /// Per-tile codestream information used by the v2 index API.
 pub struct opj_tile_v2_info {
-    /// C type: `int`
     pub tileno: i32,
-    /// C type: `u32`
     pub csty: u32,
-    /// C type: `OPJ_PROG_ORDER`
     pub prg: opj_prog_order,
-    /// C type: `u32`
     pub numlayers: u32,
-    /// C type: `u32`
     pub mct: u32,
-    /// C type: `opj_tccp_info_t *` (owns the per-component tccp info; empty == C null)
     pub tccp_info_storage: Vec<opj_tccp_info>,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Codestream-level information used by the v2 index API.
 pub struct opj_codestream_info_v2 {
-    /// C type: `u32`
     pub tx0: u32,
-    /// C type: `u32`
     pub ty0: u32,
-    /// C type: `u32`
     pub tdx: u32,
-    /// C type: `u32`
     pub tdy: u32,
-    /// C type: `u32`
     pub tw: u32,
-    /// C type: `u32`
     pub th: u32,
-    /// C type: `u32`
     pub nbcomps: u32,
-    /// C type: `opj_tile_info_v2_t`
     pub m_default_tile_info: opj_tile_v2_info,
-    /// C type: `opj_tile_info_v2_t *` (owns per-tile info; unused by codec, kept for API parity)
     pub tile_info: Vec<opj_tile_v2_info>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Tile-part byte range in a codestream index.
 pub struct opj_tp_index {
-    /// C type: `i64`
     pub start_pos: i64,
-    /// C type: `i64`
     pub end_header: i64,
-    /// C type: `i64`
     pub end_pos: i64,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Per-tile codestream index with tile-part, marker, and packet indexes.
 pub struct opj_tile_index {
-    /// C type: `u32`
     pub tileno: u32,
-    /// C type: `u32`
     pub nb_tps: u32,
-    /// C type: `u32`
     pub current_nb_tps: u32,
-    /// C type: `u32`
     pub current_tpsno: u32,
-    /// C type: `opj_tp_index_t *` (owns the tile-part index; empty == C null)
     pub tp_index_storage: Vec<opj_tp_index>,
-    /// C type: `u32`
     pub marknum: u32,
-    /// C type: `opj_marker_info_t *` (owns the marker list; empty == C null)
     pub marker_storage: Vec<opj_marker_info>,
-    /// C type: `u32`
     pub maxmarknum: u32,
-    /// C type: `u32`
     pub nb_packet: u32,
-    /// C type: `opj_packet_info_t *` (owns the packet index; unused by codec, kept for API parity)
     pub packet_index: Vec<opj_packet_info>,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Full codestream index with main header and per-tile entries.
 pub struct opj_codestream_index {
-    /// C type: `i64`
     pub main_head_start: i64,
-    /// C type: `i64`
     pub main_head_end: i64,
-    /// C type: `u64`
     pub codestream_size: u64,
-    /// C type: `u32`
     pub marknum: u32,
-    /// C type: `opj_marker_info_t *` (owns the marker list; empty == C null)
     pub marker_storage: Vec<opj_marker_info>,
-    /// C type: `u32`
     pub maxmarknum: u32,
-    /// C type: `u32`
     pub nb_of_tiles: u32,
-    /// C type: `opj_tile_index_t *` (owns the per-tile index; empty == C null)
     pub tile_index_storage: Vec<opj_tile_index>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Placeholder for JP2 metadata fields not yet modeled by the translation.
 pub struct opj_jp2_metadata {
-    /// C type: `i32`
     pub not_used: i32,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Placeholder for JP2 index fields not yet modeled by the translation.
 pub struct opj_jp2_index {
-    /// C type: `i32`
     pub not_used: i32,
 }
 

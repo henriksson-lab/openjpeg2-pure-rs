@@ -19,26 +19,18 @@ const OPJ_PROFILE_IMF_8K_R: u16 = 0x0900;
 /// Packet-iterator resolution geometry and precinct grid size.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PiResolution {
-    /// C type: `u32`
     pub pdx: u32,
-    /// C type: `u32`
     pub pdy: u32,
-    /// C type: `u32`
     pub pw: u32,
-    /// C type: `u32`
     pub ph: u32,
 }
 
 /// Packet-iterator component sampling and resolution table.
 #[derive(Clone, Debug, Default)]
 pub struct PiComp {
-    /// C type: `u32`
     pub dx: u32,
-    /// C type: `u32`
     pub dy: u32,
-    /// C type: `u32`
     pub numresolutions: u32,
-    /// C type: `opj_pi_resolution_t *`
     pub resolutions: *mut PiResolution,
     pub resolutions_storage: Vec<PiResolution>,
 }
@@ -46,55 +38,31 @@ pub struct PiComp {
 /// Packet iterator state for JPEG 2000 progression-order traversal.
 #[derive(Clone, Debug)]
 pub struct PiIterator<'a> {
-    /// C type: `u8`
     pub tp_on: u8,
-    /// C type: `i16 *`
     pub include: *mut i16,
     pub include_storage: Vec<i16>,
-    /// C type: `u32`
     pub include_size: u32,
-    /// C type: `u32`
     pub step_l: u32,
-    /// C type: `u32`
     pub step_r: u32,
-    /// C type: `u32`
     pub step_c: u32,
-    /// C type: `u32`
     pub step_p: u32,
-    /// C type: `u32`
     pub compno: u32,
-    /// C type: `u32`
     pub resno: u32,
-    /// C type: `u32`
     pub precno: u32,
-    /// C type: `u32`
     pub layno: u32,
-    /// C type: `OPJ_BOOL`
     pub first: bool,
-    /// C type: `opj_poc_t`
     pub poc: openjpeg::opj_poc,
-    /// C type: `u32`
     pub numcomps: u32,
-    /// C type: `opj_pi_comp_t *`
     pub comps: *mut PiComp,
     pub comps_storage: Vec<PiComp>,
-    /// C type: `u32`
     pub tx0: u32,
-    /// C type: `u32`
     pub ty0: u32,
-    /// C type: `u32`
     pub tx1: u32,
-    /// C type: `u32`
     pub ty1: u32,
-    /// C type: `u32`
     pub x: u32,
-    /// C type: `u32`
     pub y: u32,
-    /// C type: `u32`
     pub dx: u32,
-    /// C type: `u32`
     pub dy: u32,
-    /// C type: event reporter handle
     pub manager: NonNull<dyn event::EventReporter + 'a>,
 }
 

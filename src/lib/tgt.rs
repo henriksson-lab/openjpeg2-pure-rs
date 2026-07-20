@@ -9,22 +9,16 @@ use super::bio;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TgtNode {
     pub parent: Option<usize>,
-    /// C type: `i32`
     pub value: i32,
-    /// C type: `i32`
     pub low: i32,
-    /// C type: `u32`
     pub known: bool,
 }
 
 /// Tag tree used for code-block inclusion and missing-MSB coding.
 #[derive(Clone, Debug, Default)]
 pub struct TgtTree {
-    /// C type: `u32`
     pub numleafsh: u32,
-    /// C type: `u32`
     pub numleafsv: u32,
-    /// C type: `u32`
     pub numnodes: u32,
     pub nodes: Vec<TgtNode>,
 }

@@ -45,11 +45,8 @@ const OPJ_DPARAMETERS_IGNORE_PCLR_CMAP_CDEF_FLAG: u32 = 0x0001;
 #[derive(Clone, Copy, Debug, Default)]
 /// One channel-definition entry from a JP2 CDEF box.
 pub struct opj_jp2_cdef_info {
-    /// C type: `u16`
     pub cn: u16,
-    /// C type: `u16`
     pub typ: u16,
-    /// C type: `u16`
     pub asoc: u16,
 }
 
@@ -59,7 +56,6 @@ pub struct opj_jp2_cdef {
     /// Channel-definition entries, owned directly (the C `info` raw pointer
     /// aliased this Vec, so it was removed).
     pub info_storage: Vec<opj_jp2_cdef_info>,
-    /// C type: `u16`
     pub n: u16,
 }
 
@@ -67,11 +63,8 @@ pub struct opj_jp2_cdef {
 #[derive(Clone, Copy, Debug, Default)]
 /// One JP2 component-mapping entry from a CMAP box.
 pub struct opj_jp2_cmap_comp {
-    /// C type: `u16`
     pub cmp: u16,
-    /// C type: `u8`
     pub mtyp: u8,
-    /// C type: `u8`
     pub pcol: u8,
 }
 
@@ -87,9 +80,7 @@ pub struct opj_jp2_pclr {
     /// Component mappings, owned directly (aliasing raw pointer removed).
     /// Empty until a CMAP box has been read.
     pub cmap_storage: Vec<opj_jp2_cmap_comp>,
-    /// C type: `u16`
     pub nr_entries: u16,
-    /// C type: `u8`
     pub nr_channels: u8,
 }
 
@@ -100,13 +91,11 @@ pub struct opj_jp2_color {
     /// with a profile has been read (the C `icc_profile_buf` raw pointer that
     /// aliased this Vec was removed).
     pub icc_profile_storage: Vec<u8>,
-    /// C type: `u32`
     pub icc_profile_len: u32,
     /// Optional JP2 channel-definition box owned by the color metadata.
     pub jp2_cdef: Option<Box<opj_jp2_cdef>>,
     /// Optional JP2 palette box owned by the color metadata.
     pub jp2_pclr: Option<Box<opj_jp2_pclr>>,
-    /// C type: `u8`
     pub jp2_has_colr: u8,
 }
 
@@ -114,11 +103,8 @@ pub struct opj_jp2_color {
 #[derive(Clone, Copy, Debug, Default)]
 /// JP2 component bit-depth and sign metadata.
 pub struct opj_jp2_comps {
-    /// C type: `u32`
     pub depth: u32,
-    /// C type: `u32`
     pub sgnd: u32,
-    /// C type: `u32`
     pub bpcc: u32,
 }
 
@@ -127,60 +113,35 @@ pub struct opj_jp2_comps {
 pub struct opj_jp2 {
     /// Embedded codestream codec owned by this JP2 wrapper.
     pub j2k: Option<Box<j2k::opj_j2k>>,
-    /// C type: `struct opj_procedure_list *`
     pub m_validation_list: Option<function_list::ProcedureList<opj_jp2>>,
-    /// C type: `struct opj_procedure_list *`
     pub m_procedure_list: Option<function_list::ProcedureList<opj_jp2>>,
-    /// C type: `u32`
     pub w: u32,
-    /// C type: `u32`
     pub h: u32,
-    /// C type: `u32`
     pub numcomps: u32,
-    /// C type: `u32`
     pub bpc: u32,
-    /// C type: `u32`
     pub c: u32,
-    /// C type: `u32`
     pub unk_c: u32,
-    /// C type: `u32`
     pub ipr: u32,
-    /// C type: `u32`
     pub meth: u32,
-    /// C type: `u32`
     pub approx: u32,
-    /// C type: `u32`
     pub enumcs: u32,
-    /// C type: `u32`
     pub precedence: u32,
-    /// C type: `u32`
     pub brand: u32,
-    /// C type: `u32`
     pub minversion: u32,
-    /// C type: `u32`
     pub numcl: u32,
     /// Compatibility list, owned directly (aliasing raw pointer removed).
     pub cl_storage: Vec<u32>,
     /// Per-component metadata, owned directly (aliasing raw pointer removed).
     /// Empty until the IHDR box has been read.
     pub comps_storage: Vec<opj_jp2_comps>,
-    /// C type: `i64`
     pub j2k_codestream_offset: i64,
-    /// C type: `i64`
     pub jpip_iptr_offset: i64,
-    /// C type: `OPJ_BOOL`
     pub jpip_on: bool,
-    /// C type: `u32`
     pub jp2_state: u32,
-    /// C type: `u32`
     pub jp2_img_state: u32,
-    /// C type: `opj_jp2_color_t`
     pub color: opj_jp2_color,
-    /// C type: `OPJ_BOOL`
     pub ignore_pclr_cmap_cdef: bool,
-    /// C type: `u8`
     pub has_jp2h: u8,
-    /// C type: `u8`
     pub has_ihdr: u8,
 }
 
@@ -223,11 +184,8 @@ jp2_procedure!(Jp2SkipJp2c, opj_jp2_skip_jp2c);
 #[derive(Clone, Copy, Debug, Default)]
 /// Generic JP2 box header with length, type, and stream position.
 pub struct opj_jp2_box {
-    /// C type: `u32`
     pub length: u32,
-    /// C type: `u32`
     pub type_: u32,
-    /// C type: `i32`
     pub init_pos: i32,
 }
 
@@ -242,20 +200,15 @@ pub struct BoxHeaderRead {
 #[derive(Clone, Copy)]
 /// Dispatch entry for parsing a specific JP2 top-level box.
 pub struct opj_jp2_header_handler {
-    /// C type: `u32`
     pub id: u32,
-    /// C type: `OPJ_BOOL(*)(...)`
     pub handler: fn(&mut opj_jp2, &mut [u8], &mut dyn event::EventReporter) -> bool,
 }
 
 #[derive(Clone, Debug, Default)]
 /// Writer entry for serializing one JP2 image-header child box.
 pub struct opj_jp2_img_header_writer_handler {
-    /// C type: `u8*(*)(...)`
     pub handler: Option<fn(&opj_jp2) -> Vec<u8>>,
-    /// C type: `u8 *`
     pub m_data: Vec<u8>,
-    /// C type: `u32`
     pub m_size: u32,
 }
 
