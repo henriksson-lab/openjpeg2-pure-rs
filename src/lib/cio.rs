@@ -49,8 +49,8 @@ pub fn read_available(stream: &mut dyn CodecStream, buf: &mut [u8]) -> std::io::
 
 /// Original C function: `opj_write_bytes_BE` (openjpeg/src/lib/openjp2/cio.c:47).
 pub fn opj_write_bytes_be_buf(p_buffer: &mut [u8], p_value: u32, p_nb_bytes: u32) {
-    assert!(p_nb_bytes > 0 && (p_nb_bytes as usize) <= size_of::<u32>());
-    assert!(p_buffer.len() >= p_nb_bytes as usize);
+    debug_assert!(p_nb_bytes > 0 && (p_nb_bytes as usize) <= size_of::<u32>());
+    debug_assert!(p_buffer.len() >= p_nb_bytes as usize);
     let bytes = p_value.to_be_bytes();
     let start = size_of::<u32>() - p_nb_bytes as usize;
     p_buffer[..p_nb_bytes as usize].copy_from_slice(&bytes[start..]);
@@ -58,8 +58,8 @@ pub fn opj_write_bytes_be_buf(p_buffer: &mut [u8], p_value: u32, p_nb_bytes: u32
 
 /// Original C function: `opj_read_bytes_BE` (openjpeg/src/lib/openjp2/cio.c:71).
 pub fn opj_read_bytes_be_buf(p_buffer: &[u8], p_nb_bytes: u32) -> u32 {
-    assert!(p_nb_bytes > 0 && (p_nb_bytes as usize) <= size_of::<u32>());
-    assert!(p_buffer.len() >= p_nb_bytes as usize);
+    debug_assert!(p_nb_bytes > 0 && (p_nb_bytes as usize) <= size_of::<u32>());
+    debug_assert!(p_buffer.len() >= p_nb_bytes as usize);
     let mut bytes = [0u8; 4];
     let start = size_of::<u32>() - p_nb_bytes as usize;
     bytes[start..].copy_from_slice(&p_buffer[..p_nb_bytes as usize]);

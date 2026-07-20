@@ -17,8 +17,8 @@ pub fn opj_matrix_inversion_f(
     nb_compo: usize,
 ) -> Result<(), InvertError> {
     let matrix_len = nb_compo * nb_compo;
-    assert!(src_matrix.len() >= matrix_len);
-    assert!(dest_matrix.len() >= matrix_len);
+    debug_assert!(src_matrix.len() >= matrix_len);
+    debug_assert!(dest_matrix.len() >= matrix_len);
 
     let src_matrix = &mut src_matrix[..matrix_len];
     let dest_matrix = &mut dest_matrix[..matrix_len];
@@ -50,8 +50,8 @@ pub fn opj_lup_decompose(
     nb_compo: usize,
 ) -> Result<(), InvertError> {
     let matrix_len = nb_compo * nb_compo;
-    assert!(matrix.len() >= matrix_len);
-    assert!(permutations.len() >= nb_compo);
+    debug_assert!(matrix.len() >= matrix_len);
+    debug_assert!(permutations.len() >= nb_compo);
 
     let matrix = &mut matrix[..matrix_len];
     let permutations = &mut permutations[..nb_compo];
@@ -110,11 +110,11 @@ pub fn opj_lup_solve(
     intermediate_data: &mut [f32],
 ) {
     let matrix_len = nb_compo * nb_compo;
-    assert!(result.len() >= nb_compo);
-    assert!(matrix.len() >= matrix_len);
-    assert!(vector.len() >= nb_compo);
-    assert!(permutations.len() >= nb_compo);
-    assert!(intermediate_data.len() >= nb_compo);
+    debug_assert!(result.len() >= nb_compo);
+    debug_assert!(matrix.len() >= matrix_len);
+    debug_assert!(vector.len() >= nb_compo);
+    debug_assert!(permutations.len() >= nb_compo);
+    debug_assert!(intermediate_data.len() >= nb_compo);
 
     let result = &mut result[..nb_compo];
     let matrix = &matrix[..matrix_len];
@@ -154,12 +154,12 @@ pub fn opj_lup_invert(
     intermediate_data: &mut [f32],
 ) {
     let matrix_len = nb_compo * nb_compo;
-    assert!(src_matrix.len() >= matrix_len);
-    assert!(dest_matrix.len() >= matrix_len);
-    assert!(permutations.len() >= nb_compo);
-    assert!(src_temp.len() >= nb_compo);
-    assert!(dest_temp.len() >= nb_compo);
-    assert!(intermediate_data.len() >= nb_compo);
+    debug_assert!(src_matrix.len() >= matrix_len);
+    debug_assert!(dest_matrix.len() >= matrix_len);
+    debug_assert!(permutations.len() >= nb_compo);
+    debug_assert!(src_temp.len() >= nb_compo);
+    debug_assert!(dest_temp.len() >= nb_compo);
+    debug_assert!(intermediate_data.len() >= nb_compo);
 
     let src_matrix = &src_matrix[..matrix_len];
     let dest_matrix = &mut dest_matrix[..matrix_len];

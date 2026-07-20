@@ -109,7 +109,7 @@ pub fn opj_bio_putbit(bio: &mut Bio<'_>, b: u32) -> Result<(), BioError> {
 
 /// Original C function: `opj_bio_write` (openjpeg/src/lib/openjp2/bio.c:159).
 pub fn opj_bio_write(bio: &mut Bio<'_>, v: u32, n: u32) -> Result<(), BioError> {
-    assert!(n > 0 && n <= 32);
+    debug_assert!(n > 0 && n <= 32);
     let BioBuffer::Borrowed { data, pos } = &mut bio.buffer else {
         return Err(BioError::UninitializedBuffer);
     };
@@ -138,7 +138,7 @@ pub fn opj_bio_write(bio: &mut Bio<'_>, v: u32, n: u32) -> Result<(), BioError> 
 
 /// Original C function: `opj_bio_read` (openjpeg/src/lib/openjp2/bio.c:169).
 pub fn opj_bio_read(bio: &mut Bio<'_>, n: u32) -> Result<u32, BioError> {
-    assert!(n > 0 && n <= 32);
+    debug_assert!(n > 0 && n <= 32);
     let BioBuffer::Borrowed { data, pos } = &mut bio.buffer else {
         return Err(BioError::UninitializedBuffer);
     };

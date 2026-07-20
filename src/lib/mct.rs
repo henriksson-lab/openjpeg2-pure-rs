@@ -142,9 +142,9 @@ pub fn opj_mct_encode_custom(
     if p_nb_comp == 0 {
         Err(MctError::NoComponents)
     } else {
-        assert!(p_coding_data.len() >= l_nb_mat_coeff);
+        debug_assert!(p_coding_data.len() >= l_nb_mat_coeff);
         for component in p_data.iter() {
-            assert!(component.len() >= n);
+            debug_assert!(component.len() >= n);
         }
 
         let mut l_current_data = vec![0i32; p_nb_comp];
@@ -197,9 +197,9 @@ pub fn opj_mct_decode_custom(
     if p_nb_comp == 0 {
         Err(MctError::NoComponents)
     } else {
-        assert!(p_decoding_data.len() >= p_nb_comp * p_nb_comp);
+        debug_assert!(p_decoding_data.len() >= p_nb_comp * p_nb_comp);
         for component in p_data.iter() {
-            assert!(component.len() >= n);
+            debug_assert!(component.len() >= n);
         }
 
         let mut l_current_data = vec![0.0f32; p_nb_comp];
