@@ -1627,8 +1627,7 @@ pub fn opj_dwt_interleave_partial_h(
     // after the other, so scoped &mut sub-slices suffice.
     let l_off = cas as usize + 2 * win_l_x0 as usize;
     let dest_l = &mut dest[l_off..l_off + win_l_len];
-    let mut ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
+    let mut ret = sa.read(
         win_l_x0,
         sa_line,
         win_l_x1,
@@ -1646,8 +1645,7 @@ pub fn opj_dwt_interleave_partial_h(
     };
     let h_off = (1 - cas) as usize + 2 * win_h_x0 as usize;
     let dest_h = &mut dest[h_off..h_off + win_h_len];
-    ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
+    ret = sa.read(
         sn + win_h_x0,
         sa_line,
         sn + win_h_x1,
@@ -1682,8 +1680,7 @@ pub fn opj_dwt_interleave_partial_v(
     };
     let l_off = cas as usize * 4 + 2 * 4 * win_l_y0 as usize;
     let dest_l = &mut dest[l_off..l_off + win_l_len];
-    let mut ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
+    let mut ret = sa.read(
         sa_col,
         win_l_y0,
         sa_col + nb_cols,
@@ -1701,8 +1698,7 @@ pub fn opj_dwt_interleave_partial_v(
     };
     let h_off = (1 - cas) as usize * 4 + 2 * 4 * win_h_y0 as usize;
     let dest_h = &mut dest[h_off..h_off + win_h_len];
-    ret = sparse_array::opj_sparse_array_int32_read(
-        sa,
+    ret = sa.read(
         sa_col,
         sn + win_h_y0,
         sa_col + nb_cols,
@@ -2040,7 +2036,7 @@ pub fn opj_dwt_init_sparse_array(
         let tr_max = (*tilec).resolutions_storage.as_mut_ptr().add(numres as usize - 1);
         let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
         let h = ((*tr_max).y1 - (*tr_max).y0) as u32;
-        let sa = sparse_array::opj_sparse_array_int32_create(w, h, w.min(64), h.min(64));
+        let sa = sparse_array::SparseArrayInt32::create(w, h, w.min(64), h.min(64));
         let Ok(mut sa) = sa else {
             return None;
         };
@@ -2077,8 +2073,7 @@ pub fn opj_dwt_init_sparse_array(
                                 (*cblk).decoded_data,
                                 (cblk_w * cblk_h) as usize,
                             );
-                            if sparse_array::opj_sparse_array_int32_write(
-                                &mut sa,
+                            if sa.write(
                                 x,
                                 y,
                                 x + cblk_w,
@@ -2140,8 +2135,7 @@ pub fn opj_dwt_decode_partial_tile(
                 (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
                     as usize,
             );
-            sparse_array::opj_sparse_array_int32_read(
-                &mut sa,
+            sa.read(
                 (*tr_max).win_x0 - (*tr_max).x0 as u32,
                 (*tr_max).win_y0 - (*tr_max).y0 as u32,
                 (*tr_max).win_x1 - (*tr_max).x0 as u32,
@@ -2305,8 +2299,7 @@ pub fn opj_dwt_decode_partial_tile(
                         h.mem.add(win_tr_x0 as usize),
                         h_row_len as usize,
                     );
-                    sparse_array::opj_sparse_array_int32_write(
-                        &mut sa,
+                    sa.write(
                         win_tr_x0,
                         j,
                         win_tr_x1,
@@ -2355,8 +2348,7 @@ pub fn opj_dwt_decode_partial_tile(
                 };
                 let v_cols =
                     core::slice::from_raw_parts(v.mem.add((4 * win_tr_y0) as usize), v_cols_len);
-                sparse_array::opj_sparse_array_int32_write(
-                    &mut sa,
+                sa.write(
                     i,
                     win_tr_y0,
                     i + nb_cols,
@@ -2378,8 +2370,7 @@ pub fn opj_dwt_decode_partial_tile(
             (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
                 as usize,
         );
-        sparse_array::opj_sparse_array_int32_read(
-            &mut sa,
+        sa.read(
             (*tr_max).win_x0 - (*tr_max).x0 as u32,
             (*tr_max).win_y0 - (*tr_max).y0 as u32,
             (*tr_max).win_x1 - (*tr_max).x0 as u32,
@@ -2457,8 +2448,7 @@ pub fn opj_v8dwt_interleave_partial_h(
                     .add(i as usize),
                 dest_l_len,
             );
-            let mut ret = sparse_array::opj_sparse_array_int32_read(
-                sa,
+            let mut ret = sa.read(
                 (*dwt).win_l_x0,
                 sa_line + i,
                 (*dwt).win_l_x1,
@@ -2482,8 +2472,7 @@ pub fn opj_v8dwt_interleave_partial_h(
                     .add(i as usize),
                 dest_h_len,
             );
-            ret = sparse_array::opj_sparse_array_int32_read(
-                sa,
+            ret = sa.read(
                 (*dwt).sn as u32 + (*dwt).win_h_x0,
                 sa_line + i,
                 (*dwt).sn as u32 + (*dwt).win_h_x1,
@@ -2559,8 +2548,7 @@ pub fn opj_v8dwt_interleave_partial_v(
                 .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize) as *mut i32,
             dest_l_len,
         );
-        let mut ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
+        let mut ret = sa.read(
             sa_col,
             (*dwt).win_l_x0,
             sa_col + nb_elts_read,
@@ -2583,8 +2571,7 @@ pub fn opj_v8dwt_interleave_partial_v(
                 as *mut i32,
             dest_h_len,
         );
-        ret = sparse_array::opj_sparse_array_int32_read(
-            sa,
+        ret = sa.read(
             sa_col,
             (*dwt).sn as u32 + (*dwt).win_h_x0,
             sa_col + nb_elts_read,
@@ -3107,8 +3094,7 @@ pub fn opj_dwt_decode_partial_97(
                 (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
                     as usize,
             );
-            sparse_array::opj_sparse_array_int32_read(
-                &mut sa,
+            sa.read(
                 (*tr_max).win_x0 - (*tr_max).x0 as u32,
                 (*tr_max).win_y0 - (*tr_max).y0 as u32,
                 (*tr_max).win_x1 - (*tr_max).x0 as u32,
@@ -3266,8 +3252,7 @@ pub fn opj_dwt_decode_partial_97(
                         (*h.wavelet.add(win_tr_x0 as usize)).f.as_ptr() as *const i32,
                         h_wavelet_len,
                     );
-                    sparse_array::opj_sparse_array_int32_write(
-                        &mut sa,
+                    sa.write(
                         win_tr_x0,
                         j,
                         win_tr_x1,
@@ -3300,8 +3285,7 @@ pub fn opj_dwt_decode_partial_97(
                     (*h.wavelet.add(win_tr_x0 as usize)).f.as_ptr() as *const i32,
                     h_wavelet_len,
                 );
-                sparse_array::opj_sparse_array_int32_write(
-                    &mut sa,
+                sa.write(
                     win_tr_x0,
                     j,
                     win_tr_x1,
@@ -3335,8 +3319,7 @@ pub fn opj_dwt_decode_partial_97(
                     (*h.wavelet.add(win_tr_y0 as usize)).f.as_ptr() as *const i32,
                     v_wavelet_len,
                 );
-                sparse_array::opj_sparse_array_int32_write(
-                    &mut sa,
+                sa.write(
                     j,
                     win_tr_y0,
                     j + nb_elts,
@@ -3358,8 +3341,7 @@ pub fn opj_dwt_decode_partial_97(
             (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
                 as usize,
         );
-        sparse_array::opj_sparse_array_int32_read(
-            &mut sa,
+        sa.read(
             (*tr_max).win_x0 - (*tr_max).x0 as u32,
             (*tr_max).win_y0 - (*tr_max).y0 as u32,
             (*tr_max).win_x1 - (*tr_max).x0 as u32,
