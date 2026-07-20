@@ -149,14 +149,14 @@ fn main() {
         tiles: &mut tcd_tile,
         tile_storage: None,
     };
-    let mut image_comp = openjpeg::opj_image_comp {
+    let image_comp = openjpeg::opj_image_comp {
         dx: 1,
         dy: 1,
         ..Default::default()
     };
     let mut image = openjpeg::opj_image {
         numcomps: 1,
-        comps: &mut image_comp,
+        comps_storage: vec![image_comp],
         ..Default::default()
     };
     let mut tcd = tcd::opj_tcd::default();

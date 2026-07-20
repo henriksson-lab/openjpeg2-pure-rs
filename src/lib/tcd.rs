@@ -579,7 +579,7 @@ pub fn opj_tcd_makelayer_fixed(tcd: &mut opj_tcd, layno: u32, final_: bool) {
         let mut compno = 0;
         while compno < (*tcd_tile).numcomps {
             let tilec = (*tcd_tile).comps.as_mut_ptr().add(compno as usize);
-            let img_comp = (*tcd.image).comps.add(compno as usize);
+            let img_comp = (*tcd.image).comps_storage.as_ptr().add(compno as usize);
             let mut matrice = [[[0i32; 3]; 33]; 100];
 
             let mut i = 0;
@@ -1046,7 +1046,7 @@ pub fn opj_tcd_init_tile(
         let mut l_tccp = (*l_tcp).tccps;
         let mut l_tilec = (*l_tile).comps.as_mut_ptr();
         let l_image = p_tcd.image;
-        let mut l_image_comp = (*l_image).comps;
+        let mut l_image_comp = (*l_image).comps_storage.as_mut_ptr();
         let p = p_tile_no % (*l_cp).tw;
         let q = p_tile_no / (*l_cp).tw;
 
@@ -1689,10 +1689,7 @@ pub fn opj_tcd_decode_tile(
 
         let tile = &*(*p_tcd.tcd_image).tiles;
         let image = &*p_tcd.image;
-        let image_components = core::slice::from_raw_parts(
-            image.comps as *const openjpeg::opj_image_comp,
-            image.numcomps as usize,
-        );
+        let image_components = &image.comps_storage[..image.numcomps as usize];
 
         let mut compno = 0;
         while compno < (*p_tcd.image).numcomps {
@@ -1757,7 +1754,7 @@ pub fn opj_tcd_decode_tile(
                     .comps
                     .as_mut_ptr()
                     .add(compno as usize);
-                let image_comp = (*p_tcd.image).comps.add(compno as usize);
+                let image_comp = (*p_tcd.image).comps_storage.as_ptr().add(compno as usize);
                 if !p_tcd.used_component.is_empty() && !p_tcd.used_component[compno as usize] {
                     compno += 1;
                     continue;
@@ -1806,7 +1803,7 @@ pub fn opj_tcd_decode_tile(
                     .comps
                     .as_mut_ptr()
                     .add(compno as usize);
-                let image_comp = (*p_tcd.image).comps.add(compno as usize);
+                let image_comp = (*p_tcd.image).comps_storage.as_ptr().add(compno as usize);
                 let res = (*tilec)
                     .resolutions_storage.as_mut_ptr()
                     .add((*image_comp).resno_decoded as usize);
@@ -2660,10 +2657,7 @@ pub fn opj_tcd_copy_tile_data(p_tcd: &mut opj_tcd, p_src: &[u8]) -> Result<(), T
 
         let image = &*p_tcd.image;
         let tile = &mut *(*p_tcd.tcd_image).tiles;
-        let image_components = core::slice::from_raw_parts(
-            image.comps as *const openjpeg::opj_image_comp,
-            image.numcomps as usize,
-        );
+        let image_components = &image.comps_storage[..image.numcomps as usize];
         let mut src_offset = 0usize;
 
         for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter_mut()) {

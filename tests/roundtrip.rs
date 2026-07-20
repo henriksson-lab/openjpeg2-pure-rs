@@ -45,9 +45,7 @@ fn make_image(w: u32, h: u32, ncomp: u32, prec: u32) -> Box<opj_image> {
             .map(|i| pattern(i % w, i / w, c as u32, prec))
             .collect();
         comp.data_storage = data;
-        comp.data = comp.data_storage.as_mut_ptr();
     }
-    image.comps = image.comps_storage.as_mut_ptr();
     image
 }
 

@@ -1500,7 +1500,6 @@ pub fn opj_j2k_read_siz(
     }
 
     l_image.comps_storage = vec![openjpeg::opj_image_comp::default(); l_image.numcomps as usize];
-    l_image.comps = l_image.comps_storage.as_mut_ptr();
 
     let mut l_prec0 = 0u32;
     let mut l_sgnd0 = 0u32;
@@ -4658,7 +4657,7 @@ pub fn opj_j2k_write_cbd(
         cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_image.numcomps, 2);
         offset += 2;
 
-        let mut l_comp = l_image.comps;
+        let mut l_comp = l_image.comps_storage.as_ptr();
         for _ in 0..l_image.numcomps {
             cio::opj_write_bytes_be_buf(
                 &mut l_current_data[offset..],
@@ -7672,8 +7671,8 @@ pub fn opj_j2k_update_image_data(
         let p_output_image = p_output_image as *mut openjpeg::opj_image;
         let mut l_tilec = (*(*p_tcd.tcd_image).tiles).comps.as_mut_ptr();
         let l_image_src = p_tcd.image;
-        let mut l_img_comp_src = (*l_image_src).comps;
-        let mut l_img_comp_dest = (*p_output_image).comps;
+        let mut l_img_comp_src = (*l_image_src).comps_storage.as_ptr();
+        let mut l_img_comp_dest = (*p_output_image).comps_storage.as_mut_ptr();
 
         for _i in 0..(*l_image_src).numcomps {
             (*l_img_comp_dest).resno_decoded = (*l_img_comp_src).resno_decoded;
@@ -7803,7 +7802,7 @@ pub fn opj_j2k_update_image_data(
             let l_start_offset_dest = l_start_x_dest as usize
                 + (l_start_y_dest as usize).wrapping_mul((*l_img_comp_dest).w as usize);
 
-            if (*l_img_comp_dest).data.is_null()
+            if (*l_img_comp_dest).data_storage.is_empty()
                 && l_start_offset_src == 0
                 && l_start_offset_dest == 0
                 && src_data_stride == (*l_img_comp_dest).w
@@ -7813,16 +7812,13 @@ pub fn opj_j2k_update_image_data(
                 let sample_count =
                     ((*l_img_comp_dest).w as usize).wrapping_mul((*l_img_comp_dest).h as usize);
                 if p_tcd.whole_tile_decoding {
+                    // Move the tile-component buffer straight into the image
+                    // component's owned storage (was: transfer of raw `data` ptr).
                     (*l_img_comp_dest).data_storage = core::mem::take(&mut (*l_tilec).data_storage);
                     if (*l_img_comp_dest).data_storage.is_empty() && !(*l_tilec).data.is_null() {
                         (*l_img_comp_dest).data_storage =
                             core::slice::from_raw_parts((*l_tilec).data, sample_count).to_vec();
                     }
-                    (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
-                        core::ptr::null_mut()
-                    } else {
-                        (*l_img_comp_dest).data_storage.as_mut_ptr()
-                    };
                     (*l_tilec).data = core::ptr::null_mut();
                     (*l_tilec).owns_data = false;
                     (*l_tilec).data_size = 0;
@@ -7835,11 +7831,6 @@ pub fn opj_j2k_update_image_data(
                         (*l_img_comp_dest).data_storage =
                             core::slice::from_raw_parts((*l_tilec).data_win, sample_count).to_vec();
                     }
-                    (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
-                        core::ptr::null_mut()
-                    } else {
-                        (*l_img_comp_dest).data_storage.as_mut_ptr()
-                    };
                     (*l_tilec).data_win = core::ptr::null_mut();
                 }
 
@@ -7847,7 +7838,7 @@ pub fn opj_j2k_update_image_data(
                 l_img_comp_src = l_img_comp_src.add(1);
                 l_tilec = l_tilec.add(1);
                 continue;
-            } else if (*l_img_comp_dest).data.is_null() {
+            } else if (*l_img_comp_dest).data_storage.is_empty() {
                 let l_width = (*l_img_comp_dest).w as usize;
                 let l_height = (*l_img_comp_dest).h as usize;
                 if l_height == 0
@@ -7859,17 +7850,15 @@ pub fn opj_j2k_update_image_data(
 
                 let l_data_len = l_width.wrapping_mul(l_height);
                 (*l_img_comp_dest).data_storage = vec![0; l_data_len];
-                (*l_img_comp_dest).data = if (*l_img_comp_dest).data_storage.is_empty() {
-                    core::ptr::null_mut()
-                } else {
-                    (*l_img_comp_dest).data_storage.as_mut_ptr()
-                };
-                if (*l_img_comp_dest).data.is_null() {
+                if (*l_img_comp_dest).data_storage.is_empty() {
                     return false;
                 }
             }
 
-            let mut l_dest_ptr = (*l_img_comp_dest).data.add(l_start_offset_dest);
+            let mut l_dest_ptr = (*l_img_comp_dest)
+                .data_storage
+                .as_mut_ptr()
+                .add(l_start_offset_dest);
             let mut l_src_ptr = p_src_data.add(l_start_offset_src);
             for _j in 0..l_height_dest {
                 core::ptr::copy_nonoverlapping(l_src_ptr, l_dest_ptr, l_width_dest as usize);
@@ -8013,10 +8002,10 @@ pub fn opj_j2k_set_decode_area(
             return false;
         }
 
+        let comps = &mut (*p_image).comps_storage;
         let mut it_comp = 0;
-        while it_comp < (*p_image).numcomps {
-            (*(*p_image).comps.add(it_comp as usize)).factor =
-                p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
+        while it_comp < comps.len() as u32 {
+            comps[it_comp as usize].factor = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
             it_comp += 1;
         }
 
@@ -9195,14 +9184,14 @@ pub fn opj_j2k_are_all_used_components_decoded(
             .m_comps_indices_to_decode_storage;
         for compno in 0..p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode as usize {
             let dec_compno = comps_indices[compno] as usize;
-            if output_image.comps_storage[dec_compno].data.is_null() {
+            if output_image.comps_storage[dec_compno].data_storage.is_empty() {
                 p_manager.emit(event::EventKind::Warning, "Failed to decode component");
                 decoded_all_used_components = false;
             }
         }
     } else {
         for compno in 0..output_image.numcomps as usize {
-            if output_image.comps_storage[compno].data.is_null() {
+            if output_image.comps_storage[compno].data_storage.is_empty() {
                 p_manager.emit(event::EventKind::Warning, "Failed to decode component");
                 decoded_all_used_components = false;
             }
@@ -9268,12 +9257,12 @@ pub fn opj_j2k_decode_tiles(
             let l_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
             let mut i = 0u32;
             while i < (*l_output_image).numcomps {
-                let l_output_comp = (*l_output_image).comps.add(i as usize);
+                let l_output_comp = (*l_output_image).comps_storage.as_mut_ptr().add(i as usize);
                 let l_tile_comp = (*(*l_tcd.tcd_image).tiles)
                     .comps
                     .as_mut_ptr()
                     .add(i as usize);
-                let l_tcd_comp = (*l_tcd.image).comps.add(i as usize);
+                let l_tcd_comp = (*l_tcd.image).comps_storage.as_ptr().add(i as usize);
 
                 (*l_output_comp).data_storage.clear();
                 (*l_output_comp).data_storage = core::mem::take(&mut (*l_tile_comp).data_storage);
@@ -9283,11 +9272,6 @@ pub fn opj_j2k_decode_tiles(
                     (*l_output_comp).data_storage =
                         core::slice::from_raw_parts((*l_tile_comp).data, sample_count).to_vec();
                 }
-                (*l_output_comp).data = if (*l_output_comp).data_storage.is_empty() {
-                    core::ptr::null_mut()
-                } else {
-                    (*l_output_comp).data_storage.as_mut_ptr()
-                };
                 (*l_output_comp).resno_decoded = (*l_tcd_comp).resno_decoded;
                 (*l_tile_comp).data = core::ptr::null_mut();
                 (*l_tile_comp).owns_data = false;
@@ -9636,7 +9620,6 @@ pub fn opj_j2k_move_data_from_codec_to_output_image(
 
     if numcomps_to_decode > 0 {
         for comp in &mut p_image.comps_storage {
-            comp.data = core::ptr::null_mut();
             comp.data_storage.clear();
         }
 
@@ -9654,40 +9637,26 @@ pub fn opj_j2k_move_data_from_codec_to_output_image(
             let src_comp = &mut output.comps_storage[src_compno as usize];
             let mut dst_comp = src_comp.clone();
             dst_comp.resno_decoded = src_comp.resno_decoded;
+            // Move the decoded sample buffer out of the codec's output image
+            // into the caller's component (was: transfer of the raw `data` ptr).
             dst_comp.data_storage = core::mem::take(&mut src_comp.data_storage);
-            dst_comp.data = if dst_comp.data_storage.is_empty() {
-                src_comp.data
-            } else {
-                dst_comp.data_storage.as_mut_ptr()
-            };
-            src_comp.data = core::ptr::null_mut();
             new_components.push(dst_comp);
         }
 
         for compno in 0..orig_numcomps {
-            let comp = &mut output.comps_storage[compno];
-            debug_assert!(comp.data.is_null());
-            comp.data = core::ptr::null_mut();
-            comp.data_storage.clear();
+            output.comps_storage[compno].data_storage.clear();
         }
 
         p_image.numcomps = numcomps_to_decode;
         p_image.comps_storage = new_components;
-        p_image.comps = p_image.comps_storage.as_mut_ptr();
     } else {
         let output = p_j2k.m_output_image_storage.as_deref_mut().unwrap();
         for compno in 0..orig_numcomps {
             let src_comp = &mut output.comps_storage[compno];
             let dst_comp = &mut p_image.comps_storage[compno];
             dst_comp.resno_decoded = src_comp.resno_decoded;
-            dst_comp.data_storage.clear();
+            // Move the decoded sample buffer from codec output to caller image.
             dst_comp.data_storage = core::mem::take(&mut src_comp.data_storage);
-            dst_comp.data = if dst_comp.data_storage.is_empty() {
-                src_comp.data
-            } else {
-                dst_comp.data_storage.as_mut_ptr()
-            };
-            src_comp.data = core::ptr::null_mut();
         }
     }
 
@@ -9711,19 +9680,19 @@ pub fn opj_j2k_decode(
                 .m_private_image_storage
                 .as_deref()
                 .unwrap()
-                .comps
-                .is_null()
-            && (*p_j2k.m_private_image_storage.as_deref().unwrap().comps).factor
+                .comps_storage
+                .is_empty()
+            && p_j2k.m_private_image_storage.as_deref().unwrap().comps_storage[0].factor
                 == p_j2k.m_cp.m_specific_param.m_dec.m_reduce
             && (*p_image).numcomps > 0
-            && !(*p_image).comps.is_null()
-            && (*(*p_image).comps).factor == 0
-            && (*(*p_image).comps).data.is_null()
+            && !(*p_image).comps_storage.is_empty()
+            && (&(*p_image).comps_storage)[0].factor == 0
+            && (&(*p_image).comps_storage)[0].data_storage.is_empty()
         {
+            let comps = &mut (*p_image).comps_storage;
             let mut it_comp = 0;
-            while it_comp < (*p_image).numcomps {
-                (*(*p_image).comps.add(it_comp as usize)).factor =
-                    p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
+            while it_comp < comps.len() as u32 {
+                comps[it_comp as usize].factor = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
                 it_comp += 1;
             }
             if !opj_j2k_update_image_dimensions(&mut *p_image, p_manager) {
@@ -9812,8 +9781,8 @@ pub fn opj_j2k_get_tile(
             (*p_image).y1 = (*private_image).y1;
         }
 
-        let mut l_img_comp = (*p_image).comps;
-        let private_comps = (*private_image).comps;
+        let mut l_img_comp = (*p_image).comps_storage.as_mut_ptr();
+        let private_comps = (*private_image).comps_storage.as_ptr();
         let mut compno = 0;
         while compno < (*private_image).numcomps {
             (*l_img_comp).factor = (*private_comps.add(compno as usize)).factor;
@@ -9840,9 +9809,8 @@ pub fn opj_j2k_get_tile(
         if (*p_image).numcomps > (*private_image).numcomps {
             compno = (*private_image).numcomps;
             while compno < (*p_image).numcomps {
-                let comp = (*p_image).comps.add(compno as usize);
-                (*comp).data = core::ptr::null_mut();
-                (*comp).data_storage.clear();
+                let comp = &mut (&mut (*p_image).comps_storage)[compno as usize];
+                comp.data_storage.clear();
                 compno += 1;
             }
             (*p_image).numcomps = (*private_image).numcomps;
@@ -9880,7 +9848,7 @@ pub fn opj_j2k_set_decoded_resolution_factor(
     let has_comps = p_j2k
         .m_private_image_storage
         .as_deref()
-        .is_some_and(|image| !image.comps.is_null());
+        .is_some_and(|image| !image.comps_storage.is_empty());
     let has_tccps = p_j2k
         .m_specific_param
         .m_decoder
@@ -10026,8 +9994,10 @@ pub fn opj_j2k_encode(
                         .as_mut_ptr()
                         .add(j as usize);
                     if l_reuse_data != 0 {
-                        let l_img_comp = (*p_tcd.image).comps.add(j as usize);
-                        (*l_tilec).data = (*l_img_comp).data;
+                        let l_img_comp = &mut (&mut (*p_tcd.image).comps_storage)[j as usize];
+                        // The tile component reuses the image component's owned
+                        // sample buffer in place (tcd keeps a raw `data` ptr into it).
+                        (*l_tilec).data = l_img_comp.data_storage.as_mut_ptr();
                         (*l_tilec).owns_data = false;
                     } else {
                         tcd::opj_alloc_tile_component_data(&mut *l_tilec);
@@ -10110,14 +10080,21 @@ pub fn opj_j2k_start_compress(
             p_j2k.m_private_image_storage.as_deref_mut().unwrap(),
         );
 
-        if !(*p_image).comps.is_null() {
-            let image_comps = (*p_image).comps;
-            let private_comps = p_j2k.m_private_image_storage.as_deref_mut().unwrap().comps;
+        if !(*p_image).comps_storage.is_empty() {
+            let image_comps = (*p_image).comps_storage.as_mut_ptr();
+            let private_comps = p_j2k
+                .m_private_image_storage
+                .as_deref_mut()
+                .unwrap()
+                .comps_storage
+                .as_mut_ptr();
             for it_comp in 0..(*p_image).numcomps {
                 let image_comp = image_comps.add(it_comp as usize);
-                if !(*image_comp).data.is_null() {
-                    (*private_comps.add(it_comp as usize)).data = (*image_comp).data;
-                    (*image_comp).data = core::ptr::null_mut();
+                if !(*image_comp).data_storage.is_empty() {
+                    // Move the caller's sample buffer into the codec's private image
+                    // (was: transfer of the raw `data` pointer between components).
+                    (*private_comps.add(it_comp as usize)).data_storage =
+                        core::mem::take(&mut (*image_comp).data_storage);
                 }
             }
         }
@@ -10240,11 +10217,14 @@ pub fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8]) {
                 .comps
                 .as_mut_ptr()
                 .add(i as usize);
-            let l_img_comp = (*l_image).comps.add(i as usize);
+            let l_img_comp = (*l_image).comps_storage.as_ptr().add(i as usize);
 
             let dimensions = opj_get_tile_dimensions(&*l_image, &*l_tilec, &*l_img_comp);
 
-            let mut l_src_ptr = (*l_img_comp).data.add(dimensions.tile_offset as usize);
+            let mut l_src_ptr = (*l_img_comp)
+                .data_storage
+                .as_ptr()
+                .add(dimensions.tile_offset as usize);
 
             match dimensions.size_comp {
                 1 => {

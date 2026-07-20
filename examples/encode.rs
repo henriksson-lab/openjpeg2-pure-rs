@@ -54,12 +54,9 @@ fn make_gradient(w: u32, h: u32, ncomp: u32, prec: u32) -> Box<opj_image> {
                 v as i32
             })
             .collect();
-        // `comps_storage[c]` owns the samples; `.data` is the raw view the codec
-        // walks. Set both, as the codec constructors expect.
+        // `comps_storage[c]` owns the samples the codec reads.
         image.comps_storage[c].data_storage = data;
-        image.comps_storage[c].data = image.comps_storage[c].data_storage.as_mut_ptr();
     }
-    image.comps = image.comps_storage.as_mut_ptr();
     image
 }
 

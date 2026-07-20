@@ -687,8 +687,7 @@ pub fn opj_jp2_apply_pclr(
         let mut i = 0u16;
         while i < nr_channels {
             let cmp = cmap[i as usize].cmp;
-            let comps = (*image).comps;
-            if (*comps.add(cmp as usize)).data.is_null() {
+            if (&(*image).comps_storage)[cmp as usize].data_storage.is_empty() {
                 p_manager.emit(
                     event::EventKind::Error,
                     "image component data is NULL in opj_jp2_apply_pclr().",
@@ -698,9 +697,7 @@ pub fn opj_jp2_apply_pclr(
             i += 1;
         }
 
-        let old_comps = (*image).comps;
-        let old_components =
-            core::slice::from_raw_parts(old_comps, (*image).numcomps as usize).to_vec();
+        let old_components = (&(*image).comps_storage)[..(*image).numcomps as usize].to_vec();
         let mut new_components = vec![openjpeg::opj_image_comp::default(); nr_channels as usize];
 
         i = 0;
@@ -719,9 +716,9 @@ pub fn opj_jp2_apply_pclr(
             }
 
             let comp = &mut new_components[dst_index as usize];
-            let samples = (*old_comps.add(cmp as usize))
+            let samples = old_components[cmp as usize]
                 .w
-                .checked_mul((*old_comps.add(cmp as usize)).h)
+                .checked_mul(old_components[cmp as usize].h)
                 .map(|value| value as usize);
             let Some(samples) = samples else {
                 p_manager.emit(
@@ -731,7 +728,6 @@ pub fn opj_jp2_apply_pclr(
                 return false;
             };
             comp.data_storage = vec![0; samples];
-            comp.data = comp.data_storage.as_mut_ptr();
             comp.prec = channel_size[i as usize] as u32;
             comp.sgnd = channel_sign[i as usize] as u32;
             i += 1;
@@ -742,36 +738,28 @@ pub fn opj_jp2_apply_pclr(
         while i < nr_channels {
             let cmp = cmap[i as usize].cmp;
             let pcol = cmap[i as usize].pcol as u16;
-            let old_comp = &old_components[cmp as usize];
-            let src = old_comp.data;
             let max = new_components[i as usize].w * new_components[i as usize].h;
 
+            // The source palette-index component always has allocated data here
+            // (verified non-empty by the NULL check above), so read it directly
+            // from its owned buffer.
             if cmap[i as usize].mtyp == 0 {
-                let dst = new_components[i as usize].data;
                 let mut j = 0u32;
                 while j < max {
-                    *dst.add(j as usize) = if old_comp.data_storage.is_empty() {
-                        *src.add(j as usize)
-                    } else {
-                        old_comp.data_storage[j as usize]
-                    };
+                    let value = old_components[cmp as usize].data_storage[j as usize];
+                    new_components[i as usize].data_storage[j as usize] = value;
                     j += 1;
                 }
             } else {
-                let dst = new_components[pcol as usize].data;
                 let mut j = 0u32;
                 while j < max {
-                    let mut k = if old_comp.data_storage.is_empty() {
-                        *src.add(j as usize)
-                    } else {
-                        old_comp.data_storage[j as usize]
-                    };
+                    let mut k = old_components[cmp as usize].data_storage[j as usize];
                     if k < 0 {
                         k = 0;
                     } else if k > top_k {
                         k = top_k;
                     }
-                    *dst.add(j as usize) =
+                    new_components[pcol as usize].data_storage[j as usize] =
                         entries[k as usize * nr_channels as usize + pcol as usize] as i32;
                     j += 1;
                 }
@@ -780,7 +768,6 @@ pub fn opj_jp2_apply_pclr(
         }
 
         (*image).comps_storage = new_components;
-        (*image).comps = (*image).comps_storage.as_mut_ptr();
         (*image).numcomps = nr_channels as u32;
 
         true
@@ -1402,7 +1389,7 @@ pub fn opj_jp2_setup_encoder(
             .comps_storage
             .resize((*jp2).numcomps as usize, opj_jp2_comps::default());
 
-        let comps = image.comps;
+        let comps = image.comps_storage.as_ptr();
         (*jp2).h = image.y1 - image.y0;
         (*jp2).w = image.x1 - image.x0;
         let depth_0 = (*comps).prec - 1;

@@ -385,7 +385,7 @@ pub fn opj_t2_decode_packets(
                             return Err(err);
                         }
                     };
-                    l_img_comp = (*l_image).comps.add((*l_current_pi).compno as usize);
+                    l_img_comp = &mut (&mut (*l_image).comps_storage)[(*l_current_pi).compno as usize];
                     (*l_img_comp).resno_decoded =
                         (*l_current_pi).resno.max((*l_img_comp).resno_decoded);
                     bytes_read
@@ -405,7 +405,7 @@ pub fn opj_t2_decode_packets(
                 };
 
                 if first_pass_failed[(*l_current_pi).compno as usize] {
-                    l_img_comp = (*l_image).comps.add((*l_current_pi).compno as usize);
+                    l_img_comp = &mut (&mut (*l_image).comps_storage)[(*l_current_pi).compno as usize];
                     if (*l_img_comp).resno_decoded == 0 {
                         let tilec = p_tile
                             .comps

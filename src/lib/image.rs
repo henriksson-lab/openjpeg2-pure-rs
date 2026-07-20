@@ -29,7 +29,6 @@ pub fn opj_image_create(
         ..Default::default()
     });
     image.comps_storage = vec![openjpeg::opj_image_comp::default(); cmptparms.len()];
-    image.comps = image.comps_storage.as_mut_ptr();
 
     let mut compno = 0usize;
     while compno < cmptparms.len() {
@@ -48,7 +47,6 @@ pub fn opj_image_create(
         }
         let data_len = (comp.w as usize).wrapping_mul(comp.h as usize);
         comp.data_storage = vec![0; data_len];
-        comp.data = comp.data_storage.as_mut_ptr();
         compno += 1;
     }
 
@@ -94,7 +92,6 @@ pub fn opj_image_comp_header_update(p_image_header: &mut openjpeg::opj_image, p_
         l_img_comp.y0 = l_comp_y0;
         i += 1;
     }
-    p_image_header.comps = p_image_header.comps_storage.as_mut_ptr();
 }
 
 /// Original C function: `opj_copy_image_header` (openjpeg/src/lib/openjp2/image.c:164).
@@ -110,7 +107,6 @@ pub fn opj_copy_image_header(
     p_image_dest.numcomps = p_image_src.numcomps;
     p_image_dest.comps_storage =
         vec![openjpeg::opj_image_comp::default(); p_image_dest.numcomps as usize];
-    p_image_dest.comps = p_image_dest.comps_storage.as_mut_ptr();
 
     let mut compno = 0usize;
     while compno < p_image_dest.numcomps as usize {
@@ -129,7 +125,6 @@ pub fn opj_copy_image_header(
             resno_decoded: src_comp.resno_decoded,
             factor: src_comp.factor,
             alpha: src_comp.alpha,
-            data: ptr::null_mut(),
             data_storage: Vec::new(),
         };
         compno += 1;
@@ -160,7 +155,6 @@ pub fn opj_image_tile_create(
     });
 
     image.comps_storage = vec![openjpeg::opj_image_comp::default(); cmptparms.len()];
-    image.comps = image.comps_storage.as_mut_ptr();
 
     let mut compno = 0usize;
     while compno < cmptparms.len() {
@@ -174,7 +168,6 @@ pub fn opj_image_tile_create(
         comp.y0 = cmptparm.y0;
         comp.prec = cmptparm.prec;
         comp.sgnd = cmptparm.sgnd;
-        comp.data = ptr::null_mut();
         compno += 1;
     }
 

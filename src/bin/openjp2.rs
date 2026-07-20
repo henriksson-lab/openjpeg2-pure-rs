@@ -34,21 +34,15 @@ fn detect_format(path: &Path, data: &[u8]) -> Result<CodecFormat, String> {
 }
 
 fn component_data(comp: &openjpeg::opj_image_comp) -> &[i32] {
-    if !comp.data_storage.is_empty() {
-        &comp.data_storage
-    } else if !comp.data.is_null() && comp.w != 0 && comp.h != 0 {
-        unsafe { std::slice::from_raw_parts(comp.data, (comp.w as usize) * (comp.h as usize)) }
-    } else {
-        &[]
-    }
+    &comp.data_storage
 }
 
 fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
-    if image.numcomps == 0 || image.comps.is_null() {
+    if image.numcomps == 0 || image.comps_storage.is_empty() {
         return Err("decoded image has no components".to_string());
     }
 
-    let comps = unsafe { std::slice::from_raw_parts(image.comps, image.numcomps as usize) };
+    let comps = &image.comps_storage[..image.numcomps as usize];
     let width = comps[0].w as usize;
     let height = comps[0].h as usize;
     if width == 0 || height == 0 {

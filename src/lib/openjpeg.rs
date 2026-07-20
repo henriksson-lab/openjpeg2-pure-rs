@@ -466,8 +466,6 @@ pub struct opj_image_comp {
     pub resno_decoded: u32,
     /// C type: `u32`
     pub factor: u32,
-    /// C type: `i32 *`
-    pub data: *mut i32,
     pub data_storage: Vec<i32>,
     /// C type: `u16`
     pub alpha: u16,
@@ -488,8 +486,6 @@ pub struct opj_image {
     pub numcomps: u32,
     /// C type: `OPJ_COLOR_SPACE`
     pub color_space: opj_color_space,
-    /// C type: `opj_image_comp_t *`
-    pub comps: *mut opj_image_comp,
     pub comps_storage: Vec<opj_image_comp>,
     /// C type: `u8 *`
     pub icc_profile_buf: *mut u8,
