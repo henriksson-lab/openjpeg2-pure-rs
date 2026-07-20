@@ -724,7 +724,7 @@ pub fn opj_tcd_rateallocate(
             // t2 borrows the source image / cp pointees (separate allocations
             // from the tcd struct), so the safe makelayer(tcd) calls below do
             // not alias it.
-            let mut t2 = unsafe { t2::opj_t2_create(&mut *tcd.image, &mut *tcd.cp) };
+            let mut t2 = unsafe { t2::T2::create(&mut *tcd.image, &mut *tcd.cp) };
             let mut thresh = 0.0f64;
             let mut last_layer_allocation_ok = false;
 
@@ -751,8 +751,7 @@ pub fn opj_tcd_rateallocate(
                         .as_deref_mut()
                         .unwrap() as *mut opj_tcd_tile;
                     unsafe {
-                        t2::opj_t2_encode_packets(
-                            t2,
+                        t2.encode_packets(
                             tileno,
                             &mut *tcd_tile,
                             layno + 1,
@@ -1847,9 +1846,9 @@ pub fn opj_tcd_t2_decode(
         .unwrap();
     // image / cp are now passed as typed references (P4: no raw p_tcd.image /
     // p_tcd.cp deref here); opj_t2_create ties them to the returned T2.
-    let mut l_t2 = t2::opj_t2_create(p_image, p_cp);
+    let mut l_t2 = t2::T2::create(p_image, p_cp);
 
-    t2::opj_t2_decode_packets(&mut l_t2, tileno, tile, wx0, wy0, wx1, wy1, p_src_data, p_manager)
+    l_t2.decode_packets(tileno, tile, wx0, wy0, wx1, wy1, p_src_data, p_manager)
         .map_err(|_| TcdError::T2DecodeFailed)
 }
 
@@ -2464,11 +2463,10 @@ pub fn opj_tcd_t2_encode(
     // Borrowed p_tcd.image/cp/tcp/tcd_image derefs stay in this localized block;
     // opj_t2_encode_packets now takes Option<&mut> index/marker args.
     unsafe {
-        let mut l_t2 = t2::opj_t2_create(&mut *p_tcd.image, &mut *p_tcd.cp);
+        let mut l_t2 = t2::T2::create(&mut *p_tcd.image, &mut *p_tcd.cp);
         let tile = &mut *(*p_tcd.tcd_image).tiles;
 
-        t2::opj_t2_encode_packets(
-            &mut l_t2,
+        l_t2.encode_packets(
             p_tcd.tcd_tileno,
             tile,
             (*p_tcd.tcp).numlayers,

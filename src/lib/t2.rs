@@ -105,6 +105,7 @@ pub fn opj_t2_getnumpasses(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError>
     }
 }
 
+impl T2<'_> {
 /// Original C function: `opj_t2_encode_packets` (openjpeg/src/lib/openjp2/t2.c:219).
 ///
 /// # Safety
@@ -112,8 +113,8 @@ pub fn opj_t2_getnumpasses(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError>
 /// `p_t2` must expose live image and coding-parameter pointers. `p_tile`,
 /// `p_dest`, and any optional codestream/marker-info pointers must be valid for
 /// the packet encode operation and match the tile layout.
-pub fn opj_t2_encode_packets(
-    p_t2: &mut T2<'_>,
+pub fn encode_packets(
+    &mut self,
     p_tile_no: u32,
     p_tile: &mut tcd::opj_tcd_tile,
     p_maxlayers: u32,
@@ -130,8 +131,8 @@ pub fn opj_t2_encode_packets(
         let mut l_current_data = p_dest.as_mut_ptr();
         let mut p_max_len = p_dest.len() as u32;
         let mut data_written = 0;
-        let l_image = p_t2.image as *mut openjpeg::opj_image;
-        let l_cp = p_t2.cp as *mut j2k::opj_cp;
+        let l_image = self.image as *mut openjpeg::opj_image;
+        let l_cp = self.cp as *mut j2k::opj_cp;
         let l_tcp = (*l_cp).tcps.add(p_tile_no as usize);
         let pocno = if (*l_cp).rsiz == OPJ_PROFILE_CINEMA_4K {
             2
@@ -281,10 +282,12 @@ pub fn opj_t2_encode_packets(
         Ok(data_written)
     }
 }
+}
 
 /// Original C function: `opj_null_jas_fprintf` (openjpeg/src/lib/openjp2/t2.c:385).
 pub fn opj_null_jas_fprintf() {}
 
+impl T2<'_> {
 /// Original C function: `opj_t2_decode_packets` (openjpeg/src/lib/openjp2/t2.c:393).
 ///
 /// # Safety
@@ -292,8 +295,8 @@ pub fn opj_null_jas_fprintf() {}
 /// `p_t2`, `tcd`, `p_tile`, and packet source/destination pointers must refer
 /// to live translated codec state. Packet buffers must be valid for the lengths
 /// advertised by the surrounding codestream structures.
-pub fn opj_t2_decode_packets(
-    p_t2: &mut T2<'_>,
+pub fn decode_packets(
+    &mut self,
     p_tile_no: u32,
     p_tile: &mut tcd::opj_tcd_tile,
     win_x0: u32,
@@ -307,9 +310,9 @@ pub fn opj_t2_decode_packets(
         let mut l_current_data = p_src.as_ptr() as *mut u8;
         let mut p_max_len = p_src.len() as u32;
         let p_src_ptr = p_src.as_ptr() as *mut u8;
-        let l_image = p_t2.image as *mut openjpeg::opj_image;
-        let l_cp = p_t2.cp as *mut j2k::opj_cp;
-        let l_tcp = p_t2.cp.tcps.add(p_tile_no as usize);
+        let l_image = self.image as *mut openjpeg::opj_image;
+        let l_cp = self.cp as *mut j2k::opj_cp;
+        let l_tcp = self.cp.tcps.add(p_tile_no as usize);
 
         let mut l_pi = match pi::opj_pi_create_decode(&*l_image, &*l_cp, p_tile_no, &mut *p_manager)
         {
@@ -373,8 +376,7 @@ pub fn opj_t2_decode_packets(
 
                 let l_nb_bytes_read = if !skip_packet {
                     first_pass_failed[(*l_current_pi).compno as usize] = false;
-                    let bytes_read = match opj_t2_decode_packet(
-                        p_t2,
+                    let bytes_read = match self.decode_packet(
                         p_tile,
                         &mut *l_tcp,
                         &mut *l_current_pi,
@@ -390,8 +392,7 @@ pub fn opj_t2_decode_packets(
                         (*l_current_pi).resno.max((*l_img_comp).resno_decoded);
                     bytes_read
                 } else {
-                    match opj_t2_skip_packet(
-                        p_t2,
+                    match self.skip_packet(
                         p_tile,
                         &mut *l_tcp,
                         &mut *l_current_pi,
@@ -425,26 +426,30 @@ pub fn opj_t2_decode_packets(
         Ok(l_current_data.offset_from(p_src_ptr) as u32)
     }
 }
-
-/// Original C function: `opj_t2_create` (openjpeg/src/lib/openjp2/t2.c:599).
-pub fn opj_t2_create<'a>(
-    p_image: &'a mut openjpeg::opj_image,
-    p_cp: &'a mut j2k::opj_cp,
-) -> Box<T2<'a>> {
-    Box::new(T2 {
-        image: p_image,
-        cp: p_cp,
-    })
 }
 
+impl<'a> T2<'a> {
+    /// Original C function: `opj_t2_create` (openjpeg/src/lib/openjp2/t2.c:599).
+    pub fn create(
+        p_image: &'a mut openjpeg::opj_image,
+        p_cp: &'a mut j2k::opj_cp,
+    ) -> Box<T2<'a>> {
+        Box::new(T2 {
+            image: p_image,
+            cp: p_cp,
+        })
+    }
+}
+
+impl T2<'_> {
 /// Original C function: `opj_t2_decode_packet` (openjpeg/src/lib/openjp2/t2.c:620).
 ///
 /// # Safety
 ///
 /// Tile, TCP, PI, source-buffer, and data-read pointers must be live and
 /// mutually consistent with the current packet iterator position.
-pub fn opj_t2_decode_packet(
-    p_t2: &mut T2<'_>,
+pub fn decode_packet(
+    &mut self,
     p_tile: &mut tcd::opj_tcd_tile,
     p_tcp: &mut j2k::opj_tcp,
     p_pi: &mut pi::PiIterator<'_>,
@@ -452,13 +457,12 @@ pub fn opj_t2_decode_packet(
 ) -> Result<u32, T2Error> {
     {
         let mut l_nb_total_bytes_read = 0;
-        let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src)?;
+        let header = self.read_packet_header(p_tile, p_tcp, p_pi, p_src)?;
 
         l_nb_total_bytes_read += header.bytes_read;
 
         if header.data_present {
-            let l_nb_bytes_read = match opj_t2_read_packet_data(
-                p_t2,
+            let l_nb_bytes_read = match self.read_packet_data(
                 p_tile,
                 p_pi,
                 &p_src[header.bytes_read as usize..],
@@ -473,6 +477,7 @@ pub fn opj_t2_decode_packet(
 
         Ok(l_nb_total_bytes_read)
     }
+}
 }
 
 /// Original C function: `opj_t2_encode_packet` (openjpeg/src/lib/openjp2/t2.c:662).
@@ -801,14 +806,15 @@ pub fn opj_t2_encode_packet(
     }
 }
 
+impl T2<'_> {
 /// Original C function: `opj_t2_skip_packet` (openjpeg/src/lib/openjp2/t2.c:1008).
 ///
 /// # Safety
 ///
 /// Tile, TCP, PI, source-buffer, and data-read pointers must be live and
 /// mutually consistent with the current packet iterator position.
-pub fn opj_t2_skip_packet(
-    p_t2: &mut T2<'_>,
+pub fn skip_packet(
+    &mut self,
     p_tile: &mut tcd::opj_tcd_tile,
     p_tcp: &mut j2k::opj_tcp,
     p_pi: &mut pi::PiIterator<'_>,
@@ -817,13 +823,13 @@ pub fn opj_t2_skip_packet(
     {
         let mut l_nb_total_bytes_read = 0;
 
-        let header = opj_t2_read_packet_header(p_t2, p_tile, p_tcp, p_pi, p_src)?;
+        let header = self.read_packet_header(p_tile, p_tcp, p_pi, p_src)?;
 
         l_nb_total_bytes_read += header.bytes_read;
         let p_max_length = (p_src.len() as u32) - header.bytes_read;
 
         if header.data_present {
-            let l_nb_bytes_read = match opj_t2_skip_packet_data(p_t2, p_tile, p_pi, p_max_length) {
+            let l_nb_bytes_read = match self.skip_packet_data(p_tile, p_pi, p_max_length) {
                 Ok(bytes_read) => bytes_read,
                 Err(_) => {
                     return Err(T2Error::SegmentTooLong);
@@ -834,15 +840,17 @@ pub fn opj_t2_skip_packet(
         Ok(l_nb_total_bytes_read)
     }
 }
+}
 
+impl T2<'_> {
 /// Original C function: `opj_t2_read_packet_header` (openjpeg/src/lib/openjp2/t2.c:1050).
 ///
 /// # Safety
 ///
 /// Tile, TCP, PI, packet-header, modified-length, and data-present pointers must
 /// be valid for the packet header currently selected by the iterator.
-pub fn opj_t2_read_packet_header(
-    p_t2: &mut T2<'_>,
+pub fn read_packet_header(
+    &mut self,
     p_tile: &mut tcd::opj_tcd_tile,
     p_tcp: &mut j2k::opj_tcp,
     p_pi: &mut pi::PiIterator<'_>,
@@ -852,7 +860,7 @@ pub fn opj_t2_read_packet_header(
         let p_src_ptr = p_src_data.as_ptr() as *mut u8;
         let p_max_length = p_src_data.len() as u32;
         let mut l_current_data = p_src_ptr;
-        let l_cp = p_t2.cp as *mut j2k::opj_cp;
+        let l_cp = self.cp as *mut j2k::opj_cp;
         let l_res = (*p_tile.comps.as_mut_ptr().add(p_pi.compno as usize))
             .resolutions_storage.as_mut_ptr()
             .add(p_pi.resno as usize);
@@ -1135,15 +1143,17 @@ pub fn opj_t2_read_packet_header(
         })
     }
 }
+}
 
+impl T2<'_> {
 /// Original C function: `opj_t2_read_packet_data` (openjpeg/src/lib/openjp2/t2.c:1384).
 ///
 /// # Safety
 ///
 /// Tile, PI, packet source buffer, data-read, and optional packet-info pointers
 /// must be valid and consistent with the packet header just decoded.
-pub fn opj_t2_read_packet_data(
-    p_t2: &mut T2<'_>,
+pub fn read_packet_data(
+    &mut self,
     p_tile: &mut tcd::opj_tcd_tile,
     p_pi: &mut pi::PiIterator<'_>,
     p_src_data: &[u8],
@@ -1206,7 +1216,7 @@ pub fn opj_t2_read_packet_data(
                             > p_src_ptr.add(p_max_length as usize)
                         || partial_buffer
                     {
-                        if p_t2.cp.strict {
+                        if self.cp.strict {
                             manager
                                 .as_mut()
                                 .emit(event::EventKind::Error, "read: segment too long");
@@ -1263,15 +1273,17 @@ pub fn opj_t2_read_packet_data(
         Ok(data_read)
     }
 }
+}
 
+impl T2<'_> {
 /// Original C function: `opj_t2_skip_packet_data` (openjpeg/src/lib/openjp2/t2.c:1543).
 ///
 /// # Safety
 ///
 /// Tile, PI, source buffer, and data-read pointers must be valid and consistent
 /// with the packet header just skipped.
-pub fn opj_t2_skip_packet_data(
-    p_t2: &mut T2<'_>,
+pub fn skip_packet_data(
+    &mut self,
     p_tile: &mut tcd::opj_tcd_tile,
     p_pi: &mut pi::PiIterator<'_>,
     p_max_length: u32,
@@ -1322,7 +1334,7 @@ pub fn opj_t2_skip_packet_data(
                         Some(sum) => sum > p_max_length,
                     };
                     if too_long {
-                        if p_t2.cp.strict {
+                        if self.cp.strict {
                             manager
                                 .as_mut()
                                 .emit(event::EventKind::Error, "skip: segment too long");
@@ -1351,6 +1363,7 @@ pub fn opj_t2_skip_packet_data(
         }
         Ok(data_read)
     }
+}
 }
 
 /// Original C function: `opj_t2_init_seg` (openjpeg/src/lib/openjp2/t2.c:1659).
