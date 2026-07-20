@@ -59,6 +59,14 @@ const OPJ_DWT_NORMS_REAL: [[f64; 10]; 4] = [
 #[derive(Clone, Debug, Default)]
 pub struct DwtLocal {
     /// C type: `i32 *`
+    ///
+    /// KEPT (cannot be replaced by `mem_storage`): this raw pointer does NOT
+    /// always alias its own `mem_storage`. In the non-threaded 2D 5-3 paths the
+    /// vertical pass reuses the horizontal pass's scratch via `v.mem = h.mem`
+    /// (see `opj_dwt_decode_tile` / `opj_dwt_decode_partial_tile`), so `v.mem`
+    /// points into a *different* `DwtLocal`'s `mem_storage` while `v.mem_storage`
+    /// is left empty. `opj_idwt53_v` reads scratch through this pointer for that
+    /// reason. Only the thread-pool jobs self-alias (`mem = mem_storage.as_mut_ptr()`).
     pub mem: *mut i32,
     pub mem_storage: Vec<i32>,
     /// C type: `i32`
@@ -73,6 +81,12 @@ pub struct DwtLocal {
 #[derive(Clone, Debug, Default)]
 pub struct V8DwtLocal {
     /// C type: `V8 *`
+    ///
+    /// KEPT (cannot be replaced by `wavelet_storage`): same aliasing shape as
+    /// `DwtLocal::mem`. In the non-threaded 9-7 paths the vertical pass reuses
+    /// the horizontal pass's scratch via `v.wavelet = h.wavelet`, so `v.wavelet`
+    /// points into another `V8DwtLocal`'s `wavelet_storage` while
+    /// `v.wavelet_storage` is left empty. Only the thread-pool jobs self-alias.
     pub wavelet: *mut V8,
     pub wavelet_storage: Vec<V8>,
     /// C type: `i32`
@@ -108,6 +122,9 @@ pub struct DwtEncodeHJob {
     pub h: DwtLocal,
     pub rw: u32,
     pub w: u32,
+    /// KEPT: borrows into the tile-component sample buffer `(*tilec).data`,
+    /// owned by the tcd — NOT a local `_storage`. Set from `(*tilec).data`, so it
+    /// can never be expressed as this job's own owned Vec.
     pub tiledp: *mut i32,
     pub min_j: u32,
     pub max_j: u32,
@@ -120,6 +137,9 @@ pub struct DwtEncodeVJob {
     pub v: DwtLocal,
     pub rh: u32,
     pub w: u32,
+    /// KEPT: borrows into the tile-component sample buffer `(*tilec).data`,
+    /// owned by the tcd — NOT a local `_storage`. Set from `(*tilec).data`, so it
+    /// can never be expressed as this job's own owned Vec.
     pub tiledp: *mut i32,
     pub min_j: u32,
     pub max_j: u32,
@@ -132,6 +152,9 @@ pub struct DwtDecodeHJob {
     pub h: DwtLocal,
     pub rw: u32,
     pub w: u32,
+    /// KEPT: borrows into the tile-component sample buffer `(*tilec).data`,
+    /// owned by the tcd — NOT a local `_storage`. Set from `(*tilec).data`, so it
+    /// can never be expressed as this job's own owned Vec.
     pub tiledp: *mut i32,
     pub min_j: u32,
     pub max_j: u32,
@@ -143,6 +166,9 @@ pub struct DwtDecodeVJob {
     pub v: DwtLocal,
     pub rh: u32,
     pub w: u32,
+    /// KEPT: borrows into the tile-component sample buffer `(*tilec).data`,
+    /// owned by the tcd — NOT a local `_storage`. Set from `(*tilec).data`, so it
+    /// can never be expressed as this job's own owned Vec.
     pub tiledp: *mut i32,
     pub min_j: u32,
     pub max_j: u32,
@@ -154,6 +180,9 @@ pub struct Dwt97DecodeHJob {
     pub h: V8DwtLocal,
     pub rw: u32,
     pub w: u32,
+    /// KEPT: borrows into the tile-component sample buffer `(*tilec).data`
+    /// (as f32), owned by the tcd — NOT a local `_storage`. `aj_len` records the
+    /// in-bounds span, so this can never be expressed as this job's own Vec.
     pub aj: *mut f32,
     /// Number of f32 elements from `aj` to the end of the component buffer.
     pub aj_len: usize,
@@ -166,6 +195,9 @@ pub struct Dwt97DecodeVJob {
     pub v: V8DwtLocal,
     pub rh: u32,
     pub w: u32,
+    /// KEPT: borrows into the tile-component sample buffer `(*tilec).data`
+    /// (as f32), owned by the tcd — NOT a local `_storage`. `aj_len` records the
+    /// in-bounds span, so this can never be expressed as this job's own Vec.
     pub aj: *mut f32,
     /// Number of f32 elements from `aj` to the end of the component buffer.
     pub aj_len: usize,
