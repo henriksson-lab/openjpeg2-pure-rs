@@ -2402,17 +2402,45 @@ pub fn opj_v8dwt_interleave_h(
         let mut x1 = (*dwt).win_l_x1;
 
         for _ in 0..2 {
-            let mut i = x0;
-            while i < x1 {
-                let mut j = i;
-                let dst = bi.add(i as usize * 2 * NB_ELTS_V8);
-                let mut k = 0;
-                while k < remaining_height {
-                    *dst.add(k as usize) = a[j as usize];
-                    j += width;
-                    k += 1;
+            if remaining_height >= NB_ELTS_V8 as u32 {
+                // Fast path: exactly NB_ELTS_V8 (=8) rows, the common case. This
+                // is an 8x8 transpose (strided column loads -> contiguous
+                // wavelet stores). Done with SSE so the compiler keeps xmm
+                // codegen; the scalar loop gets auto-widened by LLVM into an
+                // AVX-512 gather that downclocks the core (the C reference stays
+                // at SSE). Byte-identical to the scalar transpose.
+                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                let done = if std::is_x86_feature_detected!("sse") {
+                    x86_simd::interleave_h_pass_sse(bi, a.as_ptr(), a.len(), width as usize, x0, x1);
+                    true
+                } else {
+                    false
+                };
+                #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
+                let done = false;
+                if !done {
+                    let mut i = x0;
+                    while i < x1 {
+                        let mut j = i as usize;
+                        let dst = bi.add(i as usize * 2 * NB_ELTS_V8);
+                        for k in 0..NB_ELTS_V8 {
+                            *dst.add(k) = a[j];
+                            j += width as usize;
+                        }
+                        i += 1;
+                    }
                 }
-                i += 1;
+            } else {
+                let mut i = x0;
+                while i < x1 {
+                    let mut j = i as usize;
+                    let dst = bi.add(i as usize * 2 * NB_ELTS_V8);
+                    for k in 0..remaining_height as usize {
+                        *dst.add(k) = a[j];
+                        j += width as usize;
+                    }
+                    i += 1;
+                }
             }
             bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize) as *mut f32;
             a = &a[(*dwt).sn as usize..];
@@ -2736,6 +2764,36 @@ pub fn opj_v8dwt_decode(dwt: &mut V8DwtLocal) {
     }
 }
 
+/// 9/7 horizontal deinterleave write-back: scatter the 8-wide `wavelet` scratch
+/// into 8 consecutive tile rows of stride `w` (`rw` columns each). Dispatches to
+/// an SSE transpose to keep xmm codegen; the plain scalar loop is auto-widened
+/// by LLVM into an AVX-512 scatter that downclocks the core. Byte-identical
+/// either way (pure data movement). `aj` and `wavelet` never overlap.
+///
+/// # Safety
+/// `aj` must be writable for 8 rows of stride `w` covering `rw` columns, and
+/// `wavelet` readable for `rw` `V8` elements.
+#[inline]
+unsafe fn opj_dwt97_deinterleave_h_writeback(aj: *mut f32, wavelet: *const V8, rw: usize, w: usize) {
+    unsafe {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        {
+            if std::is_x86_feature_detected!("sse") {
+                x86_simd::deinterleave_h_writeback_sse(aj, wavelet, rw, w);
+                return;
+            }
+        }
+        let mut k = 0usize;
+        while k < rw {
+            let v = &*wavelet.add(k);
+            for lane in 0..NB_ELTS_V8 {
+                *aj.add(k + lane * w) = v.f[lane];
+            }
+            k += 1;
+        }
+    }
+}
+
 /// Original C function: `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:3530).
 pub fn opj_dwt97_decode_h_func(
     payload: thread::ThreadJobPayload,
@@ -2758,22 +2816,7 @@ pub fn opj_dwt97_decode_h_func(
             opj_v8dwt_interleave_h(&mut job.h, a, job.w, NB_ELTS_V8 as u32);
             opj_v8dwt_decode(&mut job.h);
 
-            let mut k = 0;
-            while k < job.rw {
-                *aj.add(k as usize) = (*job.h.wavelet.add(k as usize)).f[0];
-                *aj.add(k as usize + w as usize) = (*job.h.wavelet.add(k as usize)).f[1];
-                *aj.add(k as usize + w as usize * 2) = (*job.h.wavelet.add(k as usize)).f[2];
-                *aj.add(k as usize + w as usize * 3) = (*job.h.wavelet.add(k as usize)).f[3];
-                k += 1;
-            }
-            k = 0;
-            while k < job.rw {
-                *aj.add(k as usize + w as usize * 4) = (*job.h.wavelet.add(k as usize)).f[4];
-                *aj.add(k as usize + w as usize * 5) = (*job.h.wavelet.add(k as usize)).f[5];
-                *aj.add(k as usize + w as usize * 6) = (*job.h.wavelet.add(k as usize)).f[6];
-                *aj.add(k as usize + w as usize * 7) = (*job.h.wavelet.add(k as usize)).f[7];
-                k += 1;
-            }
+            opj_dwt97_deinterleave_h_writeback(aj, job.h.wavelet, job.rw as usize, w as usize);
 
             aj = aj.add(w as usize * NB_ELTS_V8);
             j += NB_ELTS_V8 as u32;
@@ -2891,22 +2934,7 @@ pub fn opj_dwt_decode_tile_97(
                     opj_v8dwt_interleave_h(&mut h, a_slice!(aj), w, NB_ELTS_V8 as u32);
                     opj_v8dwt_decode(&mut h);
 
-                    let mut k = 0;
-                    while k < rw {
-                        *aj.add(k as usize) = (*h.wavelet.add(k as usize)).f[0];
-                        *aj.add(k as usize + w as usize) = (*h.wavelet.add(k as usize)).f[1];
-                        *aj.add(k as usize + w as usize * 2) = (*h.wavelet.add(k as usize)).f[2];
-                        *aj.add(k as usize + w as usize * 3) = (*h.wavelet.add(k as usize)).f[3];
-                        k += 1;
-                    }
-                    k = 0;
-                    while k < rw {
-                        *aj.add(k as usize + w as usize * 4) = (*h.wavelet.add(k as usize)).f[4];
-                        *aj.add(k as usize + w as usize * 5) = (*h.wavelet.add(k as usize)).f[5];
-                        *aj.add(k as usize + w as usize * 6) = (*h.wavelet.add(k as usize)).f[6];
-                        *aj.add(k as usize + w as usize * 7) = (*h.wavelet.add(k as usize)).f[7];
-                        k += 1;
-                    }
+                    opj_dwt97_deinterleave_h_writeback(aj, h.wavelet, rw as usize, w as usize);
 
                     aj = aj.add(w as usize * NB_ELTS_V8);
                     j += NB_ELTS_V8 as u32;
@@ -3663,6 +3691,175 @@ mod x86_simd {
         }
     }
 
+    /// In-register 4x4 `f32` transpose (SSE), used by the 9/7 horizontal
+    /// deinterleave write-back. Pure shuffles — no arithmetic.
+    #[target_feature(enable = "sse")]
+    #[inline]
+    unsafe fn transpose4(
+        r0: __m128,
+        r1: __m128,
+        r2: __m128,
+        r3: __m128,
+    ) -> (__m128, __m128, __m128, __m128) {
+        let t0 = _mm_unpacklo_ps(r0, r1);
+        let t1 = _mm_unpackhi_ps(r0, r1);
+        let t2 = _mm_unpacklo_ps(r2, r3);
+        let t3 = _mm_unpackhi_ps(r2, r3);
+        (
+            _mm_movelh_ps(t0, t2),
+            _mm_movehl_ps(t2, t0),
+            _mm_movelh_ps(t1, t3),
+            _mm_movehl_ps(t3, t1),
+        )
+    }
+
+    /// Transpose the 8-wide `wavelet` scratch back into 8 consecutive tile rows
+    /// of stride `w`, writing `rw` columns. SSE (128-bit) so the compiler keeps
+    /// xmm codegen — the equivalent scalar loop gets auto-widened by LLVM into
+    /// an AVX-512 scatter that downclocks the core (the C reference stays at
+    /// SSE). Pure data movement, byte-identical to the scalar write-back.
+    /// `aj` (tile data) and `wavelet` (scratch) never overlap.
+    /// Original: the write-back loops of `opj_dwt_decode_tile_97` /
+    /// `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c).
+    #[target_feature(enable = "sse")]
+    pub unsafe fn deinterleave_h_writeback_sse(
+        aj: *mut f32,
+        wavelet: *const V8,
+        rw: usize,
+        w: usize,
+    ) {
+        unsafe {
+            let wf = wavelet as *const f32; // NB_ELTS_V8 floats per V8
+            let mut k = 0usize;
+            while k + 4 <= rw {
+                let base = wf.add(k * NB_ELTS_V8);
+                // low 4 lanes (f[0..4]) of the 4 consecutive columns -> rows 0..4
+                let (a0, a1, a2, a3) = transpose4(
+                    _mm_loadu_ps(base),
+                    _mm_loadu_ps(base.add(NB_ELTS_V8)),
+                    _mm_loadu_ps(base.add(2 * NB_ELTS_V8)),
+                    _mm_loadu_ps(base.add(3 * NB_ELTS_V8)),
+                );
+                _mm_storeu_ps(aj.add(k), a0);
+                _mm_storeu_ps(aj.add(k + w), a1);
+                _mm_storeu_ps(aj.add(k + 2 * w), a2);
+                _mm_storeu_ps(aj.add(k + 3 * w), a3);
+                // high 4 lanes (f[4..8]) -> rows 4..8
+                let (b0, b1, b2, b3) = transpose4(
+                    _mm_loadu_ps(base.add(4)),
+                    _mm_loadu_ps(base.add(NB_ELTS_V8 + 4)),
+                    _mm_loadu_ps(base.add(2 * NB_ELTS_V8 + 4)),
+                    _mm_loadu_ps(base.add(3 * NB_ELTS_V8 + 4)),
+                );
+                _mm_storeu_ps(aj.add(k + 4 * w), b0);
+                _mm_storeu_ps(aj.add(k + 5 * w), b1);
+                _mm_storeu_ps(aj.add(k + 6 * w), b2);
+                _mm_storeu_ps(aj.add(k + 7 * w), b3);
+                k += 4;
+            }
+            while k < rw {
+                let v = &*wavelet.add(k);
+                for lane in 0..NB_ELTS_V8 {
+                    *aj.add(k + lane * w) = v.f[lane];
+                }
+                k += 1;
+            }
+        }
+    }
+
+    /// Transpose one 8x8 block for the 9/7 horizontal interleave: 8 strided
+    /// column loads at columns `i..i+8` (each row a `width` apart) into the
+    /// contiguous 8-wide `wavelet` slots `bi + (i+c)*2*NB_ELTS_V8`. SSE only.
+    #[target_feature(enable = "sse")]
+    #[inline]
+    unsafe fn interleave_h_block(bi: *mut f32, a: *const f32, i: usize, width: usize) {
+        unsafe {
+            // 8 rows (k=0..8), each 8 columns (i..i+8), split lo/hi halves.
+            let lo = |k: usize| _mm_loadu_ps(a.add(i + k * width));
+            let hi = |k: usize| _mm_loadu_ps(a.add(i + k * width + 4));
+            let (l00, l01, l02, l03) = transpose4(lo(0), lo(1), lo(2), lo(3));
+            let (l40, l41, l42, l43) = transpose4(lo(4), lo(5), lo(6), lo(7));
+            let (h00, h01, h02, h03) = transpose4(hi(0), hi(1), hi(2), hi(3));
+            let (h40, h41, h42, h43) = transpose4(hi(4), hi(5), hi(6), hi(7));
+            let d = |c: usize| bi.add((i + c) * 2 * NB_ELTS_V8);
+            // columns i+0..i+4 come from the low halves
+            _mm_storeu_ps(d(0), l00);
+            _mm_storeu_ps(d(0).add(4), l40);
+            _mm_storeu_ps(d(1), l01);
+            _mm_storeu_ps(d(1).add(4), l41);
+            _mm_storeu_ps(d(2), l02);
+            _mm_storeu_ps(d(2).add(4), l42);
+            _mm_storeu_ps(d(3), l03);
+            _mm_storeu_ps(d(3).add(4), l43);
+            // columns i+4..i+8 come from the high halves
+            _mm_storeu_ps(d(4), h00);
+            _mm_storeu_ps(d(4).add(4), h40);
+            _mm_storeu_ps(d(5), h01);
+            _mm_storeu_ps(d(5).add(4), h41);
+            _mm_storeu_ps(d(6), h02);
+            _mm_storeu_ps(d(6).add(4), h42);
+            _mm_storeu_ps(d(7), h03);
+            _mm_storeu_ps(d(7).add(4), h43);
+        }
+    }
+
+    /// 9/7 horizontal interleave (fast path), one band. Transposes the tile row
+    /// data — strided column loads (stride `width`) into the contiguous 8-wide
+    /// `wavelet` slots. SSE (128-bit) so the compiler keeps xmm codegen instead
+    /// of widening the strided load into an AVX-512 gather (which downclocks the
+    /// core; the C reference stays at SSE). Pure data movement — byte-identical
+    /// to the scalar interleave. The trailing `< 8` columns are covered by a
+    /// final block that overlaps the previous one (re-copying identical values —
+    /// idempotent), which keeps the whole band gather-free; bands narrower than
+    /// 8 columns fall back to a fully-unrolled scalar copy. `alen` is `a`'s
+    /// length in `f32`; reads are bounded exactly as the scalar path.
+    /// Original: the fast path of `opj_v8dwt_interleave_h`
+    /// (openjpeg/src/lib/openjp2/dwt.c).
+    #[target_feature(enable = "sse")]
+    pub unsafe fn interleave_h_pass_sse(
+        bi: *mut f32,
+        a: *const f32,
+        alen: usize,
+        width: usize,
+        x0: u32,
+        x1: u32,
+    ) {
+        unsafe {
+            let _ = alen; // reads are bounded identically to the scalar loop
+            let start = x0 as usize;
+            let end = x1 as usize;
+            if end - start >= NB_ELTS_V8 {
+                let mut i = start;
+                while i + NB_ELTS_V8 <= end {
+                    interleave_h_block(bi, a, i, width);
+                    i += NB_ELTS_V8;
+                }
+                // Trailing columns: one final block ending at `end`, overlapping
+                // the previous block. Re-copies some columns with identical
+                // values (interleave is a pure copy), so it stays byte-exact and
+                // avoids a strided scalar tail that LLVM would gather.
+                if i < end {
+                    interleave_h_block(bi, a, end - NB_ELTS_V8, width);
+                }
+            } else {
+                // Band narrower than 8 columns (smallest resolutions): rare and
+                // cheap. Fully-unrolled per-column scalar copy.
+                for c in start..end {
+                    let dst = bi.add(c * 2 * NB_ELTS_V8);
+                    let s = a.add(c);
+                    *dst = *s;
+                    *dst.add(1) = *s.add(width);
+                    *dst.add(2) = *s.add(2 * width);
+                    *dst.add(3) = *s.add(3 * width);
+                    *dst.add(4) = *s.add(4 * width);
+                    *dst.add(5) = *s.add(5 * width);
+                    *dst.add(6) = *s.add(6 * width);
+                    *dst.add(7) = *s.add(7 * width);
+                }
+            }
+        }
+    }
+
     /// Horizontal inverse 5/3, top-most sample on an even coordinate (`cas0`),
     /// AVX-512 kernel. Bit-exact with `super::opj_idwt53_h_cas0_scalar`.
     /// Original: `opj_idwt53_h_cas0` (AVX512F path).
@@ -4054,6 +4251,93 @@ mod simd_tests {
                 x86_simd::idwt53_h_cas0_avx2(&mut tmp_b, sn, len, &mut b);
             }
             assert_eq!(a, b, "avx2 h_cas0 len={len}");
+        }
+    }
+
+    #[test]
+    fn interleave_h_pass_sse_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        // width = row stride; x1 = band width (columns), always <= width.
+        for width in [8usize, 13, 64] {
+            for x1u in [1usize, 3, 7, 8, 9, 15, 16, 17, 40] {
+                if x1u > width {
+                    continue;
+                }
+                let x0 = 0u32;
+                let x1 = x1u as u32;
+                let alen = x1u + 8 * width; // covers every strided read
+                let mut seed = 0x1234u64 ^ ((width as u64) << 8) ^ x1u as u64;
+                let a: Vec<f32> = (0..alen).map(|_| lcg_f(&mut seed)).collect();
+                let bufn = x1u * 2 * NB_ELTS_V8 + NB_ELTS_V8;
+                let mut bi_scalar = vec![f32::NAN; bufn];
+                let mut bi_sse = vec![f32::NAN; bufn];
+                for i in x0 as usize..x1u {
+                    let dst = i * 2 * NB_ELTS_V8;
+                    let mut j = i;
+                    for k in 0..NB_ELTS_V8 {
+                        bi_scalar[dst + k] = a[j];
+                        j += width;
+                    }
+                }
+                unsafe {
+                    x86_simd::interleave_h_pass_sse(bi_sse.as_mut_ptr(), a.as_ptr(), alen, width, x0, x1);
+                }
+                for i in x0 as usize..x1u {
+                    let dst = i * 2 * NB_ELTS_V8;
+                    assert_eq!(
+                        bi_scalar[dst..dst + NB_ELTS_V8],
+                        bi_sse[dst..dst + NB_ELTS_V8],
+                        "interleave width={width} x1={x1u} col={i}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deinterleave_h_writeback_sse_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        // w = row stride; rw = columns written, always <= w (so k+lane*w is unique).
+        for w in [8usize, 13, 64] {
+            for rw in [1usize, 3, 4, 7, 8, 9, 16, 17, 40] {
+                if rw > w {
+                    continue;
+                }
+                let mut seed = 0x99u64 ^ ((w as u64) << 8) ^ rw as u64;
+                let wav: Vec<V8> = (0..rw)
+                    .map(|_| {
+                        let mut f = [0f32; NB_ELTS_V8];
+                        for x in f.iter_mut() {
+                            *x = lcg_f(&mut seed);
+                        }
+                        V8 { f }
+                    })
+                    .collect();
+                let ajlen = 7 * w + rw + NB_ELTS_V8;
+                let mut aj_scalar = vec![f32::NAN; ajlen];
+                let mut aj_sse = vec![f32::NAN; ajlen];
+                for k in 0..rw {
+                    for lane in 0..NB_ELTS_V8 {
+                        aj_scalar[k + lane * w] = wav[k].f[lane];
+                    }
+                }
+                unsafe {
+                    x86_simd::deinterleave_h_writeback_sse(aj_sse.as_mut_ptr(), wav.as_ptr(), rw, w);
+                }
+                for k in 0..rw {
+                    for lane in 0..NB_ELTS_V8 {
+                        let idx = k + lane * w;
+                        assert_eq!(
+                            aj_scalar[idx], aj_sse[idx],
+                            "writeback w={w} rw={rw} k={k} lane={lane}"
+                        );
+                    }
+                }
+            }
         }
     }
 }
