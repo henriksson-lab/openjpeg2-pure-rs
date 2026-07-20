@@ -19,8 +19,9 @@ reference.
   be `unsafe fn` on stable Rust) — every other entry point is a safe `pub fn`,
   with only localized, `# Safety`-documented `unsafe` blocks over codec-owned raw
   buffers. `#![deny(unsafe_op_in_unsafe_fn)]` is enforced. See `REFACTOR_ROADMAP.md`.
-- **SSE/SSE2 SIMD** for MCT, DWT, and T1 dequant, runtime-dispatched with a scalar
-  fallback and proven bit-exact by equivalence tests (see Benchmarks).
+- **SIMD** for MCT, DWT, and T1 — SSE2/SSE kernels plus AVX2/AVX-512 variants
+  (horizontal 5/3 DWT, T1 integer paths), runtime-dispatched (`avx512f → avx2 →
+  sse2 → scalar`) and proven bit-exact by per-kernel equivalence tests.
 - **Multi-threaded decode/encode** via a portable pure-`std` thread pool
   (`--threads N` or `OPJ_NUM_THREADS`); byte-exact regardless of thread count.
 
@@ -93,7 +94,11 @@ per-kernel SIMD-vs-scalar equivalence tests. Enabling them cut single-threaded
 decode ~5–6 % on the 10 MP HTJ2K files and ~14 % on the smaller `Bretagne1`; the
 gain is bounded here because these are **HTJ2K** streams dominated by the HT
 block coder (which has no SIMD in the C reference either) — DWT-heavy 9/7 content
-benefits more. AVX2/AVX-512 variants are not yet ported.
+benefits more. AVX2/AVX-512 kernels are also ported (dispatched at runtime); the
+table above reflects the SSE2 build, and a fair AVX-vs-AVX comparison (both built
+`-march=native`/`target-cpu=native`) can be produced with `tools/benchmark.sh`
+against a native C reference — it moves these HTJ2K numbers only marginally, as
+the AVX-accelerated stages are a small share of the HT-dominated runtime.
 
 **Reading the numbers (honest summary):**
 
