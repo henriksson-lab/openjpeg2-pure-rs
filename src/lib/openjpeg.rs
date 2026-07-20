@@ -204,7 +204,8 @@ pub struct opj_cparameters {
     /// C type: `int *`
     pub cp_matrice: *mut i32,
     /// C type: `char *`
-    pub cp_comment: *mut i8,
+    /// Optional codestream comment (COM marker). `None` uses a default.
+    pub cp_comment: Option<String>,
     /// C type: `int`
     pub csty: i32,
     /// C type: `OPJ_PROG_ORDER`
@@ -320,7 +321,7 @@ impl Default for opj_cparameters {
             cp_fixed_alloc: false,
             cp_fixed_quality: false,
             cp_matrice: ptr::null_mut(),
-            cp_comment: ptr::null_mut(),
+            cp_comment: None,
             csty: 0,
             prog_order: opj_prog_order::Lrcp,
             poc: [opj_poc::default(); 32],

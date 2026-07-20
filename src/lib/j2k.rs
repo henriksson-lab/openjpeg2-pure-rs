@@ -4,7 +4,6 @@
 
 use super::{cio, dwt, event, function_list, image, invert, mct, openjpeg, pi, tcd, thread};
 use openjpeg::opj_prog_order::{Cprl, Lrcp, Pcrl, Rlcp, Rpcl, Unknown};
-use std::ffi::CStr;
 use std::io::Write;
 
 // Translation scaffold for OpenJPEG core module `j2k`.
@@ -5842,18 +5841,16 @@ pub fn opj_j2k_setup_encoder(
         cp.tx0 = parameters.cp_tx0 as u32;
         cp.ty0 = parameters.cp_ty0 as u32;
 
-        if !parameters.cp_comment.is_null() {
-            let comment = parameters.cp_comment as *const i8;
-            cp.comment_storage = std::ffi::CStr::from_ptr(comment)
-                .to_bytes_with_nul()
-                .to_vec();
-        } else {
-            let comment = "Created by OpenJPEG version 2.5.4";
-            // comment_storage keeps the C convention of a NUL-terminated buffer.
+        // comment_storage keeps the C convention of a NUL-terminated buffer.
+        let comment = parameters
+            .cp_comment
+            .as_deref()
+            .unwrap_or("Created by OpenJPEG version 2.5.4");
+        cp.comment_storage = {
             let mut bytes = comment.as_bytes().to_vec();
             bytes.push(0);
-            cp.comment_storage = bytes;
-        }
+            bytes
+        };
 
         if parameters.tile_size_on {
             if cp.tdx == 0 {
