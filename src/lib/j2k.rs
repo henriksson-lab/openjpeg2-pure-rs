@@ -5574,7 +5574,7 @@ pub fn opj_j2k_setup_encoder(
         }
 
         if parameters.cp_fixed_alloc {
-            if parameters.cp_matrice.is_null() {
+            if parameters.cp_matrice.is_none() {
                 p_manager.emit(
                     event::EventKind::Error,
                     "cp_fixed_alloc set, but cp_matrice missing",
@@ -5831,7 +5831,7 @@ pub fn opj_j2k_setup_encoder(
             let matrix_len =
                 parameters.tcp_numlayers as usize * parameters.numresolution as usize * 3;
             cp.m_specific_param.m_enc.m_matrice_storage =
-                core::slice::from_raw_parts(parameters.cp_matrice, matrix_len).to_vec();
+                parameters.cp_matrice.as_ref().unwrap()[..matrix_len].to_vec();
             cp.m_specific_param.m_enc.m_matrice =
                 cp.m_specific_param.m_enc.m_matrice_storage.as_mut_ptr();
         }

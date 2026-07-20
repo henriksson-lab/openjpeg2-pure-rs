@@ -202,7 +202,8 @@ pub struct opj_cparameters {
     /// C type: `int`
     pub cp_fixed_quality: bool,
     /// C type: `int *`
-    pub cp_matrice: *mut i32,
+    /// Optional fixed-layer allocation matrix (used only when `cp_fixed_alloc`).
+    pub cp_matrice: Option<Vec<i32>>,
     /// C type: `char *`
     /// Optional codestream comment (COM marker). `None` uses a default.
     pub cp_comment: Option<String>,
@@ -320,7 +321,7 @@ impl Default for opj_cparameters {
             cp_disto_alloc: false,
             cp_fixed_alloc: false,
             cp_fixed_quality: false,
-            cp_matrice: ptr::null_mut(),
+            cp_matrice: None,
             cp_comment: None,
             csty: 0,
             prog_order: opj_prog_order::Lrcp,
