@@ -5978,7 +5978,7 @@ pub fn opj_j2k_setup_encoder(
                 i += 1;
             }
 
-            if !parameters.mct_data.is_null() {
+            if !parameters.mct_data_storage.is_empty() {
                 let l_mct_size = image
                     .numcomps
                     .wrapping_mul(image.numcomps)
@@ -5986,19 +5986,19 @@ pub fn opj_j2k_setup_encoder(
                 let l_nb_mct_values = image.numcomps.wrapping_mul(image.numcomps) as usize;
                 let mut l_tmp_buf_storage = vec![0f32; l_nb_mct_values];
                 let l_tmp_buf = l_tmp_buf_storage.as_mut_ptr();
-                let l_dc_shift = (parameters.mct_data).add(l_mct_size as usize) as *mut i32;
+                let l_dc_shift = parameters.mct_data_storage.as_ptr().add(l_mct_size as usize) as *const i32;
                 (*tcp).mct = 2;
                 (*tcp)
                     .m_mct_coding_matrix_storage
                     .resize(l_nb_mct_values, 0.0);
                 (*tcp).m_mct_coding_matrix = (*tcp).m_mct_coding_matrix_storage.as_mut_ptr();
                 core::ptr::copy_nonoverlapping(
-                    parameters.mct_data as *const u8,
+                    parameters.mct_data_storage.as_ptr(),
                     (*tcp).m_mct_coding_matrix as *mut u8,
                     l_mct_size as usize,
                 );
                 core::ptr::copy_nonoverlapping(
-                    parameters.mct_data as *const u8,
+                    parameters.mct_data_storage.as_ptr(),
                     l_tmp_buf as *mut u8,
                     l_mct_size as usize,
                 );
@@ -6160,9 +6160,8 @@ pub fn opj_j2k_setup_encoder(
             tileno += 1;
         }
 
-        if !parameters.mct_data.is_null() {
+        if !parameters.mct_data_storage.is_empty() {
             parameters.mct_data_storage.clear();
-            parameters.mct_data = core::ptr::null_mut();
         }
 
         true

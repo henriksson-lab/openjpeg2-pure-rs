@@ -136,10 +136,8 @@ pub fn opj_copy_image_header(
     if p_image_dest.icc_profile_len != 0 {
         p_image_dest.icc_profile_storage =
             p_image_src.icc_profile_storage[..p_image_dest.icc_profile_len as usize].to_vec();
-        p_image_dest.icc_profile_buf = p_image_dest.icc_profile_storage.as_mut_ptr();
     } else {
         p_image_dest.icc_profile_storage = Vec::new();
-        p_image_dest.icc_profile_buf = ptr::null_mut();
     }
 }
 

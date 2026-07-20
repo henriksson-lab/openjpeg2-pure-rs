@@ -1419,11 +1419,8 @@ pub fn opj_jp2_setup_encoder(
             (*jp2).meth = 2;
             (*jp2).enumcs = 0;
             (*jp2).color.icc_profile_len = image.icc_profile_len;
-            (*jp2).color.icc_profile_storage = core::slice::from_raw_parts(
-                image.icc_profile_buf as *const u8,
-                image.icc_profile_len as usize,
-            )
-            .to_vec();
+            (*jp2).color.icc_profile_storage =
+                image.icc_profile_storage[..image.icc_profile_len as usize].to_vec();
         } else {
             (*jp2).meth = 1;
             if image.color_space == openjpeg::opj_color_space::Srgb {
@@ -2179,7 +2176,6 @@ pub fn opj_jp2_read_header(
     if !jp2.color.icc_profile_storage.is_empty() {
         image.icc_profile_len = jp2.color.icc_profile_len;
         image.icc_profile_storage = core::mem::take(&mut jp2.color.icc_profile_storage);
-        image.icc_profile_buf = image.icc_profile_storage.as_mut_ptr();
         jp2.color.icc_profile_len = 0;
     }
     Some(image)

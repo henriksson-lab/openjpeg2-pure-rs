@@ -302,7 +302,6 @@ pub struct opj_cparameters {
     /// C type: `bool`
     pub jpip_on: bool,
     /// C type: `void *`
-    pub mct_data: *mut u8,
     pub mct_data_storage: Vec<u8>,
     /// C type: `int`
     pub max_cs_size: i32,
@@ -370,7 +369,6 @@ impl Default for opj_cparameters {
             tp_flag: 0,
             tcp_mct: 0,
             jpip_on: false,
-            mct_data: ptr::null_mut(),
             mct_data_storage: Vec::new(),
             max_cs_size: 0,
             rsiz: 0,
@@ -488,7 +486,6 @@ pub struct opj_image {
     pub color_space: opj_color_space,
     pub comps_storage: Vec<opj_image_comp>,
     /// C type: `u8 *`
-    pub icc_profile_buf: *mut u8,
     pub icc_profile_storage: Vec<u8>,
     /// C type: `u32`
     pub icc_profile_len: u32,
@@ -1541,7 +1538,6 @@ pub fn opj_set_mct(
 
     parameters.tcp_mct = 2;
     parameters.mct_data_storage.resize(l_mct_total_size, 0);
-    parameters.mct_data = parameters.mct_data_storage.as_mut_ptr();
 
     let mut offset = 0usize;
     for value in &p_encoding_matrix[..matrix_values] {
