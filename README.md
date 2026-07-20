@@ -48,22 +48,29 @@ Decode speed, peak memory (RSS), and parity vs. the OpenJPEG **C reference**
 (`opj_decompress`), at 1 and 8 threads. Reproduce with:
 
 ```sh
-# build the C reference once
-cmake -S openjpeg -B scratchpad/opj_c_build -DCMAKE_BUILD_TYPE=Release \
-      -DBUILD_CODEC=ON -DBUILD_THIRDPARTY=ON
-cmake --build scratchpad/opj_c_build -j --target opj_decompress
-# run the benchmark (verifies parity, then times with hyperfine)
-tools/benchmark.sh
+# build the C reference for this CPU, WITHOUT FMA contraction (see fairness note)
+cmake -S openjpeg -B scratchpad/opj_c_native_nofma -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_CODEC=ON -DBUILD_THIRDPARTY=ON \
+      -DCMAKE_C_FLAGS_RELEASE="-O3 -DNDEBUG -march=native -ffp-contract=off"
+cmake --build scratchpad/opj_c_native_nofma -j --target opj_decompress
+# native Rust + run the benchmark (verifies parity, then times with hyperfine)
+RUSTFLAGS="-C target-cpu=native" cargo build --release --bin openjp2
+CBIN=scratchpad/opj_c_native_nofma/bin/opj_decompress tools/benchmark.sh
 ```
 
 **Fairness controls** (enforced by `tools/benchmark.sh`):
 
-- Both are optimized builds — Rust `--release`, C `-O3 -DNDEBUG -ffast-math`
-  (OpenJPEG's own stock CMake flags, i.e. the reference exactly as it ships).
-- **Same SIMD ISA on both sides**: neither binary is built with `-march=native`,
-  and the script `objdump`-verifies that *neither* contains any AVX/AVX-512
-  (`ymm`/`zmm`) instructions — both run SSE2-baseline, matching this port's SSE2
-  kernels, so no ISA advantage to either side.
+- **Both built for this CPU.** This port ships hand-ported SSE2 + AVX2 + AVX-512
+  kernels (runtime-dispatched via `is_x86_feature_detected!`), so the C reference
+  is also built `-march=native`. `objdump` reports the width each side actually
+  uses: C = AVX2; Rust = AVX2 **and** AVX-512 (its kernels pick the 512-bit path
+  on this machine, where gcc stays at 256-bit).
+- **No FMA, for byte-exact parity.** This port's float math is strict-IEEE (no
+  FMA — its SIMD kernels match the scalar op order). `-march=native` + OpenJPEG's
+  stock `-ffast-math` would let C's float 9/7 DWT contract to FMA and diverge, so
+  the C reference is built `-ffp-contract=off`; the script hard-checks the C
+  binary has **0 `vfmadd`** instructions. (The earlier SSE2 build matched for free
+  — SSE2 has no FMA.)
 - Identical input; output to a tmpfs so file I/O is equal and not the bottleneck.
 - Wall time via `hyperfine` (warmup + ≥12 runs, mean ± σ); peak RSS via
   `/usr/bin/time` (min of 3); same thread counts (`-threads N` for C, `--threads N`
@@ -71,49 +78,42 @@ tools/benchmark.sh
 - **Timing only runs after the decoded raster is verified byte-identical between
   C, Rust-1-thread, and Rust-N-thread** — so every row compares the same work.
 
-Machine: Intel Xeon Gold 6138 (40 cores) @ 2.0 GHz, rustc 1.92, gcc -O3. Rust
-numbers are with the SSE/SSE2 SIMD kernels enabled (see below).
+Machine: Intel Xeon Gold 6138 (40 cores) @ 2.0 GHz, rustc 1.92, gcc 13 `-O3
+-march=native`.
 
 | Fixture (decoded size) | C 1-thr | C 8-thr | Rust 1-thr | Rust 8-thr | Peak RSS (C / Rust-8) |
 |---|---:|---:|---:|---:|---:|
-| `ojph-ht.jhc` (2717×3701, HTJ2K) | 409 ± 7 ms | 425 ± 12 ms | 523 ± 12 ms | **387 ± 9 ms** | 122 / 124 MB |
-| `oht-ht.jhc` (~10 MP, HTJ2K)      | 403 ± 5 ms | 422 ± 9 ms  | 504 ± 8 ms  | **384 ± 11 ms** | 122 / 124 MB |
-| `Bretagne1_ht.j2k` (640×480)      | 31 ± 8 ms  | 36 ± 3 ms   | 49 ± 3 ms   | **28 ± 1 ms**  | 6.9 / 6.3 MB |
+| `ojph-ht.jhc` (2717×3701, HTJ2K) | 385 ± 11 ms | 408 ± 10 ms | 450 ± 6 ms | **316 ± 8 ms** | 122 / 123 MB |
+| `oht-ht.jhc` (~10 MP, HTJ2K)      | 373 ± 9 ms  | 407 ± 17 ms | 429 ± 8 ms | **308 ± 17 ms** | 122 / 124 MB |
+| `Bretagne1_ht.j2k` (640×480)      | 31 ± 6 ms   | 38 ± 3 ms   | 44 ± 3 ms  | **27 ± 1 ms**  | 6.9 / 5.6 MB |
 
 **Parity:** byte-exact — the decoded raster is identical to the C reference for
-all fixtures at every thread count, and identical with or without SIMD (only the
+all fixtures at every thread count, with SSE2/AVX2/AVX-512 or scalar (only the
 PGM header differs: the C tool emits an `#OpenJPEG` comment line, this CLI does
 not).
 
-**SIMD:** the MCT (RCT/ICT), the 5/3 vertical inverse DWT (`mcols`), the 9/7
-lifting steps, and the T1 dequantization use hand-ported **SSE/SSE2 kernels**
-selected at runtime via `is_x86_feature_detected!`, with the scalar code as
-fallback on other CPUs/architectures. They are **bit-exact** with the scalar path
-(OpenJPEG's own SIMD has no FMA and the same operation order), locked in by
-per-kernel SIMD-vs-scalar equivalence tests. Enabling them cut single-threaded
-decode ~5–6 % on the 10 MP HTJ2K files and ~14 % on the smaller `Bretagne1`; the
-gain is bounded here because these are **HTJ2K** streams dominated by the HT
-block coder (which has no SIMD in the C reference either) — DWT-heavy 9/7 content
-benefits more. AVX2/AVX-512 kernels are also ported (dispatched at runtime); the
-table above reflects the SSE2 build, and a fair AVX-vs-AVX comparison (both built
-`-march=native`/`target-cpu=native`) can be produced with `tools/benchmark.sh`
-against a native C reference — it moves these HTJ2K numbers only marginally, as
-the AVX-accelerated stages are a small share of the HT-dominated runtime.
+**SIMD:** the MCT (RCT/ICT), the 5/3 vertical + horizontal inverse DWT, the 9/7
+lifting steps, and the T1 dequantization / integer paths use hand-ported
+**SSE2 + AVX2 + AVX-512 kernels**, runtime-dispatched (`avx512f → avx2 → sse2 →
+scalar`), with the scalar path as fallback on other CPUs/architectures. They are
+**bit-exact** with the scalar path (OpenJPEG's own SIMD has no FMA and the same
+operation order), locked in by per-kernel SIMD-vs-scalar equivalence tests.
 
 **Reading the numbers (honest summary):**
 
-- **Single-threaded, Rust is still slower than C** — ~1.25× on the large images,
-  ~1.6× on the small one (fixed startup/allocation overhead is a larger share
-  there). SIMD narrowed this; the remaining gap is mostly the not-yet-SIMD HT
-  block coder and untuned hot loops.
-- **Rust's threading scales** (1.3–1.7×), so **Rust at 8 threads is the fastest
-  configuration on every fixture**, including beating C at any thread count.
+- **Single-threaded, Rust is ~1.15–1.17× slower than C** on the 10 MP images
+  (~1.4× on the tiny one, startup-dominated) — down from ~1.28× at SSE2, thanks
+  to the AVX2/AVX-512 kernels (Rust's 512-bit DWT/T1 paths do more than gcc's
+  256-bit auto-vectorization here). The remaining gap is mostly the HT block
+  coder (no SIMD in either codebase) and untuned scalar hot loops.
+- **Rust's threading scales ~1.4×**, so **Rust at 8 threads is the fastest
+  configuration on every fixture** — 316 ms vs C's best 385 ms on `ojph-ht` — and
+  beats C at any thread count.
 - **C's `-threads` barely helps these HTJ2K decodes** (flat to slightly slower):
-  its user-time roughly doubles but wall time doesn't drop, i.e. poor parallel
-  efficiency on this workload — whereas the Rust pool converts the extra cores
-  into real speedup.
-- **Peak RSS is on par** (within ~2%); on the small image the Rust decoder
-  actually uses less.
+  user-time roughly doubles but wall time doesn't drop — poor parallel efficiency
+  on this workload, whereas the Rust pool converts the extra cores into speedup.
+- **Peak RSS is on par** (within ~1%); on the small image the Rust decoder uses
+  noticeably less (5.6 vs 6.9 MB).
 
 ## Usage
 

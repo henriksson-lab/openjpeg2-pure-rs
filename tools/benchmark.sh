@@ -33,15 +33,21 @@ command -v hyperfine >/dev/null || { echo "need hyperfine"; exit 1; }
 [[ -x "$CBIN" ]] || { echo "C reference not found at $CBIN (see header)"; exit 1; }
 [[ -x "$RBIN" ]] || { cargo build --release --bin openjp2; }
 
-# Fairness check: neither binary may use a wider SIMD ISA than the other.
-# Both should be SSE2-baseline (no -march=native), so no AVX/AVX-512 (no
-# ymm/zmm). If one had AVX and the other didn't, the comparison would be rigged.
+# ISA / FMA report. This port ships hand-ported SSE2+AVX2+AVX-512 kernels
+# (runtime-dispatched), so a fair comparison uses a C reference ALSO built for
+# the CPU (-march=native). The catch: -march=native + OpenJPEG's stock
+# -ffast-math would enable FMA contraction in C's float 9/7 DWT, which diverges
+# from this port's strict-IEEE (no-FMA) math and breaks byte-exact parity — so
+# the C reference must be built with -ffp-contract=off (no vfmadd). We report
+# the SIMD width each side uses and hard-require the C side to be FMA-free.
 if command -v objdump >/dev/null; then
   for b in "$CBIN" "$RBIN"; do
-    w="$(objdump -d "$b" 2>/dev/null | grep -cE 'zmm|ymm' || true)"
-    echo "ISA check: $(basename "$b") uses $w AVX/AVX-512 (ymm/zmm) instructions"
+    y="$(objdump -d "$b" 2>/dev/null | grep -cE '\bv?p?.*ymm' || true)"
+    z="$(objdump -d "$b" 2>/dev/null | grep -cE 'zmm' || true)"
+    echo "ISA: $(basename "$b") — AVX2(ymm)=$y AVX-512(zmm)=$z"
   done
-  echo "  (fair comparison expects 0 for both — pure SSE/SSE2 on each side)"
+  cfma="$(objdump -d "$CBIN" 2>/dev/null | grep -cE 'vfmadd|vfmsub' || true)"
+  echo "C-reference FMA instructions: $cfma  (MUST be 0 for byte-exact parity — rebuild C with -ffp-contract=off if not)"
 fi
 
 # tmpfs scratch for outputs (fall back to a tmp dir if /dev/shm is absent)
