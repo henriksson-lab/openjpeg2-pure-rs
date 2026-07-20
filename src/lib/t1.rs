@@ -115,8 +115,8 @@ pub struct T1 {
     /// C type: `i32 *`
     pub data: *mut i32,
     pub data_storage: Vec<i32>,
-    /// C type: `opj_flag_t *`
-    pub flags: *mut opj_flag_t,
+    /// Flag plane. C type: `opj_flag_t *`. Owned directly; the C raw pointer
+    /// always aliased this Vec, so slices/base pointers are taken from it.
     pub flags_storage: Vec<opj_flag_t>,
     /// C type: `u32`
     pub w: u32,
@@ -393,7 +393,10 @@ pub fn opj_t1_enc_sigpass(
         let w = t1.w;
         let h = t1.h;
         let flags_stride = w + 2;
-        let mut f = t1.flags.add((flags_stride + 1) as usize);
+        // Base pointer into the owned flag plane; the removed `t1.flags` field
+        // always aliased this Vec.
+        let flags_base = t1.flags_storage.as_mut_ptr();
+        let mut f = flags_base.add((flags_stride + 1) as usize);
         let extra = 2usize;
         let mqc = &mut t1.mqc;
         let mut datap = t1.data;
@@ -442,9 +445,9 @@ pub fn opj_t1_enc_sigpass(
                                     mqc::opj_mqc_encode(mqc, v ^ spb as u32);
                                 }
                                 {
-                                    let fp_u = f.offset_from(t1.flags) as usize;
+                                    let fp_u = f.offset_from(flags_base) as usize;
                                     let flags_u =
-                                        core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+                                        t1.flags_storage.as_mut_slice();
                                     opj_t1_update_flags(flags_u, fp_u, ci, v, flags_stride, vsc);
                                 }
                             }
@@ -504,9 +507,9 @@ pub fn opj_t1_enc_sigpass(
                                     mqc::opj_mqc_encode(mqc, v ^ spb as u32);
                                 }
                                 {
-                                    let fp_u = f.offset_from(t1.flags) as usize;
+                                    let fp_u = f.offset_from(flags_base) as usize;
                                     let flags_u =
-                                        core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+                                        t1.flags_storage.as_mut_slice();
                                     opj_t1_update_flags(flags_u, fp_u, ci, v, flags_stride, vsc);
                                 }
                             }
@@ -533,8 +536,7 @@ pub fn opj_t1_dec_sigpass_raw(t1: &mut T1, bpno: i32, cblksty: i32) {
     let flags_stride = l_w + 2;
     let lw = l_w as usize;
     let vsc0 = (cblksty as u32) & J2K_CCP_CBLKSTY_VSC != 0;
-    let flags =
-        unsafe { core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len()) };
+    let flags = t1.flags_storage.as_mut_slice();
     let data = unsafe { core::slice::from_raw_parts_mut(t1.data, lw * h as usize) };
     let mut dp = 0usize;
     let mut fp = (flags_stride + 1) as usize;
@@ -598,7 +600,7 @@ pub fn opj_t1_dec_sigpass_mqc_64x64_novsc(t1: &mut T1, bpno: i32) {
         let l_w = 64u32;
         let flags_stride = 66u32;
         let lw = l_w as usize;
-        let flags = core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+        let flags = t1.flags_storage.as_mut_slice();
         let data = core::slice::from_raw_parts_mut(t1.data, lw * 64);
         let mut fp = (flags_stride + 1) as usize;
         let mut dp = 0usize;
@@ -672,7 +674,7 @@ pub fn opj_t1_dec_sigpass_mqc_64x64_vsc(t1: &mut T1, bpno: i32) {
         let l_w = 64u32;
         let flags_stride = 66u32;
         let lw = l_w as usize;
-        let flags = core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+        let flags = t1.flags_storage.as_mut_slice();
         let data = core::slice::from_raw_parts_mut(t1.data, lw * 64);
         let mut fp = (flags_stride + 1) as usize;
         let mut dp = 0usize;
@@ -747,7 +749,7 @@ pub fn opj_t1_dec_sigpass_mqc_generic_novsc(t1: &mut T1, bpno: i32) {
         let h = t1.h;
         let flags_stride = l_w + 2;
         let lw = l_w as usize;
-        let flags = core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+        let flags = t1.flags_storage.as_mut_slice();
         let data = core::slice::from_raw_parts_mut(t1.data, lw * h as usize);
         let mut fp = (flags_stride + 1) as usize;
         let mut dp = 0usize;
@@ -845,7 +847,7 @@ pub fn opj_t1_dec_sigpass_mqc_generic_vsc(t1: &mut T1, bpno: i32) {
         let h = t1.h;
         let flags_stride = l_w + 2;
         let lw = l_w as usize;
-        let flags = core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+        let flags = t1.flags_storage.as_mut_slice();
         let data = core::slice::from_raw_parts_mut(t1.data, lw * h as usize);
         let mut fp = (flags_stride + 1) as usize;
         let mut dp = 0usize;
@@ -1002,7 +1004,8 @@ pub fn opj_t1_enc_refpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, type_: u8) 
         let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
         let w = t1.w;
         let h = t1.h;
-        let mut f = t1.flags.add((w + 2 + 1) as usize);
+        let flags_base = t1.flags_storage.as_mut_ptr();
+        let mut f = flags_base.add((w + 2 + 1) as usize);
         let extra = 2usize;
         let mqc = &mut t1.mqc;
         let mut datap = t1.data;
@@ -1091,8 +1094,7 @@ pub fn opj_t1_dec_refpass_raw(t1: &mut T1, bpno: i32) {
     let l_w = t1.w;
     let h = t1.h;
     let lw = l_w as usize;
-    let flags =
-        unsafe { core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len()) };
+    let flags = t1.flags_storage.as_mut_slice();
     let data = unsafe { core::slice::from_raw_parts_mut(t1.data, lw * h as usize) };
     let mut dp = 0usize;
     let mut fp = (l_w + 2 + 1) as usize;
@@ -1144,8 +1146,7 @@ pub fn opj_t1_dec_refpass_mqc_64x64(t1: &mut T1, bpno: i32) {
     let l_w = 64u32;
     let flags_stride = 66u32;
     let lw = 64usize;
-    let flags =
-        unsafe { core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len()) };
+    let flags = t1.flags_storage.as_mut_slice();
     let data = unsafe { core::slice::from_raw_parts_mut(t1.data, lw * 64) };
     let mut dp = 0usize;
     let mut fp = (flags_stride + 1) as usize;
@@ -1177,8 +1178,7 @@ pub fn opj_t1_dec_refpass_mqc_generic(t1: &mut T1, bpno: i32) {
     let h = t1.h;
     let flags_stride = l_w + 2;
     let lw = l_w as usize;
-    let flags =
-        unsafe { core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len()) };
+    let flags = t1.flags_storage.as_mut_slice();
     let data = unsafe { core::slice::from_raw_parts_mut(t1.data, lw * h as usize) };
     let mut dp = 0usize;
     let mut fp = (flags_stride + 1) as usize;
@@ -1269,9 +1269,10 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
         let w = t1.w;
         let h = t1.h;
         let flags_stride = w + 2;
+        let flags_base = t1.flags_storage.as_mut_ptr();
         let mqc = &mut t1.mqc;
         let mut datap = t1.data;
-        let mut f = t1.flags.add((flags_stride + 1) as usize);
+        let mut f = flags_base.add((flags_stride + 1) as usize);
         let extra = 2usize;
         let check = T1_SIGMA_4
             | T1_SIGMA_7
@@ -1354,9 +1355,9 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
                             mqc::opj_mqc_encode(mqc, v ^ spb as u32);
                             let vsc = (cblksty & J2K_CCP_CBLKSTY_VSC) != 0 && ci == 0;
                             {
-                                let fp_u = f.offset_from(t1.flags) as usize;
+                                let fp_u = f.offset_from(flags_base) as usize;
                                 let flags_u =
-                                    core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+                                    t1.flags_storage.as_mut_slice();
                                 opj_t1_update_flags(flags_u, fp_u, ci, v, flags_stride, vsc);
                             }
                         }
@@ -1414,9 +1415,9 @@ pub fn opj_t1_enc_clnpass(t1: &mut T1, bpno: i32, nmsedec: &mut i32, cblksty: u3
                             mqc::opj_mqc_encode(mqc, v ^ spb as u32);
                             let vsc = (cblksty & J2K_CCP_CBLKSTY_VSC) != 0 && ci == 0;
                             {
-                                let fp_u = f.offset_from(t1.flags) as usize;
+                                let fp_u = f.offset_from(flags_base) as usize;
                                 let flags_u =
-                                    core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+                                    t1.flags_storage.as_mut_slice();
                                 opj_t1_update_flags(flags_u, fp_u, ci, v, flags_stride, vsc);
                             }
                         }
@@ -1458,7 +1459,7 @@ pub fn opj_t1_dec_clnpass_64x64_novsc(t1: &mut T1, bpno: i32) {
         let l_w = 64u32;
         let flags_stride = 66u32;
         let lw = l_w as usize;
-        let flags = core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+        let flags = t1.flags_storage.as_mut_slice();
         let data = core::slice::from_raw_parts_mut(t1.data, lw * 64);
         let mut fp = (flags_stride + 1) as usize;
         let mut dp = 0usize;
@@ -1557,7 +1558,7 @@ pub fn opj_t1_dec_clnpass_64x64_vsc(t1: &mut T1, bpno: i32) {
         let l_w = 64u32;
         let flags_stride = 66u32;
         let lw = l_w as usize;
-        let flags = core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+        let flags = t1.flags_storage.as_mut_slice();
         let data = core::slice::from_raw_parts_mut(t1.data, lw * 64);
         let mut fp = (flags_stride + 1) as usize;
         let mut dp = 0usize;
@@ -1658,7 +1659,7 @@ pub fn opj_t1_dec_clnpass_generic_novsc(t1: &mut T1, bpno: i32) {
         let h = t1.h;
         let flags_stride = l_w + 2;
         let lw = l_w as usize;
-        let flags = core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+        let flags = t1.flags_storage.as_mut_slice();
         let data = core::slice::from_raw_parts_mut(t1.data, lw * h as usize);
         let mut fp = (flags_stride + 1) as usize;
         let mut dp = 0usize;
@@ -1782,7 +1783,7 @@ pub fn opj_t1_dec_clnpass_generic_vsc(t1: &mut T1, bpno: i32) {
         let h = t1.h;
         let flags_stride = l_w + 2;
         let lw = l_w as usize;
-        let flags = core::slice::from_raw_parts_mut(t1.flags, t1.flags_storage.len());
+        let flags = t1.flags_storage.as_mut_slice();
         let data = core::slice::from_raw_parts_mut(t1.data, lw * h as usize);
         let mut fp = (flags_stride + 1) as usize;
         let mut dp = 0usize;
@@ -1982,7 +1983,6 @@ pub fn opj_t1_allocate_buffers_line_1451(t1: &mut T1, w: u32, h: u32) {
     }
     t1.flagssize = flagssize;
     t1.flags_storage[..flagssize as usize].fill(0);
-    t1.flags = t1.flags_storage.as_mut_ptr();
 
     let flags_stride = flags_stride as usize;
     let flags_height = flags_height as usize;

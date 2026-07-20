@@ -874,7 +874,6 @@ pub fn opj_t1_allocate_buffers(t1: &mut t1::T1, w: u32, h: u32) {
     }
     t1.flagssize = flagssize;
     t1.flags_storage[..flagssize as usize].fill(0);
-    t1.flags = t1.flags_storage.as_mut_ptr();
 
     t1.w = w;
     t1.h = h;
@@ -1004,7 +1003,7 @@ pub fn opj_t1_ht_decode_cblk(
         let width: i32 = (*cblk).x1 - (*cblk).x0;
         let height: i32 = (*cblk).y1 - (*cblk).y0;
         let stride: i32 = width;
-        let pflags: *mut u32 = t1.flags;
+        let pflags: *mut u32 = t1.flags_storage.as_mut_ptr();
         let sigma1: *mut u32 = pflags;
         let sigma2: *mut u32 = sigma1.offset(132);
         let mbr1: *mut u32 = sigma2.offset(132);
