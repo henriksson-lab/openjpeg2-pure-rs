@@ -2199,14 +2199,50 @@ impl opj_tcd {
                         }
                     }
                 } else {
+                    // f32 clamp bounds for the SSE path: pre-bounding the float to
+                    // [l_min-shift, l_max-shift] keeps cvtps2dq from overflowing and
+                    // lands the +shift result exactly in [l_min, l_max]. The bounds
+                    // must be f32-exact (true for every <=24-bit image); wider
+                    // precision falls back to the scalar path.
+                    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                    let sse_bounds: Option<(f32, f32)> = {
+                        let lo_i = l_min as i64 - shift as i64;
+                        let hi_i = l_max as i64 - shift as i64;
+                        if lo_i.unsigned_abs() <= (1 << 24)
+                            && hi_i.unsigned_abs() <= (1 << 24)
+                            && std::is_x86_feature_detected!("sse2")
+                        {
+                            Some((lo_i as f32, hi_i as f32))
+                        } else {
+                            None
+                        }
+                    };
                     for row in 0..l_height as usize {
                         let base = row * row_stride;
-                        for v in &mut data[base..base + w] {
-                            // The i32 slot holds an f32 bit-pattern (C `*(float*)ptr`).
-                            // saturating_add + clamp replaces the explicit >i32::MAX /
-                            // <i32::MIN guards: f32->i64 saturates, saturating_add avoids
-                            // the i64 overflow the guards guarded against, and the final
-                            // clamp yields the same value — byte-identical, branch-free.
+                        let r = &mut data[base..base + w];
+                        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                        if let Some((lo_f, hi_f)) = sse_bounds {
+                            if w >= 4 {
+                                // Safety: sse2 confirmed present; `r` has length `w >= 4`.
+                                unsafe {
+                                    dc_simd::dc_level_shift_float_row_sse2(
+                                        r.as_mut_ptr(),
+                                        w,
+                                        shift,
+                                        lo_f,
+                                        hi_f,
+                                    );
+                                }
+                                continue;
+                            }
+                        }
+                        // Scalar fallback. The i32 slot holds an f32 bit-pattern
+                        // (C `*(float*)ptr`). saturating_add + clamp replaces the
+                        // explicit >i32::MAX / <i32::MIN guards: f32->i64 saturates,
+                        // saturating_add avoids the i64 overflow the guards guarded
+                        // against, and the final clamp yields the same value —
+                        // byte-identical, branch-free.
+                        for v in r.iter_mut() {
                             let l_value = f32::from_bits(*v as u32);
                             *v = (opj_includes::opj_lrintf(l_value) as i64)
                                 .saturating_add(shift as i64)
@@ -2722,4 +2758,171 @@ pub fn opj_tcd_marker_info_create(need_plt: bool) -> Box<opj_tcd_marker_info> {
         packet_count: 0,
         p_packet_size: Vec::new(),
     })
+}
+
+/// SSE2 kernel for the float (9/7 irreversible) DC level-shift on decode.
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod dc_simd {
+    #[cfg(target_arch = "x86")]
+    use core::arch::x86::*;
+    #[cfg(target_arch = "x86_64")]
+    use core::arch::x86_64::*;
+
+    /// Compute `clamp(lrintf(value) + shift, l_min, l_max)` for 4 lanes, where
+    /// `vlo`/`vhi` are `(l_min - shift)`/`(l_max - shift)` as f32 (caller
+    /// guarantees f32-exact). NaN -> 0.0 first (matching the scalar f32->int
+    /// saturating cast); clamping the *float* to `[vlo, vhi]` means cvtps2dq
+    /// (round-to-nearest-even, same as `lrintf`) never overflows and the
+    /// `+shift` result is already within `[l_min, l_max]`, so no int clamp is
+    /// needed. Pure register compute.
+    #[target_feature(enable = "sse2")]
+    #[inline]
+    unsafe fn dc_compute(x: __m128, vlo: __m128, vhi: __m128, vshift: __m128i) -> __m128i {
+        let ord = _mm_cmpord_ps(x, x); // all-ones where finite, 0 where NaN
+        let x = _mm_and_ps(x, ord); // NaN -> +0.0
+        let x = _mm_min_ps(_mm_max_ps(x, vlo), vhi);
+        _mm_add_epi32(_mm_cvtps_epi32(x), vshift)
+    }
+
+    /// Float DC level-shift for one contiguous row of `w >= 4` samples, in place.
+    /// Each i32 slot holds an f32 bit-pattern (C `*(float*)ptr`). Byte-identical
+    /// to the scalar `clamp(lrintf(value) + shift, l_min, l_max)` for all finite
+    /// inputs and for NaN. The trailing `< 4` samples reuse a final block that
+    /// overlaps the previous one; because the transform is in place, the tail's
+    /// 4 *original* values are saved up front (before the main loop can overwrite
+    /// any of them) so the overlap recomputes from originals — idempotent and
+    /// byte-exact. Original: the float branch of `opj_tcd_dc_level_shift_decode`
+    /// (openjpeg/src/lib/openjp2/tcd.c).
+    #[target_feature(enable = "sse2")]
+    pub unsafe fn dc_level_shift_float_row_sse2(
+        ptr: *mut i32,
+        w: usize,
+        shift: i32,
+        lo_f: f32,
+        hi_f: f32,
+    ) {
+        unsafe {
+            let vlo = _mm_set1_ps(lo_f);
+            let vhi = _mm_set1_ps(hi_f);
+            let vshift = _mm_set1_epi32(shift);
+            // Save the final 4 original values before the main loop runs.
+            let tail_src = if w & 3 != 0 {
+                _mm_loadu_ps(ptr.add(w - 4) as *const f32)
+            } else {
+                _mm_setzero_ps()
+            };
+            let mut j = 0usize;
+            while j + 4 <= w {
+                let p = ptr.add(j);
+                let r = dc_compute(_mm_loadu_ps(p as *const f32), vlo, vhi, vshift);
+                _mm_storeu_si128(p as *mut __m128i, r);
+                j += 4;
+            }
+            if w & 3 != 0 {
+                let r = dc_compute(tail_src, vlo, vhi, vshift);
+                _mm_storeu_si128(ptr.add(w - 4) as *mut __m128i, r);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64")))]
+mod dc_simd_tests {
+    use super::*;
+
+    fn lcg(seed: &mut u64) -> u32 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (*seed >> 32) as u32
+    }
+
+    // The exact scalar reference the crate uses (and that the parity gate pins).
+    fn scalar_ref(bits: i32, shift: i32, l_min: i32, l_max: i32) -> i32 {
+        let x = f32::from_bits(bits as u32);
+        (opj_includes::opj_lrintf(x) as i64)
+            .saturating_add(shift as i64)
+            .clamp(l_min as i64, l_max as i64) as i32
+    }
+
+    #[test]
+    fn dc_level_shift_float_sse2_matches_scalar() {
+        if !std::is_x86_feature_detected!("sse2") {
+            return;
+        }
+        // (l_min, l_max, shift) for representative prec/sign combinations.
+        let cases = [
+            (0i32, 255i32, 128i32), // 8-bit unsigned
+            (-128, 127, 0),         // 8-bit signed
+            (0, 4095, 2048),        // 12-bit unsigned
+            (-2048, 2047, 0),       // 12-bit signed
+            (0, 65535, 32768),      // 16-bit unsigned
+        ];
+        // Edge-case float inputs (overflow, NaN, +-inf, RNE half-way points).
+        let mut inputs: Vec<i32> = [
+            0.0f32,
+            -0.0,
+            0.5,
+            -0.5,
+            1.5,
+            2.5,
+            127.4,
+            127.6,
+            128.0,
+            255.0,
+            256.0,
+            -1.0,
+            -128.0,
+            4095.5,
+            65535.9,
+            1e9,
+            -1e9,
+            1e30,
+            -1e30,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            -f32::NAN,
+            f32::MAX,
+            f32::MIN,
+        ]
+        .into_iter()
+        .map(|f| f.to_bits() as i32)
+        .collect();
+        let mut seed = 0xDCDCu64;
+        for _ in 0..300 {
+            let f = (lcg(&mut seed) as f32 / u32::MAX as f32 - 0.5) * 200_000.0;
+            inputs.push(f.to_bits() as i32);
+        }
+
+        for &(l_min, l_max, shift) in &cases {
+            let lo_f = (l_min - shift) as f32;
+            let hi_f = (l_max - shift) as f32;
+            for w in [4usize, 5, 7, 8, 9, 13, 16, 17, 31] {
+                for off in 0..5usize {
+                    let row: Vec<i32> = (0..w)
+                        .map(|k| inputs[(k * 3 + off * 7) % inputs.len()])
+                        .collect();
+                    let mut want = row.clone();
+                    for v in want.iter_mut() {
+                        *v = scalar_ref(*v, shift, l_min, l_max);
+                    }
+                    let mut got = row.clone();
+                    unsafe {
+                        dc_simd::dc_level_shift_float_row_sse2(
+                            got.as_mut_ptr(),
+                            w,
+                            shift,
+                            lo_f,
+                            hi_f,
+                        );
+                    }
+                    assert_eq!(
+                        want, got,
+                        "l_min={l_min} l_max={l_max} shift={shift} w={w} off={off}"
+                    );
+                }
+            }
+        }
+    }
 }
