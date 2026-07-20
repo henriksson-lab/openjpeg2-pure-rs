@@ -81,6 +81,20 @@ pub enum OpenJpegError {
     NoImage,
     /// The output stream could not be finalized into a byte buffer (facade).
     StreamFinalize,
+    /// The container format could not be auto-detected from the leading bytes
+    /// (facade, `Format::Auto`).
+    UndetectableFormat,
+    /// Decoded geometry did not match the caller's `ExpectedImage` (facade).
+    DimensionMismatch,
+    /// The caller-provided output buffer length is not exactly
+    /// `width * height * channels` (facade, `decode_into_u8`).
+    OutputBufferSize,
+    /// The image has fewer components than the requested output format needs,
+    /// or a component/channel index is out of range (facade).
+    ComponentCountMismatch,
+    /// A component's sub-sampled dimensions do not evenly divide the image
+    /// dimensions, so nearest-neighbour packing is not well-defined (facade).
+    UnsupportedSubsampling,
 }
 
 impl core::fmt::Display for OpenJpegError {

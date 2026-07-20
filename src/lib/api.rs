@@ -13,12 +13,15 @@
 //! byte of codec behaviour.
 
 use super::{event, j2k, jp2, openjpeg};
-use openjpeg::{opj_codec_private, opj_image, CodecPayload, OpenJpegError};
+use core::num::NonZeroUsize;
+use openjpeg::{opj_codec_private, opj_image, opj_image_comp, CodecPayload, OpenJpegError};
 
 /// JPEG 2000 container format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
-    /// Raw JPEG 2000 codestream (`.j2k` / `.j2c` / `.jhc` / `.jhc`).
+    /// Detect from the leading bytes (see [`Format::detect`]).
+    Auto,
+    /// Raw JPEG 2000 codestream (`.j2k` / `.j2c` / `.jhc`).
     J2k,
     /// JP2 / JPH box format (`.jp2` / `.jph`).
     Jp2,
@@ -27,7 +30,8 @@ pub enum Format {
 impl Format {
     /// Detect the format from the leading bytes of a codestream: the JP2
     /// signature box (`\0\0\0\x0cjP  `) or the raw-codestream SOC marker
-    /// (`0xFF4F`). Returns `None` if neither prefix matches.
+    /// (`0xFF4F`). Returns `None` if neither prefix matches. Never returns
+    /// [`Format::Auto`].
     pub fn detect(data: &[u8]) -> Option<Format> {
         const JP2_SIGNATURE: [u8; 8] = [0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20];
         if data.starts_with(&JP2_SIGNATURE) {
@@ -36,6 +40,14 @@ impl Format {
             Some(Format::J2k)
         } else {
             None
+        }
+    }
+
+    /// Resolve [`Format::Auto`] against `data`; concrete formats pass through.
+    fn resolve(self, data: &[u8]) -> Result<Format, Error> {
+        match self {
+            Format::Auto => Format::detect(data).ok_or(Error::UndetectableFormat),
+            other => Ok(other),
         }
     }
 }
@@ -47,6 +59,197 @@ impl Format {
 /// (`CodecCreation`, `NoImage`, `StreamFinalize`). Re-exported as `Error` for
 /// ergonomic use alongside [`Decoder`] / [`Encoder`].
 pub use openjpeg::OpenJpegError as Error;
+
+// ---------------------------------------------------------------------------
+// High-level packed-u8 decode API (see DECODE_API_PLAN.md).
+//
+// The decode path performs NO color-space conversion: it decodes, upsamples
+// sub-sampled components to full resolution by nearest-neighbour, interleaves
+// components into channels, and clamps to 8-bit. The channels are the
+// codestream's components IN ORDER (for a YCbCr codestream they are Y, Cb, Cr —
+// not RGB). Any color transform is the caller's job; a byte-exact helper is
+// available in [`convert`] but is never invoked automatically.
+// ---------------------------------------------------------------------------
+
+/// Container-signalled colour space. REPORTED by [`Decoder::inspect`]; never
+/// used to branch decoding or packing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorSpace {
+    Unknown,
+    Srgb,
+    Sycc,
+    Eycc,
+    Greyscale,
+    Cmyk,
+}
+
+impl From<openjpeg::opj_color_space> for ColorSpace {
+    fn from(cs: openjpeg::opj_color_space) -> Self {
+        use openjpeg::opj_color_space as C;
+        match cs {
+            C::Unknown => ColorSpace::Unknown,
+            C::Srgb => ColorSpace::Srgb,
+            C::Gray => ColorSpace::Greyscale,
+            C::Sycc => ColorSpace::Sycc,
+            C::EycC => ColorSpace::Eycc,
+            C::Cmyk => ColorSpace::Cmyk,
+        }
+    }
+}
+
+/// Per-component geometry, as read from the codestream header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComponentInfo {
+    /// Sub-sampled component width.
+    pub width: u32,
+    /// Sub-sampled component height.
+    pub height: u32,
+    /// Horizontal sub-sampling factor.
+    pub dx: u32,
+    /// Vertical sub-sampling factor.
+    pub dy: u32,
+    pub precision: u8,
+    pub signed: bool,
+}
+
+/// Image geometry + signalled colour space, from the header alone (no decode).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageInfo {
+    /// Image width (`x1 - x0`).
+    pub width: u32,
+    /// Image height (`y1 - y0`).
+    pub height: u32,
+    pub x0: u32,
+    pub y0: u32,
+    pub numcomps: u16,
+    pub color_space: ColorSpace,
+    pub components: Vec<ComponentInfo>,
+}
+
+impl ImageInfo {
+    fn from_image(image: &opj_image) -> Self {
+        ImageInfo {
+            width: image.x1 - image.x0,
+            height: image.y1 - image.y0,
+            x0: image.x0,
+            y0: image.y0,
+            numcomps: image.numcomps as u16,
+            color_space: image.color_space.into(),
+            components: image
+                .comps_storage
+                .iter()
+                .map(|c| ComponentInfo {
+                    width: c.w,
+                    height: c.h,
+                    dx: c.dx,
+                    dy: c.dy,
+                    precision: c.prec as u8,
+                    signed: c.sgnd != 0,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// How the 4th channel of [`OutputFormat::Rgba8`] is filled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlphaMode {
+    /// Constant `0xFF` (the OpenSlide case).
+    Opaque,
+    /// Take alpha from component `n` (clamped to 8-bit, nearest-upsampled).
+    FromComponent(usize),
+}
+
+/// Packed 8-bit output layout. NO colour conversion is applied.
+///
+/// For [`OutputFormat::Interleaved8`] each output channel is a codestream
+/// component IN ORDER, so for a YCbCr codestream the bytes are Y, Cb, Cr
+/// (upsampled), NOT RGB. [`OutputFormat::Rgba8`] is the only variant that
+/// assumes RGB semantics — use it only when the components genuinely are R, G, B
+/// in order; it appends an alpha channel (still no conversion).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputFormat {
+    /// One component → 1 byte/pixel.
+    Gray8 { channel: usize },
+    /// `channels` components in order → `channels` bytes/pixel.
+    Interleaved8 { channels: NonZeroUsize },
+    /// Components 0,1,2 → R,G,B (assumed already RGB) + alpha → 4 bytes/pixel.
+    Rgba8 { alpha: AlphaMode },
+}
+
+impl OutputFormat {
+    /// Bytes per output pixel.
+    pub fn channels(&self) -> usize {
+        match self {
+            OutputFormat::Gray8 { .. } => 1,
+            OutputFormat::Interleaved8 { channels } => channels.get(),
+            OutputFormat::Rgba8 { .. } => 4,
+        }
+    }
+}
+
+/// Component upsampling for sub-sampled inputs. v1 ships `Nearest` only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Upsampling {
+    #[default]
+    Nearest,
+}
+
+/// Optional pre-decode geometry validation (mirrors the OpenSlide shim's
+/// guards). Any field left `None` is not checked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExpectedImage {
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub components: Option<u16>,
+}
+
+/// Options for the packed-u8 decode entry points.
+#[derive(Clone, Copy, Debug)]
+pub struct DecodeOptions {
+    /// Container format (`Auto` detects from the codestream).
+    pub format: Format,
+    /// Worker threads (0 = single-threaded).
+    pub threads: usize,
+    /// Output pixel layout.
+    pub output: OutputFormat,
+    /// Component upsampling method.
+    pub upsampling: Upsampling,
+    /// Optional geometry validation, checked before the (expensive) decode.
+    pub expected: Option<ExpectedImage>,
+}
+
+impl Default for DecodeOptions {
+    fn default() -> Self {
+        DecodeOptions {
+            format: Format::Auto,
+            threads: 0,
+            output: OutputFormat::Interleaved8 {
+                channels: NonZeroUsize::new(3).unwrap(),
+            },
+            upsampling: Upsampling::Nearest,
+            expected: None,
+        }
+    }
+}
+
+/// Result of [`Decoder::decode_to_u8`] — geometry plus the packed buffer.
+#[derive(Clone, Debug)]
+pub struct DecodedImage {
+    pub width: u32,
+    pub height: u32,
+    pub output: OutputFormat,
+    /// Tightly packed, row-major, stride `width * output.channels()`.
+    pub pixels: Vec<u8>,
+}
+
+/// Result of [`Decoder::decode_into_u8`] — geometry and bytes written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecodedImageInfo {
+    pub width: u32,
+    pub height: u32,
+    pub bytes_written: usize,
+}
 
 /// A safe JPEG 2000 decoder.
 ///
@@ -63,9 +266,13 @@ pub struct Decoder {
 }
 
 impl Decoder {
-    /// Create a decoder for the given container format.
+    /// Create a decoder for the given container format. [`Format::Auto`] is not
+    /// valid here (there are no bytes to detect from) — use the stateless
+    /// [`Decoder::decode_to_u8`] / [`Decoder::inspect`] entry points, which
+    /// resolve `Auto` against the codestream.
     pub fn new(format: Format) -> Result<Self, Error> {
         let payload = match format {
+            Format::Auto => return Err(Error::UndetectableFormat),
             Format::J2k => CodecPayload::J2k(
                 j2k::opj_j2k::create_decompress().ok_or(Error::CodecCreation)?,
             ),
@@ -106,6 +313,245 @@ impl Decoder {
         openjpeg::opj_end_decompress(&mut self.codec, &mut stream)?;
         Ok(image)
     }
+
+    // --- High-level packed-u8 entry points (stateless; see DECODE_API_PLAN.md) ---
+
+    /// Read the header only and report geometry + signalled colour space,
+    /// without decoding pixel data.
+    pub fn inspect(data: &[u8], format: Format) -> Result<ImageInfo, Error> {
+        let (_codec, _stream, image) = Self::open(data, format, 0)?;
+        Ok(ImageInfo::from_image(&image))
+    }
+
+    /// Decode, upsample, and pack into a freshly-allocated buffer.
+    pub fn decode_to_u8(data: &[u8], options: DecodeOptions) -> Result<DecodedImage, Error> {
+        let (mut codec, mut stream, mut image) =
+            Self::open(data, options.format, options.threads)?;
+        validate_expected(&image, options.expected.as_ref())?;
+        validate_packing(&image, &options.output)?;
+
+        let width = image.x1 - image.x0;
+        let height = image.y1 - image.y0;
+        let channels = options.output.channels();
+        let len = width as usize * height as usize * channels;
+
+        openjpeg::opj_decode(&mut codec, &mut stream, &mut image)?;
+        openjpeg::opj_end_decompress(&mut codec, &mut stream)?;
+
+        let mut pixels = vec![0u8; len];
+        pack(&image, &options.output, &mut pixels)?;
+        Ok(DecodedImage {
+            width,
+            height,
+            output: options.output,
+            pixels,
+        })
+    }
+
+    /// Decode, upsample, and pack into a caller-owned buffer (no intermediate
+    /// allocation). v1 is tight-output only: `out.len()` must equal exactly
+    /// `width * height * output.channels()`. Geometry and buffer length are
+    /// validated *before* the decode runs.
+    pub fn decode_into_u8(
+        data: &[u8],
+        options: &DecodeOptions,
+        out: &mut [u8],
+    ) -> Result<DecodedImageInfo, Error> {
+        let (mut codec, mut stream, mut image) =
+            Self::open(data, options.format, options.threads)?;
+        validate_expected(&image, options.expected.as_ref())?;
+        validate_packing(&image, &options.output)?;
+
+        let width = image.x1 - image.x0;
+        let height = image.y1 - image.y0;
+        let channels = options.output.channels();
+        let len = width as usize * height as usize * channels;
+        if out.len() != len {
+            return Err(Error::OutputBufferSize);
+        }
+
+        openjpeg::opj_decode(&mut codec, &mut stream, &mut image)?;
+        openjpeg::opj_end_decompress(&mut codec, &mut stream)?;
+
+        pack(&image, &options.output, out)?;
+        Ok(DecodedImageInfo {
+            width,
+            height,
+            bytes_written: len,
+        })
+    }
+
+    /// Resolve the format, build a decompressor, set threads, and read the
+    /// header. Shared by the stateless entry points.
+    fn open(
+        data: &[u8],
+        format: Format,
+        threads: usize,
+    ) -> Result<
+        (
+            Box<opj_codec_private>,
+            std::io::Cursor<Vec<u8>>,
+            Box<opj_image>,
+        ),
+        Error,
+    > {
+        let payload = match format.resolve(data)? {
+            Format::J2k => {
+                CodecPayload::J2k(j2k::opj_j2k::create_decompress().ok_or(Error::CodecCreation)?)
+            }
+            Format::Jp2 => CodecPayload::Jp2(jp2::opj_jp2::create(true).ok_or(Error::CodecCreation)?),
+            Format::Auto => unreachable!("resolve() never returns Auto"),
+        };
+        let mut codec = Box::new(opj_codec_private {
+            codec: payload,
+            m_event_reporter: Box::new(event::NoopEventReporter),
+            is_decompressor: true,
+        });
+
+        let mut parameters = openjpeg::opj_dparameters::default();
+        openjpeg::opj_set_default_decoder_parameters(&mut parameters);
+        openjpeg::opj_setup_decoder(&mut codec, &parameters)?;
+        if threads > 0 {
+            openjpeg::opj_codec_set_threads(&mut codec, threads as i32)?;
+        }
+
+        let mut stream = std::io::Cursor::new(data.to_vec());
+        let image =
+            openjpeg::opj_read_header(&mut stream, &mut codec)?.ok_or(Error::NoImage)?;
+        Ok((codec, stream, image))
+    }
+}
+
+/// Check decoded geometry against the caller's expectations (if any).
+fn validate_expected(image: &opj_image, expected: Option<&ExpectedImage>) -> Result<(), Error> {
+    let Some(e) = expected else { return Ok(()) };
+    let w = image.x1 - image.x0;
+    let h = image.y1 - image.y0;
+    if e.width.is_some_and(|ew| ew != w)
+        || e.height.is_some_and(|eh| eh != h)
+        || e.components.is_some_and(|ec| u32::from(ec) != image.numcomps)
+    {
+        return Err(Error::DimensionMismatch);
+    }
+    Ok(())
+}
+
+/// Which component indices an output format reads.
+fn source_components(output: &OutputFormat) -> impl Iterator<Item = usize> {
+    let v: Vec<usize> = match output {
+        OutputFormat::Gray8 { channel } => vec![*channel],
+        OutputFormat::Interleaved8 { channels } => (0..channels.get()).collect(),
+        OutputFormat::Rgba8 { alpha } => match alpha {
+            AlphaMode::Opaque => vec![0, 1, 2],
+            AlphaMode::FromComponent(a) => vec![0, 1, 2, *a],
+        },
+    };
+    v.into_iter()
+}
+
+/// Validate that every component an output format reads exists and has geometry
+/// that evenly divides the image (so nearest-neighbour packing is in-bounds and
+/// well-defined). Runs before the decode so failures are cheap.
+fn validate_packing(image: &opj_image, output: &OutputFormat) -> Result<(), Error> {
+    let width = image.x1 - image.x0;
+    let height = image.y1 - image.y0;
+    for idx in source_components(output) {
+        let comp = image
+            .comps_storage
+            .get(idx)
+            .ok_or(Error::ComponentCountMismatch)?;
+        if comp.w == 0
+            || comp.h == 0
+            || !width.is_multiple_of(comp.w)
+            || !height.is_multiple_of(comp.h)
+        {
+            return Err(Error::UnsupportedSubsampling);
+        }
+    }
+    Ok(())
+}
+
+#[inline]
+fn clamp_u8(v: i32) -> u8 {
+    v.clamp(0, 255) as u8
+}
+
+/// Pack `comp` into output channel `chan` (byte stride `stride`), upsampling to
+/// `width`x`height` by nearest-neighbour. Preconditions from `validate_packing`:
+/// `comp.w`/`comp.h` divide `width`/`height` exactly, so all indices are in
+/// bounds. Byte-exact with the OpenSlide shim's `osr_unpack_rgb` inner loop.
+fn pack_channel(
+    comp: &opj_image_comp,
+    width: usize,
+    height: usize,
+    out: &mut [u8],
+    chan: usize,
+    stride: usize,
+) -> Result<(), Error> {
+    let cw = comp.w as usize;
+    let ch = comp.h as usize;
+    if cw == 0 || ch == 0 || !width.is_multiple_of(cw) || !height.is_multiple_of(ch) {
+        return Err(Error::UnsupportedSubsampling);
+    }
+    let sub_x = width / cw;
+    let sub_y = height / ch;
+    let data = &comp.data_storage;
+    if data.len() < cw * ch {
+        return Err(Error::UnsupportedSubsampling);
+    }
+    for y in 0..height {
+        let row = (y / sub_y) * cw;
+        let mut o = y * width * stride + chan;
+        for x in 0..width {
+            out[o] = clamp_u8(data[row + x / sub_x]);
+            o += stride;
+        }
+    }
+    Ok(())
+}
+
+/// Pack a decoded image into `out` per `output`. No colour conversion.
+fn pack(image: &opj_image, output: &OutputFormat, out: &mut [u8]) -> Result<(), Error> {
+    let width = (image.x1 - image.x0) as usize;
+    let height = (image.y1 - image.y0) as usize;
+    let comps = &image.comps_storage;
+    match output {
+        OutputFormat::Gray8 { channel } => {
+            let comp = comps.get(*channel).ok_or(Error::ComponentCountMismatch)?;
+            pack_channel(comp, width, height, out, 0, 1)?;
+        }
+        OutputFormat::Interleaved8 { channels } => {
+            let n = channels.get();
+            if comps.len() < n {
+                return Err(Error::ComponentCountMismatch);
+            }
+            for c in 0..n {
+                pack_channel(&comps[c], width, height, out, c, n)?;
+            }
+        }
+        OutputFormat::Rgba8 { alpha } => {
+            if comps.len() < 3 {
+                return Err(Error::ComponentCountMismatch);
+            }
+            for c in 0..3 {
+                pack_channel(&comps[c], width, height, out, c, 4)?;
+            }
+            match alpha {
+                AlphaMode::Opaque => {
+                    let mut o = 3;
+                    while o < out.len() {
+                        out[o] = 0xFF;
+                        o += 4;
+                    }
+                }
+                AlphaMode::FromComponent(a) => {
+                    let comp = comps.get(*a).ok_or(Error::ComponentCountMismatch)?;
+                    pack_channel(comp, width, height, out, 3, 4)?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A safe JPEG 2000 (raw codestream) encoder.
@@ -143,5 +589,373 @@ impl Encoder {
         openjpeg::opj_encode(&mut self.codec, &mut stream)?;
         openjpeg::opj_end_compress(&mut self.codec, &mut stream)?;
         Ok(stream.into_inner())
+    }
+}
+
+/// Opt-in colour conversion helpers, operating on already-packed 8-bit buffers.
+///
+/// These are deliberately **separate** from the decode path (see
+/// DECODE_API_PLAN.md §2/§5a): the decoder never converts colour. A caller that
+/// decoded a YCbCr codestream with [`OutputFormat::Interleaved8`]`{ channels: 3 }`
+/// gets `[Y, Cb, Cr]` per pixel (chroma already nearest-upsampled) and may run
+/// one of these to obtain RGB.
+pub mod convert {
+    /// Selects the exact matrix + rounding. Named by behaviour, not vendor, so
+    /// it stays general.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum YCbCrTransform {
+        /// BT.601 full-range coefficients with the OpenSlide shim's exact
+        /// rounding: `round()` on the R/B terms, and a fixed-point `>>16` green
+        /// term (with a `+0.5` bias). Byte-exact with `osr_write_ycbcr`.
+        Bt601OpenSlideRounding,
+    }
+
+    #[inline]
+    fn clamp_u8(v: i32) -> u8 {
+        v.clamp(0, 255) as u8
+    }
+
+    /// In-place YCbCr → RGB on a tight 3-channel 8-bit buffer. Assumes chroma is
+    /// already nearest-upsampled to full resolution (each pixel carries its own
+    /// Y, Cb, Cr byte — as produced by `Interleaved8 { channels: 3 }`). 8-bit
+    /// only (offset 128, clamp `[0,255]`). Processes
+    /// `min(width*height*3, pixels.len())` bytes.
+    pub fn ycbcr_to_rgb8_in_place(
+        pixels: &mut [u8],
+        width: u32,
+        height: u32,
+        transform: YCbCrTransform,
+    ) {
+        let n = (width as usize)
+            .saturating_mul(height as usize)
+            .saturating_mul(3)
+            .min(pixels.len());
+        match transform {
+            YCbCrTransform::Bt601OpenSlideRounding => {
+                for p in pixels[..n].chunks_exact_mut(3) {
+                    let y = p[0] as i32;
+                    let cb = p[1] as i32;
+                    let cr = p[2] as i32;
+                    let r_chroma = (1.402_f64 * f64::from(cr - 128)).round() as i32;
+                    let g_cb = (65536.0_f64 * (0.5 - 0.34414 * f64::from(cb - 128))).round() as i32;
+                    let g_cr = (65536.0_f64 * (-0.71414 * f64::from(cr - 128))).round() as i32;
+                    let g_chroma = (g_cb + g_cr) >> 16;
+                    let b_chroma = (1.772_f64 * f64::from(cb - 128)).round() as i32;
+                    p[0] = clamp_u8(y + r_chroma);
+                    p[1] = clamp_u8(y + g_chroma);
+                    p[2] = clamp_u8(y + b_chroma);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod packed_api_tests {
+    use super::*;
+    use core::num::NonZeroUsize;
+
+    fn nz(n: usize) -> NonZeroUsize {
+        NonZeroUsize::new(n).unwrap()
+    }
+
+    /// Build a synthetic decoded image. `comps` = (comp_w, comp_h, data).
+    fn mk_image(w: u32, h: u32, comps: Vec<(u32, u32, Vec<i32>)>) -> opj_image {
+        let mut img = opj_image {
+            x1: w,
+            y1: h,
+            numcomps: comps.len() as u32,
+            ..Default::default()
+        };
+        img.comps_storage = comps
+            .into_iter()
+            .map(|(cw, ch, data)| opj_image_comp {
+                w: cw,
+                h: ch,
+                dx: w / cw,
+                dy: h / ch,
+                prec: 8,
+                data_storage: data,
+                ..Default::default()
+            })
+            .collect();
+        img
+    }
+
+    #[test]
+    fn interleaved8_4x4x4_direct() {
+        // 2x2 image, three full-res components -> direct interleave.
+        let img = mk_image(
+            2,
+            2,
+            vec![
+                (2, 2, vec![10, 20, 30, 40]),
+                (2, 2, vec![11, 21, 31, 41]),
+                (2, 2, vec![12, 22, 32, 42]),
+            ],
+        );
+        let out_fmt = OutputFormat::Interleaved8 { channels: nz(3) };
+        let mut out = vec![0u8; 2 * 2 * 3];
+        pack(&img, &out_fmt, &mut out).unwrap();
+        assert_eq!(
+            out,
+            vec![10, 11, 12, 20, 21, 22, 30, 31, 32, 40, 41, 42]
+        );
+    }
+
+    #[test]
+    fn interleaved8_422_nearest_upsampling() {
+        // 4x2 image: full-res luma, 2x2 chroma (dx=2) -> horizontal replication.
+        let y = vec![0, 1, 2, 3, 4, 5, 6, 7]; // 4x2
+        let cb = vec![100, 101, 110, 111]; // 2x2
+        let cr = vec![200, 201, 210, 211]; // 2x2
+        let img = mk_image(4, 2, vec![(4, 2, y), (2, 2, cb), (2, 2, cr)]);
+        let mut out = vec![0u8; 4 * 2 * 3];
+        pack(&img, &OutputFormat::Interleaved8 { channels: nz(3) }, &mut out).unwrap();
+        // row 0: x=0,1 share cb/cr[0]=100/200; x=2,3 share cb/cr[1]=101/201
+        assert_eq!(&out[0..3], &[0, 100, 200]);
+        assert_eq!(&out[3..6], &[1, 100, 200]);
+        assert_eq!(&out[6..9], &[2, 101, 201]);
+        assert_eq!(&out[9..12], &[3, 101, 201]);
+        // row 1: cb/cr[2]=110/210, cb/cr[3]=111/211
+        assert_eq!(&out[12..15], &[4, 110, 210]);
+        assert_eq!(&out[15..18], &[5, 110, 210]);
+        assert_eq!(&out[18..21], &[6, 111, 211]);
+        assert_eq!(&out[21..24], &[7, 111, 211]);
+    }
+
+    #[test]
+    fn gray8_selects_channel_and_upsamples() {
+        // Gray8{channel:1} on a subsampled chroma component.
+        let img = mk_image(
+            4,
+            1,
+            vec![(4, 1, vec![0, 1, 2, 3]), (2, 1, vec![50, 60])],
+        );
+        let mut out = vec![0u8; 4];
+        pack(&img, &OutputFormat::Gray8 { channel: 1 }, &mut out).unwrap();
+        assert_eq!(out, vec![50, 50, 60, 60]);
+    }
+
+    #[test]
+    fn rgba8_opaque_and_from_component() {
+        let img = mk_image(
+            1,
+            2,
+            vec![
+                (1, 2, vec![10, 40]),
+                (1, 2, vec![11, 41]),
+                (1, 2, vec![12, 42]),
+                (1, 2, vec![13, 43]),
+            ],
+        );
+        let mut out = vec![0u8; 1 * 2 * 4];
+        pack(&img, &OutputFormat::Rgba8 { alpha: AlphaMode::Opaque }, &mut out).unwrap();
+        assert_eq!(out, vec![10, 11, 12, 0xFF, 40, 41, 42, 0xFF]);
+
+        let mut out2 = vec![0u8; 1 * 2 * 4];
+        pack(
+            &img,
+            &OutputFormat::Rgba8 {
+                alpha: AlphaMode::FromComponent(3),
+            },
+            &mut out2,
+        )
+        .unwrap();
+        assert_eq!(out2, vec![10, 11, 12, 13, 40, 41, 42, 43]);
+    }
+
+    #[test]
+    fn clamp_to_u8() {
+        let img = mk_image(3, 1, vec![(3, 1, vec![-5, 300, 128])]);
+        let mut out = vec![0u8; 3];
+        pack(&img, &OutputFormat::Gray8 { channel: 0 }, &mut out).unwrap();
+        assert_eq!(out, vec![0, 255, 128]);
+    }
+
+    #[test]
+    fn subsampling_guard_rejects_non_divisible_and_oversize() {
+        // comp wider than the image -> rejected (would divide-by-zero).
+        let img = mk_image(4, 1, vec![(5, 1, vec![0; 5])]);
+        assert_eq!(
+            validate_packing(&img, &OutputFormat::Gray8 { channel: 0 }),
+            Err(Error::UnsupportedSubsampling)
+        );
+        // non-divisible width (3 does not divide into comp.w=2 evenly: 3 % 2 != 0)
+        let img2 = mk_image(3, 1, vec![(2, 1, vec![0, 1])]);
+        assert_eq!(
+            validate_packing(&img2, &OutputFormat::Gray8 { channel: 0 }),
+            Err(Error::UnsupportedSubsampling)
+        );
+    }
+
+    #[test]
+    fn component_count_guard() {
+        let img = mk_image(2, 2, vec![(2, 2, vec![0; 4])]);
+        assert_eq!(
+            validate_packing(&img, &OutputFormat::Interleaved8 { channels: nz(3) }),
+            Err(Error::ComponentCountMismatch)
+        );
+        assert_eq!(
+            validate_packing(&img, &OutputFormat::Rgba8 { alpha: AlphaMode::Opaque }),
+            Err(Error::ComponentCountMismatch)
+        );
+    }
+
+    #[test]
+    fn expected_validation() {
+        let img = mk_image(4, 3, vec![(4, 3, vec![0; 12])]);
+        assert!(validate_expected(&img, None).is_ok());
+        assert!(validate_expected(
+            &img,
+            Some(&ExpectedImage {
+                width: Some(4),
+                height: Some(3),
+                components: Some(1),
+            })
+        )
+        .is_ok());
+        assert_eq!(
+            validate_expected(
+                &img,
+                Some(&ExpectedImage {
+                    width: Some(5),
+                    ..Default::default()
+                })
+            ),
+            Err(Error::DimensionMismatch)
+        );
+    }
+
+    #[test]
+    fn output_channels() {
+        assert_eq!(OutputFormat::Gray8 { channel: 0 }.channels(), 1);
+        assert_eq!(OutputFormat::Interleaved8 { channels: nz(3) }.channels(), 3);
+        assert_eq!(OutputFormat::Rgba8 { alpha: AlphaMode::Opaque }.channels(), 4);
+    }
+
+    // --- convert::ycbcr_to_rgb8_in_place ---
+
+    /// Independent transcription of the OpenSlide shim's `osr_write_ycbcr`,
+    /// used as the reference oracle for the convert helper.
+    fn shim_ycbcr(y: i32, cb: i32, cr: i32) -> [u8; 3] {
+        let r = (1.402_f64 * f64::from(cr - 128)).round() as i32;
+        let g_cb = (65536.0_f64 * (0.5 - 0.34414 * f64::from(cb - 128))).round() as i32;
+        let g_cr = (65536.0_f64 * (-0.71414 * f64::from(cr - 128))).round() as i32;
+        let g = (g_cb + g_cr) >> 16;
+        let b = (1.772_f64 * f64::from(cb - 128)).round() as i32;
+        let c = |v: i32| v.clamp(0, 255) as u8;
+        [c(y + r), c(y + g), c(y + b)]
+    }
+
+    #[test]
+    fn convert_neutral_chroma_is_grayscale() {
+        // cb == cr == 128 -> zero chroma -> R == G == B == clamp(y).
+        for y in 0..256i32 {
+            let mut px = [y as u8, 128, 128];
+            convert::ycbcr_to_rgb8_in_place(
+                &mut px,
+                1,
+                1,
+                convert::YCbCrTransform::Bt601OpenSlideRounding,
+            );
+            let g = y.clamp(0, 255) as u8;
+            assert_eq!(px, [g, g, g], "y={y}");
+        }
+    }
+
+    #[test]
+    fn convert_known_anchors() {
+        // Hand-computed against the shim formula.
+        let cases = [
+            (0i32, 128i32, 128i32, [0u8, 0, 0]),
+            (255, 128, 128, [255, 255, 255]),
+            (128, 128, 160, [173, 105, 128]),
+        ];
+        for (y, cb, cr, want) in cases {
+            let mut px = [y as u8, cb as u8, cr as u8];
+            convert::ycbcr_to_rgb8_in_place(
+                &mut px,
+                1,
+                1,
+                convert::YCbCrTransform::Bt601OpenSlideRounding,
+            );
+            assert_eq!(px, want, "y={y} cb={cb} cr={cr}");
+        }
+    }
+
+    #[test]
+    fn convert_matches_shim_over_sweep() {
+        // Dense sweep over cb/cr at several luma, vs the transcribed reference.
+        let mut px = Vec::new();
+        let mut refs = Vec::new();
+        for &y in &[0i32, 40, 128, 200, 255] {
+            for cb in 0..256i32 {
+                for cr in 0..256i32 {
+                    px.extend_from_slice(&[y as u8, cb as u8, cr as u8]);
+                    refs.push(shim_ycbcr(y, cb, cr));
+                }
+            }
+        }
+        let px_len = px.len();
+        convert::ycbcr_to_rgb8_in_place(
+            &mut px,
+            (px_len / 3) as u32,
+            1,
+            convert::YCbCrTransform::Bt601OpenSlideRounding,
+        );
+        for (i, want) in refs.iter().enumerate() {
+            assert_eq!(&px[i * 3..i * 3 + 3], &want[..], "triple {i}");
+        }
+    }
+
+    // --- end-to-end on a real fixture (skipped if testdata is absent) ---
+
+    #[test]
+    fn end_to_end_gray8_matches_raw_decode() {
+        let path = "testdata/htj2k/kodim23_mono.j2c";
+        let Ok(bytes) = std::fs::read(path) else {
+            eprintln!("skip: {path} not present");
+            return;
+        };
+        let info = Decoder::inspect(&bytes, Format::Auto).unwrap();
+        let raw = Decoder::new(Format::J2k).unwrap().decode(bytes.clone()).unwrap();
+        // Only meaningful when component 0 is full-resolution.
+        if raw.comps_storage[0].w != info.width || raw.comps_storage[0].h != info.height {
+            eprintln!("skip: component 0 is sub-sampled");
+            return;
+        }
+        let decoded = Decoder::decode_to_u8(
+            &bytes,
+            DecodeOptions {
+                format: Format::Auto,
+                output: OutputFormat::Gray8 { channel: 0 },
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(decoded.width, info.width);
+        assert_eq!(decoded.height, info.height);
+        let want: Vec<u8> = raw.comps_storage[0]
+            .data_storage
+            .iter()
+            .map(|&v| v.clamp(0, 255) as u8)
+            .collect();
+        assert_eq!(decoded.pixels, want);
+
+        // decode_into_u8 must produce identical bytes and reject a wrong length.
+        let mut buf = vec![0u8; decoded.pixels.len()];
+        let opts = DecodeOptions {
+            format: Format::Auto,
+            output: OutputFormat::Gray8 { channel: 0 },
+            ..Default::default()
+        };
+        Decoder::decode_into_u8(&bytes, &opts, &mut buf).unwrap();
+        assert_eq!(buf, decoded.pixels);
+        let mut short = vec![0u8; decoded.pixels.len() - 1];
+        assert_eq!(
+            Decoder::decode_into_u8(&bytes, &opts, &mut short),
+            Err(Error::OutputBufferSize)
+        );
     }
 }
