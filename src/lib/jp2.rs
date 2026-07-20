@@ -1130,7 +1130,7 @@ pub fn decode(
     let jp2 = self;
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_decode is still an unsafe function.
-    let ok = { j2k::opj_j2k_decode(j2k, p_stream, p_image, p_manager) };
+    let ok = { j2k.decode(p_stream, p_image, p_manager) };
     if !ok {
         p_manager.emit(
             event::EventKind::Error,
@@ -1316,7 +1316,7 @@ pub fn write_jp(
 /// Original C function: `opj_jp2_setup_decoder` (openjpeg/src/lib/openjp2/jp2.c:1879).
 pub fn setup_decoder(&mut self, parameters: &openjpeg::opj_dparameters) {
     let jp2 = self;
-    j2k::opj_j2k_setup_decoder(jp2.j2k.as_mut().unwrap().as_mut(), parameters);
+    jp2.j2k.as_mut().unwrap().as_mut().setup_decoder(parameters);
     jp2.color.jp2_has_colr = 0;
     jp2.ignore_pclr_cmap_cdef =
         (parameters.flags & OPJ_DPARAMETERS_IGNORE_PCLR_CMAP_CDEF_FLAG) != 0;
@@ -1325,7 +1325,7 @@ pub fn setup_decoder(&mut self, parameters: &openjpeg::opj_dparameters) {
 /// Original C function: `opj_jp2_decoder_set_strict_mode` (openjpeg/src/lib/openjp2/jp2.c:1890).
 pub fn decoder_set_strict_mode(&mut self, strict: bool) {
     let jp2 = self;
-    j2k::opj_j2k_decoder_set_strict_mode(jp2.j2k.as_mut().unwrap().as_mut(), strict);
+    jp2.j2k.as_mut().unwrap().as_mut().decoder_set_strict_mode(strict);
 }
 
 /// Original C function: `opj_jp2_set_threads` (openjpeg/src/lib/openjp2/jp2.c:1895).
@@ -1335,7 +1335,7 @@ pub fn decoder_set_strict_mode(&mut self, strict: bool) {
 /// `jp2.j2k` must point to the live J2K payload owned by this JP2 codec.
 pub fn set_threads(&mut self, num_threads: u32) -> Result<(), j2k::J2kThreadError> {
     let jp2 = self;
-    j2k::opj_j2k_set_threads(jp2.j2k.as_mut().unwrap().as_mut(), num_threads)
+    jp2.j2k.as_mut().unwrap().as_mut().set_threads(num_threads)
 }
 
 /// Original C function: `opj_jp2_setup_encoder` (openjpeg/src/lib/openjp2/jp2.c:1904).
@@ -1357,7 +1357,7 @@ pub fn setup_encoder(
 
         let jp2 = jp2 as *mut opj_jp2;
         let j2k = (*jp2).j2k.as_mut().unwrap().as_mut();
-        if !j2k::opj_j2k_setup_encoder(j2k, parameters, image, p_manager) {
+        if !j2k.setup_encoder(parameters, image, p_manager) {
             return false;
         }
 
@@ -1504,7 +1504,7 @@ pub fn encode(
     let jp2 = self;
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_encode is still an unsafe function.
-    j2k::opj_j2k_encode(j2k, stream, p_manager)
+    j2k.encode(stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_end_decompress` (openjpeg/src/lib/openjp2/jp2.c:2108).
@@ -1536,7 +1536,7 @@ pub fn end_compress(
     let jp2 = self;
     jp2.setup_end_header_writing();
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
-    if !j2k::opj_j2k_end_compress(j2k, cio, p_manager) {
+    if !j2k.end_compress(cio, p_manager) {
         return false;
     }
     let mut procedure_list = jp2
@@ -1805,7 +1805,7 @@ pub fn start_compress(
 
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_start_compress is still an unsafe function.
-    j2k::opj_j2k_start_compress(j2k, stream, p_image, p_manager)
+    j2k.start_compress(stream, p_image, p_manager)
 }
 }
 
@@ -2152,7 +2152,7 @@ pub fn read_header(
 
     let enumcs = jp2.enumcs;
     let j2k = jp2.j2k.as_mut().unwrap().as_mut();
-    let mut image = j2k::opj_j2k_read_header(p_stream, j2k, p_manager)?;
+    let mut image = j2k.read_header(p_stream, p_manager)?;
     image.color_space = match enumcs {
         16 => openjpeg::opj_color_space::Srgb,
         17 => openjpeg::opj_color_space::Gray,
@@ -2214,7 +2214,7 @@ pub fn read_tile_header(
     let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_read_tile_header is still an unsafe function.
-    j2k::opj_j2k_read_tile_header(j2k, true, p_stream, p_manager)
+    j2k.read_tile_header(true, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_write_tile` (openjpeg/src/lib/openjp2/jp2.c:3014).
@@ -2228,7 +2228,7 @@ pub fn write_tile(
     let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_write_tile is still an unsafe function.
-    j2k::opj_j2k_write_tile(j2k, p_tile_index, p_data, p_stream, p_manager)
+    j2k.write_tile(p_tile_index, p_data, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_decode_tile` (openjpeg/src/lib/openjp2/jp2.c:3027).
@@ -2242,7 +2242,7 @@ pub fn decode_tile(
     let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_decode_tile is still an unsafe function.
-    j2k::opj_j2k_decode_tile(j2k, p_tile_index, p_data, p_stream, p_manager)
+    j2k.decode_tile(p_tile_index, p_data, p_stream, p_manager)
 }
 
 /// Original C function: `opj_jp2_set_decoded_components` (openjpeg/src/lib/openjp2/jp2.c:3107).
@@ -2253,7 +2253,7 @@ pub fn set_decoded_components(
 ) -> bool {
     let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-    j2k::opj_j2k_set_decoded_components(j2k, comps_indices, p_manager)
+    j2k.set_decoded_components(comps_indices, p_manager)
 }
 
 /// Original C function: `opj_jp2_set_decode_area` (openjpeg/src/lib/openjp2/jp2.c:3117).
@@ -2270,8 +2270,7 @@ pub fn set_decode_area(
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_set_decode_area is still an unsafe function.
     {
-        j2k::opj_j2k_set_decode_area(
-            j2k, p_image, p_start_x, p_start_y, p_end_x, p_end_y, p_manager,
+        j2k.set_decode_area(p_image, p_start_x, p_start_y, p_end_x, p_end_y, p_manager,
         )
     }
 }
@@ -2291,7 +2290,7 @@ pub fn get_tile(
     );
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_get_tile is still an unsafe function.
-    let ok = { j2k::opj_j2k_get_tile(j2k, p_stream, p_image, p_manager, tile_index) };
+    let ok = { j2k.get_tile(p_stream, p_image, p_manager, tile_index) };
     if !ok {
         p_manager.emit(
             event::EventKind::Error,
@@ -2308,9 +2307,9 @@ pub fn create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
 
     // Safety: the j2k create functions are still unsafe.
     jp2.j2k = if p_is_decoder {
-        j2k::opj_j2k_create_decompress()
+        j2k::opj_j2k::create_decompress()
     } else {
-        Some(j2k::opj_j2k_create_compress())
+        Some(j2k::opj_j2k::create_compress())
     };
 
     jp2.j2k.as_ref()?;
@@ -2353,7 +2352,7 @@ pub fn set_decoded_resolution_factor(
 ) -> bool {
     let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-    j2k::opj_j2k_set_decoded_resolution_factor(j2k, res_factor, p_manager)
+    j2k.set_decoded_resolution_factor(res_factor, p_manager)
 }
 
 /// Original C function: `opj_jp2_encoder_set_extra_options` (openjpeg/src/lib/openjp2/jp2.c:3226).
@@ -2365,7 +2364,7 @@ pub fn encoder_set_extra_options(
     let p_jp2 = self;
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
     // Safety: opj_j2k_encoder_set_extra_options is still an unsafe function.
-    j2k::opj_j2k_encoder_set_extra_options(j2k, p_options, p_manager)
+    j2k.encoder_set_extra_options(p_options, p_manager)
 }
 }
 

@@ -67,7 +67,7 @@ impl Decoder {
     pub fn new(format: Format) -> Result<Self, Error> {
         let payload = match format {
             Format::J2k => CodecPayload::J2k(
-                j2k::opj_j2k_create_decompress().ok_or(Error::CodecCreation)?,
+                j2k::opj_j2k::create_decompress().ok_or(Error::CodecCreation)?,
             ),
             Format::Jp2 => {
                 CodecPayload::Jp2(jp2::opj_jp2::create(true).ok_or(Error::CodecCreation)?)
@@ -123,7 +123,7 @@ impl Encoder {
     pub fn new_j2k() -> Self {
         Encoder {
             codec: Box::new(opj_codec_private {
-                codec: CodecPayload::J2k(j2k::opj_j2k_create_compress()),
+                codec: CodecPayload::J2k(j2k::opj_j2k::create_compress()),
                 m_event_reporter: Box::new(event::NoopEventReporter),
                 is_decompressor: false,
             }),
