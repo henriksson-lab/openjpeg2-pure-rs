@@ -3167,8 +3167,7 @@ pub fn opj_j2k_write_sod(
         }
         l_remaining_data = l_remaining_data.wrapping_sub(reserved_bytes_for_plt);
 
-        let encoded_tile_bytes = match tcd::opj_tcd_encode_tile(
-            p_tile_coder,
+        let encoded_tile_bytes = match p_tile_coder.encode_tile(
             p_j2k.m_current_tile_number,
             &mut p_data[2..2 + l_remaining_data as usize],
             None,
@@ -6802,11 +6801,10 @@ pub fn opj_j2k_copy_default_tcp_and_create_tcd(
             i += 1;
         }
 
-        p_j2k.m_tcd_storage = Some(tcd::opj_tcd_create(true));
+        p_j2k.m_tcd_storage = Some(tcd::opj_tcd::create(true));
 
         let thread_pool = p_j2k.m_tp.as_deref_mut();
-        tcd::opj_tcd_init(
-            p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
+        p_j2k.m_tcd_storage.as_deref_mut().unwrap().init(
             &mut *l_image,
             &mut p_j2k.m_cp,
             thread_pool,
@@ -7347,11 +7345,12 @@ pub fn opj_j2k_read_tile_header(
             return Err(());
         }
 
-        if !tcd::opj_tcd_init_decode_tile(
-            p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
-            p_j2k.m_current_tile_number,
-            p_manager,
-        ) {
+        if !p_j2k
+            .m_tcd_storage
+            .as_deref_mut()
+            .unwrap()
+            .init_decode_tile(p_j2k.m_current_tile_number, p_manager)
+        {
             p_manager.emit(
                 event::EventKind::Error,
                 "Cannot decode tile, memory error",
@@ -7363,7 +7362,7 @@ pub fn opj_j2k_read_tile_header(
 
         let data_size = if read_data_size {
             let Ok(data_size) =
-                tcd::opj_tcd_get_decoded_tile_size(p_j2k.m_tcd_storage.as_deref().unwrap(), false)
+                p_j2k.m_tcd_storage.as_deref().unwrap().get_decoded_tile_size(false)
             else {
                 return Err(());
             };
@@ -7422,8 +7421,7 @@ pub fn opj_j2k_decode_tile(
         );
         let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
 
-        if tcd::opj_tcd_decode_tile(
-            p_j2k.m_tcd_storage.as_deref_mut().unwrap(),
+        if p_j2k.m_tcd_storage.as_deref_mut().unwrap().decode_tile(
             (*l_image_for_bounds).x0,
             (*l_image_for_bounds).y0,
             (*l_image_for_bounds).x1,
@@ -7448,7 +7446,11 @@ pub fn opj_j2k_decode_tile(
         }
 
         if let Some(p_data) = p_data {
-            if tcd::opj_tcd_update_tile_data(p_j2k.m_tcd_storage.as_deref().unwrap(), p_data)
+            if p_j2k
+                .m_tcd_storage
+                .as_deref()
+                .unwrap()
+                .update_tile_data(p_data)
                 .is_err()
             {
                 return false;
@@ -9843,7 +9845,7 @@ pub fn opj_j2k_encode(
                     j += 1;
                 }
 
-                let l_current_tile_size = tcd::opj_tcd_get_encoder_input_buffer_size(p_tcd);
+                let l_current_tile_size = p_tcd.get_encoder_input_buffer_size();
                 if l_reuse_data == 0 {
                     if l_current_tile_size > l_max_tile_size {
                         l_current_data_storage.resize(l_current_tile_size, 0);
@@ -9859,11 +9861,9 @@ pub fn opj_j2k_encode(
                         &mut l_current_data_storage[..l_current_tile_size],
                     );
 
-                    if tcd::opj_tcd_copy_tile_data(
-                        p_tcd,
-                        &l_current_data_storage[..l_current_tile_size],
-                    )
-                    .is_err()
+                    if p_tcd
+                        .copy_tile_data(&l_current_data_storage[..l_current_tile_size])
+                        .is_err()
                     {
                         p_manager.emit(
                             event::EventKind::Error,
@@ -9995,7 +9995,7 @@ pub fn opj_j2k_pre_write_tile(
             .m_encoder
             .m_current_poc_tile_part_number = 0;
 
-        if !tcd::opj_tcd_init_encode_tile(p_tcd, p_j2k.m_current_tile_number, p_manager) {
+        if !p_tcd.init_encode_tile(p_j2k.m_current_tile_number, p_manager) {
             return false;
         }
 
@@ -10578,10 +10578,9 @@ pub fn opj_j2k_create_tcd(
         ..
     } = p_j2k;
 
-    *m_tcd_storage = Some(tcd::opj_tcd_create(false));
+    *m_tcd_storage = Some(tcd::opj_tcd::create(false));
 
-    tcd::opj_tcd_init(
-        m_tcd_storage.as_deref_mut().unwrap(),
+    m_tcd_storage.as_deref_mut().unwrap().init(
         m_private_image_storage.as_deref_mut().unwrap(),
         m_cp,
         m_tp.as_deref_mut(),
@@ -10618,7 +10617,7 @@ pub fn opj_j2k_write_tile(
             j += 1;
         }
 
-        if tcd::opj_tcd_copy_tile_data(p_tcd, p_data).is_err() {
+        if p_tcd.copy_tile_data(p_data).is_err() {
             p_manager.emit(
                 event::EventKind::Error,
                 "Size mismatch between tile data and sent data.",
