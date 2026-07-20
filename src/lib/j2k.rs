@@ -770,7 +770,8 @@ pub struct opj_j2k_enc {
     /// C type: `u32`
     pub m_total_tile_parts: u32,
     /// C type: `u8 *`
-    pub m_encoded_tile_data: *mut u8,
+    /// Scratch buffer holding the current encoded tile before it is streamed
+    /// out. Owned directly (no aliasing raw pointer).
     pub m_encoded_tile_data_storage: Vec<u8>,
     /// C type: `u32`
     pub m_encoded_tile_size: u32,
@@ -3718,11 +3719,6 @@ pub fn opj_j2k_update_rates(p_j2k: &mut opj_j2k, p_stream: &mut dyn cio::CodecSt
             p_j2k.m_specific_param.m_encoder.m_encoded_tile_size as usize,
             0,
         );
-    p_j2k.m_specific_param.m_encoder.m_encoded_tile_data = p_j2k
-        .m_specific_param
-        .m_encoder
-        .m_encoded_tile_data_storage
-        .as_mut_ptr();
 
     if p_j2k.m_specific_param.m_encoder.m_tlm {
         p_j2k
@@ -10418,49 +10414,65 @@ pub fn opj_j2k_post_write_tile(
     p_stream: &mut dyn cio::CodecStream,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        debug_assert!(!p_j2k
+    let l_tile_size = p_j2k.m_specific_param.m_encoder.m_encoded_tile_size as usize;
+    debug_assert!(
+        p_j2k
             .m_specific_param
             .m_encoder
-            .m_encoded_tile_data
-            .is_null());
+            .m_encoded_tile_data_storage
+            .len()
+            >= l_tile_size
+    );
+    // Move the encoded-tile scratch buffer out of `p_j2k` so it can be passed
+    // as a slice alongside `&mut p_j2k` to the tile-part writers without a
+    // borrow conflict, then move it back. (This is why the C kept a raw pointer
+    // aliasing the owned Vec; `mem::take` expresses the same thing safely.)
+    let mut encoded_tile =
+        std::mem::take(&mut p_j2k.m_specific_param.m_encoder.m_encoded_tile_data_storage);
+    let ok =
+        opj_j2k_post_write_tile_body(p_j2k, &mut encoded_tile[..l_tile_size], p_stream, p_manager);
+    p_j2k.m_specific_param.m_encoder.m_encoded_tile_data_storage = encoded_tile;
+    ok
+}
 
-        let l_tile_size = p_j2k.m_specific_param.m_encoder.m_encoded_tile_size;
-        let encoded_tile = core::slice::from_raw_parts_mut(
-            p_j2k.m_specific_param.m_encoder.m_encoded_tile_data,
-            l_tile_size as usize,
-        );
-        let mut l_available_data = l_tile_size as usize;
+/// Body of [`opj_j2k_post_write_tile`], with the encoded-tile buffer passed
+/// explicitly so it no longer has to alias `p_j2k` through a raw pointer.
+fn opj_j2k_post_write_tile_body(
+    p_j2k: &mut opj_j2k,
+    encoded_tile: &mut [u8],
+    p_stream: &mut dyn cio::CodecStream,
+    p_manager: &mut dyn event::EventReporter,
+) -> bool {
+    let l_tile_size = encoded_tile.len();
+    let mut l_available_data = l_tile_size;
 
-        let mut l_nb_bytes_written =
-            match opj_j2k_write_first_tile_part(p_j2k, encoded_tile, p_stream, p_manager) {
-                Ok(bytes_written) => bytes_written,
-                Err(_) => return false,
-            } as usize;
-        l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
-
-        l_nb_bytes_written = match opj_j2k_write_all_tile_parts(
-            p_j2k,
-            &mut encoded_tile[l_nb_bytes_written..],
-            p_stream,
-            p_manager,
-        ) {
+    let mut l_nb_bytes_written =
+        match opj_j2k_write_first_tile_part(p_j2k, encoded_tile, p_stream, p_manager) {
             Ok(bytes_written) => bytes_written,
             Err(_) => return false,
         } as usize;
+    l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
 
-        l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
-        l_nb_bytes_written = l_tile_size as usize - l_available_data;
+    l_nb_bytes_written = match opj_j2k_write_all_tile_parts(
+        p_j2k,
+        &mut encoded_tile[l_nb_bytes_written..],
+        p_stream,
+        p_manager,
+    ) {
+        Ok(bytes_written) => bytes_written,
+        Err(_) => return false,
+    } as usize;
 
-        if p_stream.write(&encoded_tile[..l_nb_bytes_written], p_manager) != Ok(l_nb_bytes_written)
-        {
-            return false;
-        }
+    l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
+    l_nb_bytes_written = l_tile_size - l_available_data;
 
-        p_j2k.m_current_tile_number = p_j2k.m_current_tile_number.wrapping_add(1);
-
-        true
+    if p_stream.write(&encoded_tile[..l_nb_bytes_written], p_manager) != Ok(l_nb_bytes_written) {
+        return false;
     }
+
+    p_j2k.m_current_tile_number = p_j2k.m_current_tile_number.wrapping_add(1);
+
+    true
 }
 
 /// Original C function: `opj_j2k_setup_end_compress` (openjpeg/src/lib/openjp2/j2k.c:13022).
