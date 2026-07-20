@@ -196,7 +196,34 @@ pub fn opj_dwt_deinterleave_h(a: &[i32], b: &mut [i32], dn: i32, sn: i32, cas: i
 // and v8 SIMD paths) and has been removed.
 
 /// Original C function: `opj_idwt53_h_cas0` (openjpeg/src/lib/openjp2/dwt.c:386).
+///
+/// Thin dispatcher: prefers the AVX-512 / AVX2 kernels when available, otherwise
+/// falls through to the bit-exact scalar reference. The horizontal reversible
+/// 5/3 inverse lifting is data-parallel (each output depends only on input
+/// samples plus adjacent evens), so the kernels vectorise the recurrence
+/// directly; the head/tail boundary elements are handled with scalar code.
 pub fn opj_idwt53_h_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    {
+        if std::is_x86_feature_detected!("avx512f") {
+            unsafe {
+                x86_simd::idwt53_h_cas0_avx512(tmp, sn, len, tiledp);
+            }
+            return;
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            unsafe {
+                x86_simd::idwt53_h_cas0_avx2(tmp, sn, len, tiledp);
+            }
+            return;
+        }
+    }
+    opj_idwt53_h_cas0_scalar(tmp, sn, len, tiledp);
+}
+
+/// Scalar reference for `opj_idwt53_h_cas0`; the SIMD kernels are bit-exact with
+/// this. Original C function: `opj_idwt53_h_cas0` (openjpeg/src/lib/openjp2/dwt.c:386, `#else` branch).
+pub fn opj_idwt53_h_cas0_scalar(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
     // in_even = tiledp[k]; in_odd = tiledp[sn + k]
     let sn = sn as usize;
     assert!(len > 1);
@@ -3633,6 +3660,179 @@ mod x86_simd {
             }
         }
     }
+
+    /// Horizontal inverse 5/3, top-most sample on an even coordinate (`cas0`),
+    /// AVX-512 kernel. Bit-exact with `super::opj_idwt53_h_cas0_scalar`.
+    /// Original: `opj_idwt53_h_cas0` (AVX512F path).
+    #[target_feature(enable = "avx512f")]
+    pub unsafe fn idwt53_h_cas0_avx512(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
+        assert!(len > 1);
+        let sn = sn as usize;
+        let len = len as usize;
+        // in_even = &tiledp[0]; in_odd = &tiledp[sn]
+        let in_even = tiledp.as_ptr();
+        let out = tmp.as_mut_ptr();
+        unsafe {
+            let in_odd = in_even.add(sn);
+            let two = _mm512_set1_epi32(2);
+            // even_m1 = [prev_even, even[0..14]]
+            let permutevar_mask = _mm512_setr_epi32(
+                0x10, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c,
+                0x0d, 0x0e,
+            );
+            let store1_perm = _mm512_setr_epi64(0x00, 0x01, 0x08, 0x09, 0x02, 0x03, 0x0a, 0x0b);
+            let store2_perm = _mm512_setr_epi64(0x04, 0x05, 0x0c, 0x0d, 0x06, 0x07, 0x0e, 0x0f);
+
+            let mut prev_even = *in_even - ((*in_odd + 1) >> 1);
+
+            let simd_batch = (len - 2) / 32;
+            let mut ie = 0usize; // in_even offset
+            let mut io = 0usize; // in_odd offset
+            let mut op = 0usize; // out offset
+
+            for _ in 0..simd_batch {
+                let lf = _mm512_loadu_si512(in_even.add(ie + 1) as *const __m512i);
+                let hf1 = _mm512_loadu_si512(in_odd.add(io) as *const __m512i);
+                let hf2 = _mm512_loadu_si512(in_odd.add(io + 1) as *const __m512i);
+
+                // even[k] = in_even[ie+1+k] - ((in_odd[io+k] + in_odd[io+1+k] + 2) >> 2)
+                let mut even = _mm512_add_epi32(hf1, hf2);
+                even = _mm512_add_epi32(even, two);
+                even = _mm512_srai_epi32(even, 2);
+                even = _mm512_sub_epi32(lf, even);
+
+                // Next batch's prev_even == even lane 15 (recomputed scalarly).
+                let next_even =
+                    *in_even.add(ie + 16) - ((*in_odd.add(io + 15) + *in_odd.add(io + 16) + 2) >> 2);
+
+                let duplicate = _mm512_set1_epi32(prev_even);
+                let even_m1 = _mm512_permutex2var_epi32(even, permutevar_mask, duplicate);
+
+                // odd[k] = in_odd[io+k] + ((even_m1[k] + even[k]) >> 1)
+                let mut odd = _mm512_add_epi32(even_m1, even);
+                odd = _mm512_srai_epi32(odd, 1);
+                odd = _mm512_add_epi32(odd, hf1);
+
+                let unpack1 = _mm512_unpacklo_epi32(even_m1, odd);
+                let unpack2 = _mm512_unpackhi_epi32(even_m1, odd);
+                let store1 = _mm512_permutex2var_epi64(unpack1, store1_perm, unpack2);
+                let store2 = _mm512_permutex2var_epi64(unpack1, store2_perm, unpack2);
+
+                _mm512_storeu_si512(out.add(op) as *mut __m512i, store1);
+                _mm512_storeu_si512(out.add(op + 16) as *mut __m512i, store2);
+
+                prev_even = next_even;
+                op += 32;
+                ie += 16;
+                io += 16;
+            }
+
+            *out.add(op) = prev_even;
+            let mut j = simd_batch * 32 + 1;
+            while j < len - 2 {
+                *out.add(op + 2) =
+                    *in_even.add(ie + 1) - ((*in_odd.add(io) + *in_odd.add(io + 1) + 2) >> 2);
+                *out.add(op + 1) = *in_odd.add(io) + ((*out.add(op) + *out.add(op + 2)) >> 1);
+                ie += 1;
+                io += 1;
+                op += 2;
+                j += 2;
+            }
+            if len & 1 != 0 {
+                *out.add(op + 2) = *in_even.add(ie + 1) - ((*in_odd.add(io) + 1) >> 1);
+                *out.add(op + 1) = *in_odd.add(io) + ((*out.add(op) + *out.add(op + 2)) >> 1);
+            } else {
+                *out.add(op + 1) = *in_odd.add(io) + *out.add(op);
+            }
+        }
+        tiledp[..len].copy_from_slice(&tmp[..len]);
+    }
+
+    /// Horizontal inverse 5/3, top-most sample on an even coordinate (`cas0`),
+    /// AVX2 kernel. Bit-exact with `super::opj_idwt53_h_cas0_scalar`.
+    /// Original: `opj_idwt53_h_cas0` (AVX2 path).
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn idwt53_h_cas0_avx2(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
+        assert!(len > 1);
+        let sn = sn as usize;
+        let len = len as usize;
+        // in_even = &tiledp[0]; in_odd = &tiledp[sn]
+        let in_even = tiledp.as_ptr();
+        let out = tmp.as_mut_ptr();
+        unsafe {
+            let in_odd = in_even.add(sn);
+            let two = _mm256_set1_epi32(2);
+            // even_m1 = [prev_even, even[0..6]]
+            let perm_move_right = _mm256_setr_epi32(0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06);
+
+            let mut prev_even = *in_even - ((*in_odd + 1) >> 1);
+
+            let simd_batch = (len - 2) / 16;
+            let mut ie = 0usize;
+            let mut io = 0usize;
+            let mut op = 0usize;
+
+            for _ in 0..simd_batch {
+                let lf = _mm256_loadu_si256(in_even.add(ie + 1) as *const __m256i);
+                let hf1 = _mm256_loadu_si256(in_odd.add(io) as *const __m256i);
+                let hf2 = _mm256_loadu_si256(in_odd.add(io + 1) as *const __m256i);
+
+                let mut even = _mm256_add_epi32(hf1, hf2);
+                even = _mm256_add_epi32(even, two);
+                even = _mm256_srai_epi32(even, 2);
+                even = _mm256_sub_epi32(lf, even);
+
+                // Next batch's prev_even == even lane 7 (recomputed scalarly).
+                let next_even =
+                    *in_even.add(ie + 8) - ((*in_odd.add(io + 7) + *in_odd.add(io + 8) + 2) >> 2);
+
+                let mut even_m1 = _mm256_permutevar8x32_epi32(even, perm_move_right);
+                even_m1 = _mm256_blend_epi32(even_m1, _mm256_set1_epi32(prev_even), 1 << 0);
+
+                let mut odd = _mm256_add_epi32(even_m1, even);
+                odd = _mm256_srai_epi32(odd, 1);
+                odd = _mm256_add_epi32(odd, hf1);
+
+                let unpack1 = _mm256_unpacklo_epi32(even_m1, odd);
+                let unpack2 = _mm256_unpackhi_epi32(even_m1, odd);
+
+                _mm_storeu_si128(out.add(op) as *mut __m128i, _mm256_castsi256_si128(unpack1));
+                _mm_storeu_si128(out.add(op + 4) as *mut __m128i, _mm256_castsi256_si128(unpack2));
+                _mm_storeu_si128(
+                    out.add(op + 8) as *mut __m128i,
+                    _mm256_extracti128_si256(unpack1, 0x1),
+                );
+                _mm_storeu_si128(
+                    out.add(op + 12) as *mut __m128i,
+                    _mm256_extracti128_si256(unpack2, 0x1),
+                );
+
+                prev_even = next_even;
+                op += 16;
+                ie += 8;
+                io += 8;
+            }
+
+            *out.add(op) = prev_even;
+            let mut j = simd_batch * 16 + 1;
+            while j < len - 2 {
+                *out.add(op + 2) =
+                    *in_even.add(ie + 1) - ((*in_odd.add(io) + *in_odd.add(io + 1) + 2) >> 2);
+                *out.add(op + 1) = *in_odd.add(io) + ((*out.add(op) + *out.add(op + 2)) >> 1);
+                ie += 1;
+                io += 1;
+                op += 2;
+                j += 2;
+            }
+            if len & 1 != 0 {
+                *out.add(op + 2) = *in_even.add(ie + 1) - ((*in_odd.add(io) + 1) >> 1);
+                *out.add(op + 1) = *in_odd.add(io) + ((*out.add(op) + *out.add(op + 2)) >> 1);
+            } else {
+                *out.add(op + 1) = *in_odd.add(io) + *out.add(op);
+            }
+        }
+        tiledp[..len].copy_from_slice(&tmp[..len]);
+    }
 }
 
 #[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64")))]
@@ -3796,6 +3996,62 @@ mod simd_tests {
                     "step2 n={n} l={l_off} w={w_off} start={start} end={end} m={m}"
                 );
             }
+        }
+    }
+
+    // Lengths spanning small/odd/even and the AVX2 (16) / AVX-512 (32) vector +
+    // tail boundaries.
+    const H_CAS0_LENS: [i32; 18] = [
+        2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 64, 65, 127, 128, 129, 200,
+    ];
+
+    // Build a deterministic tiledp buffer for a cas0 horizontal transform of
+    // `len` samples: sn even samples followed by dn odd samples.
+    fn h_cas0_input(len: i32, seed0: u64) -> (i32, Vec<i32>) {
+        let sn = (len + 1) / 2; // cas0 split
+        let dn = len / 2;
+        let mut seed = seed0 ^ (len as u64);
+        let buf: Vec<i32> = (0..(sn + dn) as usize)
+            .map(|_| lcg_i(&mut seed, 1 << 20))
+            .collect();
+        (sn, buf)
+    }
+
+    #[test]
+    fn idwt53_h_cas0_avx512_matches_scalar() {
+        if !std::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        for &len in &H_CAS0_LENS {
+            let (sn, src) = h_cas0_input(len, 0xA5A5_1234);
+            let mut a = src.clone();
+            let mut b = src.clone();
+            let mut tmp_a = vec![0i32; len as usize];
+            let mut tmp_b = vec![0i32; len as usize];
+            opj_idwt53_h_cas0_scalar(&mut tmp_a, sn, len, &mut a);
+            unsafe {
+                x86_simd::idwt53_h_cas0_avx512(&mut tmp_b, sn, len, &mut b);
+            }
+            assert_eq!(a, b, "avx512 h_cas0 len={len}");
+        }
+    }
+
+    #[test]
+    fn idwt53_h_cas0_avx2_matches_scalar() {
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        for &len in &H_CAS0_LENS {
+            let (sn, src) = h_cas0_input(len, 0x5A5A_9876);
+            let mut a = src.clone();
+            let mut b = src.clone();
+            let mut tmp_a = vec![0i32; len as usize];
+            let mut tmp_b = vec![0i32; len as usize];
+            opj_idwt53_h_cas0_scalar(&mut tmp_a, sn, len, &mut a);
+            unsafe {
+                x86_simd::idwt53_h_cas0_avx2(&mut tmp_b, sn, len, &mut b);
+            }
+            assert_eq!(a, b, "avx2 h_cas0 len={len}");
         }
     }
 }
