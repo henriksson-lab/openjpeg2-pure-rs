@@ -6,8 +6,8 @@
 //! must reproduce `x` sample-for-sample. This guards the encode path (which the
 //! decode-only parity gate does not cover) during refactoring.
 
-use openjp2::openjp2::openjpeg::*;
-use openjp2::openjp2::{event, image as img_mod, openjpeg};
+use openjp2::openjpeg::*;
+use openjp2::{event, image as img_mod, openjpeg};
 
 /// Deterministic per-pixel sample pattern within `[0, 2^prec)`.
 fn pattern(x: u32, y: u32, c: u32, prec: u32) -> i32 {

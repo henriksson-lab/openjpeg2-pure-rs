@@ -7,7 +7,7 @@
 //! ```
 //! (Generate an input first with `cargo run --example encode out.j2k`.)
 
-use openjp2::openjp2::api::{Decoder, Format};
+use openjp2::api::{Decoder, Format};
 use std::io::Write;
 
 /// Map one codec sample (precision `prec`, possibly signed) to an 8-bit value.

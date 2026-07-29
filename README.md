@@ -1,9 +1,9 @@
 # openjpeg2-pure-rs
 
-Pure Rust translation of the core `libopenjp2` library from OpenJPEG (JPEG 2000 /
-HTJ2K). Started as a mechanical c2rust translation; being progressively refactored
-into safe, idiomatic Rust **without regressing byte-exact parity** with the C
-reference.
+Rust translation of the `libopenjp2` library from OpenJPEG (JPEG 2000 / HTJ2K). 
+
+* 2026-07-29: After many iterations, consider this crate ready for early adoption
+
 
 ## Status
 
@@ -144,11 +144,11 @@ target/release/openjp2 decode input.jp2  output.ppm  --threads 4
 
 ### Library API
 
-The safe facade in [`openjp2::openjp2::api`](src/lib/api.rs) wraps the codec in a
+The safe facade in [`openjp2::api`](src/lib/api.rs) wraps the codec in a
 small `Decoder` / `Encoder` / `Format` surface:
 
 ```rust
-use openjp2::openjp2::api::{Decoder, Encoder, Format};
+use openjp2::api::{Decoder, Encoder, Format};
 
 // decode
 let bytes = std::fs::read("in.jp2")?;

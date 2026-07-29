@@ -7,9 +7,9 @@
 //! cargo run --release --example encode out.j2k    # also write the codestream
 //! ```
 
-use openjp2::openjp2::api::{Decoder, Encoder, Format};
-use openjp2::openjp2::image::opj_image_create;
-use openjp2::openjp2::openjpeg::{
+use openjp2::api::{Decoder, Encoder, Format};
+use openjp2::image::opj_image_create;
+use openjp2::openjpeg::{
     opj_color_space, opj_cparameters, opj_image, opj_image_comptparm,
     opj_set_default_encoder_parameters,
 };

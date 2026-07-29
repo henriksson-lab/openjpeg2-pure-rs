@@ -5,9 +5,9 @@
 //! `Decoder`, and confirm the lossless round-trip — all without touching
 //! `opj_codec_private`, streams, or event reporters directly.
 
-use openjp2::openjp2::api::{Decoder, Encoder, Format};
-use openjp2::openjp2::openjpeg::*;
-use openjp2::openjp2::{image as img_mod, openjpeg};
+use openjp2::api::{Decoder, Encoder, Format};
+use openjp2::openjpeg::*;
+use openjp2::{image as img_mod, openjpeg};
 
 fn pattern(x: u32, y: u32, c: u32, prec: u32) -> i32 {
     let m = 1u32 << prec;

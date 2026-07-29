@@ -1,4 +1,4 @@
-use openjp2::openjp2::{api, openjpeg};
+use openjp2::{api, openjpeg};
 use std::env;
 use std::fs;
 use std::io::Write;

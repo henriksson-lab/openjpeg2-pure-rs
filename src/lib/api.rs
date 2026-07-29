@@ -254,7 +254,7 @@ pub struct DecodedImageInfo {
 /// A safe JPEG 2000 decoder.
 ///
 /// ```no_run
-/// use openjp2::openjp2::api::{Decoder, Format};
+/// use openjp2::api::{Decoder, Format};
 /// let bytes: Vec<u8> = std::fs::read("in.j2k").unwrap();
 /// let format = Format::detect(&bytes).unwrap_or(Format::J2k);
 /// let image = Decoder::new(format).unwrap().decode(bytes).unwrap();
