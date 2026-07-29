@@ -1,77 +1,45 @@
 // Parallel-array index loops (orig vs decoded) read clearest as range loops here.
 #![allow(clippy::needless_range_loop)]
-//! Exercises the safe `api::{Decoder, Encoder, Format}` facade (roadmap P5):
-//! build an image, encode it through `Encoder`, decode it back through
-//! `Decoder`, and confirm the lossless round-trip — all without touching
-//! `opj_codec_private`, streams, or event reporters directly.
+//! Exercises the clean `api::{Decoder, Encoder, Format, Image}` facade.
 
-use openjp2::api::{Decoder, Encoder, Format};
-use openjp2::openjpeg::*;
-use openjp2::{image as img_mod, openjpeg};
+use openjp2::{
+    ColorSpace, DecodeOptions, Decoder, EncodeOptions, Encoder, Format, Image, ImageComponent,
+    OutputFormat, Upsampling,
+};
+use std::num::NonZeroUsize;
 
 fn pattern(x: u32, y: u32, c: u32, prec: u32) -> i32 {
     let m = 1u32 << prec;
     ((x.wrapping_mul(7) ^ y.wrapping_mul(13)).wrapping_add(c.wrapping_mul(101)) % m) as i32
 }
 
-fn make_image(w: u32, h: u32, ncomp: u32, prec: u32) -> Box<opj_image> {
-    let parms: Vec<opj_image_comptparm> = (0..ncomp)
-        .map(|_| opj_image_comptparm {
-            dx: 1,
-            dy: 1,
-            w,
-            h,
-            x0: 0,
-            y0: 0,
-            prec,
-            bpp: prec,
-            sgnd: 0,
+fn make_image(w: u32, h: u32, ncomp: u32, prec: u32) -> Image {
+    let components = (0..ncomp)
+        .map(|c| {
+            let data = (0..w * h).map(|i| pattern(i % w, i / w, c, prec)).collect();
+            ImageComponent::new(w, h, prec as u8, false, data).unwrap()
         })
         .collect();
-    let clrspc = if ncomp >= 3 {
-        opj_color_space::Srgb
-    } else {
-        opj_color_space::Gray
-    };
-    let mut image = img_mod::opj_image_create(&parms, clrspc).expect("create image");
-    image.x0 = 0;
-    image.y0 = 0;
-    image.x1 = w;
-    image.y1 = h;
-    for c in 0..ncomp as usize {
-        let comp = &mut image.comps_storage[c];
-        comp.data_storage = (0..w * h)
-            .map(|i| pattern(i % w, i / w, c as u32, prec))
-            .collect();
-    }
-    image
-}
-
-fn lossless_params(image: &opj_image) -> opj_cparameters {
-    let mut params = opj_cparameters::default();
-    openjpeg::opj_set_default_encoder_parameters(&mut params);
-    params.tcp_numlayers = 1;
-    params.tcp_rates[0] = 0.0; // rate 0 => lossless allocation
-    params.cp_disto_alloc = true;
-    params.irreversible = false;
-    let min_dim = image.x1.min(image.y1).max(1);
-    params.numresolution = (min_dim.ilog2() as i32 + 1).clamp(1, 6);
-    params
+    Image::new(
+        w,
+        h,
+        if ncomp >= 3 {
+            ColorSpace::Srgb
+        } else {
+            ColorSpace::Greyscale
+        },
+        components,
+    )
+    .unwrap()
 }
 
 #[test]
 fn facade_lossless_roundtrip_gray() {
-    let (w, h, ncomp, prec) = (40u32, 32u32, 1u32, 8u32);
-    let mut image = make_image(w, h, ncomp, prec);
-    let orig: Vec<i32> = image.comps_storage[0].data_storage.clone();
+    let image = make_image(40, 32, 1, 8);
+    let orig = image.components[0].data.clone();
 
-    let mut params = lossless_params(&image);
-    let bytes = Encoder::new_j2k()
-        .encode(&mut params, &mut image)
-        .expect("encode via facade");
+    let bytes = Encoder::encode(&image, &EncodeOptions::default()).expect("encode via facade");
     assert!(!bytes.is_empty());
-
-    // The facade should also detect this as a raw J2K codestream.
     assert_eq!(Format::detect(&bytes), Some(Format::J2k));
 
     let decoded = Decoder::new(Format::J2k)
@@ -79,8 +47,8 @@ fn facade_lossless_roundtrip_gray() {
         .decode(bytes)
         .expect("decode via facade");
 
-    assert_eq!(decoded.numcomps, ncomp);
-    let got = &decoded.comps_storage[0].data_storage;
+    assert_eq!(decoded.components.len(), 1);
+    let got = &decoded.components[0].data;
     assert_eq!(got.len(), orig.len());
     let diff = orig.iter().zip(got).filter(|(a, b)| a != b).count();
     assert_eq!(diff, 0, "{diff} lossless mismatches through the facade");
@@ -88,28 +56,44 @@ fn facade_lossless_roundtrip_gray() {
 
 #[test]
 fn facade_lossless_roundtrip_rgb() {
-    let (w, h, ncomp, prec) = (24u32, 24u32, 3u32, 8u32);
-    let mut image = make_image(w, h, ncomp, prec);
-    let orig: Vec<Vec<i32>> = (0..ncomp as usize)
-        .map(|c| image.comps_storage[c].data_storage.clone())
-        .collect();
+    let mut options = EncodeOptions::default();
+    options.use_mct = true;
+    let image = make_image(24, 24, 3, 8);
+    let orig: Vec<Vec<i32>> = image.components.iter().map(|c| c.data.clone()).collect();
 
-    let mut params = lossless_params(&image);
-    let bytes = Encoder::new_j2k()
-        .encode(&mut params, &mut image)
-        .expect("encode via facade");
-
+    let bytes = Encoder::encode(&image, &options).expect("encode via facade");
     let decoded = Decoder::new(Format::J2k)
         .expect("decoder")
         .decode(bytes)
         .expect("decode via facade");
 
-    assert_eq!(decoded.numcomps, ncomp);
-    for c in 0..ncomp as usize {
-        let got = &decoded.comps_storage[c].data_storage;
+    assert_eq!(decoded.components.len(), 3);
+    for c in 0..3 {
+        let got = &decoded.components[c].data;
         let diff = orig[c].iter().zip(got).filter(|(a, b)| a != b).count();
         assert_eq!(diff, 0, "comp {c}: {diff} mismatches through the facade");
     }
+}
+
+#[test]
+fn facade_packed_decode() {
+    let image =
+        Image::from_interleaved_u8(2, 1, ColorSpace::Srgb, 3, &[10, 20, 30, 40, 50, 60]).unwrap();
+    let bytes = Encoder::encode(&image, &EncodeOptions::default()).unwrap();
+    let decoded = Decoder::decode_to_u8(
+        &bytes,
+        DecodeOptions {
+            format: Format::J2k,
+            threads: 0,
+            output: OutputFormat::Interleaved8 {
+                channels: NonZeroUsize::new(3).unwrap(),
+            },
+            upsampling: Upsampling::Nearest,
+            expected: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(decoded.pixels, vec![10, 20, 30, 40, 50, 60]);
 }
 
 #[test]

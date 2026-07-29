@@ -7,13 +7,17 @@
 //! ```
 //! (Generate an input first with `cargo run --example encode out.j2k`.)
 
-use openjp2::api::{Decoder, Format};
+use openjp2::{Decoder, Format};
 use std::io::Write;
 
 /// Map one codec sample (precision `prec`, possibly signed) to an 8-bit value.
 fn to_u8(sample: i32, prec: u32, sgnd: bool) -> u8 {
     // Shift signed samples into an unsigned [0, 2^prec) range first.
-    let s = if sgnd { sample + (1 << (prec - 1)) } else { sample };
+    let s = if sgnd {
+        sample + (1 << (prec - 1))
+    } else {
+        sample
+    };
     // Scale the `prec`-bit value down (or up) to 8 bits.
     let v = if prec > 8 {
         s >> (prec - 8)
@@ -45,16 +49,16 @@ fn main() {
         .decode(bytes)
         .expect("decode");
 
-    let (w, h, n) = (image.x1 - image.x0, image.y1 - image.y0, image.numcomps);
+    let (w, h, n) = (image.width, image.height, image.components.len());
     println!("decoded {w}x{h}, {n} component(s) [{format:?}]");
-    for c in 0..n as usize {
-        let comp = &image.comps_storage[c];
+    for c in 0..n {
+        let comp = &image.components[c];
         println!(
             "  component {c}: {}x{}, {}-bit, {}",
-            comp.w,
-            comp.h,
-            comp.prec,
-            if comp.sgnd != 0 { "signed" } else { "unsigned" }
+            comp.width,
+            comp.height,
+            comp.precision,
+            if comp.signed { "signed" } else { "unsigned" }
         );
     }
 
@@ -63,25 +67,25 @@ fn main() {
     };
 
     // Minimal 8-bit PNM writer: P5 (grey) for one component, P6 (RGB) for >=3.
-    let comp0 = &image.comps_storage[0];
-    let (cw, ch) = (comp0.w as usize, comp0.h as usize);
+    let comp0 = &image.components[0];
+    let (cw, ch) = (comp0.width as usize, comp0.height as usize);
     let mut f = std::io::BufWriter::new(std::fs::File::create(&output).expect("create output"));
     if n >= 3 {
         write!(f, "P6\n{cw} {ch}\n255\n").unwrap();
         let mut row = Vec::with_capacity(cw * ch * 3);
         for i in 0..cw * ch {
             for c in 0..3usize {
-                let comp = &image.comps_storage[c];
-                row.push(to_u8(comp.data_storage[i], comp.prec, comp.sgnd != 0));
+                let comp = &image.components[c];
+                row.push(to_u8(comp.data[i], u32::from(comp.precision), comp.signed));
             }
         }
         f.write_all(&row).unwrap();
     } else {
         write!(f, "P5\n{cw} {ch}\n255\n").unwrap();
         let row: Vec<u8> = comp0
-            .data_storage
+            .data
             .iter()
-            .map(|&s| to_u8(s, comp0.prec, comp0.sgnd != 0))
+            .map(|&s| to_u8(s, u32::from(comp0.precision), comp0.signed))
             .collect();
         f.write_all(&row).unwrap();
     }

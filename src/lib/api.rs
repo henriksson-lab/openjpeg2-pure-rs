@@ -12,7 +12,7 @@
 //! `opj_*` functions the parity/round-trip gates cover, so it changes no
 //! byte of codec behaviour.
 
-use super::openjpeg;
+use super::{image as image_mod, openjpeg};
 use core::num::NonZeroUsize;
 use openjpeg::{opj_codec_private, opj_image, opj_image_comp, OpenJpegError};
 
@@ -151,6 +151,160 @@ impl ImageInfo {
     }
 }
 
+/// One decoded or source image component plane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageComponent {
+    pub width: u32,
+    pub height: u32,
+    pub dx: u32,
+    pub dy: u32,
+    pub precision: u8,
+    pub signed: bool,
+    pub data: Vec<i32>,
+}
+
+impl ImageComponent {
+    pub fn new(
+        width: u32,
+        height: u32,
+        precision: u8,
+        signed: bool,
+        data: Vec<i32>,
+    ) -> Result<Self, Error> {
+        if data.len() != width as usize * height as usize {
+            return Err(Error::DimensionMismatch);
+        }
+        Ok(ImageComponent {
+            width,
+            height,
+            dx: 1,
+            dy: 1,
+            precision,
+            signed,
+            data,
+        })
+    }
+}
+
+/// Component-plane image used by the clean public API.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub x0: u32,
+    pub y0: u32,
+    pub color_space: ColorSpace,
+    pub components: Vec<ImageComponent>,
+}
+
+impl Image {
+    pub fn new(
+        width: u32,
+        height: u32,
+        color_space: ColorSpace,
+        components: Vec<ImageComponent>,
+    ) -> Result<Self, Error> {
+        if components.is_empty() {
+            return Err(Error::ComponentCountMismatch);
+        }
+        Ok(Image {
+            width,
+            height,
+            x0: 0,
+            y0: 0,
+            color_space,
+            components,
+        })
+    }
+
+    pub fn from_interleaved_u8(
+        width: u32,
+        height: u32,
+        color_space: ColorSpace,
+        channels: usize,
+        pixels: &[u8],
+    ) -> Result<Self, Error> {
+        if channels == 0 || pixels.len() != width as usize * height as usize * channels {
+            return Err(Error::DimensionMismatch);
+        }
+        let mut components = Vec::with_capacity(channels);
+        for c in 0..channels {
+            let data = pixels
+                .chunks_exact(channels)
+                .map(|pixel| i32::from(pixel[c]))
+                .collect();
+            components.push(ImageComponent::new(width, height, 8, false, data)?);
+        }
+        Image::new(width, height, color_space, components)
+    }
+
+    fn from_opj(image: opj_image) -> Self {
+        let width = image.x1 - image.x0;
+        let height = image.y1 - image.y0;
+        let components = image
+            .comps_storage
+            .into_iter()
+            .take(image.numcomps as usize)
+            .map(|c| ImageComponent {
+                width: c.w,
+                height: c.h,
+                dx: c.dx,
+                dy: c.dy,
+                precision: c.prec as u8,
+                signed: c.sgnd != 0,
+                data: c.data_storage,
+            })
+            .collect();
+        Image {
+            width,
+            height,
+            x0: image.x0,
+            y0: image.y0,
+            color_space: image.color_space.into(),
+            components,
+        }
+    }
+
+    fn to_opj(&self) -> Result<Box<opj_image>, Error> {
+        let parms: Vec<openjpeg::opj_image_comptparm> = self
+            .components
+            .iter()
+            .map(|c| openjpeg::opj_image_comptparm {
+                dx: c.dx,
+                dy: c.dy,
+                w: c.width,
+                h: c.height,
+                x0: 0,
+                y0: 0,
+                prec: u32::from(c.precision),
+                bpp: u32::from(c.precision),
+                sgnd: u32::from(c.signed),
+            })
+            .collect();
+        let clrspc = match self.color_space {
+            ColorSpace::Srgb => openjpeg::opj_color_space::Srgb,
+            ColorSpace::Sycc => openjpeg::opj_color_space::Sycc,
+            ColorSpace::Eycc => openjpeg::opj_color_space::EycC,
+            ColorSpace::Greyscale => openjpeg::opj_color_space::Gray,
+            ColorSpace::Cmyk => openjpeg::opj_color_space::Cmyk,
+            ColorSpace::Unknown => openjpeg::opj_color_space::Unknown,
+        };
+        let mut image =
+            image_mod::opj_image_create(&parms, clrspc).map_err(|_| Error::DimensionMismatch)?;
+        image.x0 = self.x0;
+        image.y0 = self.y0;
+        image.x1 = self.x0 + self.width;
+        image.y1 = self.y0 + self.height;
+        for (dst, src) in image.comps_storage.iter_mut().zip(&self.components) {
+            if src.data.len() != src.width as usize * src.height as usize {
+                return Err(Error::DimensionMismatch);
+            }
+            dst.data_storage = src.data.clone();
+        }
+        Ok(image)
+    }
+}
+
 /// How the 4th channel of [`OutputFormat::Rgba8`] is filled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlphaMode {
@@ -254,11 +408,11 @@ pub struct DecodedImageInfo {
 /// A safe JPEG 2000 decoder.
 ///
 /// ```no_run
-/// use openjp2::api::{Decoder, Format};
+/// use openjp2::{Decoder, Format};
 /// let bytes: Vec<u8> = std::fs::read("in.j2k").unwrap();
 /// let format = Format::detect(&bytes).unwrap_or(Format::J2k);
 /// let image = Decoder::new(format).unwrap().decode(bytes).unwrap();
-/// println!("{}x{}, {} comps", image.x1 - image.x0, image.y1 - image.y0, image.numcomps);
+/// println!("{}x{}, {} comps", image.width, image.height, image.components.len());
 /// ```
 pub struct Decoder {
     codec: Box<opj_codec_private>,
@@ -289,8 +443,8 @@ impl Decoder {
         self
     }
 
-    /// Decode a complete in-memory codestream into an image.
-    pub fn decode(&mut self, data: Vec<u8>) -> Result<Box<opj_image>, Error> {
+    /// Decode a complete in-memory codestream into component planes.
+    pub fn decode(&mut self, data: Vec<u8>) -> Result<Image, Error> {
         let mut parameters = openjpeg::opj_dparameters::default();
         openjpeg::opj_set_default_decoder_parameters(&mut parameters);
         openjpeg::opj_setup_decoder(&mut self.codec, &parameters)?;
@@ -299,11 +453,11 @@ impl Decoder {
         }
 
         let mut stream = std::io::Cursor::new(data);
-        let mut image = openjpeg::opj_read_header(&mut stream, &mut self.codec)?
-            .ok_or(Error::NoImage)?;
+        let mut image =
+            openjpeg::opj_read_header(&mut stream, &mut self.codec)?.ok_or(Error::NoImage)?;
         openjpeg::opj_decode(&mut self.codec, &mut stream, &mut image)?;
         openjpeg::opj_end_decompress(&mut self.codec, &mut stream)?;
-        Ok(image)
+        Ok(Image::from_opj(*image))
     }
 
     // --- High-level packed-u8 entry points (stateless; see DECODE_API_PLAN.md) ---
@@ -317,8 +471,7 @@ impl Decoder {
 
     /// Decode, upsample, and pack into a freshly-allocated buffer.
     pub fn decode_to_u8(data: &[u8], options: DecodeOptions) -> Result<DecodedImage, Error> {
-        let (mut codec, mut stream, mut image) =
-            Self::open(data, options.format, options.threads)?;
+        let (mut codec, mut stream, mut image) = Self::open(data, options.format, options.threads)?;
         validate_expected(&image, options.expected.as_ref())?;
         validate_packing(&image, &options.output)?;
 
@@ -349,8 +502,7 @@ impl Decoder {
         options: &DecodeOptions,
         out: &mut [u8],
     ) -> Result<DecodedImageInfo, Error> {
-        let (mut codec, mut stream, mut image) =
-            Self::open(data, options.format, options.threads)?;
+        let (mut codec, mut stream, mut image) = Self::open(data, options.format, options.threads)?;
         validate_expected(&image, options.expected.as_ref())?;
         validate_packing(&image, &options.output)?;
 
@@ -402,8 +554,7 @@ impl Decoder {
         }
 
         let mut stream = std::io::Cursor::new(data.to_vec());
-        let image =
-            openjpeg::opj_read_header(&mut stream, &mut codec)?.ok_or(Error::NoImage)?;
+        let image = openjpeg::opj_read_header(&mut stream, &mut codec)?.ok_or(Error::NoImage)?;
         Ok((codec, stream, image))
     }
 }
@@ -415,7 +566,8 @@ fn validate_expected(image: &opj_image, expected: Option<&ExpectedImage>) -> Res
     let h = image.y1 - image.y0;
     if e.width.is_some_and(|ew| ew != w)
         || e.height.is_some_and(|eh| eh != h)
-        || e.components.is_some_and(|ec| u32::from(ec) != image.numcomps)
+        || e.components
+            .is_some_and(|ec| u32::from(ec) != image.numcomps)
     {
         return Err(Error::DimensionMismatch);
     }
@@ -540,37 +692,71 @@ fn pack(image: &opj_image, output: &OutputFormat, out: &mut [u8]) -> Result<(), 
     Ok(())
 }
 
-/// A safe JPEG 2000 (raw codestream) encoder.
-///
-/// The caller supplies an already-populated [`opj_cparameters`](openjpeg::opj_cparameters)
-/// (e.g. via [`opj_set_default_encoder_parameters`](openjpeg::opj_set_default_encoder_parameters)
-/// plus overrides) and the source [`opj_image`]; [`encode`](Encoder::encode)
-/// drives the full compress sequence and returns the codestream bytes.
-pub struct Encoder {
-    codec: Box<opj_codec_private>,
+/// JPEG 2000 encode options for the clean public API.
+#[derive(Clone, Debug)]
+pub struct EncodeOptions {
+    pub format: Format,
+    pub threads: usize,
+    pub irreversible: bool,
+    pub use_mct: bool,
+    pub rates: Vec<f32>,
+    pub num_resolutions: Option<i32>,
 }
 
-impl Encoder {
-    /// Create a J2K (raw codestream) encoder.
-    pub fn new_j2k() -> Self {
-        Encoder {
-            codec: openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k)
-                .expect("create J2K encoder"),
+impl Default for EncodeOptions {
+    fn default() -> Self {
+        EncodeOptions {
+            format: Format::J2k,
+            threads: 0,
+            irreversible: false,
+            use_mct: false,
+            rates: vec![0.0],
+            num_resolutions: None,
         }
     }
+}
 
-    /// Encode `image` with `parameters`, returning the codestream bytes.
-    pub fn encode(
-        &mut self,
-        parameters: &mut openjpeg::opj_cparameters,
-        image: &mut opj_image,
-    ) -> Result<Vec<u8>, Error> {
-        openjpeg::opj_setup_encoder(&mut self.codec, parameters, image)?;
+/// A safe JPEG 2000 encoder.
+pub struct Encoder;
+
+impl Encoder {
+    pub fn encode(image: &Image, options: &EncodeOptions) -> Result<Vec<u8>, Error> {
+        let codec_format = match options.format {
+            Format::Auto => return Err(Error::UndetectableFormat),
+            Format::J2k => openjpeg::CodecFormat::J2k,
+            Format::Jp2 => openjpeg::CodecFormat::Jp2,
+        };
+        let mut codec = openjpeg::opj_create_compress(codec_format)?;
+        if options.threads != 0 {
+            openjpeg::opj_codec_set_threads(&mut codec, options.threads as i32)?;
+        }
+
+        let mut params = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut params);
+        params.tcp_numlayers = options.rates.len() as i32;
+        for (i, &rate) in options
+            .rates
+            .iter()
+            .take(params.tcp_rates.len())
+            .enumerate()
+        {
+            params.tcp_rates[i] = rate;
+        }
+        params.cp_disto_alloc = true;
+        params.irreversible = options.irreversible;
+        params.tcp_mct = i8::from(options.use_mct);
+        params.numresolution = options.num_resolutions.unwrap_or_else(|| {
+            let min_dim = image.width.min(image.height).max(1);
+            (min_dim.ilog2() as i32 + 1).clamp(1, 6)
+        });
+
+        let mut opj_image = image.to_opj()?;
+        openjpeg::opj_setup_encoder(&mut codec, &mut params, &mut opj_image)?;
 
         let mut stream = std::io::Cursor::new(Vec::<u8>::new());
-        openjpeg::opj_start_compress(&mut self.codec, image, &mut stream)?;
-        openjpeg::opj_encode(&mut self.codec, &mut stream)?;
-        openjpeg::opj_end_compress(&mut self.codec, &mut stream)?;
+        openjpeg::opj_start_compress(&mut codec, &mut opj_image, &mut stream)?;
+        openjpeg::opj_encode(&mut codec, &mut stream)?;
+        openjpeg::opj_end_compress(&mut codec, &mut stream)?;
         Ok(stream.into_inner())
     }
 }
@@ -680,10 +866,7 @@ mod packed_api_tests {
         let out_fmt = OutputFormat::Interleaved8 { channels: nz(3) };
         let mut out = vec![0u8; 2 * 2 * 3];
         pack(&img, &out_fmt, &mut out).unwrap();
-        assert_eq!(
-            out,
-            vec![10, 11, 12, 20, 21, 22, 30, 31, 32, 40, 41, 42]
-        );
+        assert_eq!(out, vec![10, 11, 12, 20, 21, 22, 30, 31, 32, 40, 41, 42]);
     }
 
     #[test]
@@ -694,7 +877,12 @@ mod packed_api_tests {
         let cr = vec![200, 201, 210, 211]; // 2x2
         let img = mk_image(4, 2, vec![(4, 2, y), (2, 2, cb), (2, 2, cr)]);
         let mut out = vec![0u8; 4 * 2 * 3];
-        pack(&img, &OutputFormat::Interleaved8 { channels: nz(3) }, &mut out).unwrap();
+        pack(
+            &img,
+            &OutputFormat::Interleaved8 { channels: nz(3) },
+            &mut out,
+        )
+        .unwrap();
         // row 0: x=0,1 share cb/cr[0]=100/200; x=2,3 share cb/cr[1]=101/201
         assert_eq!(&out[0..3], &[0, 100, 200]);
         assert_eq!(&out[3..6], &[1, 100, 200]);
@@ -710,11 +898,7 @@ mod packed_api_tests {
     #[test]
     fn gray8_selects_channel_and_upsamples() {
         // Gray8{channel:1} on a subsampled chroma component.
-        let img = mk_image(
-            4,
-            1,
-            vec![(4, 1, vec![0, 1, 2, 3]), (2, 1, vec![50, 60])],
-        );
+        let img = mk_image(4, 1, vec![(4, 1, vec![0, 1, 2, 3]), (2, 1, vec![50, 60])]);
         let mut out = vec![0u8; 4];
         pack(&img, &OutputFormat::Gray8 { channel: 1 }, &mut out).unwrap();
         assert_eq!(out, vec![50, 50, 60, 60]);
@@ -733,7 +917,14 @@ mod packed_api_tests {
             ],
         );
         let mut out = vec![0u8; 1 * 2 * 4];
-        pack(&img, &OutputFormat::Rgba8 { alpha: AlphaMode::Opaque }, &mut out).unwrap();
+        pack(
+            &img,
+            &OutputFormat::Rgba8 {
+                alpha: AlphaMode::Opaque,
+            },
+            &mut out,
+        )
+        .unwrap();
         assert_eq!(out, vec![10, 11, 12, 0xFF, 40, 41, 42, 0xFF]);
 
         let mut out2 = vec![0u8; 1 * 2 * 4];
@@ -780,7 +971,12 @@ mod packed_api_tests {
             Err(Error::ComponentCountMismatch)
         );
         assert_eq!(
-            validate_packing(&img, &OutputFormat::Rgba8 { alpha: AlphaMode::Opaque }),
+            validate_packing(
+                &img,
+                &OutputFormat::Rgba8 {
+                    alpha: AlphaMode::Opaque
+                }
+            ),
             Err(Error::ComponentCountMismatch)
         );
     }
@@ -814,7 +1010,13 @@ mod packed_api_tests {
     fn output_channels() {
         assert_eq!(OutputFormat::Gray8 { channel: 0 }.channels(), 1);
         assert_eq!(OutputFormat::Interleaved8 { channels: nz(3) }.channels(), 3);
-        assert_eq!(OutputFormat::Rgba8 { alpha: AlphaMode::Opaque }.channels(), 4);
+        assert_eq!(
+            OutputFormat::Rgba8 {
+                alpha: AlphaMode::Opaque
+            }
+            .channels(),
+            4
+        );
     }
 
     #[test]
@@ -824,14 +1026,14 @@ mod packed_api_tests {
         // payload, so strict marker reading consumes the following QCD marker's
         // 0xff prefix and fails with HeaderReadFailed.
         let data = [
-            0xff, 0x4f, 0xff, 0x51, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
-            0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x03, 0x07, 0x01, 0x01, 0x07, 0x01, 0x01, 0x07, 0x01, 0x01, 0xff,
-            0x52, 0x00, 0x0d, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x04, 0x04, 0x00, 0x01,
-            0xff, 0x5c, 0x00, 0x04, 0x20, 0x40, 0xff, 0x90, 0x00, 0x0a, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x1f, 0x00, 0x01, 0xff, 0x93, 0xdf, 0x68, 0x18, 0x08, 0x1f, 0xff,
-            0xc3, 0xe4, 0x04, 0x02, 0xff, 0xc3, 0xe4, 0x06, 0x05, 0x7f, 0x00, 0xff, 0xd9,
+            0xff, 0x4f, 0xff, 0x51, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03,
+            0x07, 0x01, 0x01, 0x07, 0x01, 0x01, 0x07, 0x01, 0x01, 0xff, 0x52, 0x00, 0x0d, 0x00,
+            0x00, 0x00, 0x01, 0x01, 0x00, 0x04, 0x04, 0x00, 0x01, 0xff, 0x5c, 0x00, 0x04, 0x20,
+            0x40, 0xff, 0x90, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1f, 0x00, 0x01, 0xff,
+            0x93, 0xdf, 0x68, 0x18, 0x08, 0x1f, 0xff, 0xc3, 0xe4, 0x04, 0x02, 0xff, 0xc3, 0xe4,
+            0x06, 0x05, 0x7f, 0x00, 0xff, 0xd9,
         ];
 
         let info = Decoder::inspect(&data, Format::J2k).unwrap();
@@ -925,9 +1127,12 @@ mod packed_api_tests {
             return;
         };
         let info = Decoder::inspect(&bytes, Format::Auto).unwrap();
-        let raw = Decoder::new(Format::J2k).unwrap().decode(bytes.clone()).unwrap();
+        let raw = Decoder::new(Format::J2k)
+            .unwrap()
+            .decode(bytes.clone())
+            .unwrap();
         // Only meaningful when component 0 is full-resolution.
-        if raw.comps_storage[0].w != info.width || raw.comps_storage[0].h != info.height {
+        if raw.components[0].width != info.width || raw.components[0].height != info.height {
             eprintln!("skip: component 0 is sub-sampled");
             return;
         }
@@ -942,8 +1147,8 @@ mod packed_api_tests {
         .unwrap();
         assert_eq!(decoded.width, info.width);
         assert_eq!(decoded.height, info.height);
-        let want: Vec<u8> = raw.comps_storage[0]
-            .data_storage
+        let want: Vec<u8> = raw.components[0]
+            .data
             .iter()
             .map(|&v| v.clamp(0, 255) as u8)
             .collect();

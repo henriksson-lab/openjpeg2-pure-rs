@@ -1,4 +1,3 @@
-use openjp2::{api, openjpeg};
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -33,18 +32,14 @@ fn detect_format(path: &Path, data: &[u8]) -> Result<CodecFormat, String> {
     }
 }
 
-fn component_data(comp: &openjpeg::opj_image_comp) -> &[i32] {
-    &comp.data_storage
-}
-
-fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
-    if image.numcomps == 0 || image.comps_storage.is_empty() {
+fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
+    if image.components.is_empty() {
         return Err("decoded image has no components".to_string());
     }
 
-    let comps = &image.comps_storage[..image.numcomps as usize];
-    let width = comps[0].w as usize;
-    let height = comps[0].h as usize;
+    let comps = &image.components;
+    let width = comps[0].width as usize;
+    let height = comps[0].height as usize;
     if width == 0 || height == 0 {
         return Err("decoded image has empty dimensions".to_string());
     }
@@ -59,13 +54,13 @@ fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("ppm"));
 
-    if image.numcomps >= 3 && want_ppm {
+    if image.components.len() >= 3 && want_ppm {
         // C `imagetopnm` PPM path: full precision, 16-bit big-endian when prec > 8.
-        let prec = comps[0].prec;
+        let prec = u32::from(comps[0].precision);
         let max = ((1u32 << prec) - 1) as i32;
         let two_bytes = prec > 8;
         let chans = [&comps[0], &comps[1], &comps[2]];
-        let data: Vec<&[i32]> = chans.iter().map(|c| component_data(c)).collect();
+        let data: Vec<&[i32]> = chans.iter().map(|c| c.data.as_slice()).collect();
         let pixels = width * height;
         if data.iter().any(|d| d.len() < pixels) {
             return Err("decoded RGB component data is shorter than image dimensions".to_string());
@@ -78,11 +73,7 @@ fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
             for x in 0..width {
                 let idx = y * width + x;
                 for (c, comp) in chans.iter().enumerate() {
-                    let adjust = if comp.sgnd != 0 {
-                        1i32 << (prec - 1)
-                    } else {
-                        0
-                    };
+                    let adjust = if comp.signed { 1i32 << (prec - 1) } else { 0 };
                     let v = (data[c][idx] + adjust).clamp(0, max);
                     if two_bytes {
                         row.push((v >> 8) as u8);
@@ -97,14 +88,10 @@ fn write_pnm(image: &openjpeg::opj_image, output: &Path) -> Result<(), String> {
         // Mirror the reference `imagetopnm`: full-precision samples, 16-bit
         // big-endian when prec > 8, with the true maxval in the header.
         let comp = &comps[0];
-        let prec = comp.prec;
+        let prec = comp.precision as u32;
         let max = ((1u32 << prec) - 1) as i32;
-        let adjust = if comp.sgnd != 0 {
-            1i32 << (prec - 1)
-        } else {
-            0
-        };
-        let gray = component_data(comp);
+        let adjust = if comp.signed { 1i32 << (prec - 1) } else { 0 };
+        let gray = comp.data.as_slice();
         let pixels = width * height;
         if gray.len() < pixels {
             return Err(
@@ -139,10 +126,10 @@ fn decode(input_path: &Path, output_path: Option<&Path>, threads: i32) -> Result
 
     // Thin client of the safe facade (roadmap P5).
     let api_format = match format {
-        CodecFormat::J2k => api::Format::J2k,
-        CodecFormat::Jp2 => api::Format::Jp2,
+        CodecFormat::J2k => openjp2::Format::J2k,
+        CodecFormat::Jp2 => openjp2::Format::Jp2,
     };
-    let image = api::Decoder::new(api_format)
+    let image = openjp2::Decoder::new(api_format)
         .map_err(|err| err.to_string())?
         .with_threads(threads)
         .decode(data)
@@ -154,9 +141,9 @@ fn decode(input_path: &Path, output_path: Option<&Path>, threads: i32) -> Result
         println!(
             "{}: {}x{}, {} component(s), {:?}",
             input_path.display(),
-            image.x1.saturating_sub(image.x0),
-            image.y1.saturating_sub(image.y0),
-            image.numcomps,
+            image.width,
+            image.height,
+            image.components.len(),
             format
         );
     }

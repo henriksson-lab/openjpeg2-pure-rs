@@ -32,24 +32,32 @@
 )]
 
 #[path = "lib/api.rs"]
-pub mod api;
+mod api;
+
+pub use api::{
+    AlphaMode, ColorSpace, ComponentInfo, DecodeOptions, DecodedImage, DecodedImageInfo, Decoder,
+    EncodeOptions, Encoder, ExpectedImage, Format, Image, ImageComponent, ImageInfo,
+    OutputFormat, Upsampling,
+};
+pub use api::convert;
+
 #[cfg(feature = "internal-benches")]
 #[path = "lib/bench_dwt.rs"]
 pub mod bench_dwt;
 #[path = "lib/bio.rs"]
 pub(crate) mod bio;
 #[path = "lib/cio.rs"]
-pub mod cio;
+pub(crate) mod cio;
 #[path = "lib/dwt.rs"]
 pub(crate) mod dwt;
 #[path = "lib/event.rs"]
-pub mod event;
+pub(crate) mod event;
 #[path = "lib/function_list.rs"]
 pub(crate) mod function_list;
 #[path = "lib/ht_dec.rs"]
 pub(crate) mod ht_dec;
 #[path = "lib/image.rs"]
-pub mod image;
+pub(crate) mod image;
 #[path = "lib/invert.rs"]
 pub(crate) mod invert;
 #[path = "lib/j2k.rs"]
@@ -61,7 +69,7 @@ pub(crate) mod mct;
 #[path = "lib/mqc.rs"]
 pub(crate) mod mqc;
 #[path = "lib/openjpeg.rs"]
-pub mod openjpeg;
+pub(crate) mod openjpeg;
 #[path = "lib/opj_includes.rs"]
 pub(crate) mod opj_includes;
 #[path = "lib/pi.rs"]
