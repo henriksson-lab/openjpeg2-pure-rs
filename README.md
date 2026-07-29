@@ -1,4 +1,4 @@
-# libopenjp2-pure-rs
+# openjpeg2-pure-rs
 
 Pure Rust translation of the core `libopenjp2` library from OpenJPEG (JPEG 2000 /
 HTJ2K). Started as a mechanical c2rust translation; being progressively refactored
@@ -24,6 +24,16 @@ reference.
   sse2 → scalar`) and proven bit-exact by per-kernel equivalence tests.
 - **Multi-threaded decode/encode** via a portable pure-`std` thread pool
   (`--threads N` or `OPJ_NUM_THREADS`); byte-exact regardless of thread count.
+
+## Codestream compatibility
+
+The decoder is strict by default, but includes a narrow compatibility recovery
+for malformed COD marker lengths seen in the wild. If a COD marker's declared
+payload length consumes a trailing `0xff` that is immediately followed by a byte
+forming a known JPEG 2000 marker, the reader treats that `0xff` as the next
+marker prefix, rewinds one byte, and continues. This keeps otherwise decodable
+codestreams interoperable without changing normal marker parsing or applying
+any application-specific policy.
 
 ## Building and testing
 
@@ -56,6 +66,13 @@ cmake --build scratchpad/opj_c_native_nofma -j --target opj_decompress
 # native Rust + run the benchmark (verifies parity, then times with hyperfine)
 RUSTFLAGS="-C target-cpu=native" cargo build --release --bin openjp2
 CBIN=scratchpad/opj_c_native_nofma/bin/opj_decompress tools/benchmark.sh
+```
+
+The internal DWT micro-benchmark is excluded from default builds and is
+feature-gated so translated internals stay out of the public API:
+
+```sh
+cargo run --release --features internal-benches --bin bench_dwt_rs -- -decode -check
 ```
 
 **Fairness controls** (enforced by `tools/benchmark.sh`):
@@ -154,6 +171,11 @@ cargo run --release --example decode -- out.j2k out.ppm   # decode -> info + wri
 The lower-level `opj_*` entry points (mirroring the upstream C API shape) remain
 available in `src/lib/openjpeg.rs` (`opj_setup_decoder`, `opj_read_header`,
 `opj_decode`, `opj_setup_encoder`, `opj_encode`, …) for finer control.
+Construct codec handles with `openjpeg::opj_create_decompress(CodecFormat::J2k)`
+or `openjpeg::opj_create_compress(CodecFormat::J2k)` (or `CodecFormat::Jp2` for
+JP2/JPH containers) rather than assembling `opj_codec_private` directly; the
+codec payload and implementation modules are kept crate-private so the public
+API does not expose translated internals.
 
 ## Architecture
 
@@ -161,7 +183,9 @@ One Rust module per upstream `.c`/`.h` basename under `src/lib/`: `j2k`
 (codestream), `jp2` (file format), `dwt` (wavelet), `mct` (color transform), `mqc`
 (arithmetic coder), `t1`/`t2` (tier-1/tier-2), `ht_dec` (HTJ2K), `tcd` (tile
 coder/decoder), `pi` (packet iterator), `tgt` (tag tree), `cio`/`bio` (I/O),
-`thread` (worker pool). The `openjp2` module is re-exported from `src/lib.rs`.
+`thread` (worker pool). Most translated implementation modules are crate-private;
+the supported public surfaces are the safe `api` facade and the OpenJPEG-style
+wrappers in `openjpeg`. The `openjp2` module is re-exported from `src/lib.rs`.
 
 ## Translation Source
 

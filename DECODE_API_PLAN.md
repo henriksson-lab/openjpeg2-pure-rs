@@ -2,7 +2,7 @@
 
 **Status:** proposal for review (not yet implemented)
 **Date:** 2026-07-20
-**Crate:** `libopenjp2-pure-rs` (pure-Rust port of OpenJPEG / libopenjp2)
+**Crate:** `openjpeg2-pure-rs` (pure-Rust port of OpenJPEG / libopenjp2)
 **Primary consumer:** OpenSlide (`openslide-rs`), replacing its C `opj_*` shim.
 
 ---

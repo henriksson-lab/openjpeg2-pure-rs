@@ -27,7 +27,7 @@ const JPWL_MAXIMUM_TILES: i32 = 8192;
 
 /// Owned codec payload selected by container/codec format.
 #[derive(Default)]
-pub enum CodecPayload {
+pub(crate) enum CodecPayload {
     #[default]
     None,
     J2k(Box<j2k::opj_j2k>),
@@ -36,9 +36,9 @@ pub enum CodecPayload {
 
 /// Top-level codec handle used by the public OpenJPEG-style wrapper API.
 pub struct opj_codec_private {
-    pub codec: CodecPayload,
-    pub m_event_reporter: Box<dyn event::EventReporter>,
-    pub is_decompressor: bool,
+    pub(crate) codec: CodecPayload,
+    pub(crate) m_event_reporter: Box<dyn event::EventReporter>,
+    pub(crate) is_decompressor: bool,
 }
 
 impl Default for opj_codec_private {
@@ -49,6 +49,53 @@ impl Default for opj_codec_private {
             is_decompressor: false,
         }
     }
+}
+
+/// Codec/container format used by the OpenJPEG-style constructor helpers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodecFormat {
+    /// Raw JPEG 2000 codestream.
+    J2k,
+    /// JP2/JPH container.
+    Jp2,
+}
+
+/// Create a decompressor handle for the requested codec/container format.
+pub fn opj_create_decompress(format: CodecFormat) -> Result<Box<opj_codec_private>, OpenJpegError> {
+    let codec = match format {
+        CodecFormat::J2k => {
+            CodecPayload::J2k(j2k::opj_j2k::create_decompress().ok_or(OpenJpegError::CodecCreation)?)
+        }
+        CodecFormat::Jp2 => {
+            CodecPayload::Jp2(jp2::opj_jp2::create(true).ok_or(OpenJpegError::CodecCreation)?)
+        }
+    };
+    Ok(Box::new(opj_codec_private {
+        codec,
+        m_event_reporter: Box::new(event::NoopEventReporter),
+        is_decompressor: true,
+    }))
+}
+
+/// Create a compressor handle for the requested codec/container format.
+pub fn opj_create_compress(format: CodecFormat) -> Result<Box<opj_codec_private>, OpenJpegError> {
+    let codec = match format {
+        CodecFormat::J2k => CodecPayload::J2k(j2k::opj_j2k::create_compress()),
+        CodecFormat::Jp2 => CodecPayload::Jp2(jp2::opj_jp2::create(false).ok_or(OpenJpegError::CodecCreation)?),
+    };
+    Ok(Box::new(opj_codec_private {
+        codec,
+        m_event_reporter: Box::new(event::NoopEventReporter),
+        is_decompressor: false,
+    }))
+}
+
+/// Replace the event reporter attached to a codec handle.
+pub fn opj_set_event_reporter<R>(p_codec: &mut opj_codec_private, reporter: R)
+where
+    R: event::EventReporter + 'static,
+{
+    p_codec.m_event_reporter = Box::new(reporter);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

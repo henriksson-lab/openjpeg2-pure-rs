@@ -12,9 +12,9 @@
 //! `opj_*` functions the parity/round-trip gates cover, so it changes no
 //! byte of codec behaviour.
 
-use super::{event, j2k, jp2, openjpeg};
+use super::openjpeg;
 use core::num::NonZeroUsize;
-use openjpeg::{opj_codec_private, opj_image, opj_image_comp, CodecPayload, OpenJpegError};
+use openjpeg::{opj_codec_private, opj_image, opj_image_comp, OpenJpegError};
 
 /// JPEG 2000 container format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,21 +271,13 @@ impl Decoder {
     /// [`Decoder::decode_to_u8`] / [`Decoder::inspect`] entry points, which
     /// resolve `Auto` against the codestream.
     pub fn new(format: Format) -> Result<Self, Error> {
-        let payload = match format {
+        let codec_format = match format {
             Format::Auto => return Err(Error::UndetectableFormat),
-            Format::J2k => CodecPayload::J2k(
-                j2k::opj_j2k::create_decompress().ok_or(Error::CodecCreation)?,
-            ),
-            Format::Jp2 => {
-                CodecPayload::Jp2(jp2::opj_jp2::create(true).ok_or(Error::CodecCreation)?)
-            }
+            Format::J2k => openjpeg::CodecFormat::J2k,
+            Format::Jp2 => openjpeg::CodecFormat::Jp2,
         };
         Ok(Decoder {
-            codec: Box::new(opj_codec_private {
-                codec: payload,
-                m_event_reporter: Box::new(event::NoopEventReporter),
-                is_decompressor: true,
-            }),
+            codec: openjpeg::opj_create_decompress(codec_format)?,
             num_threads: 0,
         })
     }
@@ -395,18 +387,12 @@ impl Decoder {
         ),
         Error,
     > {
-        let payload = match format.resolve(data)? {
-            Format::J2k => {
-                CodecPayload::J2k(j2k::opj_j2k::create_decompress().ok_or(Error::CodecCreation)?)
-            }
-            Format::Jp2 => CodecPayload::Jp2(jp2::opj_jp2::create(true).ok_or(Error::CodecCreation)?),
+        let codec_format = match format.resolve(data)? {
+            Format::J2k => openjpeg::CodecFormat::J2k,
+            Format::Jp2 => openjpeg::CodecFormat::Jp2,
             Format::Auto => unreachable!("resolve() never returns Auto"),
         };
-        let mut codec = Box::new(opj_codec_private {
-            codec: payload,
-            m_event_reporter: Box::new(event::NoopEventReporter),
-            is_decompressor: true,
-        });
+        let mut codec = openjpeg::opj_create_decompress(codec_format)?;
 
         let mut parameters = openjpeg::opj_dparameters::default();
         openjpeg::opj_set_default_decoder_parameters(&mut parameters);
@@ -568,11 +554,8 @@ impl Encoder {
     /// Create a J2K (raw codestream) encoder.
     pub fn new_j2k() -> Self {
         Encoder {
-            codec: Box::new(opj_codec_private {
-                codec: CodecPayload::J2k(j2k::opj_j2k::create_compress()),
-                m_event_reporter: Box::new(event::NoopEventReporter),
-                is_decompressor: false,
-            }),
+            codec: openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k)
+                .expect("create J2K encoder"),
         }
     }
 
@@ -832,6 +815,29 @@ mod packed_api_tests {
         assert_eq!(OutputFormat::Gray8 { channel: 0 }.channels(), 1);
         assert_eq!(OutputFormat::Interleaved8 { channels: nz(3) }.channels(), 3);
         assert_eq!(OutputFormat::Rgba8 { alpha: AlphaMode::Opaque }.channels(), 4);
+    }
+
+    #[test]
+    fn inspect_tolerates_cod_length_that_consumes_next_marker_prefix() {
+        // Produced by dicom-toolkit-jpeg2000 0.5 for a 1x1 RGB lossless
+        // codestream. Its COD marker declares one byte more than its actual
+        // payload, so strict marker reading consumes the following QCD marker's
+        // 0xff prefix and fails with HeaderReadFailed.
+        let data = [
+            0xff, 0x4f, 0xff, 0x51, 0x00, 0x2f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+            0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x03, 0x07, 0x01, 0x01, 0x07, 0x01, 0x01, 0x07, 0x01, 0x01, 0xff,
+            0x52, 0x00, 0x0d, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x04, 0x04, 0x00, 0x01,
+            0xff, 0x5c, 0x00, 0x04, 0x20, 0x40, 0xff, 0x90, 0x00, 0x0a, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x1f, 0x00, 0x01, 0xff, 0x93, 0xdf, 0x68, 0x18, 0x08, 0x1f, 0xff,
+            0xc3, 0xe4, 0x04, 0x02, 0xff, 0xc3, 0xe4, 0x06, 0x05, 0x7f, 0x00, 0xff, 0xd9,
+        ];
+
+        let info = Decoder::inspect(&data, Format::J2k).unwrap();
+        assert_eq!(info.width, 1);
+        assert_eq!(info.height, 1);
+        assert_eq!(info.numcomps, 3);
     }
 
     // --- convert::ycbcr_to_rgb8_in_place ---

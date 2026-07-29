@@ -6741,6 +6741,37 @@ pub fn read_header_procedure(
                 return false;
             }
 
+            let mut effective_marker_size = l_marker_size as usize;
+            if l_marker_handler.id == J2K_MS_COD && effective_marker_size > 0 {
+                let marker_payload = core::slice::from_raw_parts(
+                    p_j2k.m_specific_param.m_decoder.m_header_data,
+                    effective_marker_size,
+                );
+                if marker_payload[effective_marker_size - 1] == 0xff {
+                    let payload_end = p_stream.stream_position().unwrap_or(0);
+                    let mut next_marker_suffix = [0u8; 1];
+                    if p_stream.read_exact(&mut next_marker_suffix).is_ok() {
+                        let next_marker = 0xff00 | u32::from(next_marker_suffix[0]);
+                        if opj_j2k_is_known_marker(next_marker) {
+                            effective_marker_size -= 1;
+                            if p_stream.seek(SeekFrom::Start(payload_end - 1)).is_err() {
+                                p_manager.emit(
+                                    event::EventKind::Error,
+                                    "Failed to rewind after malformed COD marker length",
+                                );
+                                return false;
+                            }
+                        } else if p_stream.seek(SeekFrom::Start(payload_end)).is_err() {
+                            p_manager.emit(
+                                event::EventKind::Error,
+                                "Failed to restore stream after COD marker lookahead",
+                            );
+                            return false;
+                        }
+                    }
+                }
+            }
+
             let Some(handler) = l_marker_handler.handler else {
                 p_manager.emit(
                     event::EventKind::Error,
@@ -6750,7 +6781,7 @@ pub fn read_header_procedure(
             };
             let marker_payload = core::slice::from_raw_parts_mut(
                 p_j2k.m_specific_param.m_decoder.m_header_data,
-                l_marker_size as usize,
+                effective_marker_size,
             );
             if handler(p_j2k, marker_payload, p_manager) == 0 {
                 p_manager.emit(
@@ -6763,8 +6794,8 @@ pub fn read_header_procedure(
             opj_j2k_add_mhmarker(
                 p_j2k.cstr_index_storage.as_mut().unwrap(),
                 l_marker_handler.id,
-                p_stream.stream_position().unwrap_or(0) as i64 - l_marker_size as i64 - 4,
-                l_marker_size + 4,
+                p_stream.stream_position().unwrap_or(0) as i64 - effective_marker_size as i64 - 4,
+                effective_marker_size as u32 + 4,
             );
 
             if p_stream.read_exact(core::slice::from_raw_parts_mut(p_j2k.m_specific_param.m_decoder.m_header_data, 2)).is_err()
@@ -7025,6 +7056,37 @@ fn opj_j2k_get_marker_handler(p_id: u32) -> MarkerHandler {
         _ => return MarkerHandler { id: J2K_MS_UNK, states: MH_TPH, handler: None },
     };
     MarkerHandler { id: p_id, states, handler }
+}
+
+fn opj_j2k_is_known_marker(p_id: u32) -> bool {
+    matches!(
+        p_id,
+        J2K_MS_SOC
+            | J2K_MS_SIZ
+            | J2K_MS_COD
+            | J2K_MS_COC
+            | J2K_MS_TLM
+            | J2K_MS_PLM
+            | J2K_MS_PLT
+            | J2K_MS_CPF
+            | J2K_MS_RGN
+            | J2K_MS_POC
+            | J2K_MS_PPM
+            | J2K_MS_PPT
+            | J2K_MS_CRG
+            | J2K_MS_QCD
+            | J2K_MS_QCC
+            | J2K_MS_COM
+            | J2K_MS_MCT
+            | J2K_MS_MCC
+            | J2K_MS_MCO
+            | J2K_MS_CBD
+            | J2K_MS_CAP
+            | J2K_MS_SOT
+            | J2K_MS_SOP
+            | J2K_MS_SOD
+            | J2K_MS_EOC
+    )
 }
 
 /// Original C function: `opj_j2k_need_nb_tile_parts_correction` (openjpeg/src/lib/openjp2/j2k.c:9593).

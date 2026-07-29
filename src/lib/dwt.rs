@@ -775,9 +775,8 @@ pub fn opj_dwt_encode_and_deinterleave_h_one_row_real(
 }
 
 /// Original C function: `opj_dwt_encode_h_func` (openjpeg/src/lib/openjp2/dwt.c:1416).
-pub fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+pub fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     unsafe {
-        let _ = tls;
         let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
             panic!("unexpected thread job payload for opj_dwt_encode_h_fun");
         };
@@ -796,9 +795,8 @@ pub fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread
 }
 
 /// Original C function: `opj_dwt_encode_v_func` (openjpeg/src/lib/openjp2/dwt.c:1443).
-pub fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+pub fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     unsafe {
-        let _ = tls;
         let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
             panic!("unexpected thread job payload for opj_dwt_encode_v_fun");
         };
@@ -1419,9 +1417,8 @@ pub fn opj_dwt_max_resolution(resolutions: &[tcd::opj_tcd_resolution]) -> u32 {
 }
 
 /// Original C function: `opj_dwt_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:2242).
-pub fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+pub fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     unsafe {
-        let _ = tls;
         let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
             panic!("unexpected thread job payload for opj_dwt_decode_h_fun");
         };
@@ -1437,9 +1434,8 @@ pub fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, tls: &mut thread
 }
 
 /// Original C function: `opj_dwt_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:2266).
-pub fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+pub fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     unsafe {
-        let _ = tls;
         let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
             panic!("unexpected thread job payload for opj_dwt_decode_v_fun");
         };
@@ -2797,10 +2793,9 @@ unsafe fn opj_dwt97_deinterleave_h_writeback(aj: *mut f32, wavelet: *const V8, r
 /// Original C function: `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:3530).
 pub fn opj_dwt97_decode_h_func(
     payload: thread::ThreadJobPayload,
-    tls: &mut thread::RustTls,
+    _tls: &mut thread::RustTls,
 ) {
     unsafe {
-        let _ = tls;
         let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
             panic!("unexpected thread job payload for opj_dwt97_decode_h_fun");
         };
@@ -2827,10 +2822,9 @@ pub fn opj_dwt97_decode_h_func(
 /// Original C function: `opj_dwt97_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:3579).
 pub fn opj_dwt97_decode_v_func(
     payload: thread::ThreadJobPayload,
-    tls: &mut thread::RustTls,
+    _tls: &mut thread::RustTls,
 ) {
     unsafe {
-        let _ = tls;
         let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
             panic!("unexpected thread job payload for opj_dwt97_decode_v_fun");
         };

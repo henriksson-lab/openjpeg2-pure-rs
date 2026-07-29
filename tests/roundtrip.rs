@@ -7,7 +7,7 @@
 //! decode-only parity gate does not cover) during refactoring.
 
 use openjp2::openjp2::openjpeg::*;
-use openjp2::openjp2::{event, image as img_mod, j2k, openjpeg};
+use openjp2::openjp2::{event, image as img_mod, openjpeg};
 
 /// Deterministic per-pixel sample pattern within `[0, 2^prec)`.
 fn pattern(x: u32, y: u32, c: u32, prec: u32) -> i32 {
@@ -67,17 +67,17 @@ fn encode(image: &mut opj_image, irreversible: bool, use_mct: bool) -> Vec<u8> {
     let min_dim = image.x1.min(image.y1).max(1);
     params.numresolution = (min_dim.ilog2() as i32 + 1).clamp(1, 6);
 
-    let mut codec = opj_codec_private {
-        codec: CodecPayload::J2k(j2k::opj_j2k::create_compress()),
-        m_event_reporter: Box::new(event::CallbackEventReporter {
+    let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).expect("encoder");
+    openjpeg::opj_set_event_reporter(
+        &mut codec,
+        event::CallbackEventReporter {
             callback: |kind, message| {
                 if matches!(kind, event::EventKind::Error) {
                     eprintln!("[encode error] {message}");
                 }
             },
-        }),
-        is_decompressor: false,
-    };
+        },
+    );
     openjpeg::opj_setup_encoder(&mut codec, &mut params, image).expect("setup_encoder");
 
     let mut stream = std::io::Cursor::new(Vec::<u8>::new());
@@ -104,17 +104,17 @@ fn encode_rate(image: &mut opj_image, rates: &[f32]) -> Vec<u8> {
     let min_dim = image.x1.min(image.y1).max(1);
     params.numresolution = (min_dim.ilog2() as i32 + 1).clamp(1, 6);
 
-    let mut codec = opj_codec_private {
-        codec: CodecPayload::J2k(j2k::opj_j2k::create_compress()),
-        m_event_reporter: Box::new(event::CallbackEventReporter {
+    let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).expect("encoder");
+    openjpeg::opj_set_event_reporter(
+        &mut codec,
+        event::CallbackEventReporter {
             callback: |kind, message| {
                 if matches!(kind, event::EventKind::Error) {
                     eprintln!("[encode error] {message}");
                 }
             },
-        }),
-        is_decompressor: false,
-    };
+        },
+    );
     openjpeg::opj_setup_encoder(&mut codec, &mut params, image).expect("setup_encoder");
 
     let mut stream = std::io::Cursor::new(Vec::<u8>::new());
@@ -125,11 +125,7 @@ fn encode_rate(image: &mut opj_image, rates: &[f32]) -> Vec<u8> {
 }
 
 fn decode(bytes: Vec<u8>) -> Box<opj_image> {
-    let mut codec = opj_codec_private {
-        codec: CodecPayload::J2k(j2k::opj_j2k::create_decompress().expect("decoder")),
-        m_event_reporter: Box::new(event::NoopEventReporter),
-        is_decompressor: true,
-    };
+    let mut codec = openjpeg::opj_create_decompress(openjpeg::CodecFormat::J2k).expect("decoder");
     let mut params = opj_dparameters::default();
     openjpeg::opj_set_default_decoder_parameters(&mut params);
     openjpeg::opj_setup_decoder(&mut codec, &params).expect("setup_decoder");

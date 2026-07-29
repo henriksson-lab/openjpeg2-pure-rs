@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "libopenjp2-pure-rs"
+name = "openjpeg2-pure-rs"
 version = "0.1.0"

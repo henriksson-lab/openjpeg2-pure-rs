@@ -1,5 +1,5 @@
 [package]
-name = "libopenjp2-pure-rs"
+name = "openjpeg2-pure-rs"
 version = "0.1.0"
 edition = "2021"
 license = "BSD-2-Clause"
@@ -8,5 +8,13 @@ description = "Pure Rust translation scaffold for OpenJPEG libopenjp2 core."
 [lib]
 name = "openjp2"
 path = "src/lib.rs"
+
+[features]
+internal-benches = []
+
+[[bin]]
+name = "bench_dwt_rs"
+path = "src/bin/bench_dwt_rs.rs"
+required-features = ["internal-benches"]
 
 [dependencies]
