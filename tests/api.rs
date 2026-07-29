@@ -56,8 +56,10 @@ fn facade_lossless_roundtrip_gray() {
 
 #[test]
 fn facade_lossless_roundtrip_rgb() {
-    let mut options = EncodeOptions::default();
-    options.use_mct = true;
+    let options = EncodeOptions {
+        use_mct: true,
+        ..Default::default()
+    };
     let image = make_image(24, 24, 3, 8);
     let orig: Vec<Vec<i32>> = image.components.iter().map(|c| c.data.clone()).collect();
 

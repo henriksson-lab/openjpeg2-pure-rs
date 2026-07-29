@@ -6,6 +6,18 @@ license = "BSD-2-Clause"
 description = "Pure Rust translation scaffold for OpenJPEG libopenjp2 core."
 repository = "https://github.com/henriksson-lab/openjpeg2-pure-rs"
 readme = "README.md"
+include = [
+    "/Cargo.toml",
+    "/Cargo.lock",
+    "/LICENSE",
+    "/README.md",
+    "/src/**",
+    "/examples/**",
+    "/tests/**",
+    "/testdata/htj2k/**",
+    "/tools/parity_baseline.txt",
+    "/tools/parity_check.sh",
+]
 
 [lib]
 name = "openjp2"

@@ -126,11 +126,9 @@ Benchmark results are hardware-sensitive. Re-run the script on the target machin
 
 ## Citation
 
-This project translates OpenJPEG. Cite the upstream project as:
+This project translates OpenJPEG. You can cite the upstream project as:
 
 > OpenJPEG Project. OpenJPEG: an open-source JPEG 2000 codec. https://www.openjpeg.org/
-
-Also cite the exact upstream commit listed above when reporting translation results.
 
 ## License
 

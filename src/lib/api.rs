@@ -751,7 +751,7 @@ impl Encoder {
         });
 
         let mut opj_image = image.to_opj()?;
-        openjpeg::opj_setup_encoder(&mut codec, &mut params, &mut opj_image)?;
+        openjpeg::opj_setup_encoder(&mut codec, &mut params, &opj_image)?;
 
         let mut stream = std::io::Cursor::new(Vec::<u8>::new());
         openjpeg::opj_start_compress(&mut codec, &mut opj_image, &mut stream)?;
@@ -916,7 +916,7 @@ mod packed_api_tests {
                 (1, 2, vec![13, 43]),
             ],
         );
-        let mut out = vec![0u8; 1 * 2 * 4];
+        let mut out = vec![0u8; 8];
         pack(
             &img,
             &OutputFormat::Rgba8 {
@@ -927,7 +927,7 @@ mod packed_api_tests {
         .unwrap();
         assert_eq!(out, vec![10, 11, 12, 0xFF, 40, 41, 42, 0xFF]);
 
-        let mut out2 = vec![0u8; 1 * 2 * 4];
+        let mut out2 = vec![0u8; 8];
         pack(
             &img,
             &OutputFormat::Rgba8 {
