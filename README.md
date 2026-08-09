@@ -133,4 +133,4 @@ This project translates OpenJPEG. You can cite the upstream project as:
 
 ## License
 
-The original OpenJPEG license has been copied to `LICENSE`.
+2-clause BSD. See `LICENSE`
