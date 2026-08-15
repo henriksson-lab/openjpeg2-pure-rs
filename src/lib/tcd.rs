@@ -378,7 +378,8 @@ impl opj_tcd {
                                             cblk.passes_storage[(n - 1) as usize].distortiondec;
                                         (
                                             cblk.passes_storage[passno as usize].rate - prev_rate,
-                                            cblk.passes_storage[passno as usize].distortiondec - prev_dd,
+                                            cblk.passes_storage[passno as usize].distortiondec
+                                                - prev_dd,
                                         )
                                     };
 
@@ -421,8 +422,9 @@ impl opj_tcd {
                                 let disto = cblk.passes_storage[(n - 1) as usize].distortiondec;
                                 let prev_rate =
                                     cblk.passes_storage[(numpassesinlayers - 1) as usize].rate;
-                                let prev_disto =
-                                    cblk.passes_storage[(numpassesinlayers - 1) as usize].distortiondec;
+                                let prev_disto = cblk.passes_storage
+                                    [(numpassesinlayers - 1) as usize]
+                                    .distortiondec;
                                 // `cblk.data` is a raw view of `cblk.data_storage`; offset it to the
                                 // start of this layer's byte range.
                                 let data = unsafe { cblk.data.add(prev_rate as usize) };
@@ -480,7 +482,10 @@ impl opj_tcd {
 
                 let mut resno = 0;
                 while resno < (*tilec).numresolutions {
-                    let res = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize);
+                    let res = (*tilec)
+                        .resolutions_storage
+                        .as_mut_ptr()
+                        .add(resno as usize);
                     let mut bandno = 0;
                     while bandno < (*res).numbands {
                         let band = (*res).bands.as_mut_ptr().add(bandno as usize);
@@ -511,10 +516,11 @@ impl opj_tcd {
                                     }
                                     value = v;
                                 } else {
-                                    let prev =
-                                        matrice[(layno - 1) as usize][resno as usize][bandno as usize];
-                                    let mut v =
-                                        matrice[layno as usize][resno as usize][bandno as usize] - prev;
+                                    let prev = matrice[(layno - 1) as usize][resno as usize]
+                                        [bandno as usize];
+                                    let mut v = matrice[layno as usize][resno as usize]
+                                        [bandno as usize]
+                                        - prev;
                                     if imsb >= prev {
                                         v -= imsb - prev;
                                         if v < 0 {
@@ -545,12 +551,19 @@ impl opj_tcd {
                                 }
 
                                 if (*cblk).numpassesinlayers == 0 {
-                                    (*layer).len = (*(*cblk).passes_storage.as_mut_ptr().add((n - 1) as usize)).rate;
+                                    (*layer).len = (*(*cblk)
+                                        .passes_storage
+                                        .as_mut_ptr()
+                                        .add((n - 1) as usize))
+                                    .rate;
                                     (*layer).data = (*cblk).data;
                                 } else {
-                                    let pass = (*cblk).passes_storage.as_mut_ptr().add((n - 1) as usize);
-                                    let prev =
-                                        (*cblk).passes_storage.as_mut_ptr().add(((*cblk).numpassesinlayers - 1) as usize);
+                                    let pass =
+                                        (*cblk).passes_storage.as_mut_ptr().add((n - 1) as usize);
+                                    let prev = (*cblk)
+                                        .passes_storage
+                                        .as_mut_ptr()
+                                        .add(((*cblk).numpassesinlayers - 1) as usize);
                                     (*layer).len = (*pass).rate - (*prev).rate;
                                     (*layer).data = (*cblk).data.add((*prev).rate as usize);
                                 }
@@ -663,8 +676,8 @@ impl opj_tcd {
                                             }
                                         }
                                     }
-                                    comp_numpix += (cblk.x1 - cblk.x0) as usize
-                                        * (cblk.y1 - cblk.y0) as usize;
+                                    comp_numpix +=
+                                        (cblk.x1 - cblk.x0) as usize * (cblk.y1 - cblk.y0) as usize;
                                 }
                             }
                         }
@@ -686,7 +699,13 @@ impl opj_tcd {
         // caller requested codestream info — not exercised by the gates).
         if let Some(cstr_info) = cstr_info.as_deref_mut() {
             let (numpix, distotile) = {
-                let tile = self.tcd_image_storage.as_deref().unwrap().tile_storage.as_deref().unwrap();
+                let tile = self
+                    .tcd_image_storage
+                    .as_deref()
+                    .unwrap()
+                    .tile_storage
+                    .as_deref()
+                    .unwrap();
                 (tile.numpix, tile.distotile)
             };
             unsafe {
@@ -721,7 +740,8 @@ impl opj_tcd {
             let is_rd = alloc_strategy == j2k::QualityLayerAllocationStrategy::RateDistortionRatio;
             let is_fd = alloc_strategy == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio;
 
-            if (is_rd && rates[layno as usize] > 0.0) || (is_fd && distoratio[layno as usize] > 0.0) {
+            if (is_rd && rates[layno as usize] > 0.0) || (is_fd && distoratio[layno as usize] > 0.0)
+            {
                 // t2 borrows the source image / cp pointees (separate allocations
                 // from the self struct), so the safe makelayer(self) calls below do
                 // not alias it.
@@ -738,8 +758,7 @@ impl opj_tcd {
                     }
                     thresh = new_thresh;
 
-                    let layer_allocation_is_same =
-                        self.makelayer(layno, thresh, false) && i != 0;
+                    let layer_allocation_is_same = self.makelayer(layno, thresh, false) && i != 0;
 
                     // Fresh raw view of the (owned) tile for the still-unsafe t2
                     // encoder; not held across the makelayer call above.
@@ -977,7 +996,8 @@ impl opj_tcd {
                 if (*l_tccp).numresolutions < (*l_dec).m_reduce {
                     (*l_tilec).minimum_num_resolutions = 1;
                 } else {
-                    (*l_tilec).minimum_num_resolutions = (*l_tccp).numresolutions - (*l_dec).m_reduce;
+                    (*l_tilec).minimum_num_resolutions =
+                        (*l_tccp).numresolutions - (*l_dec).m_reduce;
                 }
 
                 if is_encoder {
@@ -1002,7 +1022,8 @@ impl opj_tcd {
                     (*l_tilec).data_size_needed = l_tile_data_size;
                 }
 
-                let l_data_size = (*l_tilec).numresolutions * size_of::<opj_tcd_resolution>() as u32;
+                let l_data_size =
+                    (*l_tilec).numresolutions * size_of::<opj_tcd_resolution>() as u32;
 
                 (*l_tilec).data_win_storage.clear();
                 (*l_tilec).data_win = ptr::null_mut();
@@ -1031,26 +1052,30 @@ impl opj_tcd {
                     let mut l_y0b;
                     l_level_no -= 1;
                     let level_scale = 1i64 << l_level_no;
-                    (*l_res).x0 = ((i64::from((*l_tilec).x0) + level_scale - 1) >> l_level_no) as i32;
-                    (*l_res).y0 = ((i64::from((*l_tilec).y0) + level_scale - 1) >> l_level_no) as i32;
-                    (*l_res).x1 = ((i64::from((*l_tilec).x1) + level_scale - 1) >> l_level_no) as i32;
-                    (*l_res).y1 = ((i64::from((*l_tilec).y1) + level_scale - 1) >> l_level_no) as i32;
+                    (*l_res).x0 =
+                        ((i64::from((*l_tilec).x0) + level_scale - 1) >> l_level_no) as i32;
+                    (*l_res).y0 =
+                        ((i64::from((*l_tilec).y0) + level_scale - 1) >> l_level_no) as i32;
+                    (*l_res).x1 =
+                        ((i64::from((*l_tilec).x1) + level_scale - 1) >> l_level_no) as i32;
+                    (*l_res).y1 =
+                        ((i64::from((*l_tilec).y1) + level_scale - 1) >> l_level_no) as i32;
 
                     let l_pdx = *((*l_tccp).prcw).add(resno as usize);
                     let l_pdy = *((*l_tccp).prch).add(resno as usize);
                     let l_tl_prc_x_start = ((*l_res).x0 >> l_pdx) << l_pdx;
                     let l_tl_prc_y_start = ((*l_res).y0 >> l_pdy) << l_pdy;
                     let precinct_scale_x = 1i64 << l_pdx;
-                    let tmp_x =
-                        (((i64::from((*l_res).x1) + precinct_scale_x - 1) >> l_pdx) as u32) << l_pdx;
+                    let tmp_x = (((i64::from((*l_res).x1) + precinct_scale_x - 1) >> l_pdx) as u32)
+                        << l_pdx;
                     if tmp_x > i32::MAX as u32 {
                         manager.emit(event::EventKind::Error, "Integer overflow");
                         return false;
                     }
                     let l_br_prc_x_end = tmp_x as i32;
                     let precinct_scale_y = 1i64 << l_pdy;
-                    let tmp_y =
-                        (((i64::from((*l_res).y1) + precinct_scale_y - 1) >> l_pdy) as u32) << l_pdy;
+                    let tmp_y = (((i64::from((*l_res).y1) + precinct_scale_y - 1) >> l_pdy) as u32)
+                        << l_pdy;
                     if tmp_y > i32::MAX as u32 {
                         manager.emit(event::EventKind::Error, "Integer overflow");
                         return false;
@@ -1189,10 +1214,10 @@ impl opj_tcd {
                                 ((*l_current_precinct).y0 >> cblkheightexpn) << cblkheightexpn;
                             let cblk_width_scale = 1i64 << cblkwidthexpn;
                             let cblk_height_scale = 1i64 << cblkheightexpn;
-                            let brcblkxend = (((i64::from((*l_current_precinct).x1) + cblk_width_scale
-                                - 1)
-                                >> cblkwidthexpn) as i32)
-                                << cblkwidthexpn;
+                            let brcblkxend =
+                                (((i64::from((*l_current_precinct).x1) + cblk_width_scale - 1)
+                                    >> cblkwidthexpn) as i32)
+                                    << cblkwidthexpn;
                             let brcblkyend =
                                 (((i64::from((*l_current_precinct).y1) + cblk_height_scale - 1)
                                     >> cblkheightexpn) as i32)
@@ -1202,7 +1227,8 @@ impl opj_tcd {
                                 ((brcblkxend - tlcblkxstart) >> cblkwidthexpn) as u32;
                             (*l_current_precinct).ch =
                                 ((brcblkyend - tlcblkystart) >> cblkheightexpn) as u32;
-                            let l_nb_code_blocks = (*l_current_precinct).cw * (*l_current_precinct).ch;
+                            let l_nb_code_blocks =
+                                (*l_current_precinct).cw * (*l_current_precinct).ch;
                             if u32::MAX / (sizeof_block as u32) < l_nb_code_blocks {
                                 manager.emit(
                                     event::EventKind::Error,
@@ -1214,42 +1240,44 @@ impl opj_tcd {
                                 if (*l_current_precinct).cblks_enc_storage.len()
                                     < l_nb_code_blocks as usize
                                 {
-                                    (*l_current_precinct)
-                                        .cblks_enc_storage
-                                        .resize(l_nb_code_blocks as usize, opj_tcd_cblk_enc::default());
+                                    (*l_current_precinct).cblks_enc_storage.resize(
+                                        l_nb_code_blocks as usize,
+                                        opj_tcd_cblk_enc::default(),
+                                    );
                                     (*l_current_precinct).block_size =
                                         ((*l_current_precinct).cblks_enc_storage.len())
                                             .wrapping_mul(size_of::<opj_tcd_cblk_enc>())
                                             as u32;
                                 }
-                                (*l_current_precinct).cblks = if (*l_current_precinct)
-                                    .cblks_enc_storage
-                                    .is_empty()
-                                {
-                                    TcdCblks::None
-                                } else {
-                                    TcdCblks::Enc((*l_current_precinct).cblks_enc_storage.as_mut_ptr())
-                                };
+                                (*l_current_precinct).cblks =
+                                    if (*l_current_precinct).cblks_enc_storage.is_empty() {
+                                        TcdCblks::None
+                                    } else {
+                                        TcdCblks::Enc(
+                                            (*l_current_precinct).cblks_enc_storage.as_mut_ptr(),
+                                        )
+                                    };
                             } else {
                                 if (*l_current_precinct).cblks_dec_storage.len()
                                     < l_nb_code_blocks as usize
                                 {
-                                    (*l_current_precinct)
-                                        .cblks_dec_storage
-                                        .resize(l_nb_code_blocks as usize, opj_tcd_cblk_dec::default());
+                                    (*l_current_precinct).cblks_dec_storage.resize(
+                                        l_nb_code_blocks as usize,
+                                        opj_tcd_cblk_dec::default(),
+                                    );
                                     (*l_current_precinct).block_size =
                                         ((*l_current_precinct).cblks_dec_storage.len())
                                             .wrapping_mul(size_of::<opj_tcd_cblk_dec>())
                                             as u32;
                                 }
-                                (*l_current_precinct).cblks = if (*l_current_precinct)
-                                    .cblks_dec_storage
-                                    .is_empty()
-                                {
-                                    TcdCblks::None
-                                } else {
-                                    TcdCblks::Dec((*l_current_precinct).cblks_dec_storage.as_mut_ptr())
-                                };
+                                (*l_current_precinct).cblks =
+                                    if (*l_current_precinct).cblks_dec_storage.is_empty() {
+                                        TcdCblks::None
+                                    } else {
+                                        TcdCblks::Dec(
+                                            (*l_current_precinct).cblks_dec_storage.as_mut_ptr(),
+                                        )
+                                    };
                             }
 
                             if (*l_current_precinct).incltree.is_none() {
@@ -1296,7 +1324,8 @@ impl opj_tcd {
                             let mut cblkno = 0;
                             while cblkno < l_nb_code_blocks {
                                 let cblkxstart = tlcblkxstart
-                                    + (cblkno % (*l_current_precinct).cw) as i32 * (1 << cblkwidthexpn);
+                                    + (cblkno % (*l_current_precinct).cw) as i32
+                                        * (1 << cblkwidthexpn);
                                 let cblkystart = tlcblkystart
                                     + (cblkno / (*l_current_precinct).cw) as i32
                                         * (1 << cblkheightexpn);
@@ -1357,12 +1386,7 @@ impl opj_tcd {
         p_tile_no: u32,
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
-        self.init_tile(
-            p_tile_no,
-            true,
-            size_of::<opj_tcd_cblk_enc>(),
-            p_manager,
-        )
+        self.init_tile(p_tile_no, true, size_of::<opj_tcd_cblk_enc>(), p_manager)
     }
 
     /// Original C function: `opj_tcd_init_decode_tile` (openjpeg/src/lib/openjp2/tcd.c:1273).
@@ -1371,12 +1395,7 @@ impl opj_tcd {
         p_tile_no: u32,
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
-        self.init_tile(
-            p_tile_no,
-            false,
-            size_of::<opj_tcd_cblk_dec>(),
-            p_manager,
-        )
+        self.init_tile(p_tile_no, false, size_of::<opj_tcd_cblk_dec>(), p_manager)
     }
 }
 
@@ -1473,8 +1492,8 @@ impl opj_tcd {
                 l_size_comp = 4;
             }
 
-            let l_res =
-                &l_tile_comp.resolutions_storage[(l_tile_comp.minimum_num_resolutions - 1) as usize];
+            let l_res = &l_tile_comp.resolutions_storage
+                [(l_tile_comp.minimum_num_resolutions - 1) as usize];
             let (w, h) = if take_into_account_partial_decoding && !self.whole_tile_decoding {
                 (l_res.win_x1 - l_res.win_x0, l_res.win_y1 - l_res.win_y0)
             } else {
@@ -1598,7 +1617,8 @@ impl opj_tcd {
                         .as_mut_ptr()
                         .add(compno as usize);
                     let l_res = (*tilec)
-                        .resolutions_storage.as_mut_ptr()
+                        .resolutions_storage
+                        .as_mut_ptr()
                         .add(((*tilec).minimum_num_resolutions - 1) as usize);
                     if !self.used_component.is_empty() && !self.used_component[compno as usize] {
                         compno += 1;
@@ -1639,10 +1659,14 @@ impl opj_tcd {
                         continue;
                     }
 
-                    (*tilec).win_x0 = ((*tilec).x0 as u32).max(self.win_x0.div_ceil((*image_comp).dx));
-                    (*tilec).win_y0 = ((*tilec).y0 as u32).max(self.win_y0.div_ceil((*image_comp).dy));
-                    (*tilec).win_x1 = ((*tilec).x1 as u32).min(self.win_x1.div_ceil((*image_comp).dx));
-                    (*tilec).win_y1 = ((*tilec).y1 as u32).min(self.win_y1.div_ceil((*image_comp).dy));
+                    (*tilec).win_x0 =
+                        ((*tilec).x0 as u32).max(self.win_x0.div_ceil((*image_comp).dx));
+                    (*tilec).win_y0 =
+                        ((*tilec).y0 as u32).max(self.win_y0.div_ceil((*image_comp).dy));
+                    (*tilec).win_x1 =
+                        ((*tilec).x1 as u32).min(self.win_x1.div_ceil((*image_comp).dx));
+                    (*tilec).win_y1 =
+                        ((*tilec).y1 as u32).min(self.win_y1.div_ceil((*image_comp).dy));
                     if (*tilec).win_x1 < (*tilec).win_x0 || (*tilec).win_y1 < (*tilec).win_y0 {
                         p_manager.emit(event::EventKind::Error, "Invalid tilec->win_xxx values");
                         return Err(TcdError::InvalidTileWindow);
@@ -1650,7 +1674,10 @@ impl opj_tcd {
 
                     let mut resno = 0;
                     while resno < (*tilec).numresolutions {
-                        let res = (*tilec).resolutions_storage.as_mut_ptr().add(resno as usize);
+                        let res = (*tilec)
+                            .resolutions_storage
+                            .as_mut_ptr()
+                            .add(resno as usize);
                         let shift = (*tilec).numresolutions - 1 - resno;
                         let scale = 1u64 << shift;
                         (*res).win_x0 = u64::from((*tilec).win_x0).div_ceil(scale) as u32;
@@ -1668,7 +1695,10 @@ impl opj_tcd {
             // holding them alongside &mut self is sound.
             let p_image = &mut *self.image;
             let p_cp = &mut *self.cp;
-            if self.t2_decode(p_image, p_cp, p_src, &mut *p_manager).is_err() {
+            if self
+                .t2_decode(p_image, p_cp, p_src, &mut *p_manager)
+                .is_err()
+            {
                 return Err(TcdError::T2DecodeFailed);
             }
             if self.t1_decode(&mut *p_manager).is_err() {
@@ -1684,7 +1714,8 @@ impl opj_tcd {
                         .add(compno as usize);
                     let image_comp = (*self.image).comps_storage.as_ptr().add(compno as usize);
                     let res = (*tilec)
-                        .resolutions_storage.as_mut_ptr()
+                        .resolutions_storage
+                        .as_mut_ptr()
                         .add((*image_comp).resno_decoded as usize);
                     let w = ((*res).win_x1 - (*res).win_x0) as usize;
                     let h = ((*res).win_y1 - (*res).win_y0) as usize;
@@ -1812,7 +1843,8 @@ impl opj_tcd {
                             } else {
                                 ((v & 0xffff) as i16).to_ne_bytes()
                             };
-                            p_dest[dest_offset..dest_offset + size_of::<i16>()].copy_from_slice(&bytes);
+                            p_dest[dest_offset..dest_offset + size_of::<i16>()]
+                                .copy_from_slice(&bytes);
                             dest_offset += size_of::<i16>();
                         }
                         _ => {
@@ -1856,10 +1888,7 @@ impl opj_tcd {
     }
 
     /// Original C function: `opj_tcd_t1_decode` (openjpeg/src/lib/openjp2/tcd.c:2044).
-    pub fn t1_decode(
-        &mut self,
-        p_manager: &mut dyn event::EventReporter,
-    ) -> Result<(), TcdError> {
+    pub fn t1_decode(&mut self, p_manager: &mut dyn event::EventReporter) -> Result<(), TcdError> {
         // Borrowed self.tcd_image/tcp derefs + the still-unsafe self-aliasing
         // opj_t1_decode_cblks call (raw tilec pointing into self) stay here.
         unsafe {
@@ -2043,8 +2072,10 @@ impl opj_tcd {
                 let r2 = &tile.comps[2].resolutions_storage[resno(2) as usize];
                 if resno(0) != resno(1)
                     || resno(0) != resno(2)
-                    || (r1.win_x1 - r1.win_x0) as usize * (r1.win_y1 - r1.win_y0) as usize != samples
-                    || (r2.win_x1 - r2.win_x0) as usize * (r2.win_y1 - r2.win_y0) as usize != samples
+                    || (r1.win_x1 - r1.win_x0) as usize * (r1.win_y1 - r1.win_y0) as usize
+                        != samples
+                    || (r2.win_x1 - r2.win_x0) as usize * (r2.win_y1 - r2.win_y0) as usize
+                        != samples
                 {
                     p_manager.emit(
                         event::EventKind::Error,
@@ -2586,7 +2617,8 @@ impl opj_tcd {
             for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter_mut()) {
                 let mut l_size_comp = l_img_comp.prec >> 3;
                 let l_remaining = l_img_comp.prec & 7;
-                let l_nb_elem = (l_tilec.x1 - l_tilec.x0) as usize * (l_tilec.y1 - l_tilec.y0) as usize;
+                let l_nb_elem =
+                    (l_tilec.x1 - l_tilec.x0) as usize * (l_tilec.y1 - l_tilec.y0) as usize;
 
                 if l_remaining != 0 {
                     l_size_comp += 1;
@@ -2627,9 +2659,11 @@ impl opj_tcd {
                     src_offset += l_nb_elem * size_of::<i16>();
                 } else if l_size_comp == 4 {
                     let src = &p_src[src_offset..src_offset + l_nb_elem * size_of::<i32>()];
-                    for (sample, dest_sample) in src.chunks_exact(size_of::<i32>()).zip(dest.iter_mut())
+                    for (sample, dest_sample) in
+                        src.chunks_exact(size_of::<i32>()).zip(dest.iter_mut())
                     {
-                        *dest_sample = i32::from_ne_bytes([sample[0], sample[1], sample[2], sample[3]]);
+                        *dest_sample =
+                            i32::from_ne_bytes([sample[0], sample[1], sample[2], sample[3]]);
                     }
                     src_offset += l_nb_elem * size_of::<i32>();
                 }

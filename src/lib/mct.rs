@@ -419,8 +419,16 @@ mod x86_simd {
     #[target_feature(enable = "sse")]
     pub unsafe fn mct_encode_real_sse(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
         let (yr, yg, yb) = (_mm_set1_ps(0.299), _mm_set1_ps(0.587), _mm_set1_ps(0.114));
-        let (ur, ug, ub) = (_mm_set1_ps(-0.16875), _mm_set1_ps(-0.331260), _mm_set1_ps(0.5));
-        let (vr, vg, vb) = (_mm_set1_ps(0.5), _mm_set1_ps(-0.41869), _mm_set1_ps(-0.08131));
+        let (ur, ug, ub) = (
+            _mm_set1_ps(-0.16875),
+            _mm_set1_ps(-0.331260),
+            _mm_set1_ps(0.5),
+        );
+        let (vr, vg, vb) = (
+            _mm_set1_ps(0.5),
+            _mm_set1_ps(-0.41869),
+            _mm_set1_ps(-0.08131),
+        );
         let len = c0.len();
         let n4 = len & !3;
         let (p0, p1, p2) = (c0.as_mut_ptr(), c1.as_mut_ptr(), c2.as_mut_ptr());
@@ -430,9 +438,18 @@ mod x86_simd {
                 let r = _mm_loadu_ps(p0.add(i));
                 let g = _mm_loadu_ps(p1.add(i));
                 let b = _mm_loadu_ps(p2.add(i));
-                let y = _mm_add_ps(_mm_add_ps(_mm_mul_ps(r, yr), _mm_mul_ps(g, yg)), _mm_mul_ps(b, yb));
-                let u = _mm_add_ps(_mm_add_ps(_mm_mul_ps(r, ur), _mm_mul_ps(g, ug)), _mm_mul_ps(b, ub));
-                let v = _mm_add_ps(_mm_add_ps(_mm_mul_ps(r, vr), _mm_mul_ps(g, vg)), _mm_mul_ps(b, vb));
+                let y = _mm_add_ps(
+                    _mm_add_ps(_mm_mul_ps(r, yr), _mm_mul_ps(g, yg)),
+                    _mm_mul_ps(b, yb),
+                );
+                let u = _mm_add_ps(
+                    _mm_add_ps(_mm_mul_ps(r, ur), _mm_mul_ps(g, ug)),
+                    _mm_mul_ps(b, ub),
+                );
+                let v = _mm_add_ps(
+                    _mm_add_ps(_mm_mul_ps(r, vr), _mm_mul_ps(g, vg)),
+                    _mm_mul_ps(b, vb),
+                );
                 _mm_storeu_ps(p0.add(i), y);
                 _mm_storeu_ps(p1.add(i), u);
                 _mm_storeu_ps(p2.add(i), v);
@@ -492,7 +509,9 @@ mod simd_tests {
     // Deterministic pseudo-random i32 stream (LCG); lengths cover the SIMD body
     // plus every possible scalar-tail remainder (len % 4 in 0..=3).
     fn lcg(seed: &mut u64) -> i32 {
-        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         (*seed >> 33) as i32
     }
 
@@ -547,13 +566,22 @@ mod simd_tests {
                 let (mut b0, mut b1, mut b2) = (g0.clone(), g1.clone(), g2.clone());
                 f_scalar(&mut a0, &mut a1, &mut a2);
                 f_simd(&mut b0, &mut b1, &mut b2); // dispatches to SSE
-                // bit-exact: same op order, no FMA
-                assert_eq!(a0.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-                           b0.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "{name} c0 len={len}");
-                assert_eq!(a1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-                           b1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "{name} c1 len={len}");
-                assert_eq!(a2.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
-                           b2.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), "{name} c2 len={len}");
+                                                   // bit-exact: same op order, no FMA
+                assert_eq!(
+                    a0.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                    b0.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                    "{name} c0 len={len}"
+                );
+                assert_eq!(
+                    a1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                    b1.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                    "{name} c1 len={len}"
+                );
+                assert_eq!(
+                    a2.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                    b2.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                    "{name} c2 len={len}"
+                );
             }
         }
     }

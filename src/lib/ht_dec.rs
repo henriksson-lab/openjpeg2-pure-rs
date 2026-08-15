@@ -952,7 +952,8 @@ pub fn opj_t1_ht_decode_cblk(
         let mut cblk_len: u32 = 0;
         let mut i: u32 = 0;
         while i < (*cblk).numchunks {
-            cblk_len = cblk_len.wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().offset(i as isize)).len);
+            cblk_len = cblk_len
+                .wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().offset(i as isize)).len);
             i = i.wrapping_add(1);
         }
         let cblkdata: *mut u8;
@@ -970,7 +971,8 @@ pub fn opj_t1_ht_decode_cblk(
                     cblkdata.offset(cblk_len as isize),
                     (*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).len as usize,
                 );
-                cblk_len = cblk_len.wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).len);
+                cblk_len = cblk_len
+                    .wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).len);
                 i_0 = i_0.wrapping_add(1);
             }
         } else if (*cblk).numchunks == 1 {

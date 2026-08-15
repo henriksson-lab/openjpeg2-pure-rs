@@ -34,12 +34,12 @@
 #[path = "lib/api.rs"]
 mod api;
 
+pub use api::convert;
 pub use api::{
     AlphaMode, ColorSpace, ComponentInfo, DecodeOptions, DecodedImage, DecodedImageInfo, Decoder,
-    EncodeOptions, Encoder, ExpectedImage, Format, Image, ImageComponent, ImageInfo,
-    OutputFormat, Upsampling,
+    EncodeOptions, Encoder, ExpectedImage, Format, Image, ImageComponent, ImageInfo, OutputFormat,
+    Upsampling,
 };
-pub use api::convert;
 
 #[cfg(feature = "internal-benches")]
 #[path = "lib/bench_dwt.rs"]

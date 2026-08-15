@@ -700,7 +700,8 @@ impl Mqc {
     /// `mqc.bp` must point into a live MQC buffer with the previous byte readable.
     pub fn bypass_get_extra_bytes(&self, erterm: bool) -> u32 {
         unsafe {
-            let needs_extra_byte = self.ct < 7 || (self.ct == 7 && (erterm || *self.bp.sub(1) != 0xff));
+            let needs_extra_byte =
+                self.ct < 7 || (self.ct == 7 && (erterm || *self.bp.sub(1) != 0xff));
             u32::from(needs_extra_byte)
         }
     }
@@ -713,7 +714,8 @@ impl Mqc {
     /// previous-byte sentinel readable and enough capacity for final bypass bytes.
     pub fn bypass_flush_enc(&mut self, erterm: bool) {
         unsafe {
-            let needs_extra_byte = self.ct < 7 || (self.ct == 7 && (erterm || *self.bp.sub(1) != 0xff));
+            let needs_extra_byte =
+                self.ct < 7 || (self.ct == 7 && (erterm || *self.bp.sub(1) != 0xff));
             if needs_extra_byte {
                 let mut bit_value = false;
                 while self.ct > 0 {
@@ -726,7 +728,8 @@ impl Mqc {
             } else if self.ct == 7 && *self.bp.sub(1) == 0xff {
                 debug_assert!(!erterm);
                 self.bp = self.bp.sub(1);
-            } else if self.ct == 8 && !erterm && *self.bp.sub(1) == 0x7f && *self.bp.sub(2) == 0xff {
+            } else if self.ct == 8 && !erterm && *self.bp.sub(1) == 0x7f && *self.bp.sub(2) == 0xff
+            {
                 self.bp = self.bp.sub(2);
             }
 

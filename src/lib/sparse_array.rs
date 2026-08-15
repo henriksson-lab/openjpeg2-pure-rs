@@ -151,7 +151,8 @@ impl SparseArrayInt32 {
                         while j < y_incr {
                             let mut k = 0;
                             while k < x_incr {
-                                let buf_index = ((y - y0 + j) as usize) * (buf_line_stride as usize)
+                                let buf_index = ((y - y0 + j) as usize)
+                                    * (buf_line_stride as usize)
                                     + ((x - x0 + k) as usize) * (buf_col_stride as usize);
                                 let block_index = ((block_y_offset + j) as usize)
                                     * (block_width as usize)
@@ -171,7 +172,8 @@ impl SparseArrayInt32 {
                         while j < y_incr {
                             let mut k = 0;
                             while k < x_incr {
-                                let buf_index = ((y - y0 + j) as usize) * (buf_line_stride as usize)
+                                let buf_index = ((y - y0 + j) as usize)
+                                    * (buf_line_stride as usize)
                                     + ((x - x0 + k) as usize) * (buf_col_stride as usize);
                                 let block_index = ((block_y_offset + j) as usize)
                                     * (block_width as usize)
