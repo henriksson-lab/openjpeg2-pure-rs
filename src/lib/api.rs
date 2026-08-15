@@ -15,6 +15,45 @@
 use super::{image as image_mod, openjpeg};
 use core::num::NonZeroUsize;
 use openjpeg::{opj_codec_private, opj_image, opj_image_comp, OpenJpegError};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+struct ReadOnlyCursor<'a> {
+    inner: Cursor<&'a [u8]>,
+}
+
+impl<'a> ReadOnlyCursor<'a> {
+    fn new(data: &'a [u8]) -> Self {
+        Self {
+            inner: Cursor::new(data),
+        }
+    }
+}
+
+impl Read for ReadOnlyCursor<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl Seek for ReadOnlyCursor<'_> {
+    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+        self.inner.seek(pos)
+    }
+}
+
+impl Write for ReadOnlyCursor<'_> {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "read-only JPEG 2000 decode stream",
+        ))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 /// JPEG 2000 container format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -445,6 +484,12 @@ impl Decoder {
 
     /// Decode a complete in-memory codestream into component planes.
     pub fn decode(&mut self, data: Vec<u8>) -> Result<Image, Error> {
+        self.decode_slice(&data)
+    }
+
+    /// Decode a complete in-memory codestream borrowed from the caller into
+    /// component planes.
+    pub fn decode_slice(&mut self, data: &[u8]) -> Result<Image, Error> {
         let mut parameters = openjpeg::opj_dparameters::default();
         openjpeg::opj_set_default_decoder_parameters(&mut parameters);
         openjpeg::opj_setup_decoder(&mut self.codec, &parameters)?;
@@ -452,9 +497,81 @@ impl Decoder {
             openjpeg::opj_codec_set_threads(&mut self.codec, self.num_threads)?;
         }
 
-        let mut stream = std::io::Cursor::new(data);
+        let mut stream = ReadOnlyCursor::new(data);
         let mut image =
             openjpeg::opj_read_header(&mut stream, &mut self.codec)?.ok_or(Error::NoImage)?;
+        openjpeg::opj_decode(&mut self.codec, &mut stream, &mut image)?;
+        openjpeg::opj_end_decompress(&mut self.codec, &mut stream)?;
+        Ok(Image::from_opj(*image))
+    }
+
+    /// Decode a rectangular area of an in-memory codestream into component
+    /// planes. The rectangle is in full-resolution image coordinates and uses
+    /// an exclusive right/bottom edge, matching OpenJPEG's decode-area API.
+    pub fn decode_region(
+        &mut self,
+        data: Vec<u8>,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<Image, Error> {
+        self.decode_region_slice(&data, x, y, width, height)
+    }
+
+    /// Decode a rectangular area of a borrowed in-memory codestream into
+    /// component planes.
+    pub fn decode_region_slice(
+        &mut self,
+        data: &[u8],
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<Image, Error> {
+        catch_unwind(AssertUnwindSafe(|| {
+            self.decode_region_slice_inner(data, x, y, width, height)
+        }))
+        .map_err(|_| Error::DecodeFailed)?
+    }
+
+    fn decode_region_slice_inner(
+        &mut self,
+        data: &[u8],
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+    ) -> Result<Image, Error> {
+        let end_x = x.checked_add(width).ok_or(Error::DimensionMismatch)?;
+        let end_y = y.checked_add(height).ok_or(Error::DimensionMismatch)?;
+        if width == 0 || height == 0 {
+            return Err(Error::DimensionMismatch);
+        }
+
+        let mut parameters = openjpeg::opj_dparameters::default();
+        openjpeg::opj_set_default_decoder_parameters(&mut parameters);
+        openjpeg::opj_setup_decoder(&mut self.codec, &parameters)?;
+        if self.num_threads != 0 {
+            openjpeg::opj_codec_set_threads(&mut self.codec, self.num_threads)?;
+        }
+
+        let mut stream = ReadOnlyCursor::new(data);
+        let mut image =
+            openjpeg::opj_read_header(&mut stream, &mut self.codec)?.ok_or(Error::NoImage)?;
+        let image_end_x = image.x1;
+        let image_end_y = image.y1;
+        if x < image.x0 || y < image.y0 || end_x > image_end_x || end_y > image_end_y {
+            return Err(Error::DimensionMismatch);
+        }
+        openjpeg::opj_set_decode_area(
+            &mut self.codec,
+            &mut image,
+            x.try_into().map_err(|_| Error::DimensionMismatch)?,
+            y.try_into().map_err(|_| Error::DimensionMismatch)?,
+            end_x.try_into().map_err(|_| Error::DimensionMismatch)?,
+            end_y.try_into().map_err(|_| Error::DimensionMismatch)?,
+        )?;
         openjpeg::opj_decode(&mut self.codec, &mut stream, &mut image)?;
         openjpeg::opj_end_decompress(&mut self.codec, &mut stream)?;
         Ok(Image::from_opj(*image))
@@ -1040,6 +1157,48 @@ mod packed_api_tests {
         assert_eq!(info.width, 1);
         assert_eq!(info.height, 1);
         assert_eq!(info.numcomps, 3);
+    }
+
+    #[test]
+    fn decode_region_slice_matches_full_decode_crop() {
+        let width = 16;
+        let height = 12;
+        let pixels: Vec<i32> = (0..(width * height)).map(|i| (i % 251) as i32).collect();
+        let image = Image::new(
+            width,
+            height,
+            ColorSpace::Greyscale,
+            vec![ImageComponent::new(width, height, 8, false, pixels).unwrap()],
+        )
+        .unwrap();
+        let encoded = Encoder::encode(
+            &image,
+            &EncodeOptions {
+                format: Format::J2k,
+                num_resolutions: Some(1),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let full = Decoder::new(Format::J2k)
+            .unwrap()
+            .decode_slice(&encoded)
+            .unwrap();
+        let region = Decoder::new(Format::J2k)
+            .unwrap()
+            .decode_region_slice(&encoded, 3, 2, 7, 5)
+            .unwrap();
+
+        assert_eq!(region.width, 7);
+        assert_eq!(region.height, 5);
+        let full_component = &full.components[0];
+        let mut expected = Vec::new();
+        for row in 2..7 {
+            let start = row * width as usize + 3;
+            expected.extend_from_slice(&full_component.data[start..start + 7]);
+        }
+        assert_eq!(region.components[0].data, expected);
     }
 
     // --- convert::ycbcr_to_rgb8_in_place ---

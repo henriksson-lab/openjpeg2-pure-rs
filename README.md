@@ -2,8 +2,9 @@
 
 Pure Rust translation of OpenJPEG `libopenjp2` for JPEG 2000 / HTJ2K.
 
-2026-08-01: CI added
-2026-07-29: after many iterations, consider this crate ready for early adoption.
+* 2026-08-15: Faster API added
+* 2026-08-01: CI added
+* 2026-07-29: after many iterations, consider this crate ready for early adoption.
 
 ## Status
 
