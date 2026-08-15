@@ -3,9 +3,12 @@ name = "openjpeg2-pure-rs"
 version = "0.1.1"
 edition = "2021"
 license = "BSD-2-Clause"
-description = "Pure Rust translation scaffold for OpenJPEG libopenjp2 core."
+description = "Pure Rust translation of OpenJPEG libopenjp2: JPEG 2000 and HTJ2K decoding and encoding, with no C dependencies."
 repository = "https://github.com/henriksson-lab/openjpeg2-pure-rs"
+homepage = "https://github.com/henriksson-lab/openjpeg2-pure-rs"
 readme = "README.md"
+keywords = ["jpeg2000", "j2k", "htj2k", "jp2", "codec"]
+categories = ["multimedia::images", "encoding", "compression"]
 include = [
     "/Cargo.toml",
     "/LICENSE",
