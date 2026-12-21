@@ -164,3 +164,5 @@ allocations. In detail:
   quantisation, fixed-quality targets), making lossy encoder output
   byte-identical to `opj_compress` on the tested configurations.
 - The packet encoder no longer uses raw pointers.
+- `Encoder::encode` rejects images where a component's sub-sampling leaves it
+  without samples (such streams could not be decoded).
