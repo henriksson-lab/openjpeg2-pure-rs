@@ -346,6 +346,37 @@ fn decoded_resolutions(
         .ok_or(DwtError::InvalidGeometry)
 }
 
+/// Copy of the level geometry the transforms read (resolution and band
+/// bounds, windows), without the precinct / code-block tables: a plain
+/// `to_vec()` deep-copies those, including every code-block's decoded samples
+/// on the partial (region) path.
+fn level_geometry(resolutions: &[tcd::opj_tcd_resolution]) -> Vec<tcd::opj_tcd_resolution> {
+    resolutions
+        .iter()
+        .map(|r| tcd::opj_tcd_resolution {
+            x0: r.x0,
+            y0: r.y0,
+            x1: r.x1,
+            y1: r.y1,
+            pw: r.pw,
+            ph: r.ph,
+            numbands: r.numbands,
+            bands: core::array::from_fn(|b| tcd::opj_tcd_band {
+                x0: r.bands[b].x0,
+                y0: r.bands[b].y0,
+                x1: r.bands[b].x1,
+                y1: r.bands[b].y1,
+                bandno: r.bands[b].bandno,
+                ..Default::default()
+            }),
+            win_x0: r.win_x0,
+            win_y0: r.win_y0,
+            win_x1: r.win_x1,
+            win_y1: r.win_y1,
+        })
+        .collect()
+}
+
 /// Length in `i32` samples of the tile-component sample buffer `tilec.data`.
 ///
 /// On decode (and on encode when the tile owns its samples) `data` is the
@@ -1489,7 +1520,7 @@ pub fn opj_dwt_encode_procedure(
     if extent > data_len {
         return Err(DwtError::InvalidGeometry);
     }
-    let resolutions = resolutions.to_vec();
+    let resolutions = level_geometry(resolutions);
     let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| unsafe { tp.as_ref() }));
     let tiledp = tilec.data;
 
@@ -1873,7 +1904,7 @@ pub fn opj_dwt_decode_tile(
     if extent > data_len {
         return Err(DwtError::InvalidGeometry);
     }
-    let resolutions = resolutions.to_vec();
+    let resolutions = level_geometry(resolutions);
     let tiledp = tilec.data;
     let w_us = w as usize;
 
@@ -2737,7 +2768,7 @@ pub fn opj_dwt_decode_partial_tile(
         }
     }
     check_levels(resolutions, u32::MAX)?;
-    let resolutions = resolutions.to_vec();
+    let resolutions = level_geometry(resolutions);
 
     let Some(mut sa) = opj_dwt_init_sparse_array(tilec, numres) else {
         return Err(DwtError::SparseArray);
@@ -3398,7 +3429,7 @@ pub fn opj_dwt_decode_tile_97(
     if extent > data_len {
         return Err(DwtError::InvalidGeometry);
     }
-    let resolutions = resolutions.to_vec();
+    let resolutions = level_geometry(resolutions);
     let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| unsafe { tp.as_ref() }));
     let w_us = w as usize;
 
@@ -3629,7 +3660,7 @@ pub fn opj_dwt_decode_partial_97(
         }
     }
     check_levels(resolutions, u32::MAX)?;
-    let resolutions = resolutions.to_vec();
+    let resolutions = level_geometry(resolutions);
 
     let Some(mut sa) = opj_dwt_init_sparse_array(tilec, numres) else {
         return Err(DwtError::SparseArray);
@@ -5553,6 +5584,44 @@ mod hardening_tests {
             opj_dwt_decode_tile_97(None, &mut t, 3).unwrap();
             opj_dwt_encode(None, &mut t).unwrap();
             opj_dwt_encode_real(None, &mut t).unwrap();
+        }
+    }
+
+    #[test]
+    fn max_level_count_geometries() {
+        // 33 resolutions (32 decomposition levels, the codestream maximum) on
+        // tiny tiles near the end of the reference grid: most levels are
+        // 1-sample or empty, with odd origins at every level.
+        for &(x0, y0, w, h) in &[
+            (i32::MAX - 3, 1, 2, 3),
+            (1, i32::MAX - 2, 1, 2),
+            ((1 << 30) + 1, (1 << 30) - 1, 3, 1),
+        ] {
+            let mut t = tilec(x0, y0, w, h, 33, 13);
+            let orig = t.data_storage.clone();
+            opj_dwt_encode(None, &mut t).unwrap();
+            opj_dwt_decode_tile(None, &mut t, 33).unwrap();
+            assert_eq!(t.data_storage, orig, "geom {x0},{y0} {w}x{h}");
+            let mut t = tilec(x0, y0, w, h, 33, 13);
+            as_f32(&mut t);
+            opj_dwt_encode_real(None, &mut t).unwrap();
+            opj_dwt_decode_tile_97(None, &mut t, 33).unwrap();
+            for irr in [false, true] {
+                let mut t = tilec(x0, y0, w, h, 33, 3);
+                (t.win_x0, t.win_y0) = (x0 as u32, y0 as u32);
+                (t.win_x1, t.win_y1) = ((x0 + w) as u32, (y0 + h) as u32);
+                let top = &mut t.resolutions_storage[32];
+                (top.win_x0, top.win_y0) = (x0 as u32, y0 as u32);
+                (top.win_x1, top.win_y1) = ((x0 + w) as u32, (y0 + h) as u32);
+                t.data_win_storage = vec![1; (w * h) as usize];
+                t.data_win = t.data_win_storage.as_mut_ptr();
+                if irr {
+                    opj_dwt_decode_partial_97(&mut t, 33).unwrap();
+                } else {
+                    opj_dwt_decode_partial_tile(&mut t, 33).unwrap();
+                }
+                assert!(t.data_win_storage.iter().all(|&v| v == 0));
+            }
         }
     }
 
