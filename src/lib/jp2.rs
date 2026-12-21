@@ -733,18 +733,36 @@ pub fn opj_jp2_apply_pclr(
         let src = &old_components[map.cmp as usize];
         let max = src.w as usize * src.h as usize;
         let src_data = &src.data_storage[..max];
-        let data: Vec<i32> = if map.mtyp == 0 {
-            src_data.to_vec()
+        // Up to 255 output channels can be built from one decoded plane, so
+        // a tiny palette box can multiply the image size by 255: allocate
+        // fallibly instead of aborting the process.
+        let mut data: Vec<i32> = Vec::new();
+        if data.try_reserve_exact(max).is_err() {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Not enough memory to apply the palette in opj_jp2_apply_pclr().",
+            );
+            return false;
+        }
+        if map.mtyp == 0 {
+            data.extend_from_slice(src_data);
         } else {
             let pcol = map.pcol as usize;
-            src_data
-                .iter()
-                .map(|&k| {
-                    let k = (k.max(0) as usize).min(top_k);
-                    entries[k * nr_channels + pcol] as i32
-                })
-                .collect()
-        };
+            // Signed palette columns hold `channel_size`-bit two's-complement
+            // values (zero-padded to whole bytes in the box). C copies the raw
+            // bits, so a signed 8-bit entry 0xFF came out as 255 instead of
+            // -1, outside the range of the signed component it produces.
+            let size = u32::from(channel_size[pcol]);
+            let ext = if channel_sign[pcol] != 0 && size < 32 {
+                32 - size
+            } else {
+                0
+            };
+            data.extend(src_data.iter().map(|&k| {
+                let k = (k.max(0) as usize).min(top_k);
+                ((entries[k * nr_channels + pcol] << ext) as i32) >> ext
+            }));
+        }
         new_components.push(openjpeg::opj_image_comp {
             dx: src.dx,
             dy: src.dy,
@@ -1473,7 +1491,14 @@ impl opj_jp2 {
         let depth_0 = comps[0].prec - 1;
         let sign = comps[0].sgnd;
         jp2.bpc = depth_0 + (sign << 7);
-        if comps[1..].iter().any(|c| c.prec - 1 != depth_0) {
+        // IHDR BPC may only carry a single value when depth *and* sign agree
+        // for all components (ISO 15444-1 I.5.3.1). C compares the depth only,
+        // so a mixed-signedness image got a BPC claiming one sign for all
+        // components and no BPCC box.
+        if comps[1..]
+            .iter()
+            .any(|c| c.prec - 1 != depth_0 || c.sgnd != sign)
+        {
             jp2.bpc = 255;
         }
         jp2.c = 7;
@@ -1492,6 +1517,10 @@ impl opj_jp2 {
                 image.icc_profile_storage[..image.icc_profile_len as usize].to_vec();
         } else {
             jp2.meth = 1;
+            // C leaves `enumcs` at its previous value (0 for a fresh codec)
+            // for other colour spaces; reset it so a repeated setup cannot
+            // write a stale value.
+            jp2.enumcs = 0;
             if image.color_space == openjpeg::opj_color_space::Srgb {
                 jp2.enumcs = 16;
             } else if image.color_space == openjpeg::opj_color_space::Gray {
@@ -2648,6 +2677,36 @@ mod hardening_tests {
         assert!(jp2.color.jp2_cdef.is_none());
     }
 
+    #[test]
+    fn setup_encoder_bpc_and_enumcs() {
+        let mut params = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut params);
+        params.numresolution = 1;
+        let mut mgr = event::NoopEventReporter;
+
+        // Same depth, different sign: BPC must be 255 (BPCC box written).
+        let mut img = image_1comp(8, 8, vec![0; 64]);
+        let mut c1 = img.comps_storage[0].clone();
+        c1.sgnd = 1;
+        img.comps_storage.push(c1);
+        img.numcomps = 2;
+        let mut jp2 = opj_jp2::create(false).unwrap();
+        assert!(jp2.setup_encoder(&mut params, &img, &mut mgr));
+        assert_eq!(jp2.bpc, 255);
+        assert_eq!(jp2.comps_storage[1].bpcc, 7 | 0x80);
+
+        // A repeated setup with an unnamed colour space must not keep the
+        // previous enumcs.
+        let mut jp2 = opj_jp2::create(false).unwrap();
+        let mut img = image_1comp(8, 8, vec![0; 64]);
+        img.color_space = openjpeg::opj_color_space::Gray;
+        assert!(jp2.setup_encoder(&mut params, &img, &mut mgr));
+        assert_eq!((jp2.bpc, jp2.enumcs), (7, 17));
+        img.color_space = openjpeg::opj_color_space::Unknown;
+        assert!(jp2.setup_encoder(&mut params, &img, &mut mgr));
+        assert_eq!(jp2.enumcs, 0);
+    }
+
     fn palette(cmap: Vec<opj_jp2_cmap_comp>, entries: Vec<u32>) -> opj_jp2_color {
         let nr_channels = cmap.len() as u8;
         opj_jp2_color {
@@ -2691,6 +2750,18 @@ mod hardening_tests {
             }
             assert!(!opj_jp2_apply_pclr(&mut image, &mut color, &mut ev));
         }
+
+        // Signed columns are sign-extended from their bit depth.
+        let mut image = image_1comp(3, 1, vec![0, 1, 2]);
+        let mut color = palette(
+            vec![map(0, 1, 0), map(0, 1, 1)],
+            vec![0x7f, 0x7f, 0x80, 0x80, 0xff, 0xff],
+        );
+        color.jp2_pclr.as_mut().unwrap().channel_sign_storage[1] = 1;
+        assert!(opj_jp2_apply_pclr(&mut image, &mut color, &mut ev));
+        assert_eq!(image.comps_storage[0].data_storage, vec![127, 128, 255]);
+        assert_eq!(image.comps_storage[1].data_storage, vec![127, -128, -1]);
+        assert_eq!(image.comps_storage[1].sgnd, 1);
     }
 
     #[test]
