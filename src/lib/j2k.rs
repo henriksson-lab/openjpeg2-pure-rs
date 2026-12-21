@@ -10608,7 +10608,10 @@ pub fn opj_get_tile_dimensions(
     let height = (l_tilec.y1 - l_tilec.y0) as u32;
     let offset_x = l_image.x0.div_ceil(l_img_comp.dx);
     let offset_y = l_image.y0.div_ceil(l_img_comp.dy);
-    let image_width = (l_image.x1 - l_image.x0).div_ceil(l_img_comp.dx);
+    // Width of the component on its own grid (the row pitch of its sample
+    // buffer). C uses ceil((x1 - x0) / dx), which is one short when x0 is not
+    // a multiple of dx, and then reads past the component buffer.
+    let image_width = l_image.x1.div_ceil(l_img_comp.dx).wrapping_sub(offset_x);
     let stride = image_width.wrapping_sub(width);
     let tile_offset = (l_tilec.x0 as u32).wrapping_sub(offset_x).wrapping_add(
         (l_tilec.y0 as u32)
@@ -11616,6 +11619,26 @@ mod hardening_tests {
         })
         .unwrap();
         assert_eq!(decode(&data).unwrap().components[0].data.len(), 64);
+    }
+
+    #[test]
+    fn tiled_encode_with_unaligned_origin_and_subsampling() {
+        // Component pitch is ceil(x1/dx) - ceil(x0/dx), not ceil((x1-x0)/dx).
+        let (w, h) = (37u32, 29u32);
+        let (cw, ch) = ((3 + w).div_ceil(2) - 2, (5 + h).div_ceil(2) - 3);
+        let d0 = (0..w * h).map(|i| (i % 251) as i32).collect();
+        let d1 = (0..cw * ch).map(|i| (i % 7) as i32).collect();
+        let c0 = ImageComponent::new(w, h, 8, false, d0).unwrap();
+        let c1 = ImageComponent::new(cw, ch, 8, false, d1)
+            .unwrap()
+            .with_subsampling(2, 2);
+        let image = Image::new(w, h, ColorSpace::Unknown, vec![c0, c1])
+            .unwrap()
+            .with_origin(3, 5);
+        let data = Encoder::new().tile_size(16, 16).encode(&image).unwrap();
+        let out = Decoder::new().decode(&data).unwrap();
+        assert_eq!(out.components[0].data, image.components[0].data);
+        assert_eq!(out.components[1].data, image.components[1].data);
     }
 
     #[test]
