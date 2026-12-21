@@ -62,7 +62,7 @@ pub struct DwtLocal {
     /// KEPT (cannot be replaced by `mem_storage`): this raw pointer does NOT
     /// always alias its own `mem_storage`. In the non-threaded 2D 5-3 paths the
     /// vertical pass reuses the horizontal pass's scratch via `v.mem = h.mem`
-    /// (see `opj_dwt_decode_tile` / `opj_dwt_decode_partial_tile`), so `v.mem`
+    /// (see `opj_dwt_decode_tile`), so `v.mem`
     /// points into a *different* `DwtLocal`'s `mem_storage` while `v.mem_storage`
     /// is left empty. `opj_idwt53_v` reads scratch through this pointer for that
     /// reason. Only the thread-pool jobs self-alias (`mem = mem_storage.as_mut_ptr()`).
@@ -2139,9 +2139,9 @@ pub fn opj_dwt_decode_partial_tile(
         let h_mem_size = (opj_dwt_max_resolution(resolutions) as usize)
             .checked_mul(4)
             .ok_or(DwtError::BufferSizeOverflow)?;
-        h.mem_storage = vec![0; h_mem_size];
-        h.mem = h.mem_storage.as_mut_ptr();
-        v.mem = h.mem;
+        // The horizontal and vertical passes run sequentially. Both must
+        // access the same allocation, including the four-column vertical pass.
+        let mut scratch = vec![0; h_mem_size];
 
         let mut resno = 1;
         while resno < numres {
@@ -2227,24 +2227,24 @@ pub fn opj_dwt_decode_partial_tile(
 
             let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
                 (
-                    2 * win_ll_x0.min(2 * win_hl_x0 + 1),
-                    (2 * win_ll_x1.max(2 * win_hl_x1 + 1)).min(rw),
+                    (2 * win_ll_x0).min(2 * win_hl_x0 + 1),
+                    ((2 * win_ll_x1).max(2 * win_hl_x1 + 1)).min(rw),
                 )
             } else {
                 (
-                    2 * win_hl_x0.min(2 * win_ll_x0 + 1),
-                    (2 * win_hl_x1.max(2 * win_ll_x1 + 1)).min(rw),
+                    (2 * win_hl_x0).min(2 * win_ll_x0 + 1),
+                    ((2 * win_hl_x1).max(2 * win_ll_x1 + 1)).min(rw),
                 )
             };
             let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
                 (
-                    2 * win_ll_y0.min(2 * win_lh_y0 + 1),
-                    (2 * win_ll_y1.max(2 * win_lh_y1 + 1)).min(rh),
+                    (2 * win_ll_y0).min(2 * win_lh_y0 + 1),
+                    ((2 * win_ll_y1).max(2 * win_lh_y1 + 1)).min(rh),
                 )
             } else {
                 (
-                    2 * win_lh_y0.min(2 * win_ll_y0 + 1),
-                    (2 * win_lh_y1.max(2 * win_ll_y1 + 1)).min(rh),
+                    (2 * win_lh_y0).min(2 * win_ll_y0 + 1),
+                    ((2 * win_lh_y1).max(2 * win_ll_y1 + 1)).min(rh),
                 )
             };
 
@@ -2254,13 +2254,13 @@ pub fn opj_dwt_decode_partial_tile(
                     || (j >= win_lh_y0 + v.sn as u32 && j < win_lh_y1 + v.sn as u32)
                 {
                     if win_tr_x1 >= 1 && win_tr_x1 < rw {
-                        *h.mem.add((win_tr_x1 - 1) as usize) = 0;
+                        scratch[(win_tr_x1 - 1) as usize] = 0;
                     }
                     if win_tr_x1 < rw {
-                        *h.mem.add(win_tr_x1 as usize) = 0;
+                        scratch[win_tr_x1 as usize] = 0;
                     }
                     opj_dwt_interleave_partial_h(
-                        &mut h.mem_storage,
+                        &mut scratch,
                         h.cas,
                         &mut sa,
                         j,
@@ -2271,7 +2271,7 @@ pub fn opj_dwt_decode_partial_tile(
                         win_hl_x1,
                     );
                     opj_dwt_decode_partial_1(
-                        &mut h.mem_storage,
+                        &mut scratch,
                         h.dn,
                         h.sn,
                         h.cas,
@@ -2280,11 +2280,7 @@ pub fn opj_dwt_decode_partial_tile(
                         win_hl_x0 as i32,
                         win_hl_x1 as i32,
                     );
-                    let h_row_len = win_tr_x1 - win_tr_x0;
-                    let h_row = core::slice::from_raw_parts(
-                        h.mem.add(win_tr_x0 as usize),
-                        h_row_len as usize,
-                    );
+                    let h_row = &scratch[win_tr_x0 as usize..win_tr_x1 as usize];
                     sa.write(win_tr_x0, j, win_tr_x1, j + 1, h_row, 1, 0, true)
                         .map_err(|_| DwtError::SparseArray)?;
                 }
@@ -2295,7 +2291,7 @@ pub fn opj_dwt_decode_partial_tile(
             while i < win_tr_x1 {
                 let nb_cols = 4.min(win_tr_x1 - i);
                 opj_dwt_interleave_partial_v(
-                    &mut v.mem_storage,
+                    &mut scratch,
                     v.cas,
                     &mut sa,
                     i,
@@ -2307,7 +2303,7 @@ pub fn opj_dwt_decode_partial_tile(
                     win_lh_y1,
                 );
                 opj_dwt_decode_partial_1_parallel(
-                    &mut v.mem_storage,
+                    &mut scratch,
                     nb_cols,
                     v.dn,
                     v.sn,
@@ -2323,8 +2319,8 @@ pub fn opj_dwt_decode_partial_tile(
                 } else {
                     ((v_cols_height - 1) * 4 + nb_cols) as usize
                 };
-                let v_cols =
-                    core::slice::from_raw_parts(v.mem.add((4 * win_tr_y0) as usize), v_cols_len);
+                let start = 4 * win_tr_y0 as usize;
+                let v_cols = &scratch[start..start + v_cols_len];
                 sa.write(i, win_tr_y0, i + nb_cols, win_tr_y1, v_cols, 1, 4, true)
                     .map_err(|_| DwtError::SparseArray)?;
                 i += nb_cols;
@@ -2358,13 +2354,20 @@ pub fn opj_v8dwt_interleave_h(dwt: &mut V8DwtLocal, a: &[f32], width: u32, remai
     // `dwt.wavelet` is a codec-owned scratch buffer accessed via raw pointer
     // (its length is guaranteed by construction); `a` is now a checked slice.
     let dwt: *mut V8DwtLocal = dwt;
-    let mut a = a;
     unsafe {
-        let mut bi = (*dwt).wavelet.add((*dwt).cas as usize) as *mut f32;
-        let mut x0 = (*dwt).win_l_x0;
-        let mut x1 = (*dwt).win_l_x1;
-
-        for _ in 0..2 {
+        // Select each subband from the original slice. On odd widths the
+        // low-pass band has one more sample than the high-pass band.
+        let cas = (*dwt).cas as usize;
+        for (parity, a, x0, x1) in [
+            (cas, a, (*dwt).win_l_x0, (*dwt).win_l_x1),
+            (
+                1 - cas,
+                &a[(*dwt).sn as usize..],
+                (*dwt).win_h_x0,
+                (*dwt).win_h_x1,
+            ),
+        ] {
+            let bi = (*dwt).wavelet.add(parity) as *mut f32;
             if remaining_height >= NB_ELTS_V8 as u32 {
                 // Fast path: exactly NB_ELTS_V8 (=8) rows, the common case. This
                 // is an 8x8 transpose (strided column loads -> contiguous
@@ -2412,10 +2415,6 @@ pub fn opj_v8dwt_interleave_h(dwt: &mut V8DwtLocal, a: &[f32], width: u32, remai
                     i += 1;
                 }
             }
-            bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize) as *mut f32;
-            a = &a[(*dwt).sn as usize..];
-            x0 = (*dwt).win_h_x0;
-            x1 = (*dwt).win_h_x1;
         }
     }
 }
@@ -3196,24 +3195,24 @@ pub fn opj_dwt_decode_partial_97(
 
             let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
                 (
-                    2 * win_ll_x0.min(2 * win_hl_x0 + 1),
-                    (2 * win_ll_x1.max(2 * win_hl_x1 + 1)).min(rw),
+                    (2 * win_ll_x0).min(2 * win_hl_x0 + 1),
+                    ((2 * win_ll_x1).max(2 * win_hl_x1 + 1)).min(rw),
                 )
             } else {
                 (
-                    2 * win_hl_x0.min(2 * win_ll_x0 + 1),
-                    (2 * win_hl_x1.max(2 * win_ll_x1 + 1)).min(rw),
+                    (2 * win_hl_x0).min(2 * win_ll_x0 + 1),
+                    ((2 * win_hl_x1).max(2 * win_ll_x1 + 1)).min(rw),
                 )
             };
             let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
                 (
-                    2 * win_ll_y0.min(2 * win_lh_y0 + 1),
-                    (2 * win_ll_y1.max(2 * win_lh_y1 + 1)).min(rh),
+                    (2 * win_ll_y0).min(2 * win_lh_y0 + 1),
+                    ((2 * win_ll_y1).max(2 * win_lh_y1 + 1)).min(rh),
                 )
             } else {
                 (
-                    2 * win_lh_y0.min(2 * win_ll_y0 + 1),
-                    (2 * win_lh_y1.max(2 * win_ll_y1 + 1)).min(rh),
+                    (2 * win_lh_y0).min(2 * win_ll_y0 + 1),
+                    ((2 * win_lh_y1).max(2 * win_ll_y1 + 1)).min(rh),
                 )
             };
 

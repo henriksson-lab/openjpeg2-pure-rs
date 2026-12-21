@@ -1,6 +1,6 @@
 [package]
 name = "openjpeg2-pure-rs"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "BSD-2-Clause"
 description = "Pure Rust translation of OpenJPEG libopenjp2: JPEG 2000 and HTJ2K decoding and encoding, with no C dependencies."

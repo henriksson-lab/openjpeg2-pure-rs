@@ -490,8 +490,17 @@ impl Decoder {
     /// Decode a complete in-memory codestream borrowed from the caller into
     /// component planes.
     pub fn decode_slice(&mut self, data: &[u8]) -> Result<Image, Error> {
+        self.decode_reduced_slice(data, 0)
+    }
+
+    /// Decode after discarding the highest `reduce` wavelet levels.
+    /// Image bounds and origin are expressed on the reduced reference grid.
+    /// The codestream must contain at least `reduce + 1` resolutions.
+    pub fn decode_reduced_slice(&mut self, data: &[u8], reduce: u32) -> Result<Image, Error> {
+        let scale = 1u32.checked_shl(reduce).ok_or(Error::DimensionMismatch)?;
         let mut parameters = openjpeg::opj_dparameters::default();
         openjpeg::opj_set_default_decoder_parameters(&mut parameters);
+        parameters.cp_reduce = reduce;
         openjpeg::opj_setup_decoder(&mut self.codec, &parameters)?;
         if self.num_threads != 0 {
             openjpeg::opj_codec_set_threads(&mut self.codec, self.num_threads)?;
@@ -500,8 +509,17 @@ impl Decoder {
         let mut stream = ReadOnlyCursor::new(data);
         let mut image =
             openjpeg::opj_read_header(&mut stream, &mut self.codec)?.ok_or(Error::NoImage)?;
+        if reduce != 0 {
+            // Recompute component bounds from both endpoints. Rounding just
+            // the span adds a spurious row or column for shifted origins.
+            openjpeg::opj_set_decode_area(&mut self.codec, &mut image, 0, 0, 0, 0)?;
+        }
         openjpeg::opj_decode(&mut self.codec, &mut stream, &mut image)?;
         openjpeg::opj_end_decompress(&mut self.codec, &mut stream)?;
+        image.x0 = image.x0.div_ceil(scale);
+        image.y0 = image.y0.div_ceil(scale);
+        image.x1 = image.x1.div_ceil(scale);
+        image.y1 = image.y1.div_ceil(scale);
         Ok(Image::from_opj(*image))
     }
 
@@ -1161,8 +1179,52 @@ mod packed_api_tests {
 
     #[test]
     fn decode_region_slice_matches_full_decode_crop() {
-        let width = 16;
-        let height = 12;
+        for levels in [1, 2, 3, 4] {
+            for irreversible in [false, true] {
+                check_region(levels, irreversible);
+            }
+        }
+    }
+
+    #[test]
+    fn native_resolution_uses_wavelet_samples_and_rounded_bounds() {
+        let pixels = (0..17 * 13).map(|i| (i % 2) * 200).collect();
+        let image = Image::new(
+            17,
+            13,
+            ColorSpace::Greyscale,
+            vec![ImageComponent::new(17, 13, 8, false, pixels).unwrap()],
+        )
+        .unwrap();
+        let data = Encoder::encode(
+            &image,
+            &EncodeOptions {
+                format: Format::J2k,
+                num_resolutions: Some(3),
+                irreversible: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for (reduce, w, h) in [(1, 9, 7), (2, 5, 4)] {
+            let im = Decoder::new(Format::J2k)
+                .unwrap()
+                .decode_reduced_slice(&data, reduce)
+                .unwrap();
+            assert_eq!((im.width, im.height), (w, h));
+            let c = &im.components[0];
+            assert_eq!((c.width, c.height), (w, h));
+            assert_eq!(c.data, vec![100; (w * h) as usize]);
+        }
+        assert!(Decoder::new(Format::J2k)
+            .unwrap()
+            .decode_reduced_slice(&data, 32)
+            .is_err());
+    }
+
+    fn check_region(levels: i32, irreversible: bool) {
+        let width = 65;
+        let height = 49;
         let pixels: Vec<i32> = (0..(width * height)).map(|i| (i % 251) as i32).collect();
         let image = Image::new(
             width,
@@ -1175,7 +1237,8 @@ mod packed_api_tests {
             &image,
             &EncodeOptions {
                 format: Format::J2k,
-                num_resolutions: Some(1),
+                num_resolutions: Some(levels),
+                irreversible,
                 ..Default::default()
             },
         )
@@ -1185,20 +1248,27 @@ mod packed_api_tests {
             .unwrap()
             .decode_slice(&encoded)
             .unwrap();
-        let region = Decoder::new(Format::J2k)
-            .unwrap()
-            .decode_region_slice(&encoded, 3, 2, 7, 5)
-            .unwrap();
-
-        assert_eq!(region.width, 7);
-        assert_eq!(region.height, 5);
-        let full_component = &full.components[0];
-        let mut expected = Vec::new();
-        for row in 2..7 {
-            let start = row * width as usize + 3;
-            expected.extend_from_slice(&full_component.data[start..start + 7]);
+        for (x, y, w, h) in [
+            (0, 0, 1, 1),
+            (3, 2, 7, 5),
+            (24, 21, 17, 15),
+            (63, 45, 2, 4),
+            (64, 48, 1, 1),
+        ] {
+            let region = Decoder::new(Format::J2k)
+                .unwrap()
+                .decode_region_slice(&encoded, x, y, w, h)
+                .unwrap();
+            assert_eq!((region.width, region.height), (w, h));
+            for row in 0..h {
+                let start = ((y + row) * width + x) as usize;
+                assert_eq!(
+                    &region.components[0].data[(row * w) as usize..((row + 1) * w) as usize],
+                    &full.components[0].data[start..start + w as usize],
+                    "levels={levels}, irreversible={irreversible}, rect={x},{y},{w},{h}, row={row}"
+                );
+            }
         }
-        assert_eq!(region.components[0].data, expected);
     }
 
     // --- convert::ycbcr_to_rgb8_in_place ---
