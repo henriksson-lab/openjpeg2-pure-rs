@@ -91,31 +91,79 @@ pub fn opj_mct_getnorm(compno: u32) -> f64 {
     OPJ_MCT_NORMS[compno as usize]
 }
 
+/// ICT coefficients (C `opj_mct_encode_real`).
+const YR: f32 = 0.299;
+const YG: f32 = 0.587;
+const YB: f32 = 0.114;
+const UR: f32 = -0.16875;
+const UG: f32 = -0.331260;
+const UB: f32 = 0.5;
+const VR: f32 = 0.5;
+const VG: f32 = -0.41869;
+const VB: f32 = -0.08131;
+
 /// Original C function: `opj_mct_encode_real` (openjpeg/src/lib/openjp2/mct.c:212).
 ///
-/// The SSE kernel keeps the exact scalar operation order (`((r*YR)+(g*YG))+(b*YB)`,
-/// no FMA contraction), so it is bit-identical to the scalar path.
+/// Bit-exact with the reference build. OpenJPEG's CMake adds `-ffast-math`
+/// to Release builds, and GCC then reassociates the three-term sums, so the
+/// effective evaluation order is not the one written in mct.c and differs
+/// between the C function's SSE body (whole groups of 8 samples, counted
+/// from the start of the call) and its scalar tail (the last `n % 8`):
+///
+/// - body: `y = (g*YG + b*YB) + r*YR`, same shape for `u` and `v`;
+/// - tail: `y = (r*YR + g*YG) + b*YB`, `u = (r*UR + b*UB) + g*UG`,
+///   `v = (g*VG + b*VB) + r*VR`.
+///
+/// The source order (`((r*YR)+(g*YG))+(b*YB)`) differs from it in the last
+/// bit of many samples, which changes the distortion estimates driving rate
+/// allocation (and occasionally a quantized coefficient). Callers must pass
+/// the whole tile-component in one call, as C does, for the body/tail split
+/// to line up.
 pub fn opj_mct_encode_real(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
     let (c0, c1, c2) = common3(c0, c1, c2);
+    let body = c0.len() & !7;
+    let (b0, t0) = c0.split_at_mut(body);
+    let (b1, t1) = c1.split_at_mut(body);
+    let (b2, t2) = c2.split_at_mut(body);
+    mct_encode_real_body(b0, b1, b2);
+    mct_encode_real_tail(t0, t1, t2);
+}
+
+fn mct_encode_real_body(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     if std::is_x86_feature_detected!("sse") {
-        // Safety: sse confirmed present.
+        // Safety: sse confirmed present; the three slices have equal length
+        // (`common3` + equal split points).
         unsafe { x86_simd::mct_encode_real_sse(c0, c1, c2) };
         return;
     }
-    mct_encode_real_scalar(c0, c1, c2);
+    mct_encode_real_body_scalar(c0, c1, c2);
 }
 
-fn mct_encode_real_scalar(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
+fn mct_encode_real_body_scalar(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
     for ((r, g), b) in c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut()) {
         let (rr, gg, bb) = (*r, *g, *b);
-        *r = 0.299f32 * rr + 0.587f32 * gg + 0.114f32 * bb;
-        *g = -0.16875f32 * rr - 0.331260f32 * gg + 0.5f32 * bb;
-        *b = 0.5f32 * rr - 0.41869f32 * gg - 0.08131f32 * bb;
+        *r = (gg * YG + bb * YB) + rr * YR;
+        *g = (gg * UG + bb * UB) + rr * UR;
+        *b = (gg * VG + bb * VB) + rr * VR;
+    }
+}
+
+fn mct_encode_real_tail(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
+    for ((r, g), b) in c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut()) {
+        let (rr, gg, bb) = (*r, *g, *b);
+        *r = (rr * YR + gg * YG) + bb * YB;
+        *g = (rr * UR + bb * UB) + gg * UG;
+        *b = (gg * VG + bb * VB) + rr * VR;
     }
 }
 
 /// Original C function: `opj_mct_decode_real` (openjpeg/src/lib/openjp2/mct.c:282).
+///
+/// Bit-exact with the reference build: with `-ffast-math` (see
+/// [`opj_mct_encode_real`]) GCC evaluates the green term of both the SSE body
+/// and the scalar tail as `y - (u*0.34413 + v*0.71414)` instead of the
+/// source's `(y - u*0.34413) - v*0.71414`.
 pub fn opj_mct_decode_real(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
     let (c0, c1, c2) = common3(c0, c1, c2);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
@@ -131,7 +179,7 @@ fn mct_decode_real_scalar(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
     for ((y, u), v) in c0.iter_mut().zip(c1.iter_mut()).zip(c2.iter_mut()) {
         let (yy, uu, vv) = (*y, *u, *v);
         *y = yy + (vv * 1.402f32);
-        *u = yy - (uu * 0.34413f32) - (vv * 0.71414f32);
+        *u = yy - ((uu * 0.34413f32) + (vv * 0.71414f32));
         *v = yy + (uu * 1.772f32);
     }
 }
@@ -372,6 +420,40 @@ mod tests {
         assert_eq!((c0[0], c1[0], c2[0]), (150, 50, -50));
     }
 
+    /// Pins the irreversible MCT to the reference C build (OpenJPEG 2.5.2,
+    /// Release / `-ffast-math`, x86-64): hash of the f32 bit patterns after
+    /// one 1003-sample call (125 SSE groups of 8 + a 3-sample scalar tail),
+    /// computed with the same generator and hash in C.
+    #[test]
+    fn irreversible_mct_matches_reference_build() {
+        for (decode, want) in [(false, 2497252387u32), (true, 2961716367)] {
+            let n = 1003;
+            let (mut a, mut b, mut c) = (vec![0f32; n], vec![0f32; n], vec![0f32; n]);
+            let mut s: u32 = 12345;
+            let mut next = |scale: f32| {
+                s = s.wrapping_mul(1103515245).wrapping_add(12345);
+                ((s >> 16) as i32 % 4096 - 2048) as f32 * scale
+            };
+            for i in 0..n {
+                a[i] = next(0.37);
+                b[i] = next(0.53);
+                c[i] = next(0.71);
+            }
+            if decode {
+                opj_mct_decode_real(&mut a, &mut b, &mut c);
+            } else {
+                opj_mct_encode_real(&mut a, &mut b, &mut c);
+            }
+            let mut h: u32 = 0;
+            for i in 0..n {
+                for v in [a[i], b[i], c[i]] {
+                    h = h.wrapping_mul(31).wrapping_add(v.to_bits());
+                }
+            }
+            assert_eq!(h, want, "decode={decode}");
+        }
+    }
+
     #[test]
     fn irreversible_mct_round_trips_approximately() {
         // The float YCbCr transform is only approximately invertible.
@@ -495,7 +577,9 @@ mod x86_simd {
         }
     }
 
-    /// Forward irreversible MCT (ICT). Original: `opj_mct_encode_real` SSE path.
+    /// Forward irreversible MCT (ICT), body order of the reference build (see
+    /// `opj_mct_encode_real`): `(g*G + b*B) + r*R` for all three outputs.
+    /// Original: `opj_mct_encode_real` SSE path.
     ///
     /// # Safety
     ///
@@ -503,17 +587,10 @@ mod x86_simd {
     /// `c0.len()` (the kernel processes `c0.len()` samples of each, unchecked).
     #[target_feature(enable = "sse")]
     pub unsafe fn mct_encode_real_sse(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
-        let (yr, yg, yb) = (_mm_set1_ps(0.299), _mm_set1_ps(0.587), _mm_set1_ps(0.114));
-        let (ur, ug, ub) = (
-            _mm_set1_ps(-0.16875),
-            _mm_set1_ps(-0.331260),
-            _mm_set1_ps(0.5),
-        );
-        let (vr, vg, vb) = (
-            _mm_set1_ps(0.5),
-            _mm_set1_ps(-0.41869),
-            _mm_set1_ps(-0.08131),
-        );
+        use super::{UB, UG, UR, VB, VG, VR, YB, YG, YR};
+        let (yr, yg, yb) = (_mm_set1_ps(YR), _mm_set1_ps(YG), _mm_set1_ps(YB));
+        let (ur, ug, ub) = (_mm_set1_ps(UR), _mm_set1_ps(UG), _mm_set1_ps(UB));
+        let (vr, vg, vb) = (_mm_set1_ps(VR), _mm_set1_ps(VG), _mm_set1_ps(VB));
         let len = c0.len();
         let n4 = len & !3;
         let (p0, p1, p2) = (c0.as_mut_ptr(), c1.as_mut_ptr(), c2.as_mut_ptr());
@@ -524,16 +601,16 @@ mod x86_simd {
                 let g = _mm_loadu_ps(p1.add(i));
                 let b = _mm_loadu_ps(p2.add(i));
                 let y = _mm_add_ps(
-                    _mm_add_ps(_mm_mul_ps(r, yr), _mm_mul_ps(g, yg)),
-                    _mm_mul_ps(b, yb),
+                    _mm_add_ps(_mm_mul_ps(g, yg), _mm_mul_ps(b, yb)),
+                    _mm_mul_ps(r, yr),
                 );
                 let u = _mm_add_ps(
-                    _mm_add_ps(_mm_mul_ps(r, ur), _mm_mul_ps(g, ug)),
-                    _mm_mul_ps(b, ub),
+                    _mm_add_ps(_mm_mul_ps(g, ug), _mm_mul_ps(b, ub)),
+                    _mm_mul_ps(r, ur),
                 );
                 let v = _mm_add_ps(
-                    _mm_add_ps(_mm_mul_ps(r, vr), _mm_mul_ps(g, vg)),
-                    _mm_mul_ps(b, vb),
+                    _mm_add_ps(_mm_mul_ps(g, vg), _mm_mul_ps(b, vb)),
+                    _mm_mul_ps(r, vr),
                 );
                 _mm_storeu_ps(p0.add(i), y);
                 _mm_storeu_ps(p1.add(i), u);
@@ -543,9 +620,9 @@ mod x86_simd {
         }
         while i < len {
             let (r, g, b) = (c0[i], c1[i], c2[i]);
-            c0[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-            c1[i] = -0.16875 * r - 0.331260 * g + 0.5 * b;
-            c2[i] = 0.5 * r - 0.41869 * g - 0.08131 * b;
+            c0[i] = (g * YG + b * YB) + r * YR;
+            c1[i] = (g * UG + b * UB) + r * UR;
+            c2[i] = (g * VG + b * VB) + r * VR;
             i += 1;
         }
     }
@@ -574,7 +651,7 @@ mod x86_simd {
                 let u = _mm_loadu_ps(p1.add(i));
                 let v = _mm_loadu_ps(p2.add(i));
                 let r = _mm_add_ps(y, _mm_mul_ps(v, vrv));
-                let g = _mm_sub_ps(_mm_sub_ps(y, _mm_mul_ps(u, vgu)), _mm_mul_ps(v, vgv));
+                let g = _mm_sub_ps(y, _mm_add_ps(_mm_mul_ps(u, vgu), _mm_mul_ps(v, vgv)));
                 let b = _mm_add_ps(y, _mm_mul_ps(u, vbu));
                 _mm_storeu_ps(p0.add(i), r);
                 _mm_storeu_ps(p1.add(i), g);
@@ -585,7 +662,7 @@ mod x86_simd {
         while i < len {
             let (y, u, v) = (c0[i], c1[i], c2[i]);
             c0[i] = y + (v * 1.402);
-            c1[i] = y - (u * 0.34413) - (v * 0.71414);
+            c1[i] = y - ((u * 0.34413) + (v * 0.71414));
             c2[i] = y + (u * 1.772);
             i += 1;
         }
@@ -647,8 +724,8 @@ mod simd_tests {
             for (name, f_scalar, f_simd) in [
                 (
                     "encode_real",
-                    mct_encode_real_scalar as fn(&mut [f32], &mut [f32], &mut [f32]),
-                    opj_mct_encode_real as fn(&mut [f32], &mut [f32], &mut [f32]),
+                    mct_encode_real_body_scalar as fn(&mut [f32], &mut [f32], &mut [f32]),
+                    mct_encode_real_body as fn(&mut [f32], &mut [f32], &mut [f32]),
                 ),
                 ("decode_real", mct_decode_real_scalar, opj_mct_decode_real),
             ] {

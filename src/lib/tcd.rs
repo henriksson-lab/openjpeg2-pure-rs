@@ -716,7 +716,6 @@ impl opj_tcd {
         let mut min = f64::MAX;
         let mut max = 0.0f64;
         let mut cumdisto = [0.0f64; 100];
-        let k = 1.0f64;
         let mut max_se = 0.0f64;
 
         // Phase 1: gather min/max R-D slope and pixel counts via safe storage
@@ -835,8 +834,15 @@ impl opj_tcd {
                 .as_deref()
                 .unwrap()
                 .distotile;
-            let distotarget =
-                distotile - ((k * max_se) / 10.0f64.powf(distoratio[layno as usize] as f64 / 10.0));
+            // C source: `distotile - (K * maxSE) / pow(10.0f, distoratio[layno] / 10)`.
+            // The reference build (Release, `-ffast-math`) compiles this as
+            // `distotile - maxSE * exp(-(double)(distoratio * 0.1f) * ln 10)`
+            // (K == 1 folded away); evaluate exactly that so the fixed-quality
+            // thresholds, and hence the output, are bit-identical.
+            let distotarget = distotile
+                - max_se
+                    * (-f64::from(distoratio[layno as usize] * 0.1f32) * core::f64::consts::LN_10)
+                        .exp();
 
             let is_rd = alloc_strategy == j2k::QualityLayerAllocationStrategy::RateDistortionRatio;
             let is_fd = alloc_strategy == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio;
@@ -3763,3 +3769,4 @@ mod hardening_tests {
         assert_eq!(e.data_size, 74);
     }
 }
+
