@@ -89,6 +89,9 @@ const OPJ_J2K_MAXRLVLS: u32 = 33;
 const OPJ_J2K_MAXBANDS: u32 = 97;
 const OPJ_J2K_DEFAULT_HEADER_SIZE: usize = 1000;
 const J2K_MAX_POCS: u32 = 32;
+/// Upper bound on (number of tiles x number of components) accepted from a
+/// SIZ marker; see `opj_j2k_read_siz`.
+const OPJ_J2K_MAX_TILE_COMPONENTS: u64 = 1 << 22;
 const OPJ_COMP_PARAM_DEFAULT_CBLOCKW: i32 = 64;
 const OPJ_COMP_PARAM_DEFAULT_CBLOCKH: i32 = 64;
 const OPJ_COMP_PARAM_DEFAULT_NUMRESOLUTION: i32 = 6;
@@ -1086,8 +1089,12 @@ pub fn opj_j2k_check_poc_val(
 /// Original C function: `opj_j2k_get_num_tp` (openjpeg/src/lib/openjp2/j2k.c:1749).
 pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
     let mut tpnum = 1u32;
-    let tcp = &cp.tcps_storage[tileno as usize];
-    let l_current_poc = &tcp.pocs[pino as usize];
+    let Some(tcp) = cp.tcps_storage.get(tileno as usize) else {
+        return 0;
+    };
+    let Some(l_current_poc) = tcp.pocs.get(pino as usize) else {
+        return 0;
+    };
     let prog = opj_j2k_convert_progression_order(tcp.prg);
     let (comp_e, res_e, prc_e, lay_e) = (
         l_current_poc.comp_e,
@@ -1099,7 +1106,8 @@ pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
     if cp.m_specific_param.m_enc.m_tp_on {
         let prog = prog.as_bytes();
         let mut i = 0usize;
-        while i < 4 {
+        // An unknown progression order maps to "" (C asserts strlen > 0).
+        while i < prog.len().min(4) {
             let prog_ch = prog[i];
             match prog_ch {
                 b'C' => tpnum = tpnum.wrapping_mul(comp_e),
@@ -1314,7 +1322,9 @@ pub fn opj_j2k_read_siz(
     let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
     offset += 2;
 
-    if l_tmp < 16385 {
+    // Csiz must be in 1..=16384 (ISO 15444-1 A.5.1). Zero components would
+    // leave every per-component table empty and is rejected here.
+    if l_tmp != 0 && l_tmp < 16385 {
         l_image.numcomps = l_tmp;
     } else {
         p_manager.emit(
@@ -1432,17 +1442,37 @@ pub fn opj_j2k_read_siz(
         p_manager.emit(event::EventKind::Error, "Invalid number of tiles");
         return 0;
     }
-    let l_nb_tiles = l_cp.tw.wrapping_mul(l_cp.th);
+    let l_nb_tiles = l_cp.tw * l_cp.th;
+
+    // Every tile carries a full set of per-component coding parameters
+    // (~1.2 KiB each). Bound tiles x components so a tiny SIZ cannot request
+    // terabytes of parameter tables (C relies on lazily committed calloc).
+    if u64::from(l_nb_tiles) * u64::from(l_image.numcomps) > OPJ_J2K_MAX_TILE_COMPONENTS {
+        p_manager.emit(
+            event::EventKind::Error,
+            "Error with SIZ marker: number of tiles x number of components is too large",
+        );
+        return 0;
+    }
 
     if p_j2k.m_specific_param.m_decoder.m_discard_tiles {
-        p_j2k.m_specific_param.m_decoder.m_start_tile_x =
-            (p_j2k.m_specific_param.m_decoder.m_start_tile_x - l_cp.tx0) / l_cp.tdx;
-        p_j2k.m_specific_param.m_decoder.m_start_tile_y =
-            (p_j2k.m_specific_param.m_decoder.m_start_tile_y - l_cp.ty0) / l_cp.tdy;
-        p_j2k.m_specific_param.m_decoder.m_end_tile_x =
-            (p_j2k.m_specific_param.m_decoder.m_end_tile_x - l_cp.tx0).div_ceil(l_cp.tdx);
-        p_j2k.m_specific_param.m_decoder.m_end_tile_y =
-            (p_j2k.m_specific_param.m_decoder.m_end_tile_y - l_cp.ty0).div_ceil(l_cp.tdy);
+        // C unsigned arithmetic (wraps); clamp to the tile grid afterwards so a
+        // stale decode area cannot index past the tile table.
+        let decoder = &mut p_j2k.m_specific_param.m_decoder;
+        decoder.m_start_tile_x =
+            (decoder.m_start_tile_x.wrapping_sub(l_cp.tx0) / l_cp.tdx).min(l_cp.tw);
+        decoder.m_start_tile_y =
+            (decoder.m_start_tile_y.wrapping_sub(l_cp.ty0) / l_cp.tdy).min(l_cp.th);
+        decoder.m_end_tile_x = decoder
+            .m_end_tile_x
+            .wrapping_sub(l_cp.tx0)
+            .div_ceil(l_cp.tdx)
+            .min(l_cp.tw);
+        decoder.m_end_tile_y = decoder
+            .m_end_tile_y
+            .wrapping_sub(l_cp.ty0)
+            .div_ceil(l_cp.tdy)
+            .min(l_cp.th);
     } else {
         p_j2k.m_specific_param.m_decoder.m_start_tile_x = 0;
         p_j2k.m_specific_param.m_decoder.m_start_tile_y = 0;
@@ -7519,6 +7549,30 @@ impl opj_j2k {
     }
 }
 
+/// Fallibly allocate a zero-initialised `Vec<i32>` of `len` elements.
+///
+/// Returns `None` instead of aborting the process when the allocation cannot
+/// be satisfied (sizes here derive from untrusted header values). Uses
+/// `alloc_zeroed` so large, mostly untouched buffers stay lazily committed,
+/// like C's `calloc`.
+fn opj_j2k_try_alloc_zeroed_i32(len: usize) -> Option<Vec<i32>> {
+    if len == 0 {
+        return Some(Vec::new());
+    }
+    let layout = std::alloc::Layout::array::<i32>(len).ok()?;
+    // SAFETY: `layout` has non-zero size (len > 0). The returned pointer, if
+    // non-null, is an allocation from the global allocator with exactly this
+    // layout, so `Vec::from_raw_parts` with length == capacity == `len` is
+    // valid; all-zero bytes are a valid `i32`, so every element is initialised.
+    unsafe {
+        let ptr = std::alloc::alloc_zeroed(layout) as *mut i32;
+        if ptr.is_null() {
+            return None;
+        }
+        Some(Vec::from_raw_parts(ptr, len, len))
+    }
+}
+
 /// Original C function: `opj_j2k_update_image_data` (openjpeg/src/lib/openjp2/j2k.c:10213).
 pub fn opj_j2k_update_image_data(
     p_tcd: &mut tcd::opj_tcd,
@@ -7712,7 +7766,12 @@ pub fn opj_j2k_update_image_data(
             {
                 return false;
             }
-            l_img_comp_dest.data_storage = vec![0; dest_w * l_height];
+            // Sized from untrusted SIZ dimensions: allocate fallibly so an
+            // absurd image size fails the decode instead of aborting.
+            let Some(storage) = opj_j2k_try_alloc_zeroed_i32(dest_w * l_height) else {
+                return false;
+            };
+            l_img_comp_dest.data_storage = storage;
         }
 
         if l_height_dest == 0 || l_width_dest == 0 {
@@ -7770,7 +7829,16 @@ pub fn opj_j2k_update_image_dimensions(
             return false;
         }
 
-        let l_img_comp = &mut p_image.comps_storage[it_comp];
+        let Some(l_img_comp) = p_image.comps_storage.get_mut(it_comp) else {
+            return false;
+        };
+        if l_img_comp.dx == 0 || l_img_comp.dy == 0 || l_img_comp.factor >= 32 {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid component sub-sampling or reduction factor",
+            );
+            return false;
+        }
         l_img_comp.x0 = x0.div_ceil(l_img_comp.dx);
         l_img_comp.y0 = y0.div_ceil(l_img_comp.dy);
         let l_comp_x1 =
@@ -7864,15 +7932,22 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
-            let l_cp = &mut p_j2k.m_cp as *mut opj_cp;
-            let l_image =
-                p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
-            let p_image = p_image as *mut openjpeg::opj_image;
+        {
+            let l_cp = &p_j2k.m_cp;
+            let Some(l_image) = p_j2k.m_private_image_storage.as_deref() else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Need to decode the main header before begin to decode the remaining codestream.",
+                );
+                return false;
+            };
 
-            if p_j2k.m_cp.tw == 1
-                && p_j2k.m_cp.th == 1
-                && !((*p_j2k.m_cp.tcps.cast::<opj_tcp>()).m_data).is_null()
+            if l_cp.tw == 1
+                && l_cp.th == 1
+                && l_cp
+                    .tcps_storage
+                    .first()
+                    .is_some_and(|tcp| !tcp.m_data.is_null())
             {
             } else if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_TPHSOT {
                 p_manager.emit(
@@ -7882,10 +7957,10 @@ impl opj_j2k {
                 return false;
             }
 
-            let comps = &mut (*p_image).comps_storage;
+            let comps = &mut p_image.comps_storage;
             let mut it_comp = 0;
             while it_comp < comps.len() as u32 {
-                comps[it_comp as usize].factor = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
+                comps[it_comp as usize].factor = l_cp.m_specific_param.m_dec.m_reduce;
                 it_comp += 1;
             }
 
@@ -7899,15 +7974,15 @@ impl opj_j2k {
 
                 decoder.m_start_tile_x = 0;
                 decoder.m_start_tile_y = 0;
-                decoder.m_end_tile_x = (*l_cp).tw;
-                decoder.m_end_tile_y = (*l_cp).th;
+                decoder.m_end_tile_x = l_cp.tw;
+                decoder.m_end_tile_y = l_cp.th;
 
-                (*p_image).x0 = (*l_image).x0;
-                (*p_image).y0 = (*l_image).y0;
-                (*p_image).x1 = (*l_image).x1;
-                (*p_image).y1 = (*l_image).y1;
+                p_image.x0 = l_image.x0;
+                p_image.y0 = l_image.y0;
+                p_image.x1 = l_image.x1;
+                p_image.y1 = l_image.y1;
 
-                return opj_j2k_update_image_dimensions(&mut *p_image, p_manager);
+                return opj_j2k_update_image_dimensions(p_image, p_manager);
             }
 
             if p_start_x < 0 {
@@ -7916,23 +7991,23 @@ impl opj_j2k {
                     "Left position of the decoded area should be >= 0.",
                 );
                 return false;
-            } else if p_start_x as u32 > (*l_image).x1 {
+            } else if p_start_x as u32 > l_image.x1 {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Left position of the decoded area is outside the image area.",
                 );
                 return false;
-            } else if (p_start_x as u32) < (*l_image).x0 {
+            } else if (p_start_x as u32) < l_image.x0 {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "Left position of the decoded area is outside the image area.",
                 );
                 decoder.m_start_tile_x = 0;
-                (*p_image).x0 = (*l_image).x0;
+                p_image.x0 = l_image.x0;
             } else {
                 decoder.m_start_tile_x =
-                    ((p_start_x as u32).wrapping_sub((*l_cp).tx0)) / (*l_cp).tdx;
-                (*p_image).x0 = p_start_x as u32;
+                    ((p_start_x as u32).wrapping_sub(l_cp.tx0)) / l_cp.tdx;
+                p_image.x0 = p_start_x as u32;
             }
 
             if p_start_y < 0 {
@@ -7941,23 +8016,23 @@ impl opj_j2k {
                     "Up position of the decoded area should be >= 0.",
                 );
                 return false;
-            } else if p_start_y as u32 > (*l_image).y1 {
+            } else if p_start_y as u32 > l_image.y1 {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Up position of the decoded area is outside the image area.",
                 );
                 return false;
-            } else if (p_start_y as u32) < (*l_image).y0 {
+            } else if (p_start_y as u32) < l_image.y0 {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "Up position of the decoded area is outside the image area.",
                 );
                 decoder.m_start_tile_y = 0;
-                (*p_image).y0 = (*l_image).y0;
+                p_image.y0 = l_image.y0;
             } else {
                 decoder.m_start_tile_y =
-                    ((p_start_y as u32).wrapping_sub((*l_cp).ty0)) / (*l_cp).tdy;
-                (*p_image).y0 = p_start_y as u32;
+                    ((p_start_y as u32).wrapping_sub(l_cp.ty0)) / l_cp.tdy;
+                p_image.y0 = p_start_y as u32;
             }
 
             if p_end_x <= 0 {
@@ -7966,24 +8041,24 @@ impl opj_j2k {
                     "Right position of the decoded area should be > 0.",
                 );
                 return false;
-            } else if (p_end_x as u32) < (*l_image).x0 {
+            } else if (p_end_x as u32) < l_image.x0 {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Right position of the decoded area is outside the image area.",
                 );
                 return false;
-            } else if p_end_x as u32 > (*l_image).x1 {
+            } else if p_end_x as u32 > l_image.x1 {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "Right position of the decoded area is outside the image area.",
                 );
-                decoder.m_end_tile_x = (*l_cp).tw;
-                (*p_image).x1 = (*l_image).x1;
+                decoder.m_end_tile_x = l_cp.tw;
+                p_image.x1 = l_image.x1;
             } else {
                 decoder.m_end_tile_x = (p_end_x as u32)
-                    .wrapping_sub((*l_cp).tx0)
-                    .div_ceil((*l_cp).tdx);
-                (*p_image).x1 = p_end_x as u32;
+                    .wrapping_sub(l_cp.tx0)
+                    .div_ceil(l_cp.tdx);
+                p_image.x1 = p_end_x as u32;
             }
 
             if p_end_y <= 0 {
@@ -7992,7 +8067,7 @@ impl opj_j2k {
                     "Bottom position of the decoded area should be > 0.",
                 );
                 return false;
-            } else if (p_end_y as u32) < (*l_image).y0 {
+            } else if (p_end_y as u32) < l_image.y0 {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Bottom position of the decoded area is outside the image area.",
@@ -8000,23 +8075,23 @@ impl opj_j2k {
                 return false;
             }
 
-            if p_end_y as u32 > (*l_image).y1 {
+            if p_end_y as u32 > l_image.y1 {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "Bottom position of the decoded area is outside the image area.",
                 );
-                decoder.m_end_tile_y = (*l_cp).th;
-                (*p_image).y1 = (*l_image).y1;
+                decoder.m_end_tile_y = l_cp.th;
+                p_image.y1 = l_image.y1;
             } else {
                 decoder.m_end_tile_y = (p_end_y as u32)
-                    .wrapping_sub((*l_cp).ty0)
-                    .div_ceil((*l_cp).tdy);
-                (*p_image).y1 = p_end_y as u32;
+                    .wrapping_sub(l_cp.ty0)
+                    .div_ceil(l_cp.tdy);
+                p_image.y1 = p_end_y as u32;
             }
 
             decoder.m_discard_tiles = true;
 
-            let ret = opj_j2k_update_image_dimensions(&mut *p_image, p_manager);
+            let ret = opj_j2k_update_image_dimensions(p_image, p_manager);
             if ret {
                 p_manager.emit(event::EventKind::Info, "Setting decoding area");
             }
@@ -8535,6 +8610,11 @@ impl opj_j2k {
         l_tccp.qntsty = l_tmp & 0x1f;
         l_tccp.numgbits = l_tmp >> 5;
         let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+            // One 16-bit step size follows; C reads it before checking the
+            // remaining size (out-of-bounds read), so check first.
+            if *p_header_size < 2 || p_header_data.len() < 3 {
+                return 0;
+            }
             1
         } else {
             let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_NOQNT {
@@ -9519,26 +9599,35 @@ impl opj_j2k {
         p_image: &mut openjpeg::opj_image,
     ) -> bool {
         let p_j2k = self;
-        let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
+        let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode as usize;
         let orig_numcomps = p_image.numcomps as usize;
+        let Some(output) = p_j2k.m_output_image_storage.as_deref_mut() else {
+            return false;
+        };
+        if output.comps_storage.len() < orig_numcomps || p_image.comps_storage.len() < orig_numcomps
+        {
+            return false;
+        }
 
         if numcomps_to_decode > 0 {
             for comp in &mut p_image.comps_storage {
                 comp.data_storage.clear();
             }
 
-            // Copy the requested indices out so the output-image borrow below does
-            // not conflict with the (same-struct) decoder-parameter borrow.
-            let indices: Vec<u32> = p_j2k
+            let Some(indices) = p_j2k
                 .m_specific_param
                 .m_decoder
-                .m_comps_indices_to_decode_storage[..numcomps_to_decode as usize]
-                .to_vec();
+                .m_comps_indices_to_decode_storage
+                .get(..numcomps_to_decode)
+            else {
+                return false;
+            };
 
-            let output = p_j2k.m_output_image_storage.as_deref_mut().unwrap();
-            let mut new_components = Vec::with_capacity(numcomps_to_decode as usize);
-            for &src_compno in &indices {
-                let src_comp = &mut output.comps_storage[src_compno as usize];
+            let mut new_components = Vec::with_capacity(numcomps_to_decode);
+            for &src_compno in indices {
+                let Some(src_comp) = output.comps_storage.get_mut(src_compno as usize) else {
+                    return false;
+                };
                 let mut dst_comp = src_comp.clone();
                 dst_comp.resno_decoded = src_comp.resno_decoded;
                 // Move the decoded sample buffer out of the codec's output image
@@ -9547,17 +9636,17 @@ impl opj_j2k {
                 new_components.push(dst_comp);
             }
 
-            for compno in 0..orig_numcomps {
-                output.comps_storage[compno].data_storage.clear();
+            for comp in output.comps_storage[..orig_numcomps].iter_mut() {
+                comp.data_storage.clear();
             }
 
-            p_image.numcomps = numcomps_to_decode;
+            p_image.numcomps = numcomps_to_decode as u32;
             p_image.comps_storage = new_components;
         } else {
-            let output = p_j2k.m_output_image_storage.as_deref_mut().unwrap();
-            for compno in 0..orig_numcomps {
-                let src_comp = &mut output.comps_storage[compno];
-                let dst_comp = &mut p_image.comps_storage[compno];
+            for (src_comp, dst_comp) in output.comps_storage[..orig_numcomps]
+                .iter_mut()
+                .zip(p_image.comps_storage[..orig_numcomps].iter_mut())
+            {
                 dst_comp.resno_decoded = src_comp.resno_decoded;
                 // Move the decoded sample buffer from codec output to caller image.
                 dst_comp.data_storage = core::mem::take(&mut src_comp.data_storage);
@@ -9577,60 +9666,44 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
-            let p_image = p_image as *mut openjpeg::opj_image;
+        let reduce = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
 
-            if p_j2k.m_cp.m_specific_param.m_dec.m_reduce > 0
-                && p_j2k.m_private_image_storage.is_some()
-                && p_j2k.m_private_image_storage.as_deref().unwrap().numcomps > 0
-                && !p_j2k
-                    .m_private_image_storage
-                    .as_deref()
-                    .unwrap()
-                    .comps_storage
-                    .is_empty()
-                && p_j2k
-                    .m_private_image_storage
-                    .as_deref()
-                    .unwrap()
-                    .comps_storage[0]
-                    .factor
-                    == p_j2k.m_cp.m_specific_param.m_dec.m_reduce
-                && (*p_image).numcomps > 0
-                && !(*p_image).comps_storage.is_empty()
-                && (&(*p_image).comps_storage)[0].factor == 0
-                && (&(*p_image).comps_storage)[0].data_storage.is_empty()
-            {
-                let comps = &mut (*p_image).comps_storage;
-                let mut it_comp = 0;
-                while it_comp < comps.len() as u32 {
-                    comps[it_comp as usize].factor = p_j2k.m_cp.m_specific_param.m_dec.m_reduce;
-                    it_comp += 1;
-                }
-                if !opj_j2k_update_image_dimensions(&mut *p_image, p_manager) {
-                    return false;
-                }
+        let private_factor_matches = p_j2k.m_private_image_storage.as_deref().is_some_and(|img| {
+            img.numcomps > 0 && img.comps_storage.first().is_some_and(|c| c.factor == reduce)
+        });
+        if reduce > 0
+            && private_factor_matches
+            && p_image.numcomps > 0
+            && p_image
+                .comps_storage
+                .first()
+                .is_some_and(|c| c.factor == 0 && c.data_storage.is_empty())
+        {
+            for comp in p_image.comps_storage.iter_mut() {
+                comp.factor = reduce;
             }
-
-            if p_j2k.m_output_image_storage.is_none() {
-                p_j2k.m_output_image_storage = Some(image::opj_image_create0());
-            }
-            image::opj_copy_image_header(
-                &*p_image,
-                p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
-            );
-
-            p_j2k.setup_decoding();
-
-            let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
-            let procedure_result = p_j2k.exec(&mut procedure_list, p_stream, p_manager);
-            p_j2k.m_procedure_list = Some(procedure_list);
-            if procedure_result.is_err() {
+            if !opj_j2k_update_image_dimensions(p_image, p_manager) {
                 return false;
             }
-
-            p_j2k.move_data_from_codec_to_output_image(&mut *p_image)
         }
+
+        let output = p_j2k
+            .m_output_image_storage
+            .get_or_insert_with(image::opj_image_create0);
+        image::opj_copy_image_header(p_image, output);
+
+        p_j2k.setup_decoding();
+
+        let Some(mut procedure_list) = p_j2k.m_procedure_list.take() else {
+            return false;
+        };
+        let procedure_result = p_j2k.exec(&mut procedure_list, p_stream, p_manager);
+        p_j2k.m_procedure_list = Some(procedure_list);
+        if procedure_result.is_err() {
+            return false;
+        }
+
+        p_j2k.move_data_from_codec_to_output_image(p_image)
     }
 }
 
@@ -9644,112 +9717,98 @@ impl opj_j2k {
         tile_index: u32,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
-            let private_image =
-                p_j2k.m_private_image_storage.as_deref().unwrap() as *const openjpeg::opj_image;
-            let p_image = p_image as *mut openjpeg::opj_image;
-
-            if (*p_image).numcomps < (*private_image).numcomps {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "Image has less components than codestream.",
-                );
-                return false;
-            }
-
-            if tile_index >= p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "Tile index provided by the user is incorrect.",
-                );
-                return false;
-            }
-
-            let l_tile_x = tile_index % p_j2k.m_cp.tw;
-            let l_tile_y = tile_index / p_j2k.m_cp.tw;
-
-            (*p_image).x0 = l_tile_x
-                .wrapping_mul(p_j2k.m_cp.tdx)
-                .wrapping_add(p_j2k.m_cp.tx0);
-            if (*p_image).x0 < (*private_image).x0 {
-                (*p_image).x0 = (*private_image).x0;
-            }
-            (*p_image).x1 = l_tile_x
-                .wrapping_add(1)
-                .wrapping_mul(p_j2k.m_cp.tdx)
-                .wrapping_add(p_j2k.m_cp.tx0);
-            if (*p_image).x1 > (*private_image).x1 {
-                (*p_image).x1 = (*private_image).x1;
-            }
-
-            (*p_image).y0 = l_tile_y
-                .wrapping_mul(p_j2k.m_cp.tdy)
-                .wrapping_add(p_j2k.m_cp.ty0);
-            if (*p_image).y0 < (*private_image).y0 {
-                (*p_image).y0 = (*private_image).y0;
-            }
-            (*p_image).y1 = l_tile_y
-                .wrapping_add(1)
-                .wrapping_mul(p_j2k.m_cp.tdy)
-                .wrapping_add(p_j2k.m_cp.ty0);
-            if (*p_image).y1 > (*private_image).y1 {
-                (*p_image).y1 = (*private_image).y1;
-            }
-
-            let mut l_img_comp = (*p_image).comps_storage.as_mut_ptr();
-            let private_comps = (*private_image).comps_storage.as_ptr();
-            let mut compno = 0;
-            while compno < (*private_image).numcomps {
-                (*l_img_comp).factor = (*private_comps.add(compno as usize)).factor;
-
-                (*l_img_comp).x0 = (*p_image).x0.div_ceil((*l_img_comp).dx);
-                (*l_img_comp).y0 = (*p_image).y0.div_ceil((*l_img_comp).dy);
-                let l_comp_x1 = ((i64::from((*p_image).x1) + i64::from((*l_img_comp).dx) - 1)
-                    / i64::from((*l_img_comp).dx)) as i32;
-                let l_comp_y1 = ((i64::from((*p_image).y1) + i64::from((*l_img_comp).dy) - 1)
-                    / i64::from((*l_img_comp).dy)) as i32;
-
-                let scale = 1i64 << (*l_img_comp).factor;
-                (*l_img_comp).w = (((i64::from(l_comp_x1) + scale - 1) / scale) as i32
-                    - ((i64::from((*l_img_comp).x0) + scale - 1) / scale) as i32)
-                    as u32;
-                (*l_img_comp).h = (((i64::from(l_comp_y1) + scale - 1) / scale) as i32
-                    - ((i64::from((*l_img_comp).y0) + scale - 1) / scale) as i32)
-                    as u32;
-
-                l_img_comp = l_img_comp.add(1);
-                compno += 1;
-            }
-
-            if (*p_image).numcomps > (*private_image).numcomps {
-                compno = (*private_image).numcomps;
-                while compno < (*p_image).numcomps {
-                    let comp = &mut (&mut (*p_image).comps_storage)[compno as usize];
-                    comp.data_storage.clear();
-                    compno += 1;
-                }
-                (*p_image).numcomps = (*private_image).numcomps;
-            }
-
-            p_j2k.m_output_image_storage = Some(image::opj_image_create0());
-            image::opj_copy_image_header(
-                &*p_image,
-                p_j2k.m_output_image_storage.as_deref_mut().unwrap(),
+        let Some(private_image) = p_j2k.m_private_image_storage.as_deref() else {
+            p_manager.emit(
+                event::EventKind::Error,
+                "opj_read_header() should be called before opj_get_decoded_tile().",
             );
+            return false;
+        };
 
-            p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec = tile_index as i32;
+        if p_image.numcomps < private_image.numcomps
+            || (p_image.comps_storage.len() as u64) < u64::from(private_image.numcomps)
+            || private_image.comps_storage.len() < private_image.numcomps as usize
+        {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Image has less components than codestream.",
+            );
+            return false;
+        }
 
-            p_j2k.setup_decoding_tile();
+        if tile_index >= p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Tile index provided by the user is incorrect.",
+            );
+            return false;
+        }
 
-            let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
-            let procedure_result = p_j2k.exec(&mut procedure_list, p_stream, p_manager);
-            p_j2k.m_procedure_list = Some(procedure_list);
-            if procedure_result.is_err() {
+        let l_tile_x = tile_index % p_j2k.m_cp.tw;
+        let l_tile_y = tile_index / p_j2k.m_cp.tw;
+        let cp = &p_j2k.m_cp;
+
+        // Tile bounds on the reference grid, computed in 64 bits (C relies on
+        // unsigned wraparound) and clamped to the image area.
+        let tx0 = u64::from(cp.tx0) + u64::from(l_tile_x) * u64::from(cp.tdx);
+        let ty0 = u64::from(cp.ty0) + u64::from(l_tile_y) * u64::from(cp.tdy);
+        p_image.x0 = tx0.max(u64::from(private_image.x0)) as u32;
+        p_image.x1 = (tx0 + u64::from(cp.tdx)).min(u64::from(private_image.x1)) as u32;
+        p_image.y0 = ty0.max(u64::from(private_image.y0)) as u32;
+        p_image.y1 = (ty0 + u64::from(cp.tdy)).min(u64::from(private_image.y1)) as u32;
+
+        let numcomps = private_image.numcomps as usize;
+        for (l_img_comp, private_comp) in p_image.comps_storage[..numcomps]
+            .iter_mut()
+            .zip(&private_image.comps_storage[..numcomps])
+        {
+            l_img_comp.factor = private_comp.factor;
+            if l_img_comp.dx == 0 || l_img_comp.dy == 0 || l_img_comp.factor >= 32 {
+                p_manager.emit(event::EventKind::Error, "Invalid image component parameters");
                 return false;
             }
 
-            p_j2k.move_data_from_codec_to_output_image(&mut *p_image)
+            l_img_comp.x0 = p_image.x0.div_ceil(l_img_comp.dx);
+            l_img_comp.y0 = p_image.y0.div_ceil(l_img_comp.dy);
+            let l_comp_x1 = ((i64::from(p_image.x1) + i64::from(l_img_comp.dx) - 1)
+                / i64::from(l_img_comp.dx)) as i32;
+            let l_comp_y1 = ((i64::from(p_image.y1) + i64::from(l_img_comp.dy) - 1)
+                / i64::from(l_img_comp.dy)) as i32;
+
+            let scale = 1i64 << l_img_comp.factor;
+            l_img_comp.w = (((i64::from(l_comp_x1) + scale - 1) / scale) as i32).wrapping_sub(
+                ((i64::from(l_img_comp.x0) + scale - 1) / scale) as i32,
+            ) as u32;
+            l_img_comp.h = (((i64::from(l_comp_y1) + scale - 1) / scale) as i32).wrapping_sub(
+                ((i64::from(l_img_comp.y0) + scale - 1) / scale) as i32,
+            ) as u32;
         }
+
+        if p_image.numcomps > private_image.numcomps {
+            for comp in p_image.comps_storage.iter_mut().skip(numcomps) {
+                comp.data_storage.clear();
+            }
+            p_image.numcomps = private_image.numcomps;
+        }
+
+        let mut output = image::opj_image_create0();
+        image::opj_copy_image_header(p_image, &mut output);
+        p_j2k.m_output_image_storage = Some(output);
+
+        p_j2k.m_specific_param.m_decoder.m_tile_ind_to_dec = tile_index as i32;
+
+        p_j2k.setup_decoding_tile();
+
+        let Some(mut procedure_list) = p_j2k.m_procedure_list.take() else {
+            return false;
+        };
+        let procedure_result = p_j2k.exec(&mut procedure_list, p_stream, p_manager);
+        p_j2k.m_procedure_list = Some(procedure_list);
+        if procedure_result.is_err() {
+            return false;
+        }
+
+        p_j2k.move_data_from_codec_to_output_image(p_image)
     }
 }
 
