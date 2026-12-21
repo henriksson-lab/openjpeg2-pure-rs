@@ -70,7 +70,7 @@ impl PiIterator<'_> {
     /// Emits an event through the borrowed reporter handle.
     ///
     /// Encapsulates the single `manager` dereference so callers need no `unsafe`.
-    fn emit(&self, kind: event::EventKind, message: &str) {
+    pub(crate) fn emit(&self, kind: event::EventKind, message: &str) {
         // Safety: `manager` is built (in the pi constructors) from a live
         // `&mut dyn EventReporter` that outlives this iterator.
         unsafe { &mut *self.manager.as_ptr() }.emit(kind, message);

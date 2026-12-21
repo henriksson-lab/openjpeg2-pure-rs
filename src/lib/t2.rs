@@ -108,11 +108,10 @@ pub fn opj_t2_getnumpasses(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError>
 impl T2<'_> {
     /// Original C function: `opj_t2_encode_packets` (openjpeg/src/lib/openjp2/t2.c:219).
     ///
-    /// # Invariants
-    ///
-    /// `p_t2` must expose live image and coding-parameter pointers. `p_tile`,
-    /// `p_dest`, and any optional codestream/marker-info pointers must be valid for
-    /// the packet encode operation and match the tile layout.
+    /// Writes the packets of tile `p_tile_no` into `p_dest` and returns the
+    /// number of bytes written. `cstr_info`, when given with `index_write`
+    /// set, must carry a legacy tile/packet index array large enough for this
+    /// tile (see [`cstr_packet`]).
     pub fn encode_packets(
         &mut self,
         p_tile_no: u32,
@@ -127,191 +126,176 @@ impl T2<'_> {
         p_t2_mode: T2Mode,
         p_manager: &mut dyn event::EventReporter,
     ) -> Result<u32, T2Error> {
-        unsafe {
-            let mut l_current_data = p_dest.as_mut_ptr();
-            let mut p_max_len = p_dest.len() as u32;
-            let mut data_written = 0;
-            let l_image = self.image as *mut openjpeg::opj_image;
-            let l_cp = self.cp as *mut j2k::opj_cp;
-            if p_tile_no as usize >= (*l_cp).tcps_storage.len() {
+        let l_image: &openjpeg::opj_image = self.image;
+        let l_cp: &mut j2k::opj_cp = self.cp;
+        let tileno = p_tile_no as usize;
+        if tileno >= l_cp.tcps_storage.len() {
+            return Err(T2Error::PacketIterator);
+        }
+        let mut cur = 0usize;
+        let pocno = if l_cp.rsiz == OPJ_PROFILE_CINEMA_4K {
+            2
+        } else {
+            1
+        };
+        let max_comp_size = l_cp.m_specific_param.m_enc.m_max_comp_size;
+        let tp_on = l_cp.m_specific_param.m_enc.m_tp_on;
+        let l_max_comp = if max_comp_size > 0 {
+            l_image.numcomps
+        } else {
+            1
+        };
+        let mut l_pi =
+            pi::opj_pi_initialise_encode(l_image, l_cp, p_tile_no, p_t2_mode, &mut *p_manager)
+                .ok_or(T2Error::PacketIterator)?;
+
+        if p_t2_mode == T2Mode::ThresholdCalculation {
+            for compno in 0..l_max_comp {
+                let mut l_comp_len = 0u32;
+                for poc in 0..pocno {
+                    if poc as usize >= l_pi.len() {
+                        return Err(T2Error::PacketIterator);
+                    }
+                    let l_tp_num = compno;
+                    pi::opj_pi_create_encode(
+                        &mut l_pi[..],
+                        l_cp,
+                        p_tile_no,
+                        poc,
+                        l_tp_num,
+                        p_tp_pos,
+                        p_t2_mode,
+                    );
+                    pi::opj_pi_share_include(&mut l_pi, poc as usize);
+                    let l_current_pi = &mut l_pi[poc as usize];
+                    if l_current_pi.poc.prg == Unknown {
+                        return Err(T2Error::UnknownProgression);
+                    }
+                    let l_tcp = &l_cp.tcps_storage[tileno];
+                    while l_current_pi.next() {
+                        if l_current_pi.layno < p_maxlayers {
+                            let l_nb_bytes = opj_t2_encode_packet(
+                                p_tile_no,
+                                p_tile,
+                                l_tcp,
+                                l_current_pi,
+                                &mut p_dest[cur..],
+                                cstr_info.as_deref_mut(),
+                                p_t2_mode,
+                            )?;
+                            l_comp_len = l_comp_len.wrapping_add(l_nb_bytes);
+                            cur += l_nb_bytes as usize;
+                        }
+                    }
+                    if max_comp_size != 0 && l_comp_len > max_comp_size {
+                        return Err(T2Error::ComponentSizeExceeded);
+                    }
+                }
+            }
+        } else {
+            pi::opj_pi_create_encode(
+                &mut l_pi[..],
+                l_cp,
+                p_tile_no,
+                p_pino,
+                p_tp_num,
+                p_tp_pos,
+                p_t2_mode,
+            );
+
+            if p_pino as usize >= l_pi.len() {
                 return Err(T2Error::PacketIterator);
             }
-            let pocno = if (*l_cp).rsiz == OPJ_PROFILE_CINEMA_4K {
-                2
-            } else {
-                1
-            };
-            let l_enc = &raw const (*l_cp).m_specific_param.m_enc;
-            let l_max_comp = if (*l_enc).m_max_comp_size > 0 {
-                (*l_image).numcomps
-            } else {
-                1
-            };
-            let mut l_pi = match pi::opj_pi_initialise_encode(
-                &*l_image,
-                &mut *l_cp,
-                p_tile_no,
-                p_t2_mode,
-                &mut *p_manager,
-            ) {
-                Some(pi) => pi,
-                None => return Err(T2Error::PacketIterator),
-            };
-            // Derived after `opj_pi_initialise_encode`, which updates the tcp
-            // through `tcps_storage`; later writes (pi::opj_pi_create_encode)
-            // go through the same `tcps` raw pointer.
-            let l_tcp = (*l_cp).tcps.add(p_tile_no as usize);
-            if p_t2_mode == T2Mode::ThresholdCalculation {
-                let mut compno = 0;
-                while compno < l_max_comp {
-                    let mut l_comp_len = 0;
-                    let mut poc = 0;
-                    while poc < pocno {
-                        if poc as usize >= l_pi.len() {
-                            return Err(T2Error::PacketIterator);
-                        }
-                        let l_tp_num = compno;
-                        pi::opj_pi_create_encode(
-                            &mut l_pi[..],
-                            &mut *l_cp,
-                            p_tile_no,
-                            poc,
-                            l_tp_num,
-                            p_tp_pos,
-                            p_t2_mode,
-                        );
-                        pi::opj_pi_share_include(&mut l_pi, poc as usize);
-                        let l_current_pi = &mut l_pi[poc as usize];
+            pi::opj_pi_share_include(&mut l_pi, p_pino as usize);
+            let l_current_pi = &mut l_pi[p_pino as usize];
+            if l_current_pi.poc.prg == Unknown {
+                return Err(T2Error::UnknownProgression);
+            }
 
-                        if l_current_pi.poc.prg == Unknown {
-                            return Err(T2Error::UnknownProgression);
+            if let Some(mi) = p_marker_info.as_deref_mut() {
+                if mi.need_plt {
+                    assert!(mi.packet_count == 0);
+                    assert!(mi.p_packet_size.is_empty());
+                    mi.p_packet_size = vec![
+                        0;
+                        pi::opj_get_encoding_packet_count(l_image, l_cp, p_tile_no)
+                            as usize
+                    ];
+                }
+            }
+
+            let l_tcp = &l_cp.tcps_storage[tileno];
+            while l_current_pi.next() {
+                if l_current_pi.layno < p_maxlayers {
+                    let l_nb_bytes = opj_t2_encode_packet(
+                        p_tile_no,
+                        p_tile,
+                        l_tcp,
+                        l_current_pi,
+                        &mut p_dest[cur..],
+                        cstr_info.as_deref_mut(),
+                        p_t2_mode,
+                    )?;
+                    cur += l_nb_bytes as usize;
+
+                    if let Some(mi) = p_marker_info.as_deref_mut() {
+                        if mi.need_plt {
+                            let Some(slot) = mi.p_packet_size.get_mut(mi.packet_count as usize)
+                            else {
+                                return Err(T2Error::PacketIterator);
+                            };
+                            *slot = l_nb_bytes;
+                            mi.packet_count += 1;
                         }
-                        while l_current_pi.next() {
-                            if l_current_pi.layno < p_maxlayers {
-                                let l_nb_bytes = match opj_t2_encode_packet(
-                                    p_tile_no,
-                                    p_tile,
-                                    &mut *l_tcp,
-                                    l_current_pi,
-                                    core::slice::from_raw_parts_mut(
-                                        l_current_data,
-                                        p_max_len as usize,
-                                    ),
-                                    cstr_info.as_deref_mut(),
-                                    p_t2_mode,
-                                ) {
-                                    Ok(bytes_written) => bytes_written,
-                                    Err(err) => {
-                                        return Err(err);
-                                    }
-                                };
-                                l_comp_len += l_nb_bytes;
-                                l_current_data = l_current_data.add(l_nb_bytes as usize);
-                                p_max_len -= l_nb_bytes;
-                                data_written += l_nb_bytes;
-                            }
-                        }
-                        if (*l_enc).m_max_comp_size != 0 && l_comp_len > (*l_enc).m_max_comp_size {
-                            return Err(T2Error::ComponentSizeExceeded);
-                        }
-                        poc += 1;
                     }
-                    compno += 1;
-                }
-            } else {
-                pi::opj_pi_create_encode(
-                    &mut l_pi[..],
-                    &mut *l_cp,
-                    p_tile_no,
-                    p_pino,
-                    p_tp_num,
-                    p_tp_pos,
-                    p_t2_mode,
-                );
 
-                if p_pino as usize >= l_pi.len() {
-                    return Err(T2Error::PacketIterator);
-                }
-                pi::opj_pi_share_include(&mut l_pi, p_pino as usize);
-                let l_current_pi = &mut l_pi[p_pino as usize];
-                if l_current_pi.poc.prg == Unknown {
-                    return Err(T2Error::UnknownProgression);
-                }
-
-                if let Some(mi) = p_marker_info.as_deref_mut() {
-                    if mi.need_plt {
-                        assert!(mi.packet_count == 0);
-                        assert!(mi.p_packet_size.is_empty());
-                        mi.p_packet_size = vec![
-                            0;
-                            pi::opj_get_encoding_packet_count(&*l_image, &*l_cp, p_tile_no)
-                                as usize
-                        ];
-                    }
-                }
-
-                while l_current_pi.next() {
-                    if l_current_pi.layno < p_maxlayers {
-                        let l_nb_bytes = match opj_t2_encode_packet(
-                            p_tile_no,
-                            p_tile,
-                            &mut *l_tcp,
-                            l_current_pi,
-                            core::slice::from_raw_parts_mut(l_current_data, p_max_len as usize),
-                            cstr_info.as_deref_mut(),
-                            p_t2_mode,
-                        ) {
-                            Ok(bytes_written) => bytes_written,
-                            Err(err) => {
-                                return Err(err);
-                            }
-                        };
-
-                        l_current_data = l_current_data.add(l_nb_bytes as usize);
-                        p_max_len -= l_nb_bytes;
-                        data_written += l_nb_bytes;
-
-                        if let Some(mi) = p_marker_info.as_deref_mut() {
-                            if mi.need_plt {
-                                let Some(slot) = mi.p_packet_size.get_mut(mi.packet_count as usize)
-                                else {
-                                    return Err(T2Error::PacketIterator);
-                                };
-                                *slot = l_nb_bytes;
-                                mi.packet_count += 1;
-                            }
-                        }
-
-                        if let Some(ci) = cstr_info.as_deref_mut() {
-                            if ci.index_write != 0 {
-                                let info_tl = ci.tile.add(p_tile_no as usize);
-                                let info_pk = (*info_tl).packet.add(ci.packno as usize);
-                                if ci.packno == 0 {
+                    if let Some(ci) = cstr_info.as_deref_mut() {
+                        if ci.index_write != 0 {
+                            let packno = ci.packno;
+                            // SAFETY: see `cstr_packet`; the legacy index
+                            // arrays are supplied by the caller (as in C).
+                            unsafe {
+                                let info_pk = cstr_packet(ci, p_tile_no, packno);
+                                if packno == 0 {
+                                    let info_tl = ci.tile.add(tileno);
                                     (*info_pk).start_pos = ((*info_tl).end_header + 1) as i64;
                                 } else {
-                                    let prev = (*info_tl).packet.add(ci.packno as usize - 1);
-                                    // C ternary: keep start_pos when (tp_on|POC) && start_pos!=0,
-                                    // else take prev.end_pos+1. The keep branch is a no-op, so only
-                                    // assign in the else case.
-                                    if !(((*l_enc).m_tp_on || (*l_tcp).poc)
-                                        && (*info_pk).start_pos != 0)
-                                    {
+                                    let prev = cstr_packet(ci, p_tile_no, packno - 1);
+                                    // C ternary: keep start_pos when (tp_on|POC) &&
+                                    // start_pos != 0, else take prev.end_pos + 1.
+                                    if !((tp_on || l_tcp.poc) && (*info_pk).start_pos != 0) {
                                         (*info_pk).start_pos = (*prev).end_pos + 1;
                                     }
                                 }
                                 (*info_pk).end_pos = (*info_pk).start_pos + l_nb_bytes as i64 - 1;
                                 (*info_pk).end_ph_pos += (*info_pk).start_pos - 1;
                             }
-                            ci.packno += 1;
                         }
-                        p_tile.packno += 1;
+                        ci.packno += 1;
                     }
+                    p_tile.packno += 1;
                 }
             }
-
-            Ok(data_written)
         }
+
+        Ok(cur as u32)
     }
+}
+
+/// Packet record `packno` of tile `tileno` in the legacy codestream index.
+///
+/// # Safety
+///
+/// `ci.tile` must point to at least `tileno + 1` tile records whose `packet`
+/// array holds at least `packno + 1` entries. This index is only filled when
+/// a caller passes `opj_codestream_info` (no caller in this crate does).
+unsafe fn cstr_packet(
+    ci: &mut openjpeg::opj_codestream_info,
+    tileno: u32,
+    packno: i32,
+) -> *mut openjpeg::opj_packet_info {
+    // SAFETY: guaranteed by the caller.
+    unsafe { (*ci.tile.add(tileno as usize)).packet.add(packno as usize) }
 }
 
 /// Original C function: `opj_null_jas_fprintf` (openjpeg/src/lib/openjp2/t2.c:385).
@@ -641,336 +625,302 @@ impl T2<'_> {
 
 /// Original C function: `opj_t2_encode_packet` (openjpeg/src/lib/openjp2/t2.c:662).
 ///
-/// # Invariants
-///
-/// Tile, TCP, PI, destination-buffer, and data-written pointers must be live and
-/// mutually consistent with the current packet iterator position.
+/// Encodes the packet at the iterator position of `pi` into `dest` and
+/// returns its length. Inconsistent tile structures (missing precincts,
+/// code-blocks, layers or passes) are reported as errors instead of being
+/// accessed out of bounds as in C.
 pub fn opj_t2_encode_packet(
     tileno: u32,
     tile: &mut tcd::opj_tcd_tile,
-    tcp: &mut j2k::opj_tcp,
+    tcp: &j2k::opj_tcp,
     pi: &mut pi::PiIterator<'_>,
     dest: &mut [u8],
     mut cstr_info: Option<&mut openjpeg::opj_codestream_info>,
     p_t2_mode: T2Mode,
 ) -> Result<u32, T2Error> {
-    unsafe {
-        let dest_ptr = dest.as_mut_ptr();
-        let mut c = dest_ptr;
-        let mut length = dest.len() as u32;
-        let compno = pi.compno;
-        let resno = pi.resno;
-        let precno = pi.precno;
-        let layno = pi.layno;
-        let tilec = tile.comps.as_mut_ptr().add(compno as usize);
-        let res = (*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add(resno as usize);
-        let packet_empty = false;
-        let mut manager = pi.manager;
-
-        if (tcp.csty & J2K_CP_CSTY_SOP) != 0 {
-            if length < 6 {
-                if p_t2_mode == T2Mode::FinalPass {
-                    manager.as_mut().emit(
-                        event::EventKind::Error,
-                        "opj_t2_encode_packet(): insufficient output buffer",
-                    );
-                }
-                return Err(T2Error::InsufficientOutputBuffer);
-            }
-            *c.add(0) = 255;
-            *c.add(1) = 145;
-            *c.add(2) = 0;
-            *c.add(3) = 4;
-            *c.add(4) = ((tile.packno >> 8) & 0xff) as u8;
-            *c.add(5) = (tile.packno & 0xff) as u8;
-            c = c.add(6);
-            length -= 6;
+    let insufficient = |pi: &pi::PiIterator<'_>| {
+        if p_t2_mode == T2Mode::FinalPass {
+            pi.emit(
+                event::EventKind::Error,
+                "opj_t2_encode_packet(): insufficient output buffer",
+            );
         }
+        T2Error::InsufficientOutputBuffer
+    };
+    let invalid_precinct = |pi: &pi::PiIterator<'_>| {
+        pi.emit(
+            event::EventKind::Error,
+            "opj_t2_encode_packet(): invalid precinct",
+        );
+        T2Error::InvalidPrecinct
+    };
+    // `c` is the write cursor into `dest` (C: `c - dest`).
+    let mut c = 0usize;
+    let compno = pi.compno;
+    let resno = pi.resno;
+    let precno = pi.precno;
+    let layno = pi.layno as usize;
+    let packet_empty = false;
+    let packno = tile.packno;
 
-        if layno == 0 {
-            let mut band = (*res).bands.as_mut_ptr();
-            let mut bandno = 0;
-            while bandno < (*res).numbands {
-                if !tcd::opj_tcd_is_band_empty(&*band) {
-                    if precno >= (*res).pw * (*res).ph {
-                        manager.as_mut().emit(
-                            event::EventKind::Error,
-                            "opj_t2_encode_packet(): invalid precinct",
-                        );
-                        return Err(T2Error::InvalidPrecinct);
-                    }
-                    let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
-                    (*prc).incltree.as_mut().unwrap().reset();
-                    (*prc).imsbtree.as_mut().unwrap().reset();
-                    let l_nb_blocks = (*prc).cw * (*prc).ch;
-                    let mut cblk = match (*prc).cblks {
-                        tcd::TcdCblks::Enc(cblks) => cblks,
-                        _ => ptr::null_mut(),
-                    };
-                    let mut cblkno = 0;
-                    while cblkno < l_nb_blocks {
-                        (*cblk).numpasses = 0;
-                        (*prc)
-                            .imsbtree
-                            .as_mut()
-                            .unwrap()
-                            .setvalue(cblkno, (*band).numbps - (*cblk).numbps as i32);
-                        cblk = cblk.add(1);
-                        cblkno += 1;
-                    }
-                }
-                band = band.add(1);
-                bandno += 1;
-            }
-        }
-
-        let mut empty_bio_header = [];
-        let bio_header = if length == 0 {
-            &mut empty_bio_header[..]
-        } else {
-            core::slice::from_raw_parts_mut(c, length as usize)
+    if (tcp.csty & J2K_CP_CSTY_SOP) != 0 {
+        let Some(sop) = dest.get_mut(c..c + 6) else {
+            return Err(insufficient(pi));
         };
-        let mut bio = bio::Bio::encoder(bio_header);
-        if bio.putbit(if packet_empty { 0 } else { 1 }).is_err() {
-            return Err(T2Error::PacketHeader);
-        }
-
-        let mut band = (*res).bands.as_mut_ptr();
-        let mut bandno = 0;
-        while !packet_empty && bandno < (*res).numbands {
-            if !tcd::opj_tcd_is_band_empty(&*band) {
-                if precno >= (*res).pw * (*res).ph {
-                    manager.as_mut().emit(
-                        event::EventKind::Error,
-                        "opj_t2_encode_packet(): invalid precinct",
-                    );
-                    return Err(T2Error::InvalidPrecinct);
-                }
-                let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
-                let l_nb_blocks = (*prc).cw * (*prc).ch;
-                let mut cblk = match (*prc).cblks {
-                    tcd::TcdCblks::Enc(cblks) => cblks,
-                    _ => ptr::null_mut(),
-                };
-                let mut cblkno = 0;
-                while cblkno < l_nb_blocks {
-                    let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
-                    if (*cblk).numpasses == 0 && (*layer).numpasses != 0 {
-                        (*prc)
-                            .incltree
-                            .as_mut()
-                            .unwrap()
-                            .setvalue(cblkno, layno as i32);
-                    }
-                    cblk = cblk.add(1);
-                    cblkno += 1;
-                }
-
-                cblk = match (*prc).cblks {
-                    tcd::TcdCblks::Enc(cblks) => cblks,
-                    _ => ptr::null_mut(),
-                };
-                cblkno = 0;
-                while cblkno < l_nb_blocks {
-                    let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
-                    let mut increment = 0u32;
-                    let mut nump = 0u32;
-                    let mut len = 0u32;
-
-                    if (*cblk).numpasses == 0 {
-                        if (*prc)
-                            .incltree
-                            .as_mut()
-                            .unwrap()
-                            .encode(&mut bio, cblkno, (layno + 1) as i32)
-                            .is_err()
-                        {
-                            return Err(T2Error::PacketHeader);
-                        }
-                    } else if bio.putbit(((*layer).numpasses != 0) as u32).is_err() {
-                        return Err(T2Error::PacketHeader);
-                    }
-
-                    if (*layer).numpasses == 0 {
-                        cblk = cblk.add(1);
-                        cblkno += 1;
-                        continue;
-                    }
-
-                    if (*cblk).numpasses == 0 {
-                        (*cblk).numlenbits = 3;
-                        if (*prc)
-                            .imsbtree
-                            .as_mut()
-                            .unwrap()
-                            .encode(&mut bio, cblkno, 999)
-                            .is_err()
-                        {
-                            return Err(T2Error::PacketHeader);
-                        }
-                    }
-
-                    if opj_t2_putnumpasses(&mut bio, (*layer).numpasses).is_err() {
-                        return Err(T2Error::PacketHeader);
-                    }
-                    let l_nb_passes = (*cblk).numpasses + (*layer).numpasses;
-                    let mut pass = (*cblk)
-                        .passes_storage
-                        .as_mut_ptr()
-                        .add((*cblk).numpasses as usize);
-                    let mut passno = (*cblk).numpasses;
-                    while passno < l_nb_passes {
-                        nump += 1;
-                        len += (*pass).len;
-                        if (*pass).term != 0
-                            || passno == ((*cblk).numpasses + (*layer).numpasses) - 1
-                        {
-                            increment = (increment as i32).max(
-                                len.checked_ilog2().unwrap_or(0) as i32 + 1
-                                    - ((*cblk).numlenbits as i32
-                                        + nump.checked_ilog2().unwrap_or(0) as i32),
-                            ) as u32;
-                            len = 0;
-                            nump = 0;
-                        }
-                        pass = pass.add(1);
-                        passno += 1;
-                    }
-                    if opj_t2_putcommacode(&mut bio, increment as i32).is_err() {
-                        return Err(T2Error::PacketHeader);
-                    }
-                    (*cblk).numlenbits += increment;
-
-                    pass = (*cblk)
-                        .passes_storage
-                        .as_mut_ptr()
-                        .add((*cblk).numpasses as usize);
-                    passno = (*cblk).numpasses;
-                    while passno < l_nb_passes {
-                        nump += 1;
-                        len += (*pass).len;
-                        if (*pass).term != 0
-                            || passno == ((*cblk).numpasses + (*layer).numpasses) - 1
-                        {
-                            if bio
-                                .write(len, (*cblk).numlenbits + nump.checked_ilog2().unwrap_or(0))
-                                .is_err()
-                            {
-                                return Err(T2Error::PacketHeader);
-                            }
-                            len = 0;
-                            nump = 0;
-                        }
-                        pass = pass.add(1);
-                        passno += 1;
-                    }
-                    cblk = cblk.add(1);
-                    cblkno += 1;
-                }
-            }
-            band = band.add(1);
-            bandno += 1;
-        }
-
-        if bio::opj_bio_flush(&mut bio).is_err() {
-            return Err(T2Error::PacketHeader);
-        }
-        let l_nb_bytes = bio.numbytes() as u32;
-        c = c.add(l_nb_bytes as usize);
-        length -= l_nb_bytes;
-
-        if (tcp.csty & J2K_CP_CSTY_EPH) != 0 {
-            if length < 2 {
-                if p_t2_mode == T2Mode::FinalPass {
-                    manager.as_mut().emit(
-                        event::EventKind::Error,
-                        "opj_t2_encode_packet(): insufficient output buffer",
-                    );
-                }
-                return Err(T2Error::InsufficientOutputBuffer);
-            }
-            *c.add(0) = 255;
-            *c.add(1) = 146;
-            c = c.add(2);
-            length -= 2;
-        }
-
-        if let Some(ci) = cstr_info.as_deref_mut() {
-            if ci.index_write != 0 {
-                let info_tl = ci.tile.add(tileno as usize);
-                let info_pk = (*info_tl).packet.add(ci.packno as usize);
-                (*info_pk).end_ph_pos = c.offset_from(dest_ptr) as i64;
-            }
-        }
-
-        band = (*res).bands.as_mut_ptr();
-        bandno = 0;
-        while !packet_empty && bandno < (*res).numbands {
-            if !tcd::opj_tcd_is_band_empty(&*band) {
-                let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
-                let l_nb_blocks = (*prc).cw * (*prc).ch;
-                let mut cblk = match (*prc).cblks {
-                    tcd::TcdCblks::Enc(cblks) => cblks,
-                    _ => ptr::null_mut(),
-                };
-                let mut cblkno = 0;
-                while cblkno < l_nb_blocks {
-                    let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
-                    if (*layer).numpasses == 0 {
-                        cblk = cblk.add(1);
-                        cblkno += 1;
-                        continue;
-                    }
-                    if (*layer).len > length {
-                        if p_t2_mode == T2Mode::FinalPass {
-                            manager.as_mut().emit(
-                                event::EventKind::Error,
-                                "opj_t2_encode_packet(): insufficient output buffer",
-                            );
-                        }
-                        return Err(T2Error::InsufficientOutputBuffer);
-                    }
-                    if p_t2_mode == T2Mode::FinalPass {
-                        // The layer's bytes live at `data_off` in the block's
-                        // coded data, which is `data_storage[1..]`.
-                        let start = 1 + (*layer).data_off;
-                        let storage: &[u8] = &(*cblk).data_storage;
-                        let Some(src) = start
-                            .checked_add((*layer).len as usize)
-                            .and_then(|end| storage.get(start..end))
-                        else {
-                            return Err(T2Error::InsufficientOutputBuffer);
-                        };
-                        ptr::copy_nonoverlapping(src.as_ptr(), c, src.len());
-                    }
-                    (*cblk).numpasses += (*layer).numpasses;
-                    c = c.add((*layer).len as usize);
-                    length -= (*layer).len;
-
-                    if let Some(ci) = cstr_info.as_deref_mut() {
-                        if ci.index_write != 0 {
-                            let info_tl = ci.tile.add(tileno as usize);
-                            let info_pk = (*info_tl).packet.add(ci.packno as usize);
-                            (*info_pk).disto += (*layer).disto;
-                            if ci.d_max < (*info_pk).disto {
-                                ci.d_max = (*info_pk).disto;
-                            }
-                        }
-                    }
-                    cblk = cblk.add(1);
-                    cblkno += 1;
-                }
-            }
-            band = band.add(1);
-            bandno += 1;
-        }
-
-        assert!(c >= dest_ptr);
-        Ok(c.offset_from(dest_ptr) as u32)
+        sop.copy_from_slice(&[
+            255,
+            145,
+            0,
+            4,
+            ((packno >> 8) & 0xff) as u8,
+            (packno & 0xff) as u8,
+        ]);
+        c += 6;
     }
+
+    let res = tile_res_mut(tile, compno, resno)?;
+    let numbands = (res.numbands as usize).min(res.bands.len());
+    // C checks `precno < pw * ph` before touching a precinct.
+    let precno_ok = u64::from(precno) < u64::from(res.pw) * u64::from(res.ph);
+
+    if layno == 0 {
+        for band in res.bands[..numbands].iter_mut() {
+            if tcd::opj_tcd_is_band_empty(band) {
+                continue;
+            }
+            if !precno_ok {
+                return Err(invalid_precinct(pi));
+            }
+            let band_numbps = band.numbps;
+            let prc = band
+                .precincts_storage
+                .get_mut(precno as usize)
+                .ok_or(T2Error::InvalidPrecinct)?;
+            if let Some(t) = prc.incltree.as_mut() {
+                t.reset();
+            }
+            let cblks = prc_enc_cblks(&mut prc.cblks_enc_storage, prc.cw, prc.ch)?;
+            if let Some(t) = prc.imsbtree.as_mut() {
+                t.reset();
+            }
+            for (cblkno, cblk) in cblks.iter_mut().enumerate() {
+                cblk.numpasses = 0;
+                if let Some(t) = prc.imsbtree.as_mut() {
+                    t.setvalue(cblkno as u32, band_numbps - cblk.numbps as i32);
+                }
+            }
+        }
+    }
+
+    let hdr = |_| T2Error::PacketHeader;
+    let mut bio = bio::Bio::encoder(&mut dest[c..]);
+    bio.putbit(if packet_empty { 0 } else { 1 }).map_err(hdr)?;
+
+    for band in res.bands[..numbands].iter_mut() {
+        if packet_empty {
+            break;
+        }
+        if tcd::opj_tcd_is_band_empty(band) {
+            continue;
+        }
+        if !precno_ok {
+            return Err(invalid_precinct(pi));
+        }
+        let prc = band
+            .precincts_storage
+            .get_mut(precno as usize)
+            .ok_or(T2Error::InvalidPrecinct)?;
+        let tcd::opj_tcd_precinct {
+            cw,
+            ch,
+            incltree,
+            imsbtree,
+            cblks_enc_storage,
+            ..
+        } = prc;
+        let cblks = prc_enc_cblks(cblks_enc_storage, *cw, *ch)?;
+        if cblks.is_empty() {
+            continue;
+        }
+        let (Some(incltree), Some(imsbtree)) = (incltree.as_mut(), imsbtree.as_mut()) else {
+            return Err(T2Error::InvalidPrecinct);
+        };
+
+        for (cblkno, cblk) in cblks.iter().enumerate() {
+            let layer = cblk
+                .layers_storage
+                .get(layno)
+                .ok_or(T2Error::InvalidPrecinct)?;
+            if cblk.numpasses == 0 && layer.numpasses != 0 {
+                incltree.setvalue(cblkno as u32, layno as i32);
+            }
+        }
+
+        for (cblkno, cblk) in cblks.iter_mut().enumerate() {
+            let cblkno = cblkno as u32;
+            let layer = *cblk
+                .layers_storage
+                .get(layno)
+                .ok_or(T2Error::InvalidPrecinct)?;
+
+            if cblk.numpasses == 0 {
+                incltree
+                    .encode(&mut bio, cblkno, layno as i32 + 1)
+                    .map_err(hdr)?;
+            } else {
+                bio.putbit((layer.numpasses != 0) as u32).map_err(hdr)?;
+            }
+
+            if layer.numpasses == 0 {
+                continue;
+            }
+
+            if cblk.numpasses == 0 {
+                cblk.numlenbits = 3;
+                imsbtree.encode(&mut bio, cblkno, 999).map_err(hdr)?;
+            }
+
+            opj_t2_putnumpasses(&mut bio, layer.numpasses).map_err(hdr)?;
+            let first_pass = cblk.numpasses as usize;
+            let passes = first_pass
+                .checked_add(layer.numpasses as usize)
+                .and_then(|end| cblk.passes_storage.get(first_pass..end))
+                .ok_or(T2Error::InvalidPrecinct)?;
+            let last = passes.len() - 1;
+
+            let mut increment = 0i32;
+            let mut nump = 0u32;
+            let mut len = 0u32;
+            for (i, pass) in passes.iter().enumerate() {
+                nump += 1;
+                len = len.wrapping_add(pass.len);
+                if pass.term != 0 || i == last {
+                    increment = increment.max(
+                        opj_int_floorlog2(len as i32) + 1
+                            - (cblk.numlenbits as i32 + opj_int_floorlog2(nump as i32)),
+                    );
+                    len = 0;
+                    nump = 0;
+                }
+            }
+            opj_t2_putcommacode(&mut bio, increment).map_err(hdr)?;
+            cblk.numlenbits = cblk.numlenbits.wrapping_add(increment as u32);
+
+            for (i, pass) in passes.iter().enumerate() {
+                nump += 1;
+                len = len.wrapping_add(pass.len);
+                if pass.term != 0 || i == last {
+                    let nbits = cblk.numlenbits + opj_int_floorlog2(nump as i32) as u32;
+                    if nbits == 0 || nbits > 32 {
+                        return Err(T2Error::PacketHeader);
+                    }
+                    bio.write(len, nbits).map_err(hdr)?;
+                    len = 0;
+                    nump = 0;
+                }
+            }
+        }
+    }
+
+    bio::opj_bio_flush(&mut bio).map_err(hdr)?;
+    c += bio.numbytes() as usize;
+
+    if (tcp.csty & J2K_CP_CSTY_EPH) != 0 {
+        let Some(eph) = dest.get_mut(c..c + 2) else {
+            return Err(insufficient(pi));
+        };
+        eph.copy_from_slice(&[255, 146]);
+        c += 2;
+    }
+
+    if let Some(ci) = cstr_info.as_deref_mut() {
+        if ci.index_write != 0 {
+            let packno = ci.packno;
+            // SAFETY: see `cstr_packet`.
+            unsafe { (*cstr_packet(ci, tileno, packno)).end_ph_pos = c as i64 };
+        }
+    }
+
+    for band in res.bands[..numbands].iter_mut() {
+        if packet_empty {
+            break;
+        }
+        if tcd::opj_tcd_is_band_empty(band) {
+            continue;
+        }
+        let prc = band
+            .precincts_storage
+            .get_mut(precno as usize)
+            .ok_or(T2Error::InvalidPrecinct)?;
+        let cblks = prc_enc_cblks(&mut prc.cblks_enc_storage, prc.cw, prc.ch)?;
+        for cblk in cblks.iter_mut() {
+            let layer = *cblk
+                .layers_storage
+                .get(layno)
+                .ok_or(T2Error::InvalidPrecinct)?;
+            if layer.numpasses == 0 {
+                continue;
+            }
+            let layer_len = layer.len as usize;
+            let Some(out) = dest.get_mut(c..c + layer_len) else {
+                return Err(insufficient(pi));
+            };
+            if p_t2_mode == T2Mode::FinalPass {
+                // The layer's bytes live at `data_off` in the block's coded
+                // data, which is `data_storage[1..]`.
+                let start = 1 + layer.data_off;
+                let Some(src) = start
+                    .checked_add(layer_len)
+                    .and_then(|end| cblk.data_storage.get(start..end))
+                else {
+                    return Err(T2Error::InsufficientOutputBuffer);
+                };
+                out.copy_from_slice(src);
+            }
+            cblk.numpasses += layer.numpasses;
+            c += layer_len;
+
+            if let Some(ci) = cstr_info.as_deref_mut() {
+                if ci.index_write != 0 {
+                    let packno = ci.packno;
+                    // SAFETY: see `cstr_packet`.
+                    unsafe {
+                        let info_pk = cstr_packet(ci, tileno, packno);
+                        (*info_pk).disto += layer.disto;
+                        if ci.d_max < (*info_pk).disto {
+                            ci.d_max = (*info_pk).disto;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(c as u32)
+}
+
+/// C `opj_int_floorlog2`: 0 for `a <= 1`.
+#[inline]
+fn opj_int_floorlog2(a: i32) -> i32 {
+    if a <= 1 {
+        0
+    } else {
+        a.ilog2() as i32
+    }
+}
+
+/// Returns the first `cw * ch` encoder code-blocks of a precinct, or an error
+/// if the precinct does not actually own that many.
+#[inline]
+fn prc_enc_cblks(
+    cblks: &mut [tcd::opj_tcd_cblk_enc],
+    cw: u32,
+    ch: u32,
+) -> Result<&mut [tcd::opj_tcd_cblk_enc], T2Error> {
+    let nb = (cw as usize)
+        .checked_mul(ch as usize)
+        .ok_or(T2Error::InvalidPrecinct)?;
+    cblks.get_mut(..nb).ok_or(T2Error::InvalidPrecinct)
 }
 
 impl T2<'_> {
@@ -1021,10 +971,8 @@ impl T2<'_> {
         p_pi: &mut pi::PiIterator<'_>,
         p_src_data: &[u8],
     ) -> Result<PacketHeader, T2Error> {
-        let mut manager = p_pi.manager;
-        // SAFETY: the reporter outlives the packet iterator (see `pi`).
-        let mut emit =
-            |kind: event::EventKind, msg: &str| unsafe { manager.as_mut() }.emit(kind, msg);
+        let pi_view: &pi::PiIterator<'_> = p_pi;
+        let emit = |kind: event::EventKind, msg: &str| pi_view.emit(kind, msg);
         let precno = p_pi.precno as usize;
         let layno = p_pi.layno;
         let cblksty = p_tcp
@@ -1292,10 +1240,8 @@ impl T2<'_> {
         p_pi: &mut pi::PiIterator<'_>,
         p_src_data: &[u8],
     ) -> Result<u32, T2Error> {
-        let mut manager = p_pi.manager;
-        // SAFETY: the reporter outlives the packet iterator (see `pi`).
-        let mut emit =
-            |kind: event::EventKind, msg: &str| unsafe { manager.as_mut() }.emit(kind, msg);
+        let pi_view: &pi::PiIterator<'_> = p_pi;
+        let emit = |kind: event::EventKind, msg: &str| pi_view.emit(kind, msg);
         let strict = self.cp.strict;
         let p_max_length = p_src_data.len();
         let mut cur = 0usize;
@@ -1412,10 +1358,8 @@ impl T2<'_> {
         p_pi: &mut pi::PiIterator<'_>,
         p_max_length: u32,
     ) -> Result<u32, T2Error> {
-        let mut manager = p_pi.manager;
-        // SAFETY: the reporter outlives the packet iterator (see `pi`).
-        let mut emit =
-            |kind: event::EventKind, msg: &str| unsafe { manager.as_mut() }.emit(kind, msg);
+        let pi_view: &pi::PiIterator<'_> = p_pi;
+        let emit = |kind: event::EventKind, msg: &str| pi_view.emit(kind, msg);
         let strict = self.cp.strict;
         let mut data_read = 0u32;
         let precno = p_pi.precno as usize;
