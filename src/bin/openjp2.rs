@@ -45,14 +45,17 @@ fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
     }
 
     // Decoded precision comes from the file (up to 38 from SIZ, up to 128
-    // after palette expansion); PNM samples are at most 16 bits. Reject what
-    // the shift/clamp arithmetic below cannot represent instead of panicking.
-    if comps
+    // after palette expansion); PNM samples are at most 16 bits (maxval
+    // 65535), so refuse anything wider, as the reference `imagetopnm` does.
+    if let Some(c) = comps
         .iter()
         .take(3)
-        .any(|c| c.precision == 0 || c.precision > 31)
+        .find(|c| c.precision == 0 || c.precision > 16)
     {
-        return Err("unsupported component precision for PNM output".to_string());
+        return Err(format!(
+            "component precision {} is not supported for PNM output (1..=16)",
+            c.precision
+        ));
     }
 
     let mut file = fs::File::create(output)
@@ -140,21 +143,24 @@ fn decode(input_path: &Path, output_path: Option<&Path>, threads: usize) -> Resu
         CodecFormat::J2k => openjp2::Format::J2k,
         CodecFormat::Jp2 => openjp2::Format::Jp2,
     };
-    let image = openjp2::Decoder::new()
-        .format(api_format)
-        .threads(threads)
-        .decode(&data)
-        .map_err(|err| format!("decode failed: {err}"))?;
+    let decoder = openjp2::Decoder::new().format(api_format).threads(threads);
 
     if let Some(output_path) = output_path {
+        let image = decoder
+            .decode(&data)
+            .map_err(|err| format!("decode failed: {err}"))?;
         write_pnm(&image, output_path)?;
     } else {
+        // Header only: `info` needs no pixel data.
+        let info = decoder
+            .inspect(&data)
+            .map_err(|err| format!("decode failed: {err}"))?;
         println!(
             "{}: {}x{}, {} component(s), {:?}",
             input_path.display(),
-            image.width,
-            image.height,
-            image.components.len(),
+            info.width,
+            info.height,
+            info.components.len(),
             format
         );
     }
