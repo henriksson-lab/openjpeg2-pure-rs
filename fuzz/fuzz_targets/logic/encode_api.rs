@@ -263,11 +263,12 @@ pub fn run(bytes: &[u8]) {
     if case.reversible {
         reversible_checks(&case, &encoded, &info, &dec, u.take_rest());
     }
-    // Documented: "Each tile (or the image) must be at least 2^(n-1) samples
-    // wide and high" for resolutions(n). Checked last so it masks nothing.
+    // Documented (as in OpenJPEG): the NOMINAL tile size (or the image size
+    // when untiled) must be at least 2^(n-1) for resolutions(n); tiles clipped
+    // by the image edge may be smaller. Checked last so it masks nothing.
     if let Some(n) = case.resolutions {
-        let (tw, th) = case.tile.unwrap_or((u32::MAX, u32::MAX));
-        let min = img.width.min(img.height).min(tw).min(th) as u64;
+        let (tw, th) = case.tile.unwrap_or((img.width, img.height));
+        let min = tw.min(th) as u64;
         assert!(min >= 1u64 << (n - 1), "resolutions({n}) accepted for image {}x{} tile {:?}", img.width, img.height, case.tile);
     }
 }
@@ -282,18 +283,19 @@ fn reversible_checks(case: &Case, encoded: &[u8], info: &openjp2::ImageInfo, dec
     let full_r = if r == 0 {
         dec.clone()
     } else {
+        let empty = img.components.iter().any(|c| {
+            check::comp_extent(full_area.0, full_area.2, c.dx, r) == 0
+                || check::comp_extent(full_area.1, full_area.3, c.dy, r) == 0
+        });
         match Decoder::new().reduce(r).decode(&encoded) {
-            Ok(d) => d,
-            Err(e) => {
-                let empty = img.components.iter().any(|c| {
-                    check::comp_extent(full_area.0, full_area.2, c.dx, r) == 0
-                        || check::comp_extent(full_area.1, full_area.3, c.dy, r) == 0
-                });
-                if empty {
-                    panic!("reduce {r} < num_resolutions {} rejected (a component is empty at that level): {e:?}", info.num_resolutions);
-                }
-                panic!("reduce decode of fresh stream failed (reduce {r}): {e:?}");
+            Ok(d) => {
+                assert!(!empty, "reduce {r} accepted although a component is empty at that level");
+                d
             }
+            // Documented: a request leaving some component without samples is
+            // rejected up front with InvalidParameter.
+            Err(openjp2::Error::InvalidParameter(_)) if empty => return,
+            Err(e) => panic!("reduce decode of fresh stream failed (reduce {r}): {e:?}"),
         }
     };
     if r != 0 {
@@ -313,8 +315,10 @@ fn reversible_checks(case: &Case, encoded: &[u8], info: &openjp2::ImageInfo, dec
         });
         let reg = match Decoder::new().threads(case.threads).reduce(r).region(x, y, rw, rh).decode(&encoded) {
             Ok(reg) => reg,
+            // Documented: rejected up front with InvalidParameter.
+            Err(openjp2::Error::InvalidParameter(_)) if empty_comp => return,
             Err(e) if empty_comp => {
-                panic!("valid region with an empty sub-sampled/reduced component rejected: region ({x},{y}) {rw}x{rh} reduce {r}: {e:?}")
+                panic!("region with an empty component gave the wrong error: region ({x},{y}) {rw}x{rh} reduce {r}: {e:?}")
             }
             Err(e) => panic!("region decode of fresh stream failed: region ({x},{y}) {rw}x{rh} reduce {r}: {e:?}"),
         };

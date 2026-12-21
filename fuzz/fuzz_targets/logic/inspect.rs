@@ -24,7 +24,7 @@ pub fn run(data: &[u8]) {
         .layers(hsh >> 28)
         .components(&[(b[0] >> 1) as u16 % 4, (b[0] >> 3) as u16 % 4])
         .upsampling(Upsampling::Nearest)
-        .expect_image(ExpectedImage { width: Some(b[1] as u32), height: None, components: Some(1) });
+        .expect_image(ExpectedImage::new().with_width(b[1] as u32).with_components(1));
     let other = dfull.inspect(data);
     match (&infos[0], &other) {
         (Ok(a), Ok(o)) => assert_eq!(a, o, "inspect depends on threads or non-format settings"),

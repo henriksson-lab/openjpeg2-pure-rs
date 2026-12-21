@@ -79,6 +79,7 @@ pub fn ref_pack(img: &Image, out: &OutputFormat) -> Option<Vec<u8>> {
             let a = match alpha {
                 AlphaMode::Opaque => None,
                 AlphaMode::FromComponent(k) => Some(k),
+                _ => return None,
             };
             vec![Some(0), Some(1), Some(2), a]
         }

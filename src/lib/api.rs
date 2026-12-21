@@ -671,6 +671,15 @@ impl Image {
             }
             let expect_w = x1.div_ceil(c.dx) - self.x0.div_ceil(c.dx);
             let expect_h = y1.div_ceil(c.dy) - self.y0.div_ceil(c.dy);
+            if expect_w == 0 || expect_h == 0 {
+                // A sub-sampling coarser than the image area (at this origin)
+                // leaves the component without samples; such a stream cannot
+                // be decoded.
+                return bad(format!(
+                    "component {i}: sub-sampling {}x{} leaves no samples in the image area",
+                    c.dx, c.dy
+                ));
+            }
             if c.width != expect_w || c.height != expect_h {
                 return bad(format!(
                     "component {i}: size {}x{} does not match the sub-sampled image area {expect_w}x{expect_h}",
@@ -1659,9 +1668,12 @@ impl Encoder {
     }
 
     /// Number of resolution levels, `1..=33` (the number of wavelet
-    /// decomposition levels plus one). Each tile (or the image) must be at
-    /// least `2^(n-1)` samples wide and high. By default it is derived from
-    /// the image (and tile) size, at most 6.
+    /// decomposition levels plus one). As in OpenJPEG, the nominal tile size
+    /// ([`Encoder::tile_size`], or the image size when untiled) must be at
+    /// least `2^(n-1)` samples wide and high; a tile clipped by the image edge
+    /// may be smaller, in which case its lowest resolutions are empty and
+    /// [`Decoder::reduce`] to those levels is rejected. By default the count
+    /// is derived from the image (and tile) size, at most 6.
     pub fn resolutions(mut self, resolutions: u32) -> Self {
         self.resolutions = Some(resolutions);
         self

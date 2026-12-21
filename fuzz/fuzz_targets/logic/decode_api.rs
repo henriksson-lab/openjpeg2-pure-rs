@@ -154,11 +154,16 @@ pub fn run(input: &[u8]) {
             (1, Some(v)) | (2, Some(v)) => Some(v),
             (_, Some(v)) => Some(v.wrapping_add(1)),
         };
-        let e = ExpectedImage {
-            width: pick(c[15] >> 4, Some(pw)),
-            height: pick(c[15] >> 6, Some(ph)),
-            components: pick(c[15] >> 2, pncomp.map(|n| n as u32)).map(|v| v as u16),
-        };
+        let mut e = ExpectedImage::new();
+        if let Some(v) = pick(c[15] >> 4, Some(pw)) {
+            e = e.with_width(v);
+        }
+        if let Some(v) = pick(c[15] >> 6, Some(ph)) {
+            e = e.with_height(v);
+        }
+        if let Some(v) = pick(c[15] >> 2, pncomp.map(|n| n as u32)) {
+            e = e.with_components(v as u16);
+        }
         d = d.expect_image(e);
         expected = Some(e);
     }
