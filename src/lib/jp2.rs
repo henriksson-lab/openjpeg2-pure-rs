@@ -1342,11 +1342,20 @@ impl opj_jp2 {
         let mut l_data_header = [0u8; 8];
 
         let j2k_codestream_exit = cio.stream_position().unwrap_or(0) as i64;
-        cio::opj_write_bytes_be_buf(
-            &mut l_data_header[..],
-            (j2k_codestream_exit - jp2.j2k_codestream_offset) as u32,
-            4,
-        );
+        // The 8-byte box header reserved by `skip_jp2c` can only hold a
+        // 32-bit LBox. C truncates the length of a >= 4 GiB codestream box and
+        // writes a corrupt file; fail instead.
+        let Some(l_box_len) = j2k_codestream_exit
+            .checked_sub(jp2.j2k_codestream_offset)
+            .and_then(|len| u32::try_from(len).ok())
+        else {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Codestream too large for a JP2 contiguous codestream box (4 GiB limit)",
+            );
+            return false;
+        };
+        cio::opj_write_bytes_be_buf(&mut l_data_header[..], l_box_len, 4);
         cio::opj_write_bytes_be_buf(&mut l_data_header[4..], JP2_JP2C, 4);
 
         if cio
@@ -1723,7 +1732,8 @@ impl opj_jp2 {
             l_is_valid = false;
         }
         for i in 0..jp2.numcomps as usize {
-            if (jp2.comps_storage[i].bpcc & 0x7f) >= 38 {
+            // Missing component metadata (no `setup_encoder`) is invalid too.
+            if jp2.comps_storage.get(i).is_none_or(|c| (c.bpcc & 0x7f) >= 38) {
                 p_manager.emit(event::EventKind::Error, "Invalid JP2 component precision");
                 l_is_valid = false;
             }
@@ -2762,6 +2772,22 @@ mod hardening_tests {
         assert_eq!(image.comps_storage[0].data_storage, vec![127, 128, 255]);
         assert_eq!(image.comps_storage[1].data_storage, vec![127, -128, -1]);
         assert_eq!(image.comps_storage[1].sgnd, 1);
+    }
+
+    #[test]
+    fn write_jp2c_rejects_box_over_4gib() {
+        let mut ev = event::NoopEventReporter;
+        let mut jp2 = opj_jp2::default();
+        let mut stream = Cursor::new(vec![0u8; 16]);
+        jp2.j2k_codestream_offset = 0;
+        // Seeking past the end does not allocate.
+        stream.set_position(1u64 << 32);
+        assert!(!jp2.write_jp2c(&mut stream, &mut ev));
+        assert_eq!(stream.get_ref()[..8], [0u8; 8]);
+        stream.set_position(12);
+        assert!(jp2.write_jp2c(&mut stream, &mut ev));
+        assert_eq!(stream.get_ref()[..8], [0, 0, 0, 12, b'j', b'p', b'2', b'c']);
+        assert_eq!(stream.position(), 12);
     }
 
     #[test]
