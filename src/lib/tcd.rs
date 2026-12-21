@@ -1505,6 +1505,19 @@ impl opj_tcd {
                                     (*l_code_block).y0 = cblkystart.max((*l_current_precinct).y0);
                                     (*l_code_block).x1 = cblkxend.min((*l_current_precinct).x1);
                                     (*l_code_block).y1 = cblkyend.min((*l_current_precinct).y1);
+                                    // t1 converts the extents to u32 and writes the
+                                    // block into the band area; an inverted block
+                                    // (only possible from a degenerate precinct)
+                                    // must never reach it.
+                                    if (*l_code_block).x1 < (*l_code_block).x0
+                                        || (*l_code_block).y1 < (*l_code_block).y0
+                                    {
+                                        manager.emit(
+                                            event::EventKind::Error,
+                                            "Invalid code-block coordinates",
+                                        );
+                                        return false;
+                                    }
                                 }
                                 cblkno += 1;
                             }
@@ -1562,13 +1575,25 @@ pub fn opj_tcd_code_block_enc_allocate(p_code_block: &mut opj_tcd_cblk_enc) {
 }
 
 /// Original C function: `opj_tcd_code_block_enc_allocate_data` (openjpeg/src/lib/openjp2/tcd.c:1307).
+///
+/// Invariant relied upon by t1/mqc: `data == data_storage.as_mut_ptr() + 1`
+/// with `data_size + 1 == data_storage.len()` (byte 0 is the fake byte that
+/// `opj_mqc_init_enc` addresses as `data - 1`).
 pub fn opj_tcd_code_block_enc_allocate_data(p_code_block: &mut opj_tcd_cblk_enc) {
-    let l_data_size = 74u32
-        + ((p_code_block.x1 - p_code_block.x0)
-            * (p_code_block.y1 - p_code_block.y0)
-            * size_of::<u32>() as i32) as u32;
+    // Code-block extents are at most 1024x1024 (cblkw/cblkh validated), so
+    // this cannot overflow; clamp negative extents to 0 instead of wrapping.
+    let w = p_code_block.x1.saturating_sub(p_code_block.x0).max(0) as u32;
+    let h = p_code_block.y1.saturating_sub(p_code_block.y0).max(0) as u32;
+    let l_data_size = w
+        .saturating_mul(h)
+        .saturating_mul(size_of::<u32>() as u32)
+        .saturating_add(74);
 
-    if l_data_size > p_code_block.data_size {
+    // Also re-establish the pointer invariant if it was broken (e.g. a
+    // cloned code-block whose `data` still points into the original).
+    let invariant_ok = p_code_block.data_storage.len() == p_code_block.data_size as usize + 1
+        && p_code_block.data == p_code_block.data_storage.as_mut_ptr().wrapping_add(1);
+    if l_data_size > p_code_block.data_size || !invariant_ok {
         p_code_block.data_storage = vec![0; l_data_size as usize + 1];
         p_code_block.data_size = l_data_size;
         p_code_block.data = unsafe { p_code_block.data_storage.as_mut_ptr().add(1) };
@@ -3423,5 +3448,31 @@ mod hardening_tests {
             tilecomp_encode_samples(&mut t).err(),
             Some(TcdError::InconsistentTileData)
         );
+    }
+
+    #[test]
+    fn enc_cblk_data_pointer_invariant() {
+        let mut c = opj_tcd_cblk_enc {
+            x1: 4,
+            y1: 4,
+            ..Default::default()
+        };
+        opj_tcd_code_block_enc_allocate_data(&mut c);
+        assert_eq!(c.data_size, 74 + 64);
+        assert_eq!(c.data_storage.len(), 74 + 64 + 1);
+        assert_eq!(c.data, c.data_storage.as_mut_ptr().wrapping_add(1));
+        // A clone shares the stale pointer; reallocation restores it.
+        let mut d = c.clone();
+        opj_tcd_code_block_enc_allocate_data(&mut d);
+        assert_eq!(d.data, d.data_storage.as_mut_ptr().wrapping_add(1));
+        // Inverted extents do not wrap into a huge size.
+        let mut e = opj_tcd_cblk_enc {
+            x0: 5,
+            x1: 1,
+            y1: 3,
+            ..Default::default()
+        };
+        opj_tcd_code_block_enc_allocate_data(&mut e);
+        assert_eq!(e.data_size, 74);
     }
 }
