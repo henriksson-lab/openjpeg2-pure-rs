@@ -5,7 +5,7 @@
 cd "$(dirname "$0")"
 BIN=$(ls -t regress/target/debug/deps/repro-* | grep -v '\.d$' | head -1)
 ST=$(mktemp -d)
-for t in ${@:-decode inspect encode}; do
+for t in ${@:-decode inspect encode decode_api encode_api}; do
   for f in artifacts/$t/*; do
     [ -f "$f" ] || continue
     cp "$f" "$ST/$t-$(basename $f).bin"

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Run ONE fuzz target in a single libFuzzer process for SECS seconds, restarting
 # after hard crashes (aborts/OOM/timeouts). Never runs more than one process.
-# Usage: fuzz/run_seq.sh <decode|inspect|encode> [secs] [max_len]
+# Usage: fuzz/run_seq.sh <decode_api|encode_api|inspect|decode|encode> [secs] [max_len]
+# Seed corpora: fuzz/mkcorpus.sh. Minimize a panic: fuzz/minimize.py.
 t=$1; T=${2:-1200}; ML=${3:-65536}
 cd "$(dirname "$0")/.."
 # Rust's debug UB precondition checks abort (non-unwinding) on the first hit and
