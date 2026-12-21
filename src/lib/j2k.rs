@@ -689,9 +689,13 @@ pub struct opj_j2k {
     /// Codestream index (main-header and per-tile markers / tile-parts).
     cstr_index_storage: Option<Box<openjpeg::opj_codestream_index>>,
     pub m_current_tile_number: u32,
+    /// Worker pool. Declared BEFORE `m_tcd_storage` on purpose: fields drop in
+    /// declaration order, and dropping the pool joins its workers, so no
+    /// queued T1/DWT job (which holds raw pointers into tile buffers owned by
+    /// the tile coder) can still be running when those buffers are freed.
+    pub m_tp: Option<Box<thread::RustThreadPool>>,
     /// Tile coder owned by the codec while encoding or decoding.
     m_tcd_storage: Option<Box<tcd::opj_tcd>>,
-    pub m_tp: Option<Box<thread::RustThreadPool>>,
     pub ihdr_w: u32,
     pub ihdr_h: u32,
     pub dump_state: u32,

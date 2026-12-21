@@ -25,6 +25,44 @@ pub enum DwtError {
     ThreadPool,
 }
 
+/// Scope guard for one batch of DWT pool jobs.
+///
+/// Jobs hold raw pointers into the tile sample buffer (and own their scratch),
+/// so they must all have finished before the submitting frame can touch or
+/// free that buffer. [`DwtJobs::finish`] waits and reports a worker panic; the
+/// `Drop` impl waits as well, so jobs never outlive the frame even if the
+/// submitting thread unwinds or returns early.
+struct DwtJobs(Option<NonNull<thread::RustThreadPool>>);
+
+impl DwtJobs {
+    /// Starts a batch, discarding a stale panic flag from an earlier operation.
+    fn new(tp: Option<NonNull<thread::RustThreadPool>>) -> Self {
+        // SAFETY: `tp` is a live view of the pool owned by the codec, which
+        // outlives every DWT call.
+        let _ = thread::opj_thread_pool_take_job_panicked(tp.map(|tp| unsafe { tp.as_ref() }));
+        DwtJobs(tp)
+    }
+
+    /// Waits for every queued job; `Err(ThreadPool)` if one of them panicked.
+    fn finish(self) -> Result<(), DwtError> {
+        let tp = self.0;
+        drop(self);
+        // SAFETY: as in `new`.
+        if thread::opj_thread_pool_take_job_panicked(tp.map(|tp| unsafe { tp.as_ref() })) {
+            Err(DwtError::ThreadPool)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for DwtJobs {
+    fn drop(&mut self) {
+        // SAFETY: as in `new`.
+        thread::opj_thread_pool_wait_completion(self.0.map(|tp| unsafe { tp.as_ref() }), 0);
+    }
+}
+
 const OPJ_DWT_ALPHA: f32 = -1.586_134_3;
 const OPJ_DWT_BETA: f32 = -0.052980118;
 const OPJ_DWT_GAMMA: f32 = 0.882_911_1;
@@ -1467,6 +1505,8 @@ pub fn opj_dwt_encode_procedure(
                 num_jobs = rw;
             }
             let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+            // Declared after everything the jobs borrow: waits on unwind too.
+            let jobs = DwtJobs::new(tp);
             let mut submit_failed = false;
             for j in 0..num_jobs {
                 let max_j = if j + 1 == num_jobs {
@@ -1500,10 +1540,11 @@ pub fn opj_dwt_encode_procedure(
                 }
             }
             // Always wait: queued jobs hold pointers into the sample buffer.
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            let finished = jobs.finish();
             if submit_failed {
                 return Err(DwtError::ThreadPool);
             }
+            finished?;
         }
 
         sn = rw1 as i32;
@@ -1521,6 +1562,8 @@ pub fn opj_dwt_encode_procedure(
                 num_jobs = rh;
             }
             let step_j = rh / num_jobs;
+            // Declared after everything the jobs borrow: waits on unwind too.
+            let jobs = DwtJobs::new(tp);
             let mut submit_failed = false;
             for j in 0..num_jobs {
                 let mut max_j = (j + 1) * step_j;
@@ -1552,10 +1595,12 @@ pub fn opj_dwt_encode_procedure(
                     break;
                 }
             }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            // Always wait: queued jobs hold pointers into the sample buffer.
+            let finished = jobs.finish();
             if submit_failed {
                 return Err(DwtError::ThreadPool);
             }
+            finished?;
         }
     }
 
@@ -1812,6 +1857,8 @@ pub fn opj_dwt_decode_tile(
                 num_jobs = rh;
             }
             let step_j = rh / num_jobs;
+            // Declared after everything the jobs borrow: waits on unwind too.
+            let jobs = DwtJobs::new(tp);
             let mut submit_failed = false;
             for j in 0..num_jobs {
                 let mut max_j = (j + 1) * step_j;
@@ -1843,10 +1890,11 @@ pub fn opj_dwt_decode_tile(
                 }
             }
             // Always wait: queued jobs hold pointers into the sample buffer.
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            let finished = jobs.finish();
             if submit_failed {
                 return Err(DwtError::ThreadPool);
             }
+            finished?;
         }
 
         v.dn = (rh - v.sn as u32) as i32;
@@ -1875,6 +1923,8 @@ pub fn opj_dwt_decode_tile(
                 num_jobs = rw;
             }
             let step_j = rw / num_jobs;
+            // Declared after everything the jobs borrow: waits on unwind too.
+            let jobs = DwtJobs::new(tp);
             let mut submit_failed = false;
             for j in 0..num_jobs {
                 let mut max_j = (j + 1) * step_j;
@@ -1905,10 +1955,12 @@ pub fn opj_dwt_decode_tile(
                     break;
                 }
             }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            // Always wait: queued jobs hold pointers into the sample buffer.
+            let finished = jobs.finish();
             if submit_failed {
                 return Err(DwtError::ThreadPool);
             }
+            finished?;
         }
     }
     Ok(())
@@ -3315,6 +3367,8 @@ pub fn opj_dwt_decode_tile_97(
                 num_jobs = rh / NB_ELTS_V8 as u32;
             }
             let step_j = ((rh / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+            // Declared after everything the jobs borrow: waits on unwind too.
+            let jobs = DwtJobs::new(tp);
             let mut submit_failed = false;
             let mut row = 0usize;
             for jj in 0..num_jobs {
@@ -3355,10 +3409,11 @@ pub fn opj_dwt_decode_tile_97(
                 }
             }
             // Always wait: queued jobs hold pointers into the sample buffer.
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            let finished = jobs.finish();
             if submit_failed {
                 return Err(DwtError::ThreadPool);
             }
+            finished?;
             j = rh & !(NB_ELTS_V8 as u32 - 1);
         }
 
@@ -3407,6 +3462,8 @@ pub fn opj_dwt_decode_tile_97(
                 num_jobs = rw / NB_ELTS_V8 as u32;
             }
             let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+            // Declared after everything the jobs borrow: waits on unwind too.
+            let jobs = DwtJobs::new(tp);
             let mut submit_failed = false;
             for jj in 0..num_jobs {
                 let nb_columns = if jj + 1 == num_jobs {
@@ -3444,10 +3501,12 @@ pub fn opj_dwt_decode_tile_97(
                     break;
                 }
             }
-            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            // Always wait: queued jobs hold pointers into the sample buffer.
+            let finished = jobs.finish();
             if submit_failed {
                 return Err(DwtError::ThreadPool);
             }
+            finished?;
             col = rw_us & !(NB_ELTS_V8 - 1);
         }
 
