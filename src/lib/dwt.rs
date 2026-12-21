@@ -929,12 +929,22 @@ pub fn opj_dwt_encode_stepsize(
 }
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_h_one_row` (openjpeg/src/lib/openjp2/dwt.c:1332).
+///
+/// Sample arithmetic wraps (C's signed overflow on full-range input, e.g.
+/// 31/32-bit samples after a few levels, wraps in practice; release builds
+/// behave identically), so extreme input cannot panic debug builds.
 pub fn opj_dwt_encode_and_deinterleave_h_one_row(
     row: &mut [i32],
     tmp: &mut [i32],
     width: u32,
     even: bool,
 ) {
+    if width == 0 {
+        // Empty level (a 1-wide tile on an odd origin has one below it). C
+        // runs the odd branch and writes `row[0]`, a sample outside the
+        // empty row; nothing belongs to this level, so do nothing.
+        return;
+    }
     let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
     let dn = (width - sn as u32) as i32;
 
@@ -942,50 +952,75 @@ pub fn opj_dwt_encode_and_deinterleave_h_one_row(
         if width > 1 {
             let mut i = 0;
             while i < sn - 1 {
-                tmp[(sn + i) as usize] = row[(2 * i + 1) as usize]
-                    - ((row[(2 * i) as usize] + row[(2 * (i + 1)) as usize]) >> 1);
+                tmp[(sn + i) as usize] = row[(2 * i + 1) as usize].wrapping_sub(
+                    row[(2 * i) as usize].wrapping_add(row[(2 * (i + 1)) as usize]) >> 1,
+                );
                 i += 1;
             }
             if width.is_multiple_of(2) {
-                tmp[(sn + i) as usize] = row[(2 * i + 1) as usize] - row[(2 * i) as usize];
+                tmp[(sn + i) as usize] =
+                    row[(2 * i + 1) as usize].wrapping_sub(row[(2 * i) as usize]);
             }
-            row[0] += (tmp[sn as usize] + tmp[sn as usize] + 2) >> 2;
+            row[0] = row[0].wrapping_add(
+                tmp[sn as usize]
+                    .wrapping_add(tmp[sn as usize])
+                    .wrapping_add(2)
+                    >> 2,
+            );
             i = 1;
             while i < dn {
-                row[i as usize] = row[(2 * i) as usize]
-                    + ((tmp[(sn + i - 1) as usize] + tmp[(sn + i) as usize] + 2) >> 2);
+                row[i as usize] = row[(2 * i) as usize].wrapping_add(
+                    tmp[(sn + i - 1) as usize]
+                        .wrapping_add(tmp[(sn + i) as usize])
+                        .wrapping_add(2)
+                        >> 2,
+                );
                 i += 1;
             }
             if (width % 2) == 1 {
-                row[i as usize] = row[(2 * i) as usize]
-                    + ((tmp[(sn + i - 1) as usize] + tmp[(sn + i - 1) as usize] + 2) >> 2);
+                row[i as usize] = row[(2 * i) as usize].wrapping_add(
+                    tmp[(sn + i - 1) as usize]
+                        .wrapping_add(tmp[(sn + i - 1) as usize])
+                        .wrapping_add(2)
+                        >> 2,
+                );
             }
             let s = sn as usize;
             row[s..s + dn as usize].copy_from_slice(&tmp[s..s + dn as usize]);
         }
     } else if width == 1 {
-        row[0] *= 2;
+        row[0] = row[0].wrapping_mul(2);
     } else {
         let mut i = 1;
-        tmp[sn as usize] = row[0] - row[1];
+        tmp[sn as usize] = row[0].wrapping_sub(row[1]);
         while i < sn {
-            tmp[(sn + i) as usize] = row[(2 * i) as usize]
-                - ((row[(2 * i + 1) as usize] + row[(2 * (i - 1) + 1) as usize]) >> 1);
+            tmp[(sn + i) as usize] = row[(2 * i) as usize].wrapping_sub(
+                row[(2 * i + 1) as usize].wrapping_add(row[(2 * (i - 1) + 1) as usize]) >> 1,
+            );
             i += 1;
         }
         if (width % 2) == 1 {
-            tmp[(sn + i) as usize] = row[(2 * i) as usize] - row[(2 * (i - 1) + 1) as usize];
+            tmp[(sn + i) as usize] =
+                row[(2 * i) as usize].wrapping_sub(row[(2 * (i - 1) + 1) as usize]);
         }
 
         i = 0;
         while i < dn - 1 {
-            row[i as usize] = row[(2 * i + 1) as usize]
-                + ((tmp[(sn + i) as usize] + tmp[(sn + i + 1) as usize] + 2) >> 2);
+            row[i as usize] = row[(2 * i + 1) as usize].wrapping_add(
+                tmp[(sn + i) as usize]
+                    .wrapping_add(tmp[(sn + i + 1) as usize])
+                    .wrapping_add(2)
+                    >> 2,
+            );
             i += 1;
         }
         if width.is_multiple_of(2) {
-            row[i as usize] = row[(2 * i + 1) as usize]
-                + ((tmp[(sn + i) as usize] + tmp[(sn + i) as usize] + 2) >> 2);
+            row[i as usize] = row[(2 * i + 1) as usize].wrapping_add(
+                tmp[(sn + i) as usize]
+                    .wrapping_add(tmp[(sn + i) as usize])
+                    .wrapping_add(2)
+                    >> 2,
+            );
         }
         let s = sn as usize;
         row[s..s + dn as usize].copy_from_slice(&tmp[s..s + dn as usize]);
@@ -1001,7 +1036,9 @@ pub fn opj_dwt_encode_and_deinterleave_h_one_row_real(
 ) {
     let sn = ((width + if even { 1 } else { 0 }) >> 1) as i32;
     let dn = (width - sn as u32) as i32;
-    if width == 1 {
+    // Nothing to transform for 1 sample (C) or an empty level (0 samples:
+    // `opj_dwt_encode_1_real` needs at least 2).
+    if width <= 1 {
         return;
     }
     let w = width as usize;
@@ -1121,6 +1158,8 @@ pub fn opj_dwt_deinterleave_v_cols(
 }
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_v` (openjpeg/src/lib/openjp2/dwt.c:1563).
+///
+/// Sample arithmetic wraps, as in `opj_dwt_encode_and_deinterleave_h_one_row`.
 pub fn opj_dwt_encode_and_deinterleave_v(
     array: &mut StridedCols<i32>,
     tmp: &mut [i32],
@@ -1128,9 +1167,17 @@ pub fn opj_dwt_encode_and_deinterleave_v(
     even: bool,
 ) {
     const N: usize = NB_ELTS_V8;
+    if height == 0 {
+        // Empty level: C only scribbles on the scratch (and deinterleaves
+        // nothing back); the scratch may be shorter than two rows here.
+        return;
+    }
     let sn = (height + if even { 1 } else { 0 }) >> 1;
     let dn = height - sn;
     let tmp_len = height as usize * N;
+    // `a + b` and `(a + b + 2)`, wrapping.
+    let add = |a: i32, b: i32| a.wrapping_add(b);
+    let add2 = |a: i32, b: i32| a.wrapping_add(b).wrapping_add(2);
 
     opj_dwt_fetch_cols_vertical_pass(array, &mut tmp[..tmp_len], height);
 
@@ -1140,10 +1187,11 @@ pub fn opj_dwt_encode_and_deinterleave_v(
             while i + 1 < sn {
                 for c in 0..N {
                     let d = ((1 + i * 2) as usize) * N + c;
-                    let rhs = (tmp[(i as usize * 2) * N + c]
-                        + tmp[(((i + 1) * 2) as usize) * N + c])
-                        >> 1;
-                    tmp[d] -= rhs;
+                    let rhs = add(
+                        tmp[(i as usize * 2) * N + c],
+                        tmp[(((i + 1) * 2) as usize) * N + c],
+                    ) >> 1;
+                    tmp[d] = tmp[d].wrapping_sub(rhs);
                 }
                 i += 1;
             }
@@ -1151,53 +1199,54 @@ pub fn opj_dwt_encode_and_deinterleave_v(
                 for c in 0..N {
                     let d = ((1 + i * 2) as usize) * N + c;
                     let rhs = tmp[(i as usize * 2) * N + c];
-                    tmp[d] -= rhs;
+                    tmp[d] = tmp[d].wrapping_sub(rhs);
                 }
             }
             for c in 0..N {
-                let rhs = (tmp[N + c] + tmp[N + c] + 2) >> 2;
-                tmp[c] += rhs;
+                let rhs = add2(tmp[N + c], tmp[N + c]) >> 2;
+                tmp[c] = tmp[c].wrapping_add(rhs);
             }
             i = 1;
             while i < dn {
                 for c in 0..N {
                     let s = (i as usize * 2) * N + c;
-                    let rhs = (tmp[((1 + (i - 1) * 2) as usize) * N + c]
-                        + tmp[((1 + i * 2) as usize) * N + c]
-                        + 2)
-                        >> 2;
-                    tmp[s] += rhs;
+                    let rhs = add2(
+                        tmp[((1 + (i - 1) * 2) as usize) * N + c],
+                        tmp[((1 + i * 2) as usize) * N + c],
+                    ) >> 2;
+                    tmp[s] = tmp[s].wrapping_add(rhs);
                 }
                 i += 1;
             }
             if (height % 2) == 1 {
                 for c in 0..N {
                     let s = (i as usize * 2) * N + c;
-                    let rhs = (tmp[((1 + (i - 1) * 2) as usize) * N + c]
-                        + tmp[((1 + (i - 1) * 2) as usize) * N + c]
-                        + 2)
-                        >> 2;
-                    tmp[s] += rhs;
+                    let rhs = add2(
+                        tmp[((1 + (i - 1) * 2) as usize) * N + c],
+                        tmp[((1 + (i - 1) * 2) as usize) * N + c],
+                    ) >> 2;
+                    tmp[s] = tmp[s].wrapping_add(rhs);
                 }
             }
         }
     } else if height == 1 {
         for c in 0..N {
-            tmp[c] *= 2;
+            tmp[c] = tmp[c].wrapping_mul(2);
         }
     } else {
         for c in 0..N {
             let rhs = tmp[N + c];
-            tmp[c] -= rhs;
+            tmp[c] = tmp[c].wrapping_sub(rhs);
         }
         let mut i = 1;
         while i < sn {
             for c in 0..N {
                 let s = (i as usize * 2) * N + c;
-                let rhs = (tmp[((1 + i * 2) as usize) * N + c]
-                    + tmp[((1 + (i - 1) * 2) as usize) * N + c])
-                    >> 1;
-                tmp[s] -= rhs;
+                let rhs = add(
+                    tmp[((1 + i * 2) as usize) * N + c],
+                    tmp[((1 + (i - 1) * 2) as usize) * N + c],
+                ) >> 1;
+                tmp[s] = tmp[s].wrapping_sub(rhs);
             }
             i += 1;
         }
@@ -1205,25 +1254,26 @@ pub fn opj_dwt_encode_and_deinterleave_v(
             for c in 0..N {
                 let s = (i as usize * 2) * N + c;
                 let rhs = tmp[((1 + (i - 1) * 2) as usize) * N + c];
-                tmp[s] -= rhs;
+                tmp[s] = tmp[s].wrapping_sub(rhs);
             }
         }
         i = 0;
         while i + 1 < dn {
             for c in 0..N {
                 let d = ((1 + i * 2) as usize) * N + c;
-                let rhs =
-                    (tmp[(i as usize * 2) * N + c] + tmp[(((i + 1) * 2) as usize) * N + c] + 2)
-                        >> 2;
-                tmp[d] += rhs;
+                let rhs = add2(
+                    tmp[(i as usize * 2) * N + c],
+                    tmp[(((i + 1) * 2) as usize) * N + c],
+                ) >> 2;
+                tmp[d] = tmp[d].wrapping_add(rhs);
             }
             i += 1;
         }
         if height.is_multiple_of(2) {
             for c in 0..N {
                 let d = ((1 + i * 2) as usize) * N + c;
-                let rhs = (tmp[(i as usize * 2) * N + c] + tmp[(i as usize * 2) * N + c] + 2) >> 2;
-                tmp[d] += rhs;
+                let rhs = add2(tmp[(i as usize * 2) * N + c], tmp[(i as usize * 2) * N + c]) >> 2;
+                tmp[d] = tmp[d].wrapping_add(rhs);
             }
         }
     }
@@ -1281,7 +1331,8 @@ pub fn opj_dwt_encode_and_deinterleave_v_real(
 ) {
     let sn = ((height + if even { 1 } else { 0 }) >> 1) as i32;
     let dn = (height - sn as u32) as i32;
-    if height == 1 {
+    // As for the rows: 1 sample is the identity, 0 an empty level.
+    if height <= 1 {
         return;
     }
     let tmp_len = height as usize * NB_ELTS_V8;
@@ -1361,6 +1412,11 @@ pub fn opj_dwt_encode_procedure(
         return Ok(());
     }
     let extent = check_levels(resolutions, w)?;
+    if extent == 0 {
+        // Every level is empty (e.g. an empty tile component, whose sample
+        // buffer tcd leaves null): no sample is touched.
+        return Ok(());
+    }
     let data_len = tile_data_len(tilec)?;
     if extent > data_len {
         return Err(DwtError::InvalidGeometry);
@@ -1711,6 +1767,11 @@ pub fn opj_dwt_decode_tile(
         return Ok(());
     }
     let extent = check_levels(resolutions, w)?;
+    if extent == 0 {
+        // Every level is empty (e.g. an empty tile component, whose sample
+        // buffer tcd leaves null): no sample is touched.
+        return Ok(());
+    }
     let data_len = tile_data_len(tilec)?;
     if extent > data_len {
         return Err(DwtError::InvalidGeometry);
@@ -3194,6 +3255,11 @@ pub fn opj_dwt_decode_tile_97(
         return Ok(());
     }
     let extent = check_levels(resolutions, w)?;
+    if extent == 0 {
+        // Every level is empty (e.g. an empty tile component, whose sample
+        // buffer tcd leaves null): no sample is touched.
+        return Ok(());
+    }
     let data_len = tile_data_len(tilec)?;
     if extent > data_len {
         return Err(DwtError::InvalidGeometry);
@@ -4030,7 +4096,7 @@ mod x86_simd {
             let store1_perm = _mm512_setr_epi64(0x00, 0x01, 0x08, 0x09, 0x02, 0x03, 0x0a, 0x0b);
             let store2_perm = _mm512_setr_epi64(0x04, 0x05, 0x0c, 0x0d, 0x06, 0x07, 0x0e, 0x0f);
 
-            let mut prev_even = *in_even - ((*in_odd + 1) >> 1);
+            let mut prev_even = (*in_even).wrapping_sub((*in_odd).wrapping_add(1) >> 1);
 
             let simd_batch = (len - 2) / 32;
             let mut ie = 0usize; // in_even offset
@@ -4049,8 +4115,12 @@ mod x86_simd {
                 even = _mm512_sub_epi32(lf, even);
 
                 // Next batch's prev_even == even lane 15 (recomputed scalarly).
-                let next_even = *in_even.add(ie + 16)
-                    - ((*in_odd.add(io + 15) + *in_odd.add(io + 16) + 2) >> 2);
+                let next_even = (*in_even.add(ie + 16)).wrapping_sub(
+                    (*in_odd.add(io + 15))
+                        .wrapping_add(*in_odd.add(io + 16))
+                        .wrapping_add(2)
+                        >> 2,
+                );
 
                 let duplicate = _mm512_set1_epi32(prev_even);
                 let even_m1 = _mm512_permutex2var_epi32(even, permutevar_mask, duplicate);
@@ -4077,19 +4147,26 @@ mod x86_simd {
             *out.add(op) = prev_even;
             let mut j = simd_batch * 32 + 1;
             while j < len - 2 {
-                *out.add(op + 2) =
-                    *in_even.add(ie + 1) - ((*in_odd.add(io) + *in_odd.add(io + 1) + 2) >> 2);
-                *out.add(op + 1) = *in_odd.add(io) + ((*out.add(op) + *out.add(op + 2)) >> 1);
+                *out.add(op + 2) = (*in_even.add(ie + 1)).wrapping_sub(
+                    (*in_odd.add(io))
+                        .wrapping_add(*in_odd.add(io + 1))
+                        .wrapping_add(2)
+                        >> 2,
+                );
+                *out.add(op + 1) = (*in_odd.add(io))
+                    .wrapping_add((*out.add(op)).wrapping_add(*out.add(op + 2)) >> 1);
                 ie += 1;
                 io += 1;
                 op += 2;
                 j += 2;
             }
             if len & 1 != 0 {
-                *out.add(op + 2) = *in_even.add(ie + 1) - ((*in_odd.add(io) + 1) >> 1);
-                *out.add(op + 1) = *in_odd.add(io) + ((*out.add(op) + *out.add(op + 2)) >> 1);
+                *out.add(op + 2) =
+                    (*in_even.add(ie + 1)).wrapping_sub((*in_odd.add(io)).wrapping_add(1) >> 1);
+                *out.add(op + 1) = (*in_odd.add(io))
+                    .wrapping_add((*out.add(op)).wrapping_add(*out.add(op + 2)) >> 1);
             } else {
-                *out.add(op + 1) = *in_odd.add(io) + *out.add(op);
+                *out.add(op + 1) = (*in_odd.add(io)).wrapping_add(*out.add(op));
             }
         }
         tiledp[..len].copy_from_slice(&tmp[..len]);
@@ -4112,7 +4189,7 @@ mod x86_simd {
             // even_m1 = [prev_even, even[0..6]]
             let perm_move_right = _mm256_setr_epi32(0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06);
 
-            let mut prev_even = *in_even - ((*in_odd + 1) >> 1);
+            let mut prev_even = (*in_even).wrapping_sub((*in_odd).wrapping_add(1) >> 1);
 
             let simd_batch = (len - 2) / 16;
             let mut ie = 0usize;
@@ -4130,8 +4207,12 @@ mod x86_simd {
                 even = _mm256_sub_epi32(lf, even);
 
                 // Next batch's prev_even == even lane 7 (recomputed scalarly).
-                let next_even =
-                    *in_even.add(ie + 8) - ((*in_odd.add(io + 7) + *in_odd.add(io + 8) + 2) >> 2);
+                let next_even = (*in_even.add(ie + 8)).wrapping_sub(
+                    (*in_odd.add(io + 7))
+                        .wrapping_add(*in_odd.add(io + 8))
+                        .wrapping_add(2)
+                        >> 2,
+                );
 
                 let mut even_m1 = _mm256_permutevar8x32_epi32(even, perm_move_right);
                 even_m1 = _mm256_blend_epi32(even_m1, _mm256_set1_epi32(prev_even), 1 << 0);
@@ -4166,19 +4247,26 @@ mod x86_simd {
             *out.add(op) = prev_even;
             let mut j = simd_batch * 16 + 1;
             while j < len - 2 {
-                *out.add(op + 2) =
-                    *in_even.add(ie + 1) - ((*in_odd.add(io) + *in_odd.add(io + 1) + 2) >> 2);
-                *out.add(op + 1) = *in_odd.add(io) + ((*out.add(op) + *out.add(op + 2)) >> 1);
+                *out.add(op + 2) = (*in_even.add(ie + 1)).wrapping_sub(
+                    (*in_odd.add(io))
+                        .wrapping_add(*in_odd.add(io + 1))
+                        .wrapping_add(2)
+                        >> 2,
+                );
+                *out.add(op + 1) = (*in_odd.add(io))
+                    .wrapping_add((*out.add(op)).wrapping_add(*out.add(op + 2)) >> 1);
                 ie += 1;
                 io += 1;
                 op += 2;
                 j += 2;
             }
             if len & 1 != 0 {
-                *out.add(op + 2) = *in_even.add(ie + 1) - ((*in_odd.add(io) + 1) >> 1);
-                *out.add(op + 1) = *in_odd.add(io) + ((*out.add(op) + *out.add(op + 2)) >> 1);
+                *out.add(op + 2) =
+                    (*in_even.add(ie + 1)).wrapping_sub((*in_odd.add(io)).wrapping_add(1) >> 1);
+                *out.add(op + 1) = (*in_odd.add(io))
+                    .wrapping_add((*out.add(op)).wrapping_add(*out.add(op + 2)) >> 1);
             } else {
-                *out.add(op + 1) = *in_odd.add(io) + *out.add(op);
+                *out.add(op + 1) = (*in_odd.add(io)).wrapping_add(*out.add(op));
             }
         }
         tiledp[..len].copy_from_slice(&tmp[..len]);
@@ -4726,6 +4814,66 @@ mod hardening_tests {
             *v = if i % 2 == 0 { i32::MAX } else { i32::MIN };
         }
         opj_dwt_decode_tile(None, &mut t, 3).unwrap();
+    }
+
+    #[test]
+    fn idwt53_extreme_coefficients_simd_widths_do_not_panic() {
+        // Even origin and rows long enough for the AVX2/AVX-512 horizontal
+        // kernels (and the SSE2 vertical one), whose scalar head/tail parts
+        // must wrap like the vector lanes.
+        for w in [2, 3, 18, 19, 34, 35, 67] {
+            let mut t = tilec(0, 0, w, 9, 2, 1);
+            for (i, v) in t.data_storage.iter_mut().enumerate() {
+                *v = if i % 3 == 0 { i32::MAX } else { i32::MIN };
+            }
+            opj_dwt_decode_tile(None, &mut t, 2).unwrap();
+        }
+    }
+
+    #[test]
+    fn fdwt53_extreme_samples_do_not_panic() {
+        // Forward 5/3 on full-range samples (e.g. 31/32-bit precision input)
+        // wraps instead of overflow-panicking in debug builds.
+        for &(x0, y0, w, h, nr) in GEOMS {
+            let mut t = tilec(x0, y0, w, h, nr, 1);
+            for (i, v) in t.data_storage.iter_mut().enumerate() {
+                *v = if i % 3 == 0 { i32::MAX } else { i32::MIN };
+            }
+            opj_dwt_encode(None, &mut t).unwrap();
+        }
+    }
+
+    #[test]
+    fn zero_sized_levels() {
+        // A width-1 tile on an odd origin has an empty (0-wide) level below
+        // it; a 1-high one on an odd origin an empty row level. Both must be
+        // no-ops for that level (C writes outside the empty row there).
+        for &(x0, y0, w, h, nr) in &[
+            (1, 0, 1, 4, 3),
+            (0, 1, 4, 1, 3),
+            (1, 1, 1, 1, 4),
+            (3, 0, 1, 9, 2),
+        ] {
+            let mut t = tilec(x0, y0, w, h, nr, 9);
+            let orig = t.data_storage.clone();
+            opj_dwt_encode(None, &mut t).unwrap();
+            opj_dwt_decode_tile(None, &mut t, nr).unwrap();
+            assert_eq!(t.data_storage, orig, "geom {x0},{y0} {w}x{h} nr={nr}");
+            let mut t = tilec(x0, y0, w, h, nr, 9);
+            as_f32(&mut t);
+            opj_dwt_encode_real(None, &mut t).unwrap();
+            opj_dwt_decode_tile_97(None, &mut t, nr).unwrap();
+        }
+        // Empty tile component (null sample buffer): nothing to transform.
+        for &(x0, y0, w, h) in &[(0, 0, 0, 5), (0, 0, 5, 0), (1, 1, 0, 0)] {
+            let mut t = tilec(x0, y0, w, h, 3, 1);
+            t.data_storage = Vec::new();
+            t.data = core::ptr::null_mut();
+            opj_dwt_decode_tile(None, &mut t, 3).unwrap();
+            opj_dwt_decode_tile_97(None, &mut t, 3).unwrap();
+            opj_dwt_encode(None, &mut t).unwrap();
+            opj_dwt_encode_real(None, &mut t).unwrap();
+        }
     }
 
     #[test]
