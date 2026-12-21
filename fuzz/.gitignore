@@ -8,3 +8,4 @@ regress/target
 artifacts_round1
 artifacts_old
 artifacts_*
+logs_*

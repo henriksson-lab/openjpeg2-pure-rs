@@ -159,3 +159,23 @@ pub fn run(bytes: &[u8]) {
         }
     }
 }
+
+/// Human-readable description of the case an input generates (for triage).
+#[allow(dead_code)]
+pub fn describe(bytes: &[u8]) -> String {
+    match gen(&mut Unstructured::new(bytes)) {
+        Ok(c) => {
+            let comps: Vec<String> = c
+                .image
+                .components
+                .iter()
+                .map(|k| format!("{}x{} d{}x{} prec{} sgnd{} data[..4]={:?}", k.width, k.height, k.dx, k.dy, k.precision, k.signed, &k.data[..k.data.len().min(4)]))
+                .collect();
+            format!(
+                "image {}x{} @({},{}) {:?}\n  comps: {:#?}\n  opts: {:?}\n  plain_lossless: {}",
+                c.image.width, c.image.height, c.image.x0, c.image.y0, c.image.color_space, comps, c.opts, c.plain_lossless
+            )
+        }
+        Err(e) => format!("gen error {e:?}"),
+    }
+}

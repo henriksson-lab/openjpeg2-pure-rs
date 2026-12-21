@@ -37,6 +37,14 @@ fn run_file(path: &Path) {
     }
 }
 
+/// Print the generated encode case: REPRO_DESCRIBE=path cargo test describe -- --nocapture
+#[test]
+fn describe() {
+    if let Ok(p) = std::env::var("REPRO_DESCRIBE") {
+        println!("{}", encode::describe(&std::fs::read(p).unwrap()));
+    }
+}
+
 /// Child-process entry point (no-op unless REPRO_ONE is set).
 #[test]
 fn replay_one() {
