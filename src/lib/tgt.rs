@@ -76,13 +76,15 @@ impl TgtTree {
             nplh[numlvls + 1] = nplh[numlvls].div_ceil(2);
             nplv[numlvls + 1] = nplv[numlvls].div_ceil(2);
             numnodes += n;
+            // n <= (2^32-1)^2 and numnodes <= TGT_MAX_NODES before the add
+            // (checked every level), so the add above cannot overflow u64.
+            if numnodes > TGT_MAX_NODES {
+                return Err(TgtError::TooLarge);
+            }
             numlvls += 1;
             if n <= 1 {
                 break;
             }
-        }
-        if numnodes > TGT_MAX_NODES {
-            return Err(TgtError::TooLarge);
         }
 
         self.numleafsh = numleafsh;
