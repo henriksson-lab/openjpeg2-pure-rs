@@ -653,8 +653,7 @@ pub struct opj_j2k {
     pub m_cp: opj_cp,
     pub m_procedure_list: Option<function_list::ProcedureList<opj_j2k>>,
     pub m_validation_list: Option<function_list::ProcedureList<opj_j2k>>,
-    cstr_index: *mut openjpeg::opj_codestream_index,
-    /// Owned storage backing the transitional raw `cstr_index` view.
+    /// Codestream index (main-header and per-tile markers / tile-parts).
     cstr_index_storage: Option<Box<openjpeg::opj_codestream_index>>,
     pub m_current_tile_number: u32,
     /// Tile coder owned by the codec while encoding or decoding.
@@ -690,10 +689,7 @@ macro_rules! j2k_procedure {
                 stream: &mut dyn cio::CodecStream,
                 events: &mut dyn event::EventReporter,
             ) -> Result<(), function_list::ProcedureError> {
-                // Some wrapped procedures are safe fns, others are still `unsafe fn`;
-                // the block covers both, so unused_unsafe is expected for the safe ones.
-                #[allow(unused_unsafe)]
-                let ok = unsafe { codec.$method(stream, events) };
+                let ok = codec.$method(stream, events);
                 if ok {
                     Ok(())
                 } else {
@@ -713,10 +709,7 @@ macro_rules! j2k_procedure {
                 stream: &mut dyn cio::CodecStream,
                 events: &mut dyn event::EventReporter,
             ) -> Result<(), function_list::ProcedureError> {
-                // Some wrapped procedures are safe fns, others are still `unsafe fn`;
-                // the block covers both, so unused_unsafe is expected for the safe ones.
-                #[allow(unused_unsafe)]
-                let ok = unsafe { $function(codec, stream, events) };
+                let ok = $function(codec, stream, events);
                 if ok {
                     Ok(())
                 } else {
@@ -6566,7 +6559,7 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
+        {
             let mut l_marker_buf = [0u8; 2];
             let mut l_current_marker;
             let mut l_marker_size;
@@ -6755,8 +6748,10 @@ impl opj_j2k {
                 "Main header has been correctly decoded.",
             );
 
-            (*(p_j2k.cstr_index)).main_head_end =
-                p_stream.stream_position().unwrap_or(0) as i64 - 2;
+            let main_head_end = p_stream.stream_position().unwrap_or(0) as i64 - 2;
+            if let Some(cstr_index) = p_j2k.cstr_index_storage.as_deref_mut() {
+                cstr_index.main_head_end = main_head_end;
+            }
 
             p_j2k.build_tp_index_from_tlm(p_manager);
 
@@ -8121,12 +8116,6 @@ impl opj_j2k {
         decoder.m_last_sot_read_pos = 0;
 
         j2k.cstr_index_storage = Some(opj_j2k_create_cstr_index());
-        j2k.cstr_index = j2k
-            .cstr_index_storage
-            .as_deref_mut()
-            .map_or(core::ptr::null_mut(), |cstr_index| {
-                cstr_index as *mut openjpeg::opj_codestream_index
-            });
 
         j2k.m_validation_list = Some(function_list::ProcedureList::default());
         j2k.m_procedure_list = Some(function_list::ProcedureList::default());
@@ -10456,7 +10445,7 @@ impl opj_j2k {
                 .add(J2kWriteMctDataGroup);
         }
 
-        if !p_j2k.cstr_index.is_null() {
+        if p_j2k.cstr_index_storage.is_some() {
             p_j2k
                 .m_procedure_list
                 .as_mut()
