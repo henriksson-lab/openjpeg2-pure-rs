@@ -5994,9 +5994,11 @@ impl opj_j2k {
                     // DC shifts follow the matrix as native-endian i32 values;
                     // the u8 buffer is not 4-byte aligned, so decode bytewise.
                     let l_dc_shift: Vec<i32> = parameters.mct_data_storage[l_mct_size as usize..]
-                        .chunks_exact(4)
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
                         .take(image.numcomps as usize)
-                        .map(|b| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+                        .map(|b| i32::from_ne_bytes(*b))
                         .collect();
                     (*tcp).mct = 2;
                     (*tcp)
@@ -9146,8 +9148,8 @@ fn copy_u32_prefix_bytes(dst: &mut [u32], src: &[u32], nbytes: usize) {
     let mut dst_bytes: Vec<u8> = dst.iter().flat_map(|v| v.to_ne_bytes()).collect();
     let n = nbytes.min(src_bytes.len()).min(dst_bytes.len());
     dst_bytes[..n].copy_from_slice(&src_bytes[..n]);
-    for (d, chunk) in dst.iter_mut().zip(dst_bytes.chunks_exact(4)) {
-        *d = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (d, chunk) in dst.iter_mut().zip(dst_bytes.as_chunks::<4>().0) {
+        *d = u32::from_ne_bytes(*chunk);
     }
 }
 
@@ -10058,7 +10060,17 @@ impl opj_j2k {
                         if l_reuse_data != 0 {
                             let l_img_comp = &mut (&mut (*p_tcd.image).comps_storage)[j as usize];
                             // The tile component reuses the image component's owned
-                            // sample buffer in place (tcd keeps a raw `data` ptr into it).
+                            // sample buffer in place (tcd keeps a raw `data` ptr into it),
+                            // so it must hold the full w x h component.
+                            if (l_img_comp.data_storage.len() as u64)
+                                < u64::from(l_img_comp.w) * u64::from(l_img_comp.h)
+                            {
+                                p_manager.emit(
+                                    event::EventKind::Error,
+                                    "Image component data is smaller than its dimensions.",
+                                );
+                                return false;
+                            }
                             (*l_tilec).data = l_img_comp.data_storage.as_mut_ptr();
                             (*l_tilec).owns_data = false;
                         } else {
@@ -10078,10 +10090,16 @@ impl opj_j2k {
                             return false;
                         }
 
-                        opj_j2k_get_tile_data(
+                        if !opj_j2k_get_tile_data(
                             p_tcd,
                             &mut l_current_data_storage[..l_current_tile_size],
-                        );
+                        ) {
+                            p_manager.emit(
+                                event::EventKind::Error,
+                                "Size mismatch between tile data and image component data.",
+                            );
+                            return false;
+                        }
 
                         if p_tcd
                             .copy_tile_data(&l_current_data_storage[..l_current_tile_size])
@@ -10276,109 +10294,81 @@ pub fn opj_get_tile_dimensions(
 }
 
 /// Original C function: `opj_j2k_get_tile_data` (openjpeg/src/lib/openjp2/j2k.c:12889).
-pub fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8]) {
-    unsafe {
-        let mut p_data = p_data.as_mut_ptr();
-        let mut i = 0;
-
-        while i < (*p_tcd.image).numcomps {
-            let l_image = p_tcd.image;
-            let l_tilec = (*(*(p_tcd.tcd_image)).tiles)
-                .comps
-                .as_mut_ptr()
-                .add(i as usize);
-            let l_img_comp = (*l_image).comps_storage.as_ptr().add(i as usize);
-
-            let dimensions = opj_get_tile_dimensions(&*l_image, &*l_tilec, &*l_img_comp);
-
-            let mut l_src_ptr = (*l_img_comp)
-                .data_storage
-                .as_ptr()
-                .add(dimensions.tile_offset as usize);
-
-            match dimensions.size_comp {
-                1 => {
-                    let mut l_dest_ptr = p_data as *mut i8;
-                    let mut j = 0;
-                    if (*l_img_comp).sgnd != 0 {
-                        while j < dimensions.height {
-                            let mut k = 0;
-                            while k < dimensions.width {
-                                *l_dest_ptr = *l_src_ptr as i8;
-                                l_dest_ptr = l_dest_ptr.add(1);
-                                l_src_ptr = l_src_ptr.add(1);
-                                k += 1;
-                            }
-                            l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                            j += 1;
-                        }
-                    } else {
-                        while j < dimensions.height {
-                            let mut k = 0;
-                            while k < dimensions.width {
-                                *l_dest_ptr = (*l_src_ptr & 0xff) as i8;
-                                l_dest_ptr = l_dest_ptr.add(1);
-                                l_src_ptr = l_src_ptr.add(1);
-                                k += 1;
-                            }
-                            l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                            j += 1;
-                        }
-                    }
-                    p_data = l_dest_ptr as *mut u8;
-                }
-                2 => {
-                    let mut l_dest_ptr = p_data as *mut i16;
-                    let mut j = 0;
-                    if (*l_img_comp).sgnd != 0 {
-                        while j < dimensions.height {
-                            let mut k = 0;
-                            while k < dimensions.width {
-                                *l_dest_ptr = *l_src_ptr as i16;
-                                l_dest_ptr = l_dest_ptr.add(1);
-                                l_src_ptr = l_src_ptr.add(1);
-                                k += 1;
-                            }
-                            l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                            j += 1;
-                        }
-                    } else {
-                        while j < dimensions.height {
-                            let mut k = 0;
-                            while k < dimensions.width {
-                                *l_dest_ptr = (*l_src_ptr & 0xffff) as i16;
-                                l_dest_ptr = l_dest_ptr.add(1);
-                                l_src_ptr = l_src_ptr.add(1);
-                                k += 1;
-                            }
-                            l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                            j += 1;
-                        }
-                    }
-                    p_data = l_dest_ptr as *mut u8;
-                }
-                4 => {
-                    let mut l_dest_ptr = p_data as *mut i32;
-                    let mut j = 0;
-                    while j < dimensions.height {
-                        let mut k = 0;
-                        while k < dimensions.width {
-                            *l_dest_ptr = *l_src_ptr;
-                            l_dest_ptr = l_dest_ptr.add(1);
-                            l_src_ptr = l_src_ptr.add(1);
-                            k += 1;
-                        }
-                        l_src_ptr = l_src_ptr.add(dimensions.stride as usize);
-                        j += 1;
-                    }
-                    p_data = l_dest_ptr as *mut u8;
-                }
-                _ => {}
-            }
-
-            i += 1;
-        }
+///
+/// Packs the current tile's samples from the encoder image into `p_data`
+/// (native-endian 1/2/4-byte samples, component after component). Returns
+/// false if the image component buffers or `p_data` are too small.
+pub fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8]) -> bool {
+    // SAFETY: `p_tcd.image` is set by `opj_tcd::init` to the encoder's private
+    // image, which outlives the tcd and is only read here.
+    let Some(l_image) = (unsafe { p_tcd.image.as_ref() }) else {
+        return false;
+    };
+    let Some(l_tile) = p_tcd
+        .tcd_image_storage
+        .as_deref()
+        .and_then(|tcd_image| tcd_image.tile_storage.as_deref())
+    else {
+        return false;
+    };
+    let numcomps = l_image.numcomps as usize;
+    if l_image.comps_storage.len() < numcomps || l_tile.comps.len() < numcomps {
+        return false;
     }
+
+    let mut out = 0usize;
+    for (l_img_comp, l_tilec) in l_image.comps_storage[..numcomps]
+        .iter()
+        .zip(&l_tile.comps[..numcomps])
+    {
+        if l_img_comp.dx == 0 || l_img_comp.dy == 0 {
+            return false;
+        }
+        let dimensions = opj_get_tile_dimensions(l_image, l_tilec, l_img_comp);
+        let size_comp = dimensions.size_comp as usize;
+        if !matches!(size_comp, 1 | 2 | 4) {
+            continue;
+        }
+        let width = dimensions.width as usize;
+        let height = dimensions.height as usize;
+        if width == 0 || height == 0 {
+            continue;
+        }
+        // Row pitch in the source image (`width + stride` in C).
+        let pitch = dimensions.image_width as usize;
+        let start = dimensions.tile_offset as usize;
+        let src = &l_img_comp.data_storage;
+        let src_end = (height - 1)
+            .checked_mul(pitch)
+            .and_then(|v| v.checked_add(start))
+            .and_then(|v| v.checked_add(width));
+        let dst_end = width
+            .checked_mul(height)
+            .and_then(|v| v.checked_mul(size_comp))
+            .and_then(|v| v.checked_add(out));
+        let (Some(src_end), Some(dst_end)) = (src_end, dst_end) else {
+            return false;
+        };
+        if width > pitch || src_end > src.len() || dst_end > p_data.len() {
+            return false;
+        }
+
+        let dst = &mut p_data[out..dst_end];
+        let mut d = 0usize;
+        for row in 0..height {
+            let s = start + row * pitch;
+            for &v in &src[s..s + width] {
+                match size_comp {
+                    1 => dst[d] = v as u8,
+                    2 => dst[d..d + 2].copy_from_slice(&(v as i16).to_ne_bytes()),
+                    _ => dst[d..d + 4].copy_from_slice(&v.to_ne_bytes()),
+                }
+                d += size_comp;
+            }
+        }
+        out = dst_end;
+    }
+    true
 }
 
 impl opj_j2k {
@@ -10908,5 +10898,206 @@ impl opj_j2k {
 
             true
         }
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    //! Small regression tests for malformed-input and bad-parameter handling.
+    //! Inputs are tiny so the module also runs quickly under Miri.
+    use super::*;
+    use crate::{ColorSpace, Decoder, EncodeOptions, Encoder, Format, Image, ImageComponent};
+
+    fn gray_image(w: u32, h: u32) -> Image {
+        let data = (0..w * h).map(|i| ((i * 37) % 256) as i32).collect();
+        let comp = ImageComponent::new(w, h, 8, false, data).unwrap();
+        Image::new(w, h, ColorSpace::Greyscale, vec![comp]).unwrap()
+    }
+
+    fn small_codestream() -> Vec<u8> {
+        let options = EncodeOptions {
+            num_resolutions: Some(2),
+            ..EncodeOptions::default()
+        };
+        Encoder::encode(&gray_image(8, 8), &options).unwrap()
+    }
+
+    fn decode(data: &[u8]) -> Result<Image, openjpeg::OpenJpegError> {
+        Decoder::new(Format::J2k).unwrap().decode_slice(data)
+    }
+
+    /// Byte offset of the first occurrence of a 2-byte marker.
+    fn find_marker(data: &[u8], marker: u16) -> usize {
+        let m = marker.to_be_bytes();
+        data.windows(2).position(|w| w == m).unwrap()
+    }
+
+    fn segment(marker: u16, body: &[u8]) -> Vec<u8> {
+        let mut v = marker.to_be_bytes().to_vec();
+        v.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+        v.extend_from_slice(body);
+        v
+    }
+
+    #[test]
+    fn truncated_codestreams_do_not_panic() {
+        let data = small_codestream();
+        assert!(decode(&data).is_ok());
+        for len in (0..data.len()).step_by(5) {
+            let _ = decode(&data[..len]);
+        }
+    }
+
+    #[test]
+    fn siz_with_zero_components_is_rejected() {
+        let mut data = small_codestream();
+        let siz = find_marker(&data, 0xff51);
+        // Lsiz = 38 + 3 * Csiz; rewrite to Csiz = 0 and drop the component.
+        data[siz + 2..siz + 4].copy_from_slice(&38u16.to_be_bytes());
+        data[siz + 38..siz + 40].copy_from_slice(&0u16.to_be_bytes());
+        data.drain(siz + 40..siz + 43);
+        assert!(decode(&data).is_err());
+    }
+
+    #[test]
+    fn huge_tile_grid_is_rejected_without_allocating() {
+        let mut data = small_codestream();
+        let siz = find_marker(&data, 0xff51);
+        // Xsiz = Ysiz = 0x7fffffff with 1x1 tiles: 2^62 tiles.
+        data[siz + 6..siz + 10].copy_from_slice(&0x7fff_ffffu32.to_be_bytes());
+        data[siz + 10..siz + 14].copy_from_slice(&0x7fff_ffffu32.to_be_bytes());
+        data[siz + 22..siz + 26].copy_from_slice(&1u32.to_be_bytes());
+        data[siz + 26..siz + 30].copy_from_slice(&1u32.to_be_bytes());
+        assert!(decode(&data).is_err());
+    }
+
+    #[test]
+    fn short_scalar_qcd_is_rejected() {
+        let data = small_codestream();
+        let qcd = find_marker(&data, 0xff5c);
+        let qcd_len = u16::from_be_bytes([data[qcd + 2], data[qcd + 3]]) as usize;
+        // Replace QCD with a scalar-derived QCD that lacks its step size.
+        let mut bad = data[..qcd].to_vec();
+        bad.extend_from_slice(&segment(0xff5c, &[0x41]));
+        bad.extend_from_slice(&data[qcd + 2 + qcd_len..]);
+        assert!(decode(&bad).is_err());
+    }
+
+    #[test]
+    fn mct_markers_are_validated() {
+        let data = small_codestream();
+        let sot = find_marker(&data, 0xff90);
+        // Offset array (index 2, type offset, int32) for the single component.
+        let mut mct = vec![0, 0];
+        mct.extend_from_slice(&(2u16 | (2 << 8) | (1 << 10)).to_be_bytes());
+        mct.extend_from_slice(&[0, 0]);
+        mct.extend_from_slice(&128i32.to_be_bytes());
+        let mct = segment(0xff74, &mct);
+        let mcc = |offset_index: u8| {
+            let mut body = vec![0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0];
+            body.extend_from_slice(&[0x01, offset_index, 0]);
+            segment(0xff75, &body)
+        };
+        let mco = segment(0xff77, &[1, 1]);
+
+        let build = |mcc_seg: Vec<u8>| {
+            let mut v = data[..sot].to_vec();
+            v.extend_from_slice(&mct);
+            v.extend_from_slice(&mcc_seg);
+            v.extend_from_slice(&mco);
+            v.extend_from_slice(&data[sot..]);
+            v
+        };
+        // Valid records: same output as without them (offset == DC shift).
+        let good = decode(&build(mcc(2))).unwrap();
+        assert_eq!(good.components[0].data, decode(&data).unwrap().components[0].data);
+        // MCC referencing a non-existent MCT record.
+        assert!(decode(&build(mcc(9))).is_err());
+        // Truncated MCC.
+        assert!(decode(&build(segment(0xff75, &[0, 0, 1, 0, 0, 0, 1]))).is_err());
+    }
+
+    #[test]
+    fn oversized_psot_does_not_drive_allocation() {
+        let mut data = small_codestream();
+        let sot = find_marker(&data, 0xff90);
+        data[sot + 6..sot + 10].copy_from_slice(&0xffff_fff0u32.to_be_bytes());
+        // Strict mode (the default) rejects the inconsistent Psot.
+        assert!(decode(&data).is_err());
+    }
+
+    #[test]
+    fn index_queries_on_fresh_codecs_do_not_panic() {
+        let mut enc = opj_j2k::create_compress();
+        let index = j2k_get_cstr_index(&mut enc);
+        assert_eq!(index.nb_of_tiles, 0);
+        let mut dec = opj_j2k::create_decompress().unwrap();
+        let info = j2k_get_cstr_info(&mut dec);
+        assert_eq!(info.nbcomps, 0);
+    }
+
+    fn encode_raw(
+        w: u32,
+        h: u32,
+        tweak: impl FnOnce(&mut openjpeg::opj_cparameters),
+    ) -> Result<Vec<u8>, openjpeg::OpenJpegError> {
+        let parm = openjpeg::opj_image_comptparm {
+            dx: 1,
+            dy: 1,
+            w,
+            h,
+            x0: 0,
+            y0: 0,
+            prec: 8,
+            bpp: 8,
+            sgnd: 0,
+        };
+        let mut img = image::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
+        img.x1 = w;
+        img.y1 = h;
+        img.comps_storage[0].data_storage = (0..w * h).map(|i| ((i * 37) % 256) as i32).collect();
+        let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k)?;
+        let mut params = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut params);
+        params.numresolution = 2;
+        tweak(&mut params);
+        openjpeg::opj_setup_encoder(&mut codec, &mut params, &img)?;
+        let mut stream = std::io::Cursor::new(Vec::<u8>::new());
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut stream)?;
+        openjpeg::opj_encode(&mut codec, &mut stream)?;
+        openjpeg::opj_end_compress(&mut codec, &mut stream)?;
+        Ok(stream.into_inner())
+    }
+
+    #[test]
+    fn tiled_encode_roundtrips() {
+        let data = encode_raw(12, 10, |p| {
+            p.tile_size_on = true;
+            p.cp_tdx = 8;
+            p.cp_tdy = 8;
+        })
+        .unwrap();
+        let decoded = decode(&data).unwrap();
+        let expected: Vec<i32> = (0..120u32).map(|i| ((i * 37) % 256) as i32).collect();
+        assert_eq!(decoded.components[0].data, expected);
+    }
+
+    #[test]
+    fn invalid_encoder_parameters_are_rejected() {
+        assert!(encode_raw(8, 8, |p| p.tcp_numlayers = 101).is_err());
+        assert!(encode_raw(8, 8, |p| p.tcp_numlayers = -1).is_err());
+        assert!(encode_raw(8, 8, |p| p.numpocs = 33).is_err());
+        assert!(encode_raw(8, 8, |p| {
+            p.csty = 1;
+            p.res_spec = 0;
+        })
+        .is_err());
+        assert!(encode_raw(8, 8, |p| p.mct_data_storage = vec![0; 3]).is_err());
+        assert!(encode_raw(8, 8, |p| {
+            p.tile_size_on = true;
+            p.cp_tdx = 0;
+            p.cp_tdy = 4;
+        })
+        .is_err());
     }
 }
