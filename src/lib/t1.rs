@@ -2475,7 +2475,9 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
                     tiledp2 = tiledp2.add(1);
                     i += 1;
                 }
-                tiledp = tiledp.add(tile_w as usize);
+                // May step past the end of the tile buffer after the last row
+                // (never dereferenced there), so it must not use in-bounds `add`.
+                tiledp = tiledp.wrapping_add(tile_w as usize);
                 j += 1;
             }
         }
