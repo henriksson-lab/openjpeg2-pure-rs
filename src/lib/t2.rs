@@ -469,12 +469,11 @@ fn tile_res_mut(
 /// Locates a PPM/PPT read cursor (`data`, `len`) inside its owning buffer
 /// and returns it as a byte range, or `None` if the cursor does not lie
 /// within `storage` (instead of trusting the raw pointer).
-fn ppx_range(storage: &[u8], data: *const u8, len: u32) -> Option<core::ops::Range<usize>> {
+fn ppx_range(storage: &[u8], off: usize, len: u32) -> Option<core::ops::Range<usize>> {
     if len == 0 {
         // C reads zero bits from an empty buffer (an empty packet).
         return Some(0..0);
     }
-    let off = (data as usize).checked_sub(storage.as_ptr() as usize)?;
     let end = off.checked_add(len as usize)?;
     (end <= storage.len()).then_some(off..end)
 }
@@ -935,11 +934,17 @@ pub fn opj_t2_encode_packet(
                         return Err(T2Error::InsufficientOutputBuffer);
                     }
                     if p_t2_mode == T2Mode::FinalPass {
-                        ptr::copy_nonoverlapping(
-                            (*layer).data as *const u8,
-                            c,
-                            (*layer).len as usize,
-                        );
+                        // The layer's bytes live at `data_off` in the block's
+                        // coded data, which is `data_storage[1..]`.
+                        let start = 1 + (*layer).data_off;
+                        let storage: &[u8] = &(*cblk).data_storage;
+                        let Some(src) = start
+                            .checked_add((*layer).len as usize)
+                            .and_then(|end| storage.get(start..end))
+                        else {
+                            return Err(T2Error::InsufficientOutputBuffer);
+                        };
+                        ptr::copy_nonoverlapping(src.as_ptr(), c, src.len());
                     }
                     (*cblk).numpasses += (*layer).numpasses;
                     c = c.add((*layer).len as usize);
@@ -1077,12 +1082,12 @@ impl T2<'_> {
         let (source, range) = if self.cp.ppm {
             let r = ppx_range(
                 &self.cp.ppm_buffer_storage,
-                self.cp.ppm_data,
+                self.cp.ppm_data_off,
                 self.cp.ppm_len,
             );
             (HeaderSource::Ppm, r)
         } else if p_tcp.ppt {
-            let r = ppx_range(&p_tcp.ppt_buffer_storage, p_tcp.ppt_data, p_tcp.ppt_len);
+            let r = ppx_range(&p_tcp.ppt_buffer_storage, p_tcp.ppt_data_off, p_tcp.ppt_len);
             (HeaderSource::Ppt, r)
         } else {
             (HeaderSource::InBand, Some(l_current..p_src_data.len()))
@@ -1260,18 +1265,11 @@ impl T2<'_> {
         match source {
             HeaderSource::Ppm => {
                 self.cp.ppm_len -= l_header_length as u32;
-                if !self.cp.ppm_buffer_storage.is_empty() {
-                    // SAFETY: new_off <= range.end <= storage.len().
-                    self.cp.ppm_data =
-                        unsafe { self.cp.ppm_buffer_storage.as_mut_ptr().add(new_off) };
-                }
+                self.cp.ppm_data_off = new_off;
             }
             HeaderSource::Ppt => {
                 p_tcp.ppt_len -= l_header_length as u32;
-                if !p_tcp.ppt_buffer_storage.is_empty() {
-                    // SAFETY: new_off <= range.end <= storage.len().
-                    p_tcp.ppt_data = unsafe { p_tcp.ppt_buffer_storage.as_mut_ptr().add(new_off) };
-                }
+                p_tcp.ppt_data_off = new_off;
             }
             HeaderSource::InBand => l_current = new_off,
         }
@@ -1599,16 +1597,15 @@ mod tests {
     }
 
     #[test]
-    fn ppx_range_rejects_foreign_cursor() {
+    fn ppx_range_rejects_out_of_bounds_cursor() {
         let storage = vec![0u8; 16];
-        let other = [0u8; 4];
-        let base = storage.as_ptr();
-        assert_eq!(ppx_range(&storage, base, 16), Some(0..16));
-        assert_eq!(ppx_range(&storage, base.wrapping_add(4), 12), Some(4..16));
-        assert_eq!(ppx_range(&storage, base.wrapping_add(4), 13), None);
-        assert_eq!(ppx_range(&storage, other.as_ptr(), 1), None);
-        assert_eq!(ppx_range(&storage, core::ptr::null(), 1), None);
-        assert_eq!(ppx_range(&storage, core::ptr::null(), 0), Some(0..0));
+        assert_eq!(ppx_range(&storage, 0, 16), Some(0..16));
+        assert_eq!(ppx_range(&storage, 4, 12), Some(4..16));
+        assert_eq!(ppx_range(&storage, 4, 13), None);
+        assert_eq!(ppx_range(&storage, 17, 1), None);
+        assert_eq!(ppx_range(&storage, usize::MAX, 1), None);
+        assert_eq!(ppx_range(&[], 0, 1), None);
+        assert_eq!(ppx_range(&storage, 99, 0), Some(0..0));
     }
 
     #[test]

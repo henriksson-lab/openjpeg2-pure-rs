@@ -246,6 +246,18 @@ fn v8_as_f32_mut(w: &mut [V8]) -> &mut [f32] {
     unsafe { core::slice::from_raw_parts_mut(w.as_mut_ptr().cast::<f32>(), w.len() * NB_ELTS_V8) }
 }
 
+/// Reinterpret an `i32` buffer as `f32`, as the C code does when it stores
+/// 9/7 (irreversible) coefficients as float bit patterns in integer buffers
+/// (`*(float*)ptr`). Shared by the DWT scratch and the tile-sample MCT paths.
+#[inline]
+pub(crate) fn i32_as_f32_mut(data: &mut [i32]) -> &mut [f32] {
+    let len = data.len();
+    // SAFETY: `i32` and `f32` have the same size and alignment and every bit
+    // pattern is a valid value of both; the result reborrows `data`
+    // exclusively for its lifetime and covers exactly the same elements.
+    unsafe { core::slice::from_raw_parts_mut(data.as_mut_ptr().cast::<f32>(), len) }
+}
+
 /// View a `V8` slice as its lanes' bit patterns (`i32`), as the C code does
 /// when it moves 9/7 float coefficients through the integer sparse array.
 #[inline]
@@ -1083,9 +1095,8 @@ pub fn opj_dwt_encode_and_deinterleave_h_one_row_real(
     // Bit-copy row -> tmp (f32 copy == i32 copy of the same bits).
     tmp_in[..w].copy_from_slice(&row_in[..w]);
     {
-        // Reinterpret the i32 scratch as f32 for the lifting (same size/align);
-        // deinterleave below reads it back through the i32 view.
-        let tmpf = unsafe { core::slice::from_raw_parts_mut(tmp_in.as_mut_ptr().cast::<f32>(), w) };
+        // Lift on the f32 view; deinterleave below reads it back as i32.
+        let tmpf = i32_as_f32_mut(&mut tmp_in[..w]);
         opj_dwt_encode_1_real(tmpf, dn, sn, if even { 0 } else { 1 });
     }
     opj_dwt_deinterleave_h(
@@ -1399,11 +1410,8 @@ pub fn opj_dwt_encode_and_deinterleave_v_real(
         } else {
             (1usize, 0usize)
         };
-        // Reinterpret the i32 scratch as f32 for the lifting: same size/align,
-        // and the deinterleave below reads it back through the i32 view. The
-        // f32 view aliases tmp_in but is used only within this block.
-        let tmpw =
-            unsafe { core::slice::from_raw_parts_mut(tmp_in.as_mut_ptr().cast::<f32>(), tmp_len) };
+        // Lift on the f32 view; the deinterleave below reads it back as i32.
+        let tmpw = i32_as_f32_mut(&mut tmp_in[..tmp_len]);
         opj_v8dwt_encode_step2(
             tmpw,
             a * NB_ELTS_V8,

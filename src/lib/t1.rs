@@ -2383,18 +2383,14 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
         let mut x = (*cblk).x0 - (*band).x0;
         let mut y = (*cblk).y0 - (*band).y0;
         if ((*band).bandno & 1) != 0 {
-            let pres = (*tilec)
-                .resolutions_storage
-                .as_ptr()
-                .add(resno as usize - 1);
-            x += (*pres).x1 - (*pres).x0;
+            // Shared borrow only: other jobs read the same resolutions.
+            let pres = &(&(*tilec).resolutions_storage)[resno as usize - 1];
+            x += pres.x1 - pres.x0;
         }
         if ((*band).bandno & 2) != 0 {
-            let pres = (*tilec)
-                .resolutions_storage
-                .as_ptr()
-                .add(resno as usize - 1);
-            y += (*pres).y1 - (*pres).y0;
+            // Shared borrow only: other jobs read the same resolutions.
+            let pres = &(&(*tilec).resolutions_storage)[resno as usize - 1];
+            y += pres.y1 - pres.y0;
         }
 
         let mut datap = if !(*cblk).decoded_data.is_null() {
@@ -2930,18 +2926,14 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
         let t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).expect("T1 TLS was just initialized");
 
         if ((*band).bandno & 1) != 0 {
-            let pres = (*tilec)
-                .resolutions_storage
-                .as_ptr()
-                .add(resno as usize - 1);
-            x += (*pres).x1 - (*pres).x0;
+            // Shared borrow only: other jobs read the same resolutions.
+            let pres = &(&(*tilec).resolutions_storage)[resno as usize - 1];
+            x += pres.x1 - pres.x0;
         }
         if ((*band).bandno & 2) != 0 {
-            let pres = (*tilec)
-                .resolutions_storage
-                .as_ptr()
-                .add(resno as usize - 1);
-            y += (*pres).y1 - (*pres).y0;
+            // Shared borrow only: other jobs read the same resolutions.
+            let pres = &(&(*tilec).resolutions_storage)[resno as usize - 1];
+            y += pres.y1 - pres.y0;
         }
 
         if !t1.allocate_buffers_line_1451(

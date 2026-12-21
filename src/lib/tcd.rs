@@ -65,9 +65,9 @@ pub struct opj_tcd_layer {
     pub numpasses: u32,
     pub len: u32,
     pub disto: f64,
-    // KEPT: borrowed view into the owning code-block's `data` buffer; no
-    // `_storage` sibling of its own.
-    pub data: *mut u8,
+    /// Start of this layer's bytes, as an offset into the owning code-block's
+    /// coded data (`opj_tcd_cblk_enc::data`, i.e. `data_storage[1..]`).
+    pub data_off: usize,
 }
 
 /// Encoder-side code-block state, pass table, and compressed bytes.
@@ -75,7 +75,7 @@ pub struct opj_tcd_layer {
 pub struct opj_tcd_cblk_enc {
     // KEPT: aliases `data_storage[1..]` (leading byte reserved), and the `data`
     // field name collides across several structs, so it is not part of the
-    // mechanical `_storage` rewrite; `opj_tcd_layer.data` points back into it.
+    // mechanical `_storage` rewrite; `opj_tcd_layer.data_off` indexes it.
     pub data: *mut u8,
     pub data_storage: Vec<u8>,
     pub layers_storage: Vec<opj_tcd_layer>,
@@ -266,7 +266,7 @@ impl Default for opj_tcd_tile {
 /// (`as_deref_mut()`) asserts uniqueness, which invalidates every raw pointer
 /// previously derived from it (Stacked/Tree Borrows UB on the next raw access,
 /// reported by Miri on every encode/decode). `RawOwned` owns the allocation
-/// through a plain raw pointer obtained from `Box::into_raw`; references handed
+/// through a plain raw pointer obtained from `Box::leak`; references handed
 /// out by `Deref`/`DerefMut` and the cached raw views are all derived from that
 /// same pointer, so using one after the other is sound as long as no reference
 /// is kept alive across a raw access (the existing access discipline).
@@ -276,10 +276,9 @@ pub struct RawOwned<T> {
 
 impl<T> RawOwned<T> {
     pub fn new(value: T) -> Self {
-        let raw = Box::into_raw(Box::new(value));
-        // SAFETY: `Box::into_raw` never returns null.
+        // Leaked here, reclaimed with `Box::from_raw` in `drop`.
         Self {
-            ptr: unsafe { NonNull::new_unchecked(raw) },
+            ptr: NonNull::from(Box::leak(Box::new(value))),
         }
     }
 
@@ -292,7 +291,7 @@ impl<T> RawOwned<T> {
 impl<T> core::ops::Deref for RawOwned<T> {
     type Target = T;
     fn deref(&self) -> &T {
-        // SAFETY: `ptr` came from `Box::into_raw` and is freed only in `drop`.
+        // SAFETY: `ptr` came from `Box::leak` and is freed only in `drop`.
         unsafe { self.ptr.as_ref() }
     }
 }
@@ -306,7 +305,8 @@ impl<T> core::ops::DerefMut for RawOwned<T> {
 
 impl<T> Drop for RawOwned<T> {
     fn drop(&mut self) {
-        // SAFETY: `ptr` came from `Box::into_raw` and is dropped exactly once.
+        // SAFETY: `ptr` came from `Box::leak` (a `Box` allocation) and is dropped
+        // exactly once.
         drop(unsafe { Box::from_raw(self.ptr.as_ptr()) });
     }
 }
@@ -484,10 +484,9 @@ impl opj_tcd {
                             if numpassesinlayers == 0 {
                                 let rate = cblk.passes_storage[(n - 1) as usize].rate;
                                 let disto = cblk.passes_storage[(n - 1) as usize].distortiondec;
-                                let data = cblk.data;
                                 let layer = &mut cblk.layers_storage[layno];
                                 layer.len = rate;
-                                layer.data = data;
+                                layer.data_off = 0;
                                 layer.disto = disto;
                             } else {
                                 let rate = cblk.passes_storage[(n - 1) as usize].rate;
@@ -497,12 +496,9 @@ impl opj_tcd {
                                 let prev_disto = cblk.passes_storage
                                     [(numpassesinlayers - 1) as usize]
                                     .distortiondec;
-                                // `cblk.data` is a raw view of `cblk.data_storage`; offset it to the
-                                // start of this layer's byte range.
-                                let data = unsafe { cblk.data.add(prev_rate as usize) };
                                 let layer = &mut cblk.layers_storage[layno];
                                 layer.len = rate - prev_rate;
-                                layer.data = data;
+                                layer.data_off = prev_rate as usize;
                                 layer.disto = disto - prev_disto;
                             }
 
@@ -663,16 +659,15 @@ impl opj_tcd {
                             ) else {
                                 continue;
                             };
-                            let data = cblk.data;
                             let layer = &mut cblk.layers_storage[layno_u];
                             match prev {
                                 None => {
                                     layer.len = pass.rate;
-                                    layer.data = data;
+                                    layer.data_off = 0;
                                 }
                                 Some(prev) => {
                                     layer.len = pass.rate.wrapping_sub(prev.rate);
-                                    layer.data = data.wrapping_add(prev.rate as usize);
+                                    layer.data_off = prev.rate as usize;
                                 }
                             }
 
@@ -2382,17 +2377,12 @@ impl opj_tcd {
     }
 }
 
-/// Original C function: `opj_tcd_mct_decode` (openjpeg/src/lib/openjp2/tcd.c:2114).
-/// Reinterpret an i32 sample buffer as `&mut [f32]` for the 9/7 (irreversible)
-/// MCT path, which stores f32 bit-patterns in the i32 tile buffer (the C code
-/// type-puns via `*(float*)`). Sound: i32 and f32 share size (4) and alignment,
-/// every 32-bit pattern is a valid f32, and the exclusive borrow is preserved.
-fn samples_as_f32_mut(data: &mut [i32]) -> &mut [f32] {
-    let len = data.len();
-    unsafe { core::slice::from_raw_parts_mut(data.as_mut_ptr().cast::<f32>(), len) }
-}
+// The 9/7 (irreversible) MCT path works on f32 bit-patterns stored in the
+// i32 tile buffer (C type-puns via `*(float*)`).
+use super::dwt::i32_as_f32_mut as samples_as_f32_mut;
 
 impl opj_tcd {
+    /// Original C function: `opj_tcd_mct_decode` (openjpeg/src/lib/openjp2/tcd.c:2114).
     pub fn mct_decode(&mut self, p_manager: &mut dyn event::EventReporter) -> bool {
         let image_ptr = self.image;
         let tcp_ptr = self.tcp;
