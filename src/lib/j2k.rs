@@ -1657,9 +1657,11 @@ pub fn opj_j2k_read_siz(
         p_j2k.m_specific_param.m_decoder.m_end_tile_y = l_cp.th;
     }
 
-    l_cp.tcps_storage
-        .resize(l_nb_tiles as usize, opj_tcp::default());
-    l_cp.tcps = l_cp.tcps_storage.as_mut_ptr();
+    // The per-tile parameter array (C callocs it here) is only allocated
+    // when the tile-parts are read (`opj_j2k::alloc_tile_tcps`), so a
+    // header-only read does not pay for the tile count.
+    l_cp.tcps_storage = Vec::new();
+    l_cp.tcps = core::ptr::null_mut();
 
     let l_default_tcp = p_j2k
         .m_specific_param
@@ -1701,23 +1703,11 @@ pub fn opj_j2k_read_siz(
         }
     }
 
-    for i in 0..l_nb_tiles as usize {
-        let l_current_tile_param = &mut l_cp.tcps_storage[i];
-        l_current_tile_param
-            .tccps_storage
-            .resize(l_image.numcomps as usize, opj_tccp::default());
-        l_current_tile_param.tccps = l_current_tile_param.tccps_storage.as_mut_ptr();
-        for j in 0..l_image.numcomps as usize {
-            let tccp = &mut l_current_tile_param.tccps_storage[j];
-            tccp.stepsizes_storage
-                .resize(OPJ_J2K_MAXBANDS as usize, opj_stepsize::default());
-            tccp.stepsizes = tccp.stepsizes_storage.as_mut_ptr();
-            tccp.prcw_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-            tccp.prcw = tccp.prcw_storage.as_mut_ptr();
-            tccp.prch_storage.resize(OPJ_J2K_MAXRLVLS as usize, 0);
-            tccp.prch = tccp.prch_storage.as_mut_ptr();
-        }
-    }
+    // The tiles' tile-component parameters are not allocated here (C
+    // callocs them for every tile): they are only written from the tile's
+    // own headers, after `opj_j2k::materialize_tile_tcp` copied the default
+    // ones in at the tile's first SOT. Memory then follows the tiles present
+    // in the stream, not tiles x components declared by a few SIZ bytes.
 
     image::opj_image_comp_header_update(l_image, l_cp);
     p_j2k.allocate_tile_element_cstr_index();
@@ -3234,6 +3224,11 @@ pub fn opj_j2k_read_sot(
     let tile = current_tile_number as usize;
 
     if p_j2k.m_current_tile_number >= p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th) {
+        p_manager.emit(event::EventKind::Error, "Invalid tile number");
+        return 0;
+    }
+
+    if !p_j2k.materialize_tile_tcp(p_j2k.m_current_tile_number) {
         p_manager.emit(event::EventKind::Error, "Invalid tile number");
         return 0;
     }
@@ -7240,38 +7235,21 @@ impl opj_j2k {
         let p_j2k = self;
         let _ = p_stream;
 
-        let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw) as usize;
         let Some(l_default_tcp) = p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref()
         else {
             return false;
         };
-        if p_j2k.m_cp.tcps_storage.len() < l_nb_tiles {
-            return false;
-        }
 
-        for l_tcp in p_j2k.m_cp.tcps_storage[..l_nb_tiles].iter_mut() {
-            // Clone copies the tile-component parameters, the MCT decoding
-            // matrix and the MCT/MCC records (MCC records reference MCT records
-            // by index, so they stay valid in the copy).
-            *l_tcp = l_default_tcp.clone();
-
-            l_tcp.cod = false;
-            l_tcp.ppt = false;
-            l_tcp.ppt_markers_count = 0;
-            l_tcp.ppt_markers_storage.clear();
-            l_tcp.ppt_marker_data_storage.clear();
-            l_tcp.ppt_data_off = 0;
-            l_tcp.ppt_buffer_storage.clear();
-            l_tcp.ppt_merged = false;
-            l_tcp.ppt_data_size = 0;
-            l_tcp.ppt_len = 0;
-            l_tcp.m_current_tile_part_number = -1;
-            // C parity: opj_j2k_copy_default_tcp_and_create_tcd() leaves
-            // m_nb_max_mct_records equal to the number of *used* records.
-            l_tcp.m_nb_max_mct_records = l_default_tcp
-                .m_nb_mct_records
-                .min(l_default_tcp.m_nb_max_mct_records);
-            l_tcp.m_nb_max_mcc_records = l_default_tcp.m_nb_max_mcc_records;
+        // C copies the default tcp into every tile here. The copy is made
+        // lazily instead, at each tile's first SOT (`materialize_tile_tcp`):
+        // the default tcp no longer changes after the main header, so the
+        // result is the same, and tiles absent from the stream cost nothing.
+        for l_tcp in p_j2k.m_cp.tcps_storage.iter_mut() {
+            if l_tcp.tccps_storage.is_empty() {
+                l_tcp.m_current_tile_part_number = -1;
+            } else {
+                *l_tcp = opj_j2k_tile_tcp_from_default(l_default_tcp);
+            }
         }
 
         let mut l_tcd = tcd::opj_tcd::create(true);
@@ -7282,6 +7260,85 @@ impl opj_j2k {
         l_tcd.init(l_image, &mut p_j2k.m_cp, thread_pool);
         p_j2k.m_tcd_storage = Some(l_tcd);
 
+        true
+    }
+}
+
+/// A tile's coding parameters as C's `opj_j2k_copy_default_tcp_and_create_tcd`
+/// makes them from the main header's (default) ones.
+fn opj_j2k_tile_tcp_from_default(l_default_tcp: &opj_tcp) -> opj_tcp {
+    // Clone copies the tile-component parameters, the MCT decoding matrix and
+    // the MCT/MCC records (MCC records reference MCT records by index, so they
+    // stay valid in the copy).
+    let mut l_tcp = l_default_tcp.clone();
+
+    l_tcp.cod = false;
+    l_tcp.ppt = false;
+    l_tcp.ppt_markers_count = 0;
+    l_tcp.ppt_markers_storage.clear();
+    l_tcp.ppt_marker_data_storage.clear();
+    l_tcp.ppt_data_off = 0;
+    l_tcp.ppt_buffer_storage.clear();
+    l_tcp.ppt_merged = false;
+    l_tcp.ppt_data_size = 0;
+    l_tcp.ppt_len = 0;
+    l_tcp.m_current_tile_part_number = -1;
+    // C parity: opj_j2k_copy_default_tcp_and_create_tcd() leaves
+    // m_nb_max_mct_records equal to the number of *used* records.
+    l_tcp.m_nb_max_mct_records = l_default_tcp
+        .m_nb_mct_records
+        .min(l_default_tcp.m_nb_max_mct_records);
+    l_tcp.m_nb_max_mcc_records = l_default_tcp.m_nb_max_mcc_records;
+    l_tcp
+}
+
+impl opj_j2k {
+    /// Allocate the per-tile parameter array (deferred from SIZ) before the
+    /// first tile-part is read. Each tile starts without coding parameters
+    /// and with no tile-part seen.
+    fn alloc_tile_tcps(&mut self) -> bool {
+        let l_nb_tiles = self.m_cp.tw.wrapping_mul(self.m_cp.th) as usize;
+        if self.m_cp.tcps_storage.len() < l_nb_tiles {
+            let mut l_empty = opj_tcp::default();
+            l_empty.m_current_tile_part_number = -1;
+            if self
+                .m_cp
+                .tcps_storage
+                .try_reserve_exact(l_nb_tiles - self.m_cp.tcps_storage.len())
+                .is_err()
+            {
+                return false;
+            }
+            self.m_cp.tcps_storage.resize(l_nb_tiles, l_empty);
+        }
+        self.m_cp.tcps = self.m_cp.tcps_storage.as_mut_ptr();
+        true
+    }
+
+    /// Give tile `tileno` its coding parameters (a copy of the default ones)
+    /// if it has none yet; called at each SOT before the tile is used.
+    /// Tile-part bookkeeping already recorded on the tile is kept.
+    fn materialize_tile_tcp(&mut self, tileno: u32) -> bool {
+        let Some(l_default_tcp) = self.m_specific_param.m_decoder.m_default_tcp_storage.as_deref()
+        else {
+            return false;
+        };
+        let Some(l_tcp) = self.m_cp.tcps_storage.get_mut(tileno as usize) else {
+            return false;
+        };
+        if !l_tcp.tccps_storage.is_empty() {
+            return true;
+        }
+        if l_default_tcp.tccps_storage.is_empty() {
+            return false;
+        }
+        let mut l_new = opj_j2k_tile_tcp_from_default(l_default_tcp);
+        l_new.m_current_tile_part_number = l_tcp.m_current_tile_part_number;
+        l_new.m_nb_tile_parts = l_tcp.m_nb_tile_parts;
+        l_new.m_data_storage = core::mem::take(&mut l_tcp.m_data_storage);
+        l_new.m_data = l_tcp.m_data;
+        l_new.m_data_size = l_tcp.m_data_size;
+        *l_tcp = l_new;
         true
     }
 }
@@ -7485,6 +7542,13 @@ impl opj_j2k {
         if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_EOC {
             l_current_marker = J2K_MS_EOC;
         } else if p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_TPHSOT {
+            return Err(());
+        }
+        if !p_j2k.alloc_tile_tcps() {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Not enough memory to read the tile-parts",
+            );
             return Err(());
         }
 
@@ -8531,6 +8595,45 @@ mod tile_part_tests {
             d = d.region(x, y, w, h);
         }
         d.decode(data).unwrap().components.remove(0).data
+    }
+
+    /// SIZ declaring 65535 1x1 tiles of 64 components, then one empty tile.
+    fn many_tiles() -> Vec<u8> {
+        let mut d = vec![0xff, 0x4f, 0xff, 0x51, 0x00, 0xe6, 0, 0];
+        for v in [255u32, 257, 0, 0, 1, 1, 0, 0] {
+            d.extend_from_slice(&v.to_be_bytes());
+        }
+        d.extend_from_slice(&64u16.to_be_bytes());
+        for _ in 0..64 {
+            d.extend_from_slice(&[7, 1, 1]);
+        }
+        d.extend_from_slice(&[0xff, 0x52, 0, 12, 0, 0, 0, 1, 0, 0, 4, 4, 0, 1]);
+        d.extend_from_slice(&[0xff, 0x5c, 0, 4, 0x40, 0x40]);
+        d.extend_from_slice(&[0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 14, 0, 1, 0xff, 0x93]);
+        d.extend_from_slice(&[0xff, 0xd9]);
+        d
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "allocates 65535 tiles")]
+    fn per_tile_parameters_follow_the_tiles_present() {
+        let data = many_tiles();
+        let info = Decoder::new().format(Format::J2k).inspect(&data).unwrap();
+        assert_eq!(info.tiles.columns, 255);
+
+        let mut j2k = opj_j2k::create_decompress().unwrap();
+        let mut stream = std::io::Cursor::new(data);
+        let mut events = event::NoopEventReporter;
+        assert!(j2k.read_header(&mut stream, &mut events).is_some());
+        // A header-only read allocates nothing per tile.
+        assert!(j2k.m_cp.tcps_storage.is_empty());
+        let index = j2k.cstr_index_storage.as_deref().unwrap();
+        assert!(index.tile_index_storage.iter().all(|t| t.marker_storage.is_empty()));
+        // Reading the tile-part gives parameters to that tile only.
+        assert!(j2k.read_tile_header(false, &mut stream, &mut events).is_ok());
+        let with_params = j2k.m_cp.tcps_storage.iter().filter(|t| !t.tccps_storage.is_empty());
+        assert_eq!(with_params.count(), 1);
+        assert_eq!(j2k.m_cp.tcps_storage[0].tccps_storage.len(), 64);
     }
 
     #[test]
@@ -9648,7 +9751,15 @@ pub fn j2k_dump(p_j2k: &mut opj_j2k, flag: i32, out_stream: &mut dyn Write) {
             .map(|image| image.numcomps as i32)
         {
             for i in 0..l_nb_tiles as usize {
-                opj_j2k_dump_tile_info(&p_j2k.m_cp.tcps_storage[i], numcomps, out_stream);
+                // A tile not reached yet still has the default parameters.
+                let l_tcp = match p_j2k.m_cp.tcps_storage.get(i) {
+                    Some(tcp) if !tcp.tccps_storage.is_empty() => tcp,
+                    _ => match p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref() {
+                        Some(tcp) => tcp,
+                        None => continue,
+                    },
+                };
+                opj_j2k_dump_tile_info(l_tcp, numcomps, out_stream);
             }
         }
     }
@@ -10004,14 +10115,12 @@ impl opj_j2k {
             .tile_index_storage
             .resize(nb_of_tiles as usize, openjpeg::opj_tile_index::default());
 
-        for it_tile in 0..nb_of_tiles as usize {
-            let tile_index = &mut cstr_index.tile_index_storage[it_tile];
-            tile_index.maxmarknum = 100;
+        // The per-tile marker lists start empty and grow by 100 entries in
+        // opj_j2k_add_tlmarker (C preallocates 100 for every tile).
+        for tile_index in cstr_index.tile_index_storage.iter_mut() {
+            tile_index.maxmarknum = 0;
             tile_index.marknum = 0;
-            tile_index.marker_storage.resize(
-                tile_index.maxmarknum as usize,
-                openjpeg::opj_marker_info::default(),
-            );
+            tile_index.marker_storage = Vec::new();
         }
     }
 }
