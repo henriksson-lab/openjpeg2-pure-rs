@@ -1098,7 +1098,15 @@ pub fn opj_dwt_encode_and_deinterleave_h_one_row_real(
 }
 
 /// Original C function: `opj_dwt_encode_h_func` (openjpeg/src/lib/openjp2/dwt.c:1416).
-pub fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+///
+/// # Safety
+///
+/// `payload` must be the `DwtEncodeH` job built by `opj_dwt_encode_procedure`: its raw sample pointer
+/// must be valid for reads and writes of every sample in the job's range
+/// (the geometry the submitter validated), no other code may access that
+/// range until this call returns, and the buffer must outlive the call (the
+/// submitter waits for completion through `DwtJobs`).
+pub(crate) unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_encode_h_fun");
     };
@@ -1117,7 +1125,15 @@ pub fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, _tls: &mut threa
 }
 
 /// Original C function: `opj_dwt_encode_v_func` (openjpeg/src/lib/openjp2/dwt.c:1443).
-pub fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+///
+/// # Safety
+///
+/// `payload` must be the `DwtEncodeV` job built by `opj_dwt_encode_procedure`: its raw sample pointer
+/// must be valid for reads and writes of every sample in the job's range
+/// (the geometry the submitter validated), no other code may access that
+/// range until this call returns, and the buffer must outlive the call (the
+/// submitter waits for completion through `DwtJobs`).
+pub(crate) unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_encode_v_fun");
     };
@@ -1734,7 +1750,15 @@ pub fn opj_dwt_max_resolution(resolutions: &[tcd::opj_tcd_resolution]) -> u32 {
 }
 
 /// Original C function: `opj_dwt_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:2242).
-pub fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+///
+/// # Safety
+///
+/// `payload` must be the `DwtDecodeH` job built by `opj_dwt_decode_tile`: its raw sample pointer
+/// must be valid for reads and writes of every sample in the job's range
+/// (the geometry the submitter validated), no other code may access that
+/// range until this call returns, and the buffer must outlive the call (the
+/// submitter waits for completion through `DwtJobs`).
+pub(crate) unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_decode_h_fun");
     };
@@ -1757,7 +1781,15 @@ pub fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut threa
 }
 
 /// Original C function: `opj_dwt_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:2266).
-pub fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+///
+/// # Safety
+///
+/// `payload` must be the `DwtDecodeV` job built by `opj_dwt_decode_tile`: its raw sample pointer
+/// must be valid for reads and writes of every sample in the job's range
+/// (the geometry the submitter validated), no other code may access that
+/// range until this call returns, and the buffer must outlive the call (the
+/// submitter waits for completion through `DwtJobs`).
+pub(crate) unsafe fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_decode_v_fun");
     };
@@ -3236,7 +3268,15 @@ fn opj_dwt97_deinterleave_h_writeback(aj: &mut [f32], wavelet: &[V8], rw: usize,
 }
 
 /// Original C function: `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:3530).
-pub fn opj_dwt97_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+///
+/// # Safety
+///
+/// `payload` must be the `Dwt97DecodeH` job built by `opj_dwt_decode_tile_97`: its raw sample pointer
+/// must be valid for reads and writes of every sample in the job's range
+/// (the geometry the submitter validated), no other code may access that
+/// range until this call returns, and the buffer must outlive the call (the
+/// submitter waits for completion through `DwtJobs`).
+pub(crate) unsafe fn opj_dwt97_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt97_decode_h_fun");
     };
@@ -3264,7 +3304,15 @@ pub fn opj_dwt97_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thr
 }
 
 /// Original C function: `opj_dwt97_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:3579).
-pub fn opj_dwt97_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+///
+/// # Safety
+///
+/// `payload` must be the `Dwt97DecodeV` job built by `opj_dwt_decode_tile_97`: its raw sample pointer
+/// must be valid for reads and writes of every sample in the job's range
+/// (the geometry the submitter validated), no other code may access that
+/// range until this call returns, and the buffer must outlive the call (the
+/// submitter waits for completion through `DwtJobs`).
+pub(crate) unsafe fn opj_dwt97_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
     let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt97_decode_v_fun");
     };
@@ -3704,6 +3752,14 @@ mod x86_simd {
 
     /// Vertical inverse 5/3 for `PARALLEL_COLS_53` columns, top-most on even
     /// coordinate. Original: `opj_idwt53_v_cas0_mcols_SIMD` (SSE2 path).
+    ///
+    /// # Safety
+    ///
+    /// SSE2 must be available. Requires `len > 1` and the exact cas0 split
+    /// `sn == (len + 1) / 2`; `tmp.len() >= PARALLEL_COLS_53 * len`; `base` must be
+    /// valid for reads and writes of `PARALLEL_COLS_53` consecutive `i32` at
+    /// `base + r * stride` for every `r < len`, and must not overlap `tmp` (the
+    /// dispatcher checks this with `check_mcols_bufs`).
     #[target_feature(enable = "sse2")]
     pub unsafe fn idwt53_v_cas0_mcols_sse2(
         tmp: &mut [i32],
@@ -3790,6 +3846,12 @@ mod x86_simd {
 
     /// Vertical inverse 5/3 for `PARALLEL_COLS_53` columns, top-most on odd
     /// coordinate. Original: `opj_idwt53_v_cas1_mcols_SIMD` (SSE2 path).
+    ///
+    /// # Safety
+    ///
+    /// SSE2 must be available. Requires `len > 2` and the exact cas1 split
+    /// `sn == len / 2`; otherwise the same buffer requirements as
+    /// [`idwt53_v_cas0_mcols_sse2`].
     #[target_feature(enable = "sse2")]
     pub unsafe fn idwt53_v_cas1_mcols_sse2(
         tmp: &mut [i32],
@@ -3888,6 +3950,11 @@ mod x86_simd {
     }
 
     /// 9/7 inverse lifting step 1 (scaling). Original: `opj_v8dwt_decode_step1_sse`.
+    ///
+    /// # Safety
+    ///
+    /// SSE must be available. If `start < end`, `off + 2 * (end - 1) < w.len()`
+    /// (every touched index `off + 2 * i`, `start <= i < end`, is in bounds).
     #[target_feature(enable = "sse")]
     pub unsafe fn v8dwt_decode_step1_sse(w: &mut [V8], off: usize, start: u32, end: u32, c: f32) {
         let base = w.as_mut_ptr();
@@ -3904,6 +3971,12 @@ mod x86_simd {
     }
 
     /// 9/7 inverse lifting step 2. Original: `opj_v8dwt_decode_step2_sse`.
+    ///
+    /// # Safety
+    ///
+    /// SSE must be available. `opj_v8dwt_decode_step2_extent(l_off, w_off, start,
+    /// end, m)` must be `Some(need)` with `need <= w.len()`: every V8 index the step
+    /// reads or writes is then in bounds and `fw - 1` does not underflow.
     #[target_feature(enable = "sse")]
     pub unsafe fn v8dwt_decode_step2_sse(
         w: &mut [V8],
@@ -3994,6 +4067,13 @@ mod x86_simd {
     /// `aj` (tile data) and `wavelet` (scratch) never overlap.
     /// Original: the write-back loops of `opj_dwt_decode_tile_97` /
     /// `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c).
+    ///
+    /// # Safety
+    ///
+    /// SSE must be available. If `rw > 0`: `rw <= w`, `wavelet` must be valid for
+    /// reads of `rw` `V8`s, `aj` must be valid for writes of `aj[k + lane * w]` for
+    /// `k < rw`, `lane < 8` (i.e. `7 * w + rw` floats), and the two regions must not
+    /// overlap.
     #[target_feature(enable = "sse")]
     pub unsafe fn deinterleave_h_writeback_sse(
         aj: *mut f32,
@@ -4085,9 +4165,16 @@ mod x86_simd {
     /// final block that overlaps the previous one (re-copying identical values —
     /// idempotent), which keeps the whole band gather-free; bands narrower than
     /// 8 columns fall back to a fully-unrolled scalar copy. `alen` is `a`'s
-    /// length in `f32`; reads are bounded exactly as the scalar path.
+    /// length in `f32`; it bounds the reads (checked in debug builds).
     /// Original: the fast path of `opj_v8dwt_interleave_h`
     /// (openjpeg/src/lib/openjp2/dwt.c).
+    ///
+    /// # Safety
+    ///
+    /// SSE must be available. Requires `x0 <= x1`; if `x0 < x1`, `a` must be
+    /// valid for reads of `alen` floats with `(x1 - 1) + 7 * width < alen` (the
+    /// largest index read), and `bi` must be valid for writes of 8 floats at
+    /// `bi + c * 2 * NB_ELTS_V8` for every `c` in `x0..x1`, not overlapping `a`.
     #[target_feature(enable = "sse")]
     pub unsafe fn interleave_h_pass_sse(
         bi: *mut f32,
@@ -4098,9 +4185,11 @@ mod x86_simd {
         x1: u32,
     ) {
         unsafe {
-            let _ = alen; // reads are bounded identically to the scalar loop
             let start = x0 as usize;
             let end = x1 as usize;
+            // Largest index read is `(end - 1) + 7 * width` (see `# Safety`).
+            debug_assert!(start <= end);
+            debug_assert!(start == end || (end - 1) + 7 * width < alen);
             if end - start >= NB_ELTS_V8 {
                 let mut i = start;
                 while i + NB_ELTS_V8 <= end {
@@ -4136,6 +4225,12 @@ mod x86_simd {
     /// Horizontal inverse 5/3, top-most sample on an even coordinate (`cas0`),
     /// AVX-512 kernel. Bit-exact with `super::opj_idwt53_h_cas0_scalar`.
     /// Original: `opj_idwt53_h_cas0` (AVX512F path).
+    ///
+    /// # Safety
+    ///
+    /// AVX-512F must be available. Requires `len > 1`, the exact cas0 split
+    /// `sn == (len + 1) / 2`, and `tmp.len() >= len`, `tiledp.len() >= len` (the
+    /// kernel indexes both unchecked).
     #[target_feature(enable = "avx512f")]
     pub unsafe fn idwt53_h_cas0_avx512(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
         assert!(len > 1);
@@ -4234,6 +4329,11 @@ mod x86_simd {
     /// Horizontal inverse 5/3, top-most sample on an even coordinate (`cas0`),
     /// AVX2 kernel. Bit-exact with `super::opj_idwt53_h_cas0_scalar`.
     /// Original: `opj_idwt53_h_cas0` (AVX2 path).
+    ///
+    /// # Safety
+    ///
+    /// AVX2 must be available. Same buffer requirements as
+    /// [`idwt53_h_cas0_avx512`].
     #[target_feature(enable = "avx2")]
     pub unsafe fn idwt53_h_cas0_avx2(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
         assert!(len > 1);

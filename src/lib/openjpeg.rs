@@ -882,16 +882,10 @@ pub fn opj_decode(
 
     let decoded = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; stream/image references are
-            // converted only for the remaining translated J2K boundary.
             j2k.as_mut()
                 .decode(p_stream, p_image, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; stream/image references are
-            // converted only for the remaining translated JP2 boundary.
             jp2.as_mut()
                 .decode(p_stream, p_image, &mut *l_codec.m_event_reporter)
         }
@@ -918,9 +912,6 @@ pub fn opj_set_decode_area(
 
     let set = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; the image reference is
-            // converted only for the remaining translated J2K boundary.
             j2k.as_mut().set_decode_area(
                 p_image,
                 p_start_x,
@@ -931,9 +922,6 @@ pub fn opj_set_decode_area(
             )
         }
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; the image reference is
-            // converted only for the remaining translated JP2 boundary.
             jp2.as_mut().set_decode_area(
                 p_image,
                 p_start_x,
@@ -989,8 +977,6 @@ pub fn opj_decode_tile_data(
     }
     let decoded = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`.
             j2k.as_mut().decode_tile(
                 p_tile_index,
                 Some(p_data),
@@ -999,8 +985,6 @@ pub fn opj_decode_tile_data(
             )
         }
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`.
             jp2.as_mut().decode_tile(
                 p_tile_index,
                 Some(p_data),
@@ -1029,9 +1013,6 @@ pub fn opj_get_decoded_tile(
 
     let decoded = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; stream/image references are
-            // converted only for the remaining translated J2K boundary.
             j2k.as_mut().get_tile(
                 p_stream,
                 p_image,
@@ -1040,9 +1021,6 @@ pub fn opj_get_decoded_tile(
             )
         }
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; stream/image references are
-            // converted only for the remaining translated JP2 boundary.
             jp2.as_mut().get_tile(
                 p_stream,
                 p_image,
@@ -1068,8 +1046,6 @@ pub fn opj_set_decoded_resolution_factor(
             .as_mut()
             .set_decoded_resolution_factor(res_factor, &mut *l_codec.m_event_reporter),
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private` until destruction.
             jp2.as_mut()
                 .set_decoded_resolution_factor(res_factor, &mut *l_codec.m_event_reporter)
         }
@@ -1148,14 +1124,10 @@ pub fn opj_setup_encoder(
 
     let encoder_setup_succeeded = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private` until destruction.
             j2k.as_mut()
                 .setup_encoder(parameters, p_image, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private` until destruction.
             jp2.as_mut()
                 .setup_encoder(parameters, p_image, &mut *l_codec.m_event_reporter)
         }
@@ -1180,14 +1152,10 @@ pub fn opj_encoder_set_extra_options(
 
     let applied = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`.
             j2k.as_mut()
                 .encoder_set_extra_options(options, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`.
             jp2.as_mut()
                 .encoder_set_extra_options(options, &mut *l_codec.m_event_reporter)
         }
@@ -1213,9 +1181,6 @@ pub fn opj_start_compress(
 
     let started = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; references are converted to raw
-            // pointers only for the remaining translated J2K boundary.
             j2k.as_mut()
                 .start_compress(p_stream, p_image, &mut *l_codec.m_event_reporter)
         }
@@ -1244,16 +1209,10 @@ pub fn opj_encode(
 
     let encoded = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; the stream reference is converted
-            // only for the remaining translated J2K boundary.
             j2k.as_mut()
                 .encode(p_stream, &mut *l_codec.m_event_reporter)
         }
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`; the stream reference is converted
-            // only for the remaining translated JP2 boundary.
             jp2.as_mut()
                 .encode(p_stream, &mut *l_codec.m_event_reporter)
         }
@@ -1375,8 +1334,6 @@ pub fn opj_write_tile(
     }
     let written = match &mut l_codec.codec {
         CodecPayload::J2k(j2k) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`.
             j2k.as_mut().write_tile(
                 p_tile_index,
                 p_data,
@@ -1385,8 +1342,6 @@ pub fn opj_write_tile(
             )
         }
         CodecPayload::Jp2(jp2) => {
-            // Safety: codec payloads are created by the OpenJPEG constructors and
-            // remain owned by `opj_codec_private`.
             jp2.as_mut().write_tile(
                 p_tile_index,
                 p_data,
@@ -1420,9 +1375,6 @@ pub fn opj_get_cstr_info(p_codec: &mut opj_codec_private) -> Option<Box<opj_code
     let l_codec = p_codec;
 
     {
-        // Safety: codec payloads are created by the OpenJPEG constructors and
-        // remain owned by `opj_codec_private`; the returned codestream-info
-        // value, when present, is owned by the caller.
         match &mut l_codec.codec {
             CodecPayload::J2k(j2k) => Some(j2k::j2k_get_cstr_info(j2k.as_mut())),
             CodecPayload::Jp2(jp2) => Some(jp2::jp2_get_cstr_info(jp2.as_mut())),

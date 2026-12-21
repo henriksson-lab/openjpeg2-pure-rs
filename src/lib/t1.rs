@@ -109,6 +109,17 @@ const LUT_SPB: [u8; 256] = [
 ];
 
 /// Tier-1 code-block coder state, sample workspace, flags, and MQ coder.
+///
+/// # Invariants
+///
+/// `data` is either null or points at `w * h` writable samples with row
+/// stride `w`: `data_storage` (set by `allocate_buffers_line_1451` /
+/// the HT decoder) or, during `decode_cblk`, the code-block's own
+/// `decoded_data` buffer of the same geometry. `flags_storage` is sized for
+/// the same `w x h` by `init_flags`. The coding-pass methods (`dec_*` /
+/// `enc_*`) rebuild slices from `data` under this invariant, so they are
+/// private to this module and only called from `decode_cblk` /
+/// `encode_cblk` after the buffers have been (re)allocated for the block.
 #[derive(Clone, Debug, Default)]
 pub struct T1 {
     pub mqc: mqc::Mqc,
@@ -373,7 +384,7 @@ pub fn opj_t1_dec_sigpass_step_mqc(
 
 impl T1 {
     /// Original C function: `opj_t1_enc_sigpass` (openjpeg/src/lib/openjp2/t1.c:479).
-    pub fn enc_sigpass(&mut self, bpno: i32, nmsedec: &mut i32, type_: u8, cblksty: u32) {
+    fn enc_sigpass(&mut self, bpno: i32, nmsedec: &mut i32, type_: u8, cblksty: u32) {
         let t1 = self;
         unsafe {
             let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
@@ -529,7 +540,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_sigpass_raw` (openjpeg/src/lib/openjp2/t1.c:582).
-    pub fn dec_sigpass_raw(&mut self, bpno: i32, cblksty: i32) {
+    fn dec_sigpass_raw(&mut self, bpno: i32, cblksty: i32) {
         let t1 = self;
         let one = 1 << bpno;
         let half = one >> 1;
@@ -629,7 +640,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_sigpass_mqc_64x64_novsc` (openjpeg/src/lib/openjp2/t1.c:690).
-    pub fn dec_sigpass_mqc_64x64_novsc(&mut self, bpno: i32) {
+    fn dec_sigpass_mqc_64x64_novsc(&mut self, bpno: i32) {
         let t1 = self;
         unsafe {
             let one = 1 << bpno;
@@ -706,7 +717,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_sigpass_mqc_64x64_vsc` (openjpeg/src/lib/openjp2/t1.c:697).
-    pub fn dec_sigpass_mqc_64x64_vsc(&mut self, bpno: i32) {
+    fn dec_sigpass_mqc_64x64_vsc(&mut self, bpno: i32) {
         let t1 = self;
         unsafe {
             let one = 1 << bpno;
@@ -783,7 +794,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_sigpass_mqc_generic_novsc` (openjpeg/src/lib/openjp2/t1.c:704).
-    pub fn dec_sigpass_mqc_generic_novsc(&mut self, bpno: i32) {
+    fn dec_sigpass_mqc_generic_novsc(&mut self, bpno: i32) {
         let t1 = self;
         unsafe {
             let one = 1 << bpno;
@@ -884,7 +895,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_sigpass_mqc_generic_vsc` (openjpeg/src/lib/openjp2/t1.c:712).
-    pub fn dec_sigpass_mqc_generic_vsc(&mut self, bpno: i32) {
+    fn dec_sigpass_mqc_generic_vsc(&mut self, bpno: i32) {
         let t1 = self;
         unsafe {
             let one = 1 << bpno;
@@ -985,7 +996,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_sigpass_mqc` (openjpeg/src/lib/openjp2/t1.c:720).
-    pub fn dec_sigpass_mqc(&mut self, bpno: i32, cblksty: i32) {
+    fn dec_sigpass_mqc(&mut self, bpno: i32, cblksty: i32) {
         let t1 = self;
         {
             if t1.w == 64 && t1.h == 64 {
@@ -1051,7 +1062,7 @@ pub fn opj_t1_dec_refpass_step_mqc(
 
 impl T1 {
     /// Original C function: `opj_t1_enc_refpass` (openjpeg/src/lib/openjp2/t1.c:814).
-    pub fn enc_refpass(&mut self, bpno: i32, nmsedec: &mut i32, type_: u8) {
+    fn enc_refpass(&mut self, bpno: i32, nmsedec: &mut i32, type_: u8) {
         let t1 = self;
         unsafe {
             let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
@@ -1143,7 +1154,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_refpass_raw` (openjpeg/src/lib/openjp2/t1.c:925).
-    pub fn dec_refpass_raw(&mut self, bpno: i32) {
+    fn dec_refpass_raw(&mut self, bpno: i32) {
         let t1 = self;
         let one = 1 << bpno;
         let poshalf = one >> 1;
@@ -1214,7 +1225,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_refpass_mqc_64x64` (openjpeg/src/lib/openjp2/t1.c:1023).
-    pub fn dec_refpass_mqc_64x64(&mut self, bpno: i32) {
+    fn dec_refpass_mqc_64x64(&mut self, bpno: i32) {
         let t1 = self;
         let one = 1 << bpno;
         let poshalf = one >> 1;
@@ -1264,7 +1275,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_refpass_mqc_generic` (openjpeg/src/lib/openjp2/t1.c:1030).
-    pub fn dec_refpass_mqc_generic(&mut self, bpno: i32) {
+    fn dec_refpass_mqc_generic(&mut self, bpno: i32) {
         let t1 = self;
         let one = 1 << bpno;
         let poshalf = one >> 1;
@@ -1336,7 +1347,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_refpass_mqc` (openjpeg/src/lib/openjp2/t1.c:1037).
-    pub fn dec_refpass_mqc(&mut self, bpno: i32) {
+    fn dec_refpass_mqc(&mut self, bpno: i32) {
         let t1 = self;
         {
             if t1.w == 64 && t1.h == 64 {
@@ -1378,7 +1389,7 @@ pub fn opj_t1_dec_clnpass_step(
 
 impl T1 {
     /// Original C function: `opj_t1_enc_clnpass` (openjpeg/src/lib/openjp2/t1.c:1163).
-    pub fn enc_clnpass(&mut self, bpno: i32, nmsedec: &mut i32, cblksty: u32) {
+    fn enc_clnpass(&mut self, bpno: i32, nmsedec: &mut i32, cblksty: u32) {
         let t1 = self;
         unsafe {
             let one = 1 << (bpno + T1_NMSEDEC_FRACBITS);
@@ -1553,7 +1564,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_clnpass_check_segsym` (openjpeg/src/lib/openjp2/t1.c:1343).
-    pub fn dec_clnpass_check_segsym(&mut self, cblksty: i32) {
+    fn dec_clnpass_check_segsym(&mut self, cblksty: i32) {
         let t1 = self;
         {
             if (cblksty as u32 & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
@@ -1573,7 +1584,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_clnpass_64x64_novsc` (openjpeg/src/lib/openjp2/t1.c:1364).
-    pub fn dec_clnpass_64x64_novsc(&mut self, bpno: i32) {
+    fn dec_clnpass_64x64_novsc(&mut self, bpno: i32) {
         let t1 = self;
         unsafe {
             let one = 1 << bpno;
@@ -1685,7 +1696,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_clnpass_64x64_vsc` (openjpeg/src/lib/openjp2/t1.c:1371).
-    pub fn dec_clnpass_64x64_vsc(&mut self, bpno: i32) {
+    fn dec_clnpass_64x64_vsc(&mut self, bpno: i32) {
         let t1 = self;
         unsafe {
             let one = 1 << bpno;
@@ -1798,7 +1809,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_clnpass_generic_novsc` (openjpeg/src/lib/openjp2/t1.c:1378).
-    pub fn dec_clnpass_generic_novsc(&mut self, bpno: i32) {
+    fn dec_clnpass_generic_novsc(&mut self, bpno: i32) {
         let t1 = self;
         unsafe {
             let one = 1 << bpno;
@@ -1935,7 +1946,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_clnpass_generic_vsc` (openjpeg/src/lib/openjp2/t1.c:1386).
-    pub fn dec_clnpass_generic_vsc(&mut self, bpno: i32) {
+    fn dec_clnpass_generic_vsc(&mut self, bpno: i32) {
         let t1 = self;
         unsafe {
             let one = 1 << bpno;
@@ -2073,7 +2084,7 @@ impl T1 {
 
 impl T1 {
     /// Original C function: `opj_t1_dec_clnpass` (openjpeg/src/lib/openjp2/t1.c:1394).
-    pub fn dec_clnpass(&mut self, bpno: i32, cblksty: i32) {
+    fn dec_clnpass(&mut self, bpno: i32, cblksty: i32) {
         let t1 = self;
         {
             if t1.w == 64 && t1.h == 64 {
@@ -2272,7 +2283,15 @@ pub struct T1CblkDecodeProcessingJob {
 }
 
 /// Original C function: `opj_t1_clbl_decode_processor` (openjpeg/src/lib/openjp2/t1.c:1610).
-pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+///
+/// # Safety
+///
+/// `payload` must be the `T1Decode` job built by `opj_t1_decode_cblks`: its raw pointers
+/// (`cblk`, `band`, `tilec`, `pret`, `p_manager` and the mutex handle) must be valid for the duration of the call, the code-block and
+/// its slice of the tile buffer must not be accessed by any other job or
+/// thread meanwhile (shared state is only touched atomically or under the
+/// mutex), and the submitter must wait for completion before freeing them.
+pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
     unsafe {
         let thread::ThreadJobPayload::T1Decode(job) = payload else {
             panic!("unexpected thread job payload for opj_t1_clbl_decode_processor");
@@ -2485,7 +2504,7 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
 }
 
 /// Original C function: `opj_t1_decode_cblks` (openjpeg/src/lib/openjp2/t1.c:1872).
-/// # Safety
+/// # Invariants
 ///
 /// `tilec` is derived internally as a raw pointer into `tcd`'s owned tile-
 /// component array (`tcd.tcd_image.tiles.comps[compno]`); it aliases `tcd`, so
@@ -2842,7 +2861,7 @@ impl T1 {
                 }
 
                 let segment_end = segment_buffer.as_ptr() as usize + (*seg).len as usize;
-                pterm_has_remaining_bytes = (t1.mqc.bp as usize).wrapping_add(2) < segment_end;
+                pterm_has_remaining_bytes = t1.mqc.cursor_addr().wrapping_add(2) < segment_end;
                 t1.mqc.finish_dec(segment_buffer, (*seg).len);
                 segno += 1;
             }
@@ -2875,7 +2894,15 @@ impl T1 {
 }
 
 /// Original C function: `opj_t1_cblk_encode_processor` (openjpeg/src/lib/openjp2/t1.c:2206).
-pub fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
+///
+/// # Safety
+///
+/// `payload` must be the `T1Encode` job built by `opj_t1_encode_cblks`: its raw pointers
+/// (`cblk`, `band`, `tilec`, `tile_distortion`, `mct_norms` (`mct_numcomps` entries), `pret` and the mutex handle) must be valid for the duration of the call, the code-block and
+/// its slice of the tile buffer must not be accessed by any other job or
+/// thread meanwhile (shared state is only touched atomically or under the
+/// mutex), and the submitter must wait for completion before freeing them.
+pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
     unsafe {
         let thread::ThreadJobPayload::T1Encode(job) = payload else {
             panic!("unexpected thread job payload for opj_t1_cblk_encode_processor");
@@ -3539,6 +3566,10 @@ mod x86_simd {
     use core::arch::x86_64::*;
 
     /// Original: `opj_t1_clbl_decode_processor` SSE2 `xmm_stepsize` loop.
+    ///
+    /// # Safety
+    ///
+    /// SSE2 must be available. (All accesses stay within `data`.)
     #[target_feature(enable = "sse2")]
     pub unsafe fn t1_dequant_stepsize_sse2(data: &mut [i32], stepsize: f32) {
         let len = data.len();
@@ -3571,6 +3602,11 @@ mod x86_simd {
     /// path. Processes 16 lanes at a time; the scalar tail handles `w % 16`.
     /// Unaligned load/store (tile buffers are not 64-byte aligned). Bit-exact:
     /// `x + (x >>> 31)` then arithmetic `>> 1` equals i32 `x / 2`.
+    ///
+    /// # Safety
+    ///
+    /// AVX-512F must be available. `src.len() >= w` and `dst.len() >= w` (the
+    /// vector loop indexes both unchecked).
     #[target_feature(enable = "avx512f")]
     pub unsafe fn t1_halve_row_avx512(src: &[i32], dst: &mut [i32], w: usize) {
         let n16 = w & !15;
@@ -3597,6 +3633,11 @@ mod x86_simd {
     /// Processes 8 lanes at a time; the scalar tail handles `w % 8`. Unaligned
     /// load/store. Bit-exact: `x + (x >>> 31)` then arithmetic `>> 1` equals i32
     /// `x / 2`.
+    ///
+    /// # Safety
+    ///
+    /// AVX2 must be available. `src.len() >= w` and `dst.len() >= w` (the vector
+    /// loop indexes both unchecked).
     #[target_feature(enable = "avx2")]
     pub unsafe fn t1_halve_row_avx2(src: &[i32], dst: &mut [i32], w: usize) {
         let n8 = w & !7;
@@ -3623,6 +3664,11 @@ mod x86_simd {
     /// columns (producing 64 outputs) per iteration; the scalar tail handles
     /// `w % 16`. Unaligned load/store. Pure shift + lane transpose, so bit-exact
     /// with the scalar path.
+    ///
+    /// # Safety
+    ///
+    /// AVX-512F must be available. Each of `r0..r3` must hold at least `w`
+    /// elements and `out` at least `4 * w` (the vector loop indexes them unchecked).
     #[target_feature(enable = "avx512f")]
     pub unsafe fn t1_encode_transpose4_avx512(
         r0: &[u32],
@@ -3696,6 +3742,11 @@ mod x86_simd {
     /// columns (producing 32 outputs) per iteration; the scalar tail handles
     /// `w % 8`. Unaligned load/store. Pure shift + lane transpose, so bit-exact
     /// with the scalar path.
+    ///
+    /// # Safety
+    ///
+    /// AVX2 must be available. Each of `r0..r3` must hold at least `w` elements
+    /// and `out` at least `4 * w` (the vector loop indexes them unchecked).
     #[target_feature(enable = "avx2")]
     pub unsafe fn t1_encode_transpose4_avx2(
         r0: &[u32],

@@ -390,7 +390,7 @@ impl opj_tcd {
     /// Returns whether this layer allocation is unchanged from the previous
     /// threshold attempt; this boolean is not an error status.
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `tcd` must contain a valid encoded tile hierarchy with code-block layer/pass
     /// storage initialized for `layno`.
@@ -1721,7 +1721,7 @@ pub fn opj_tcd_code_block_dec_allocate(p_code_block: &mut opj_tcd_cblk_dec) {
 impl opj_tcd {
     /// Original C function: `opj_tcd_get_decoded_tile_size` (openjpeg/src/lib/openjp2/tcd.c:1394).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd.image`, `p_tcd.tcd_image`, `(*p_tcd.tcd_image).tiles`, the image
     /// component buffer, and each referenced tile-component resolution buffer must
@@ -2089,7 +2089,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_update_tile_data` (openjpeg/src/lib/openjp2/tcd.c:1799).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd` must contain valid image/TCD tile pointers, valid image component
     /// storage, and each referenced tile-component data/data-window buffer must be
@@ -2329,7 +2329,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_dwt_decode` (openjpeg/src/lib/openjp2/tcd.c:2083).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd` must contain valid TCP/TCD/image pointers, and each selected tile
     /// component must satisfy the raw-buffer invariants required by the lower DWT
@@ -2567,7 +2567,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_dc_level_shift_decode` (openjpeg/src/lib/openjp2/tcd.c:2265).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd` must contain valid TCP/TCD/image pointers, and each decoded tile
     /// component data/data-window buffer must be writable for the selected decode
@@ -2701,7 +2701,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_get_encoder_input_buffer_size` (openjpeg/src/lib/openjp2/tcd.c:2438).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd.image`, `p_tcd.tcd_image`, `(*p_tcd.tcd_image).tiles`, and the image
     /// component buffer must be valid for the image component count. The public API
@@ -2748,7 +2748,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_dc_level_shift_encode` (openjpeg/src/lib/openjp2/tcd.c:2469).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd` must contain valid TCP/TCD tile pointers, and each tile component's
     /// data buffer must be writable for its full tile sample count.
@@ -2789,7 +2789,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_mct_encode` (openjpeg/src/lib/openjp2/tcd.c:2507).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd` must contain valid TCP/TCD tile pointers, and tile-component sample
     /// buffers must be valid for the tile geometry used to build MCT input slices.
@@ -2861,7 +2861,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_dwt_encode` (openjpeg/src/lib/openjp2/tcd.c:2565).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd` must contain valid TCP/TCD tile pointers, and each tile component
     /// must satisfy the raw-buffer invariants required by the lower DWT routines.
@@ -2904,7 +2904,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_t1_encode` (openjpeg/src/lib/openjp2/tcd.c:2590).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd` must contain valid TCP/TCD/image pointers and tile code-block state
     /// accepted by the lower T1 encoder.
@@ -3018,7 +3018,7 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_copy_tile_data` (openjpeg/src/lib/openjp2/tcd.c:2687).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_tcd` must contain valid image/TCD tile pointers, each tile component
     /// destination buffer must be valid for its component sample count, and `p_src`
@@ -3344,6 +3344,11 @@ mod dc_simd {
     /// any of them) so the overlap recomputes from originals — idempotent and
     /// byte-exact. Original: the float branch of `opj_tcd_dc_level_shift_decode`
     /// (openjpeg/src/lib/openjp2/tcd.c).
+    ///
+    /// # Safety
+    ///
+    /// SSE2 must be available. `w >= 4` and `ptr` must be valid for reads and
+    /// writes of `w` consecutive `i32` with no other live reference to them.
     #[target_feature(enable = "sse2")]
     pub unsafe fn dc_level_shift_float_row_sse2(
         ptr: *mut i32,

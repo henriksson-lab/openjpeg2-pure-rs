@@ -52,21 +52,28 @@ pub struct MqcState {
 /// (no panics), and the caller re-encodes into a larger buffer. Since stores
 /// never reach `enc_limit`, `bp` stays `<= enc_limit` and every read of
 /// `bp[0]` / `bp[-1]` stays inside the buffer.
+///
+/// The coding methods have safe signatures but rely on this invariant (their
+/// `# Invariants` doc sections restate the part each one needs). To keep it
+/// local, the cursor fields (`bp`, `start`, `enc_limit`, `backup`) are
+/// private: they are only set by `init_enc` / `init_dec` / `raw_init_dec`
+/// from a caller-provided slice, and `t1` (the only user) keeps that slice
+/// alive and unaliased while the coder is in use.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mqc {
     pub c: u32,
     pub a: u32,
     pub ct: u32,
     pub end_of_byte_stream_counter: u32,
-    pub bp: *mut u8,
-    pub start: *mut u8,
+    bp: *mut u8,
+    start: *mut u8,
     pub ctxs: [usize; MQC_NUMCTXS],
     pub curctx: usize,
     pub lut_ctxno_zc_orient: u32,
-    pub backup: [u8; OPJ_COMMON_CBLK_DATA_EXTRA],
+    backup: [u8; OPJ_COMMON_CBLK_DATA_EXTRA],
     /// Encoding: address of the last byte of the output buffer (stores must
     /// target addresses strictly below it).
-    pub enc_limit: usize,
+    enc_limit: usize,
     /// Encoding: set when a store was dropped because the output buffer was
     /// too small.
     pub enc_overflow: bool,
@@ -650,6 +657,12 @@ impl Mqc {
     }
 
     /// Original C function: `opj_mqc_numbytes` (openjpeg/src/lib/openjp2/mqc.c:179).
+    /// Address of the byte cursor (for end-of-segment checks; never
+    /// dereferenced by the caller).
+    pub fn cursor_addr(&self) -> usize {
+        self.bp as usize
+    }
+
     pub fn numbytes(&self) -> u32 {
         (self.bp as usize).wrapping_sub(self.start as usize) as u32
     }
@@ -679,7 +692,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_flush` (openjpeg/src/lib/openjp2/mqc.c:212).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must have been initialized with a live writable MQC byte buffer whose
     /// cursor fields remain inside the allocation for all bytes emitted here.
@@ -699,7 +712,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_bypass_init_enc` (openjpeg/src/lib/openjp2/mqc.c:229).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must have been initialized for encoding and its cursor must still have
     /// the one-byte pre-start sentinel required by the translated MQC code.
@@ -714,7 +727,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_bypass_enc` (openjpeg/src/lib/openjp2/mqc.c:247).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must reference a live writable MQC byte buffer large enough for the
     /// emitted bypass byte and any cursor advance.
@@ -745,7 +758,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_bypass_get_extra_bytes` (openjpeg/src/lib/openjp2/mqc.c:266).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc.bp` must point into a live MQC buffer with the previous byte readable.
     pub fn bypass_get_extra_bytes(&self, erterm: bool) -> u32 {
@@ -758,7 +771,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_bypass_flush_enc` (openjpeg/src/lib/openjp2/mqc.c:272).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must reference a live writable MQC byte buffer with the translated
     /// previous-byte sentinel readable and enough capacity for final bypass bytes.
@@ -801,7 +814,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_restart_enc` (openjpeg/src/lib/openjp2/mqc.c:319).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must reference a live writable MQC byte buffer large enough for the
     /// restart bytes emitted through `opj_mqc_byteout`.
@@ -820,7 +833,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_restart_init_enc` (openjpeg/src/lib/openjp2/mqc.c:337).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must have been initialized for encoding and its cursor must have the
     /// one-byte pre-start sentinel readable.
@@ -840,7 +853,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_erterm_enc` (openjpeg/src/lib/openjp2/mqc.c:357).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must reference a live writable MQC byte buffer large enough for all
     /// termination bytes emitted through `opj_mqc_byteout`.
@@ -863,7 +876,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_codemps` (openjpeg/src/lib/openjp2/mqc.c:377).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must reference a live writable MQC byte buffer when renormalization
     /// emits bytes through `opj_mqc_byteout`.
@@ -907,7 +920,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_codelps` (openjpeg/src/lib/openjp2/mqc.c:386).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must reference a live writable MQC byte buffer when renormalization
     /// emits bytes through `opj_mqc_byteout`.
@@ -947,7 +960,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_encode` (openjpeg/src/lib/openjp2/mqc.c:396).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
     pub fn encode(&mut self, d: u32) {
@@ -960,7 +973,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_segmark_enc` (openjpeg/src/lib/openjp2/mqc.c:405).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must be initialized for encoding with a live writable MQC byte buffer.
     pub fn segmark_enc(&mut self) {
@@ -1029,7 +1042,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_byteout` (openjpeg/src/lib/openjp2/mqc.c:487).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must reference a live writable MQC byte buffer with any translated
     /// sentinel byte readable and enough room for cursor advancement.
@@ -1074,7 +1087,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_raw_decode` (openjpeg/src/lib/openjp2/mqc_inl.h:74).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must be initialized for raw decoding and its byte cursor must remain
     /// inside the readable decode buffer plus the temporary 0xff tail bytes.
@@ -1103,7 +1116,7 @@ impl Mqc {
 
     /// Original C function: `opj_mqc_bytein` (openjpeg/src/lib/openjp2/mqc_inl.h:175).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must be initialized for decoding and `bp + 1` must be readable, either
     /// in the original input or in the temporary 0xff tail bytes.
@@ -1132,7 +1145,7 @@ impl Mqc {
 
     /// Original C macro: `opj_mqc_decode` (openjpeg/src/lib/openjp2/mqc_inl.h:193).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `mqc` must be initialized for MQ decoding and its byte cursor must remain
     /// inside the readable decode buffer plus the temporary 0xff tail bytes.

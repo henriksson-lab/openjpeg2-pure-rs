@@ -1537,7 +1537,7 @@ pub fn opj_pi_update_encoding_parameters(
 impl PiIterator<'_> {
     /// Original C function: `opj_pi_next` (openjpeg/src/lib/openjp2/pi.c:2124).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `pi` must reference a live packet iterator whose component, resolution, and
     /// include raw views still point into their backing vectors.

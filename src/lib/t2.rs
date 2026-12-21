@@ -108,7 +108,7 @@ pub fn opj_t2_getnumpasses(bio: &mut bio::Bio<'_>) -> Result<u32, bio::BioError>
 impl T2<'_> {
     /// Original C function: `opj_t2_encode_packets` (openjpeg/src/lib/openjp2/t2.c:219).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `p_t2` must expose live image and coding-parameter pointers. `p_tile`,
     /// `p_dest`, and any optional codestream/marker-info pointers must be valid for
@@ -642,7 +642,7 @@ impl T2<'_> {
 
 /// Original C function: `opj_t2_encode_packet` (openjpeg/src/lib/openjp2/t2.c:662).
 ///
-/// # Safety
+/// # Invariants
 ///
 /// Tile, TCP, PI, destination-buffer, and data-written pointers must be live and
 /// mutually consistent with the current packet iterator position.

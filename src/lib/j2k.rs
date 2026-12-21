@@ -3192,7 +3192,7 @@ pub fn opj_j2k_read_sot(
 
 /// Original C function: `opj_j2k_write_plt_in_memory` (openjpeg/src/lib/openjp2/j2k.c:4751).
 ///
-/// # Safety
+/// # Invariants
 /// `p_manager` must be null or a valid event manager for the duration of the
 /// call; it is only used when reporting marker-size errors.
 pub fn opj_j2k_write_plt_in_memory(

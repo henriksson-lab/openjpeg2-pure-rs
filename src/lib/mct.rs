@@ -422,6 +422,11 @@ mod x86_simd {
     use core::arch::x86_64::*;
 
     /// Forward reversible MCT (RCT). Original: `opj_mct_encode` SSE2 path.
+    ///
+    /// # Safety
+    ///
+    /// SSE2 must be available. `c1.len()` and `c2.len()` must be at least
+    /// `c0.len()` (the kernel processes `c0.len()` samples of each, unchecked).
     #[target_feature(enable = "sse2")]
     pub unsafe fn mct_encode_sse2(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
         let len = c0.len();
@@ -455,6 +460,11 @@ mod x86_simd {
     }
 
     /// Inverse reversible MCT (RCT). Original: `opj_mct_decode` SSE2 path.
+    ///
+    /// # Safety
+    ///
+    /// SSE2 must be available. `c1.len()` and `c2.len()` must be at least
+    /// `c0.len()` (the kernel processes `c0.len()` samples of each, unchecked).
     #[target_feature(enable = "sse2")]
     pub unsafe fn mct_decode_sse2(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
         let len = c0.len();
@@ -486,6 +496,11 @@ mod x86_simd {
     }
 
     /// Forward irreversible MCT (ICT). Original: `opj_mct_encode_real` SSE path.
+    ///
+    /// # Safety
+    ///
+    /// SSE must be available. `c1.len()` and `c2.len()` must be at least
+    /// `c0.len()` (the kernel processes `c0.len()` samples of each, unchecked).
     #[target_feature(enable = "sse")]
     pub unsafe fn mct_encode_real_sse(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
         let (yr, yg, yb) = (_mm_set1_ps(0.299), _mm_set1_ps(0.587), _mm_set1_ps(0.114));
@@ -536,6 +551,11 @@ mod x86_simd {
     }
 
     /// Inverse irreversible MCT (ICT). Original: `opj_mct_decode_real` SSE path.
+    ///
+    /// # Safety
+    ///
+    /// SSE must be available. `c1.len()` and `c2.len()` must be at least
+    /// `c0.len()` (the kernel processes `c0.len()` samples of each, unchecked).
     #[target_feature(enable = "sse")]
     pub unsafe fn mct_decode_real_sse(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
         let (vrv, vgu, vgv, vbu) = (

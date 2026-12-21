@@ -1390,7 +1390,7 @@ impl opj_jp2 {
 
     /// Original C function: `opj_jp2_set_threads` (openjpeg/src/lib/openjp2/jp2.c:1895).
     ///
-    /// # Safety
+    /// # Invariants
     ///
     /// `jp2.j2k` must point to the live J2K payload owned by this JP2 codec.
     pub fn set_threads(&mut self, num_threads: u32) -> Result<(), j2k::J2kThreadError> {

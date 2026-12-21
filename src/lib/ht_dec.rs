@@ -403,7 +403,7 @@ impl<'a> dec_mel<'a> {
 impl<'a> rev_struct<'a> {
     /// Original C function: `rev_read` (openjpeg/src/lib/openjp2/ht_dec.c:407).
     ///
-    /// # Safety
+    /// # Invariants
     /// `self.data` must point inside the reverse-readable VLC byte buffer described by `self.size`.
     pub fn read(&mut self) {
         let mut val = 0u32;
@@ -479,7 +479,7 @@ impl<'a> rev_struct<'a> {
 
     /// Original C function: `rev_fetch` (openjpeg/src/lib/openjp2/ht_dec.c:520).
     ///
-    /// # Safety
+    /// # Invariants
     /// The cursor must satisfy the same byte-buffer validity requirements as `rev_read`.
     pub fn fetch(&mut self) -> u32 {
         if self.bits < 32 {
@@ -501,7 +501,7 @@ impl<'a> rev_struct<'a> {
 
     /// Original C function: `rev_read_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:558).
     ///
-    /// # Safety
+    /// # Invariants
     /// `self.data` must point inside the reverse-readable MRP byte buffer described by `self.size`.
     pub fn read_mrp(&mut self) {
         let mut val = 0u32;
@@ -578,7 +578,7 @@ impl<'a> rev_struct<'a> {
 
     /// Original C function: `rev_fetch_mrp` (openjpeg/src/lib/openjp2/ht_dec.c:665).
     ///
-    /// # Safety
+    /// # Invariants
     /// The cursor must satisfy the same byte-buffer validity requirements as `rev_read_mrp`.
     pub fn fetch_mrp(&mut self) -> u32 {
         if self.bits < 32 {
@@ -839,7 +839,7 @@ impl<'a> frwd_struct<'a> {
     /// packed 32-bit value to store at the sample position, together with `v_n`,
     /// which the caller still needs for the line-state (`E`) updates.
     ///
-    /// # Safety
+    /// # Invariants
     /// Same byte-buffer validity requirements as [`frwd_struct::fetch`].
     pub fn decode_mag_sample(&mut self, u_q: u32, qinf: u32, k: u32, p: u32) -> (u32, u32) {
         let ms_val = self.fetch();

@@ -249,7 +249,7 @@ fn opj_worker_thread_function(shared: Arc<PoolShared>, worker_threads_count: usi
 
 /// Original C function: `opj_thread_pool_setup` (openjpeg/src/lib/openjp2/thread.c:684).
 ///
-/// # Safety
+/// # Invariants
 ///
 /// `tp_ref` must not be moved while worker threads are being spawned, because
 /// worker records store a raw pointer back to the pool.
@@ -303,7 +303,7 @@ pub fn opj_thread_pool_setup(
 
 /// Original C function: `opj_thread_pool_get_next_job` (openjpeg/src/lib/openjp2/thread.c:757).
 ///
-/// # Safety
+/// # Invariants
 ///
 fn opj_thread_pool_get_next_job(
     shared: &PoolShared,
