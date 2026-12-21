@@ -1065,47 +1065,42 @@ pub fn opj_pi_update_decode_not_poc(
 }
 
 /// Original C function: `opj_pi_check_next_level` (openjpeg/src/lib/openjp2/pi.c:1299).
-pub fn opj_pi_check_next_level(
-    pos: i32,
-    cp: &j2k::opj_cp,
-    tileno: u32,
-    pino: u32,
-    prog: &[u8],
-) -> bool {
-    let tcp = &cp.tcps_storage[tileno as usize].pocs[pino as usize];
+///
+/// `tcp` is the progression record `cp->tcps[tileno].pocs[pino]` of C.
+pub fn opj_pi_check_next_level(pos: i32, tcp: &openjpeg::opj_poc, prog: &[u8]) -> bool {
     if pos >= 0 {
         let mut i = pos;
         while i >= 0 {
-            match prog[i as usize] {
+            match prog.get(i as usize).copied().unwrap_or(0) {
                 b'R' => {
                     if tcp.res_t == tcp.res_e {
-                        return opj_pi_check_next_level(pos - 1, cp, tileno, pino, prog);
+                        return opj_pi_check_next_level(pos - 1, tcp, prog);
                     }
                     return true;
                 }
                 b'C' => {
                     if tcp.comp_t == tcp.comp_e {
-                        return opj_pi_check_next_level(pos - 1, cp, tileno, pino, prog);
+                        return opj_pi_check_next_level(pos - 1, tcp, prog);
                     }
                     return true;
                 }
                 b'L' => {
                     if tcp.lay_t == tcp.lay_e {
-                        return opj_pi_check_next_level(pos - 1, cp, tileno, pino, prog);
+                        return opj_pi_check_next_level(pos - 1, tcp, prog);
                     }
                     return true;
                 }
                 b'P' => match tcp.prg {
                     Lrcp | Rlcp => {
                         if tcp.prc_t == tcp.prc_e {
-                            return opj_pi_check_next_level(i - 1, cp, tileno, pino, prog);
+                            return opj_pi_check_next_level(i - 1, tcp, prog);
                         }
                         return true;
                     }
                     _ => {
                         if tcp.tx0_t == tcp.tx_e {
                             if tcp.ty0_t == tcp.ty_e {
-                                return opj_pi_check_next_level(i - 1, cp, tileno, pino, prog);
+                                return opj_pi_check_next_level(i - 1, tcp, prog);
                             }
                             return true;
                         }
@@ -1174,7 +1169,10 @@ pub fn opj_pi_initialise_encode<'a>(
         pi.dx = encoding.dx_min;
         pi.dy = encoding.dy_min;
     }
-    if p_cp.tcps_storage[p_tile_no as usize].poc && p_t2_mode == t2::T2Mode::FinalPass {
+    let is_cinema = p_cp.rsiz >= OPJ_PROFILE_CINEMA_2K && p_cp.rsiz <= OPJ_PROFILE_CINEMA_S4K;
+    if p_cp.tcps_storage[p_tile_no as usize].poc
+        && (is_cinema || p_t2_mode == t2::T2Mode::FinalPass)
+    {
         opj_pi_update_encode_poc_and_final(
             p_cp,
             p_tile_no,
@@ -1205,7 +1203,27 @@ pub fn opj_pi_initialise_encode<'a>(
     Some(l_pi)
 }
 
+/// C `v + d - (v % d)` with unsigned wrap-around (next multiple of `d`).
+/// `d` is the minimal precinct step, which is never 0; `max(1)` only keeps a
+/// corrupt state from dividing by zero.
+#[inline]
+fn opj_pi_step_up(v: u32, d: u32) -> u32 {
+    v.wrapping_add(d).wrapping_sub(v % d.max(1))
+}
+
+/// C `v - d - (v % d)` with unsigned wrap-around.
+#[inline]
+fn opj_pi_step_down(v: u32, d: u32) -> u32 {
+    v.wrapping_sub(d).wrapping_sub(v % d.max(1))
+}
+
 /// Original C function: `opj_pi_create_encode` (openjpeg/src/lib/openjp2/pi.c:1796).
+///
+/// Works on a copy of the progression record `cp.tcps[tileno].pocs[pino]`
+/// (C's `tcp`), which is written back at the end; C mutates it in place and
+/// `opj_pi_check_next_level` reads the same record, so this is equivalent.
+/// Arithmetic wraps like C's unsigned arithmetic. Out-of-range `tileno` or
+/// `pino` leave everything untouched.
 pub fn opj_pi_create_encode(
     pi: &mut [PiIterator<'_>],
     cp: &mut j2k::opj_cp,
@@ -1215,275 +1233,267 @@ pub fn opj_pi_create_encode(
     tppos: i32,
     t2_mode: t2::T2Mode,
 ) {
-    unsafe {
-        let tcps = cp.tcps.add(tileno as usize);
-        let tcp = (*tcps).pocs.as_mut_ptr().add(pino as usize);
-        let current_pi = &mut pi[pino as usize];
-        let prog_cstr = j2k::opj_j2k_convert_progression_order((*tcp).prg);
-        let prog = prog_cstr.as_bytes();
-        let mut incr_top = 1;
-        let mut reset_x: u32;
-        current_pi.first = true;
-        current_pi.poc.prg = (*tcp).prg;
+    let Some(current_pi) = pi.get_mut(pino as usize) else {
+        return;
+    };
+    let Some(mut tcp) = cp
+        .tcps_storage
+        .get(tileno as usize)
+        .and_then(|tcps| tcps.pocs.get(pino as usize))
+        .copied()
+    else {
+        return;
+    };
+    let prog = j2k::opj_j2k_convert_progression_order(tcp.prg).as_bytes();
+    let prog_at = |i: i32| prog.get(i as usize).copied().unwrap_or(0);
+    let mut incr_top = 1;
+    let mut reset_x: u32;
+    current_pi.first = true;
+    current_pi.poc.prg = tcp.prg;
 
-        let is_cinema = cp.rsiz >= OPJ_PROFILE_CINEMA_2K && cp.rsiz <= OPJ_PROFILE_CINEMA_S4K;
-        let is_imf = cp.rsiz >= OPJ_PROFILE_IMF_2K && cp.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b);
-        if !(cp.m_specific_param.m_enc.m_tp_on
-            && (((!is_cinema && !is_imf) && t2_mode == t2::T2Mode::FinalPass)
-                || is_cinema
-                || is_imf))
-        {
-            current_pi.poc.resno0 = (*tcp).res_s;
-            current_pi.poc.resno1 = (*tcp).res_e;
-            current_pi.poc.compno0 = (*tcp).comp_s;
-            current_pi.poc.compno1 = (*tcp).comp_e;
-            current_pi.poc.layno0 = (*tcp).lay_s;
-            current_pi.poc.layno1 = (*tcp).lay_e;
-            current_pi.poc.precno0 = (*tcp).prc_s;
-            current_pi.poc.precno1 = (*tcp).prc_e;
-            current_pi.poc.tx0 = (*tcp).tx_s;
-            current_pi.poc.ty0 = (*tcp).ty_s;
-            current_pi.poc.tx1 = (*tcp).tx_e;
-            current_pi.poc.ty1 = (*tcp).ty_e;
-        } else {
-            let mut i = tppos + 1;
-            while i < 4 {
-                match prog[i as usize] {
+    let is_cinema = cp.rsiz >= OPJ_PROFILE_CINEMA_2K && cp.rsiz <= OPJ_PROFILE_CINEMA_S4K;
+    let is_imf = cp.rsiz >= OPJ_PROFILE_IMF_2K && cp.rsiz <= (OPJ_PROFILE_IMF_8K_R | 0x009b);
+    if !(cp.m_specific_param.m_enc.m_tp_on
+        && (((!is_cinema && !is_imf) && t2_mode == t2::T2Mode::FinalPass) || is_cinema || is_imf))
+    {
+        current_pi.poc.resno0 = tcp.res_s;
+        current_pi.poc.resno1 = tcp.res_e;
+        current_pi.poc.compno0 = tcp.comp_s;
+        current_pi.poc.compno1 = tcp.comp_e;
+        current_pi.poc.layno0 = tcp.lay_s;
+        current_pi.poc.layno1 = tcp.lay_e;
+        current_pi.poc.precno0 = tcp.prc_s;
+        current_pi.poc.precno1 = tcp.prc_e;
+        current_pi.poc.tx0 = tcp.tx_s;
+        current_pi.poc.ty0 = tcp.ty_s;
+        current_pi.poc.tx1 = tcp.tx_e;
+        current_pi.poc.ty1 = tcp.ty_e;
+        return;
+    }
+
+    let mut i = tppos.saturating_add(1);
+    while i < 4 {
+        match prog_at(i) {
+            b'R' => {
+                current_pi.poc.resno0 = tcp.res_s;
+                current_pi.poc.resno1 = tcp.res_e;
+            }
+            b'C' => {
+                current_pi.poc.compno0 = tcp.comp_s;
+                current_pi.poc.compno1 = tcp.comp_e;
+            }
+            b'L' => {
+                current_pi.poc.layno0 = tcp.lay_s;
+                current_pi.poc.layno1 = tcp.lay_e;
+            }
+            b'P' => match tcp.prg {
+                Lrcp | Rlcp => {
+                    current_pi.poc.precno0 = tcp.prc_s;
+                    current_pi.poc.precno1 = tcp.prc_e;
+                }
+                _ => {
+                    current_pi.poc.tx0 = tcp.tx_s;
+                    current_pi.poc.ty0 = tcp.ty_s;
+                    current_pi.poc.tx1 = tcp.tx_e;
+                    current_pi.poc.ty1 = tcp.ty_e;
+                }
+            },
+            _ => {}
+        }
+        i += 1;
+    }
+
+    if tpnum == 0 {
+        let mut i = tppos;
+        while i >= 0 {
+            match prog_at(i) {
+                b'C' => {
+                    tcp.comp_t = tcp.comp_s;
+                    current_pi.poc.compno0 = tcp.comp_t;
+                    current_pi.poc.compno1 = tcp.comp_t.wrapping_add(1);
+                    tcp.comp_t = tcp.comp_t.wrapping_add(1);
+                }
+                b'R' => {
+                    tcp.res_t = tcp.res_s;
+                    current_pi.poc.resno0 = tcp.res_t;
+                    current_pi.poc.resno1 = tcp.res_t.wrapping_add(1);
+                    tcp.res_t = tcp.res_t.wrapping_add(1);
+                }
+                b'L' => {
+                    tcp.lay_t = tcp.lay_s;
+                    current_pi.poc.layno0 = tcp.lay_t;
+                    current_pi.poc.layno1 = tcp.lay_t.wrapping_add(1);
+                    tcp.lay_t = tcp.lay_t.wrapping_add(1);
+                }
+                b'P' => match tcp.prg {
+                    Lrcp | Rlcp => {
+                        tcp.prc_t = tcp.prc_s;
+                        current_pi.poc.precno0 = tcp.prc_t;
+                        current_pi.poc.precno1 = tcp.prc_t.wrapping_add(1);
+                        tcp.prc_t = tcp.prc_t.wrapping_add(1);
+                    }
+                    _ => {
+                        tcp.tx0_t = tcp.tx_s;
+                        tcp.ty0_t = tcp.ty_s;
+                        current_pi.poc.tx0 = tcp.tx0_t;
+                        current_pi.poc.tx1 = opj_pi_step_up(tcp.tx0_t, tcp.dx);
+                        current_pi.poc.ty0 = tcp.ty0_t;
+                        current_pi.poc.ty1 = opj_pi_step_up(tcp.ty0_t, tcp.dy);
+                        tcp.tx0_t = current_pi.poc.tx1;
+                        tcp.ty0_t = current_pi.poc.ty1;
+                    }
+                },
+                _ => {}
+            }
+            i -= 1;
+        }
+    } else {
+        let mut i = tppos;
+        while i >= 0 {
+            match prog_at(i) {
+                b'C' => {
+                    current_pi.poc.compno0 = tcp.comp_t.wrapping_sub(1);
+                    current_pi.poc.compno1 = tcp.comp_t;
+                }
+                b'R' => {
+                    current_pi.poc.resno0 = tcp.res_t.wrapping_sub(1);
+                    current_pi.poc.resno1 = tcp.res_t;
+                }
+                b'L' => {
+                    current_pi.poc.layno0 = tcp.lay_t.wrapping_sub(1);
+                    current_pi.poc.layno1 = tcp.lay_t;
+                }
+                b'P' => match tcp.prg {
+                    Lrcp | Rlcp => {
+                        current_pi.poc.precno0 = tcp.prc_t.wrapping_sub(1);
+                        current_pi.poc.precno1 = tcp.prc_t;
+                    }
+                    _ => {
+                        current_pi.poc.tx0 = opj_pi_step_down(tcp.tx0_t, tcp.dx);
+                        current_pi.poc.tx1 = tcp.tx0_t;
+                        current_pi.poc.ty0 = opj_pi_step_down(tcp.ty0_t, tcp.dy);
+                        current_pi.poc.ty1 = tcp.ty0_t;
+                    }
+                },
+                _ => {}
+            }
+            if incr_top == 1 {
+                match prog_at(i) {
                     b'R' => {
-                        current_pi.poc.resno0 = (*tcp).res_s;
-                        current_pi.poc.resno1 = (*tcp).res_e;
+                        if tcp.res_t == tcp.res_e {
+                            if opj_pi_check_next_level(i - 1, &tcp, prog) {
+                                tcp.res_t = tcp.res_s;
+                                current_pi.poc.resno0 = tcp.res_t;
+                                current_pi.poc.resno1 = tcp.res_t.wrapping_add(1);
+                                tcp.res_t = tcp.res_t.wrapping_add(1);
+                                incr_top = 1;
+                            } else {
+                                incr_top = 0;
+                            }
+                        } else {
+                            current_pi.poc.resno0 = tcp.res_t;
+                            current_pi.poc.resno1 = tcp.res_t.wrapping_add(1);
+                            tcp.res_t = tcp.res_t.wrapping_add(1);
+                            incr_top = 0;
+                        }
                     }
                     b'C' => {
-                        current_pi.poc.compno0 = (*tcp).comp_s;
-                        current_pi.poc.compno1 = (*tcp).comp_e;
+                        if tcp.comp_t == tcp.comp_e {
+                            if opj_pi_check_next_level(i - 1, &tcp, prog) {
+                                tcp.comp_t = tcp.comp_s;
+                                current_pi.poc.compno0 = tcp.comp_t;
+                                current_pi.poc.compno1 = tcp.comp_t.wrapping_add(1);
+                                tcp.comp_t = tcp.comp_t.wrapping_add(1);
+                                incr_top = 1;
+                            } else {
+                                incr_top = 0;
+                            }
+                        } else {
+                            current_pi.poc.compno0 = tcp.comp_t;
+                            current_pi.poc.compno1 = tcp.comp_t.wrapping_add(1);
+                            tcp.comp_t = tcp.comp_t.wrapping_add(1);
+                            incr_top = 0;
+                        }
                     }
                     b'L' => {
-                        current_pi.poc.layno0 = (*tcp).lay_s;
-                        current_pi.poc.layno1 = (*tcp).lay_e;
+                        if tcp.lay_t == tcp.lay_e {
+                            if opj_pi_check_next_level(i - 1, &tcp, prog) {
+                                tcp.lay_t = tcp.lay_s;
+                                current_pi.poc.layno0 = tcp.lay_t;
+                                current_pi.poc.layno1 = tcp.lay_t.wrapping_add(1);
+                                tcp.lay_t = tcp.lay_t.wrapping_add(1);
+                                incr_top = 1;
+                            } else {
+                                incr_top = 0;
+                            }
+                        } else {
+                            current_pi.poc.layno0 = tcp.lay_t;
+                            current_pi.poc.layno1 = tcp.lay_t.wrapping_add(1);
+                            tcp.lay_t = tcp.lay_t.wrapping_add(1);
+                            incr_top = 0;
+                        }
                     }
-                    b'P' => match (*tcp).prg {
+                    b'P' => match tcp.prg {
                         Lrcp | Rlcp => {
-                            current_pi.poc.precno0 = (*tcp).prc_s;
-                            current_pi.poc.precno1 = (*tcp).prc_e;
+                            if tcp.prc_t == tcp.prc_e {
+                                if opj_pi_check_next_level(i - 1, &tcp, prog) {
+                                    tcp.prc_t = tcp.prc_s;
+                                    current_pi.poc.precno0 = tcp.prc_t;
+                                    current_pi.poc.precno1 = tcp.prc_t.wrapping_add(1);
+                                    tcp.prc_t = tcp.prc_t.wrapping_add(1);
+                                    incr_top = 1;
+                                } else {
+                                    incr_top = 0;
+                                }
+                            } else {
+                                current_pi.poc.precno0 = tcp.prc_t;
+                                current_pi.poc.precno1 = tcp.prc_t.wrapping_add(1);
+                                tcp.prc_t = tcp.prc_t.wrapping_add(1);
+                                incr_top = 0;
+                            }
                         }
                         _ => {
-                            current_pi.poc.tx0 = (*tcp).tx_s;
-                            current_pi.poc.ty0 = (*tcp).ty_s;
-                            current_pi.poc.tx1 = (*tcp).tx_e;
-                            current_pi.poc.ty1 = (*tcp).ty_e;
+                            if tcp.tx0_t >= tcp.tx_e {
+                                if tcp.ty0_t >= tcp.ty_e {
+                                    if opj_pi_check_next_level(i - 1, &tcp, prog) {
+                                        tcp.ty0_t = tcp.ty_s;
+                                        current_pi.poc.ty0 = tcp.ty0_t;
+                                        current_pi.poc.ty1 = opj_pi_step_up(tcp.ty0_t, tcp.dy);
+                                        tcp.ty0_t = current_pi.poc.ty1;
+                                        incr_top = 1;
+                                        reset_x = 1;
+                                    } else {
+                                        incr_top = 0;
+                                        reset_x = 0;
+                                    }
+                                } else {
+                                    current_pi.poc.ty0 = tcp.ty0_t;
+                                    current_pi.poc.ty1 = opj_pi_step_up(tcp.ty0_t, tcp.dy);
+                                    tcp.ty0_t = current_pi.poc.ty1;
+                                    incr_top = 0;
+                                    reset_x = 1;
+                                }
+                                if reset_x == 1 {
+                                    tcp.tx0_t = tcp.tx_s;
+                                    current_pi.poc.tx0 = tcp.tx0_t;
+                                    current_pi.poc.tx1 = opj_pi_step_up(tcp.tx0_t, tcp.dx);
+                                    tcp.tx0_t = current_pi.poc.tx1;
+                                }
+                            } else {
+                                current_pi.poc.tx0 = tcp.tx0_t;
+                                current_pi.poc.tx1 = opj_pi_step_up(tcp.tx0_t, tcp.dx);
+                                tcp.tx0_t = current_pi.poc.tx1;
+                                incr_top = 0;
+                            }
                         }
                     },
                     _ => {}
                 }
-                i += 1;
             }
-
-            if tpnum == 0 {
-                let mut i = tppos;
-                while i >= 0 {
-                    match prog[i as usize] {
-                        b'C' => {
-                            (*tcp).comp_t = (*tcp).comp_s;
-                            current_pi.poc.compno0 = (*tcp).comp_t;
-                            current_pi.poc.compno1 = (*tcp).comp_t + 1;
-                            (*tcp).comp_t += 1;
-                        }
-                        b'R' => {
-                            (*tcp).res_t = (*tcp).res_s;
-                            current_pi.poc.resno0 = (*tcp).res_t;
-                            current_pi.poc.resno1 = (*tcp).res_t + 1;
-                            (*tcp).res_t += 1;
-                        }
-                        b'L' => {
-                            (*tcp).lay_t = (*tcp).lay_s;
-                            current_pi.poc.layno0 = (*tcp).lay_t;
-                            current_pi.poc.layno1 = (*tcp).lay_t + 1;
-                            (*tcp).lay_t += 1;
-                        }
-                        b'P' => match (*tcp).prg {
-                            Lrcp | Rlcp => {
-                                (*tcp).prc_t = (*tcp).prc_s;
-                                current_pi.poc.precno0 = (*tcp).prc_t;
-                                current_pi.poc.precno1 = (*tcp).prc_t + 1;
-                                (*tcp).prc_t += 1;
-                            }
-                            _ => {
-                                (*tcp).tx0_t = (*tcp).tx_s;
-                                (*tcp).ty0_t = (*tcp).ty_s;
-                                current_pi.poc.tx0 = (*tcp).tx0_t;
-                                current_pi.poc.tx1 =
-                                    (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                                current_pi.poc.ty0 = (*tcp).ty0_t;
-                                current_pi.poc.ty1 =
-                                    (*tcp).ty0_t + (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
-                                (*tcp).tx0_t = current_pi.poc.tx1;
-                                (*tcp).ty0_t = current_pi.poc.ty1;
-                            }
-                        },
-                        _ => {}
-                    }
-                    i -= 1;
-                }
-            } else {
-                let mut i = tppos;
-                while i >= 0 {
-                    match prog[i as usize] {
-                        b'C' => {
-                            current_pi.poc.compno0 = (*tcp).comp_t - 1;
-                            current_pi.poc.compno1 = (*tcp).comp_t;
-                        }
-                        b'R' => {
-                            current_pi.poc.resno0 = (*tcp).res_t - 1;
-                            current_pi.poc.resno1 = (*tcp).res_t;
-                        }
-                        b'L' => {
-                            current_pi.poc.layno0 = (*tcp).lay_t - 1;
-                            current_pi.poc.layno1 = (*tcp).lay_t;
-                        }
-                        b'P' => match (*tcp).prg {
-                            Lrcp | Rlcp => {
-                                current_pi.poc.precno0 = (*tcp).prc_t - 1;
-                                current_pi.poc.precno1 = (*tcp).prc_t;
-                            }
-                            _ => {
-                                current_pi.poc.tx0 =
-                                    (*tcp).tx0_t - (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                                current_pi.poc.tx1 = (*tcp).tx0_t;
-                                current_pi.poc.ty0 =
-                                    (*tcp).ty0_t - (*tcp).dy - ((*tcp).ty0_t % (*tcp).dy);
-                                current_pi.poc.ty1 = (*tcp).ty0_t;
-                            }
-                        },
-                        _ => {}
-                    }
-                    if incr_top == 1 {
-                        match prog[i as usize] {
-                            b'R' => {
-                                if (*tcp).res_t == (*tcp).res_e {
-                                    if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                        (*tcp).res_t = (*tcp).res_s;
-                                        current_pi.poc.resno0 = (*tcp).res_t;
-                                        current_pi.poc.resno1 = (*tcp).res_t + 1;
-                                        (*tcp).res_t += 1;
-                                        incr_top = 1;
-                                    } else {
-                                        incr_top = 0;
-                                    }
-                                } else {
-                                    current_pi.poc.resno0 = (*tcp).res_t;
-                                    current_pi.poc.resno1 = (*tcp).res_t + 1;
-                                    (*tcp).res_t += 1;
-                                    incr_top = 0;
-                                }
-                            }
-                            b'C' => {
-                                if (*tcp).comp_t == (*tcp).comp_e {
-                                    if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                        (*tcp).comp_t = (*tcp).comp_s;
-                                        current_pi.poc.compno0 = (*tcp).comp_t;
-                                        current_pi.poc.compno1 = (*tcp).comp_t + 1;
-                                        (*tcp).comp_t += 1;
-                                        incr_top = 1;
-                                    } else {
-                                        incr_top = 0;
-                                    }
-                                } else {
-                                    current_pi.poc.compno0 = (*tcp).comp_t;
-                                    current_pi.poc.compno1 = (*tcp).comp_t + 1;
-                                    (*tcp).comp_t += 1;
-                                    incr_top = 0;
-                                }
-                            }
-                            b'L' => {
-                                if (*tcp).lay_t == (*tcp).lay_e {
-                                    if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                        (*tcp).lay_t = (*tcp).lay_s;
-                                        current_pi.poc.layno0 = (*tcp).lay_t;
-                                        current_pi.poc.layno1 = (*tcp).lay_t + 1;
-                                        (*tcp).lay_t += 1;
-                                        incr_top = 1;
-                                    } else {
-                                        incr_top = 0;
-                                    }
-                                } else {
-                                    current_pi.poc.layno0 = (*tcp).lay_t;
-                                    current_pi.poc.layno1 = (*tcp).lay_t + 1;
-                                    (*tcp).lay_t += 1;
-                                    incr_top = 0;
-                                }
-                            }
-                            b'P' => match (*tcp).prg {
-                                Lrcp | Rlcp => {
-                                    if (*tcp).prc_t == (*tcp).prc_e {
-                                        if opj_pi_check_next_level(i - 1, cp, tileno, pino, prog) {
-                                            (*tcp).prc_t = (*tcp).prc_s;
-                                            current_pi.poc.precno0 = (*tcp).prc_t;
-                                            current_pi.poc.precno1 = (*tcp).prc_t + 1;
-                                            (*tcp).prc_t += 1;
-                                            incr_top = 1;
-                                        } else {
-                                            incr_top = 0;
-                                        }
-                                    } else {
-                                        current_pi.poc.precno0 = (*tcp).prc_t;
-                                        current_pi.poc.precno1 = (*tcp).prc_t + 1;
-                                        (*tcp).prc_t += 1;
-                                        incr_top = 0;
-                                    }
-                                }
-                                _ => {
-                                    if (*tcp).tx0_t >= (*tcp).tx_e {
-                                        if (*tcp).ty0_t >= (*tcp).ty_e {
-                                            if opj_pi_check_next_level(
-                                                i - 1,
-                                                cp,
-                                                tileno,
-                                                pino,
-                                                prog,
-                                            ) {
-                                                (*tcp).ty0_t = (*tcp).ty_s;
-                                                current_pi.poc.ty0 = (*tcp).ty0_t;
-                                                current_pi.poc.ty1 = (*tcp).ty0_t + (*tcp).dy
-                                                    - ((*tcp).ty0_t % (*tcp).dy);
-                                                (*tcp).ty0_t = current_pi.poc.ty1;
-                                                incr_top = 1;
-                                                reset_x = 1;
-                                            } else {
-                                                incr_top = 0;
-                                                reset_x = 0;
-                                            }
-                                        } else {
-                                            current_pi.poc.ty0 = (*tcp).ty0_t;
-                                            current_pi.poc.ty1 = (*tcp).ty0_t + (*tcp).dy
-                                                - ((*tcp).ty0_t % (*tcp).dy);
-                                            (*tcp).ty0_t = current_pi.poc.ty1;
-                                            incr_top = 0;
-                                            reset_x = 1;
-                                        }
-                                        if reset_x == 1 {
-                                            (*tcp).tx0_t = (*tcp).tx_s;
-                                            current_pi.poc.tx0 = (*tcp).tx0_t;
-                                            current_pi.poc.tx1 = (*tcp).tx0_t + (*tcp).dx
-                                                - ((*tcp).tx0_t % (*tcp).dx);
-                                            (*tcp).tx0_t = current_pi.poc.tx1;
-                                        }
-                                    } else {
-                                        current_pi.poc.tx0 = (*tcp).tx0_t;
-                                        current_pi.poc.tx1 =
-                                            (*tcp).tx0_t + (*tcp).dx - ((*tcp).tx0_t % (*tcp).dx);
-                                        (*tcp).tx0_t = current_pi.poc.tx1;
-                                        incr_top = 0;
-                                    }
-                                }
-                            },
-                            _ => {}
-                        }
-                    }
-                    i -= 1;
-                }
-            }
+            i -= 1;
         }
     }
+    cp.tcps_storage[tileno as usize].pocs[pino as usize] = tcp;
 }
 
 /// Original C function: `opj_pi_update_encoding_parameters` (openjpeg/src/lib/openjp2/pi.c:2091).
@@ -1691,5 +1701,35 @@ mod tests {
         assert_eq!(opj_pi_steps(&enc, 3, 2), Some(((1, 4, 12, 24), 48)));
         assert!(opj_pi_alloc_include(0).is_none());
         assert_eq!(opj_pi_alloc_include(3), Some(vec![0, 0, 0]));
+    }
+
+    #[test]
+    fn create_encode_out_of_range_is_ignored() {
+        let mut r = event::NoopEventReporter;
+        let mut pis = vec![iter_with(&mut r, vec![comp(1, 1, 1)], 1)];
+        let mut cp = j2k::opj_cp::default();
+        // No tcps at all, and a pino past the iterators: no panic.
+        opj_pi_create_encode(&mut pis, &mut cp, 0, 0, 0, 0, t2::T2Mode::FinalPass);
+        opj_pi_create_encode(&mut pis, &mut cp, 0, 5, 1, 3, t2::T2Mode::FinalPass);
+        assert!(pis[0].first); // untouched
+    }
+
+    #[test]
+    fn check_next_level_follows_c() {
+        let mut poc = openjpeg::opj_poc {
+            prg: Lrcp,
+            res_t: 2,
+            res_e: 2,
+            lay_t: 1,
+            lay_e: 2,
+            ..Default::default()
+        };
+        // "LRCP": R exhausted, L not -> next level exists.
+        assert!(opj_pi_check_next_level(1, &poc, b"LRCP"));
+        poc.lay_t = 2;
+        assert!(!opj_pi_check_next_level(1, &poc, b"LRCP"));
+        assert!(!opj_pi_check_next_level(-1, &poc, b"LRCP"));
+        // Unknown progression ("") must not index out of bounds.
+        assert!(!opj_pi_check_next_level(3, &poc, b""));
     }
 }

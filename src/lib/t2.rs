@@ -350,14 +350,15 @@ impl<'a> HeaderBits<'a> {
         }
     }
 
+    /// C `opj_bio_bytein`: fails (after shifting) once the buffer is
+    /// exhausted. Bit reads ignore that failure, like C `opj_bio_getbit`.
     #[inline]
     fn bytein(&mut self) -> Result<(), bio::BioError> {
         self.buf = (self.buf << 8) & 0xffff;
         self.ct = if self.buf == 0xff00 { 7 } else { 8 };
-        if let Some(&b) = self.data.get(self.pos) {
-            self.buf |= u32::from(b);
-            self.pos += 1;
-        }
+        let &b = self.data.get(self.pos).ok_or(bio::BioError::EndOfBuffer)?;
+        self.buf |= u32::from(b);
+        self.pos += 1;
         Ok(())
     }
 
@@ -369,7 +370,8 @@ impl<'a> HeaderBits<'a> {
         let mut remaining = n;
         while remaining != 0 {
             if self.ct == 0 {
-                self.bytein()?;
+                // Past the end C reads zero bits (the error is ignored).
+                let _ = self.bytein();
             }
             let chunk = remaining.min(self.ct);
             self.ct -= chunk;
@@ -380,6 +382,8 @@ impl<'a> HeaderBits<'a> {
         Ok(v)
     }
 
+    /// C `opj_bio_inalign`: fails if a stuffed 0xff byte is the last byte
+    /// of the buffer.
     fn inalign(&mut self) -> Result<(), bio::BioError> {
         if (self.buf & 0xff) == 0xff {
             self.bytein()?;
@@ -467,7 +471,7 @@ fn tile_res_mut(
 /// within `storage` (instead of trusting the raw pointer).
 fn ppx_range(storage: &[u8], data: *const u8, len: u32) -> Option<core::ops::Range<usize>> {
     if len == 0 {
-        // C reads from an empty buffer and fails on the first bit.
+        // C reads zero bits from an empty buffer (an empty packet).
         return Some(0..0);
     }
     let off = (data as usize).checked_sub(storage.as_ptr() as usize)?;
@@ -1218,7 +1222,10 @@ impl T2<'_> {
             }
         }
 
-        l_bio.inalign().map_err(hb)?;
+        // C ignores a failed byte alignment when the packet is empty.
+        if l_bio.inalign().is_err() && l_present {
+            return Err(T2Error::PacketHeader);
+        }
         let mut l_header_length = l_bio.numbytes();
 
         // EPH markers are required.
@@ -1549,6 +1556,14 @@ mod tests {
         assert_eq!(c.read(8), Ok(0xff));
         assert_eq!(c.read(8), Ok(0));
         assert_eq!(c.numbytes(), 1);
+        // Like C opj_bio_inalign: a trailing stuffed 0xff can not be aligned.
+        let mut d = HeaderBits::new(&[0xffu8]);
+        assert_eq!(d.read(8), Ok(0xff));
+        assert!(d.inalign().is_err());
+        let mut e = HeaderBits::new(&[0xffu8, 0x00]);
+        assert_eq!(e.read(8), Ok(0xff));
+        assert!(e.inalign().is_ok());
+        assert_eq!(e.numbytes(), 2);
     }
 
     #[test]
