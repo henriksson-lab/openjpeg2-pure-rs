@@ -5375,6 +5375,34 @@ mod hardening_tests {
     }
 
     #[test]
+    fn threaded_forward_and_inverse_match_single() {
+        // 2 workers: the 9/7 column pass still splits into 2 jobs (C's
+        // `max(n / 2, 2)`); sizes cross the 2 * 8 row/column thresholds with
+        // odd origins so the job splits have uneven tails.
+        let mut tp = pool(2);
+        let tpp = Some(NonNull::from(tp.as_mut()));
+        for &(x0, y0, w, h, nr) in &[(1, 2, 33, 18, 3), (0, 1, 16, 16, 2), (3, 0, 17, 2, 2)] {
+            let mut a = tilec(x0, y0, w, h, nr, 21);
+            let mut b = a.clone();
+            b.data = b.data_storage.as_mut_ptr();
+            opj_dwt_encode(None, &mut a).unwrap();
+            opj_dwt_encode(tpp, &mut b).unwrap();
+            assert_eq!(a.data_storage, b.data_storage, "fwd 5/3 {w}x{h}");
+
+            let mut a = tilec(x0, y0, w, h, nr, 22);
+            as_f32(&mut a);
+            let mut b = a.clone();
+            b.data = b.data_storage.as_mut_ptr();
+            opj_dwt_encode_real(None, &mut a).unwrap();
+            opj_dwt_encode_real(tpp, &mut b).unwrap();
+            assert_eq!(a.data_storage, b.data_storage, "fwd 9/7 {w}x{h}");
+            opj_dwt_decode_tile_97(None, &mut a, nr).unwrap();
+            opj_dwt_decode_tile_97(tpp, &mut b, nr).unwrap();
+            assert_eq!(a.data_storage, b.data_storage, "inv 9/7 {w}x{h}");
+        }
+    }
+
+    #[test]
     fn inconsistent_geometry_is_an_error() {
         // numres out of range.
         let mut t = tilec(0, 0, 4, 4, 2, 1);
