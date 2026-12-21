@@ -956,6 +956,7 @@ fn try_zeroed_samples(len: usize) -> Option<Vec<i32>> {
 /// Original C function: `opj_alloc_tile_component_data` (openjpeg/src/lib/openjp2/tcd.c:760).
 ///
 /// Returns `false` if the allocation failed (as in C).
+#[must_use]
 pub fn opj_alloc_tile_component_data(l_tilec: &mut opj_tcd_tilecomp) -> bool {
     if l_tilec.data.is_null() || l_tilec.data_size_needed > l_tilec.data_size {
         let sample_count = l_tilec.data_size_needed / size_of::<i32>();

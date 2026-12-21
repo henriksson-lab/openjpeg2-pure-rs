@@ -624,6 +624,10 @@ impl Decoder {
     /// Decode a rectangular area of an in-memory codestream into component
     /// planes. The rectangle is in full-resolution image coordinates and uses
     /// an exclusive right/bottom edge, matching OpenJPEG's decode-area API.
+    /// The rectangle must lie within `[image.x0, image.x1) x [image.y0, image.y1)`
+    /// on the reference grid (the image origin may be non-zero); unlike
+    /// `opj_decompress -d`, out-of-range areas are rejected with
+    /// [`Error::DimensionMismatch`] rather than clamped.
     pub fn decode_region(
         &mut self,
         data: Vec<u8>,

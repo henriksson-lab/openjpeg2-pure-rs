@@ -10073,8 +10073,12 @@ impl opj_j2k {
                             }
                             (*l_tilec).data = l_img_comp.data_storage.as_mut_ptr();
                             (*l_tilec).owns_data = false;
-                        } else {
-                            tcd::opj_alloc_tile_component_data(&mut *l_tilec);
+                        } else if !tcd::opj_alloc_tile_component_data(&mut *l_tilec) {
+                            p_manager.emit(
+                                event::EventKind::Error,
+                                "Error allocating tile component data.",
+                            );
+                            return false;
                         }
                         j += 1;
                     }
@@ -10876,7 +10880,13 @@ impl opj_j2k {
                     .comps
                     .as_mut_ptr()
                     .add(j as usize);
-                tcd::opj_alloc_tile_component_data(&mut *l_tilec);
+                if !tcd::opj_alloc_tile_component_data(&mut *l_tilec) {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        "Error allocating tile component data.",
+                    );
+                    return false;
+                }
                 j += 1;
             }
 
