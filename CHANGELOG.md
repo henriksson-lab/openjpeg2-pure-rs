@@ -148,3 +148,19 @@ allocations. In detail:
   from the empty area before it (gigabyte allocations); the tile grid starts
   at the image origin.
 - Custom MCT matrix inversion treats a zero or NaN final pivot as singular.
+- Region + reduce decoding could fail with `InvalidData` on valid files when the
+  decoder chose whole-tile decoding (extra rows from the tile buffer leaked into
+  the component).
+- Tiled encoding with an image origin that is not a multiple of a component's
+  sub-sampling failed ("Size mismatch…"); the component row width is now
+  computed on the component grid (OpenJPEG reads out of bounds here).
+- Tile-part encoding with LRCP/RLCP and per-resolution precinct counts failed or
+  wrote undecodable tiles (inherited from OpenJPEG).
+- JP2 encoding of images mixing signed and unsigned components now writes a
+  `bpcc` box (previously all components were labelled unsigned); signed palette
+  entries are sign-extended on decode; palette expansion allocates fallibly.
+- Irreversible (9/7/ICT) encode and decode arithmetic now matches OpenJPEG's
+  `-ffast-math` Release build bit for bit (colour transform, distortion,
+  quantisation, fixed-quality targets), making lossy encoder output
+  byte-identical to `opj_compress` on the tested configurations.
+- The packet encoder no longer uses raw pointers.
