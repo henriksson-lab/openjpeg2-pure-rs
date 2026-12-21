@@ -1112,8 +1112,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
-            "We do not support more than 3 coding passes in an HT codeblock; This codeblocks has %d passes.
-",
+            &format!("We do not support more than 3 coding passes in an HT codeblock; This codeblocks has {num_passes} passes.\n"),
         );
             return false;
         }
@@ -1121,8 +1120,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
-            "32 bits are not enough to decode this codeblock, since the number of bitplane, %d, is larger than 30.
-",
+            &format!("32 bits are not enough to decode this codeblock, since the number of bitplane, {}, is larger than 30.\n", (*cblk).mb),
         );
             return false;
         }
@@ -1130,8 +1128,7 @@ pub fn opj_t1_ht_decode_cblk(
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
-            "Malformed HT codeblock. Decoding this codeblock is stopped. There are %d zero bitplanes in %d bitplanes.
-",
+            &format!("Malformed HT codeblock. Decoding this codeblock is stopped. There are {zero_bplanes} zero bitplanes in {} bitplanes.\n", (*cblk).mb),
         );
             return false;
         } else if zero_bplanes == (*cblk).mb && num_passes > 1 {
@@ -1141,8 +1138,7 @@ pub fn opj_t1_ht_decode_cblk(
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
                 (*p_manager.as_ptr()).emit(
                 event::EventKind::Warning,
-                "Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
-",
+                &format!("Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have {num_passes} passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.\n"),
             );
             }
             num_passes = 1;

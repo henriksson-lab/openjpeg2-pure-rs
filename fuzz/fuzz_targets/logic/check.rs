@@ -94,14 +94,31 @@ pub fn ref_pack(img: &Image, out: &OutputFormat) -> Option<Vec<u8>> {
             }
             Some(k) => {
                 let c = img.components.get(*k)?;
-                let (cw, chh) = (c.width as usize, c.height as usize);
-                if cw == 0 || chh == 0 || w % cw != 0 || h % chh != 0 {
+                // Nearest upsampling as documented (and as `opj_decompress
+                // -upsample`): pixel x takes sample floor((x0+x)/dx) - ceil(x0/dx),
+                // clamped to the component.
+                let sub = |o: u32, n: u32, d: u32| {
+                    (o as u64 + n as u64).div_ceil(d as u64) - (o as u64).div_ceil(d as u64)
+                };
+                if c.dx == 0
+                    || c.dy == 0
+                    || c.width == 0
+                    || c.height == 0
+                    || c.width as u64 != sub(img.x0, img.width, c.dx)
+                    || c.height as u64 != sub(img.y0, img.height, c.dy)
+                {
                     return None;
                 }
-                let (sx, sy) = (w / cw, h / chh);
+                let cw = c.width as usize;
                 for y in 0..h {
+                    let row = (((img.y0 as u64 + y as u64) / c.dy as u64)
+                        .saturating_sub((img.y0 as u64).div_ceil(c.dy as u64)))
+                    .min(c.height as u64 - 1) as usize;
                     for x in 0..w {
-                        buf[(y * w + x) * n + ch] = c.data[(y / sy) * cw + x / sx].clamp(0, 255) as u8;
+                        let col = (((img.x0 as u64 + x as u64) / c.dx as u64)
+                            .saturating_sub((img.x0 as u64).div_ceil(c.dx as u64)))
+                        .min(c.width as u64 - 1) as usize;
+                        buf[(y * w + x) * n + ch] = c.data[row * cw + col].clamp(0, 255) as u8;
                     }
                 }
             }
