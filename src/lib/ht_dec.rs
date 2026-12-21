@@ -361,9 +361,15 @@ impl<'a> dec_mel<'a> {
             runs: 0,
         };
 
-        // Number of bytes to consume to reach 4-byte alignment of the cursor.
-        let addr = mel.data.as_ptr() as usize + mel.pos;
-        let num = 4 - (addr & 0x3) as i32;
+        // The C code consumes `4 - (address & 3)` bytes here, to align its
+        // later 32-bit loads; only these bytes get the stuffing check below,
+        // so whether a malformed MEL segment is rejected depended on where
+        // the code-block bytes happen to sit in memory (e.g. in place in the
+        // tile buffer single-threaded vs. copied multi-threaded). The decoded
+        // bits do not depend on this count, so always take 4 bytes: the
+        // result is deterministic and the check covers every byte C could
+        // check. Valid MEL segments never trip it.
+        let num = 4;
         for _ in 0..num {
             if mel.unstuff != 0 && mel.data[mel.pos] > 0x8F {
                 return Err(HtDecodeError::InvalidMelSegmentSequence);
@@ -2451,6 +2457,29 @@ mod robustness_tests {
         // No chunks: zero block, also when the data buffer is mandatory.
         t1.mustuse_cblkdatabuffer = true;
         assert!(run(&mut t1, 4, 4, &mut data, &[], &[], 5, 5, 0));
+    }
+
+    /// A malformed MEL segment (0xFF followed by a byte > 0x8F) must be
+    /// accepted or rejected independently of the buffer's address alignment.
+    #[test]
+    fn mel_stuffing_check_does_not_depend_on_alignment() {
+        const BLOCK: [u8; 31] = [
+            0xf3, 0xff, 0x71, 0xff, 0xe3, 0xb4, 0x76, 0x07, 0xba, 0x8b, 0x3c, 0x2f, 0x23, 0x37,
+            0xfe, 0xff, 0x1e, 0x1f, 0x80, 0x04, 0xc0, 0xc0, 0xa0, 0x84, 0x2a, 0x21, 0xb0, 0x00,
+            0xc0, 0x6c, 0x01,
+        ];
+        let mut t1 = t1::T1::create(false);
+        let mut results = Vec::new();
+        for off in 0..4 {
+            let mut store = [0u32; 10];
+            // SAFETY: `store` is 40 bytes, `off + 31 <= 34`.
+            let bytes =
+                unsafe { core::slice::from_raw_parts_mut(store.as_mut_ptr() as *mut u8, 40) };
+            let data = &mut bytes[off..off + BLOCK.len()];
+            data.copy_from_slice(&BLOCK);
+            results.push(run(&mut t1, 64, 52, data, &[31], &[(31, 1)], 9, 4, 0));
+        }
+        assert!(results.iter().all(|&r| r == results[0]), "{results:?}");
     }
 
     #[test]
