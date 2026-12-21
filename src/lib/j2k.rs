@@ -1145,7 +1145,7 @@ pub fn opj_j2k_check_poc_val(
     for i in 0..p_nb_pocs {
         let poc = &p_pocs[i as usize];
         if tileno + 1 == poc.tile {
-            let mut index = step_r * poc.resno0;
+            let mut index = step_r.wrapping_mul(poc.resno0);
             let res_end = poc.resno1.min(p_nb_resolutions);
             let comp_end = poc.compno1.min(p_num_comps);
             let lay_end = poc.layno1.min(p_num_layers);
@@ -3721,7 +3721,9 @@ impl opj_j2k {
                         l_tcp.rates[k] = ((l_size_pixel as f64
                             * (l_x1 - l_x0) as u32 as f64
                             * (l_y1 - l_y0) as u32 as f64)
-                            / (l_rate as f64 * l_bits_empty as f64))
+                            // C: `(*l_rates) * (OPJ_FLOAT32)l_bits_empty` is a
+                            // float product, widened only for the division.
+                            / f64::from(l_rate * l_bits_empty as f32))
                             as f32
                             - l_offset;
                     }
@@ -5055,13 +5057,25 @@ pub fn opj_j2k_set_cinema_parameters(
     let Some(first_comp) = comps.first() else {
         return;
     };
-    parameters.tcp_rates[0] = (image.numcomps as f32
-        * first_comp.w as f32
-        * first_comp.h as f32
-        * first_comp.prec as f32)
-        / ((parameters.max_cs_size as u32).wrapping_mul(8) as f32
-            * first_comp.dx as f32
-            * first_comp.dy as f32);
+    parameters.tcp_rates[0] = opj_j2k_profile_rate(image.numcomps, first_comp, parameters.max_cs_size);
+}
+
+/// Rate implied by a codestream size limit, as C computes it for the cinema
+/// and IMF profiles: `(float)(numcomps * w * h * prec) /
+/// (float)((OPJ_UINT32)max_cs_size * 8 * dx * dy)`. C evaluates both products
+/// in `OPJ_UINT32` and rounds each to `float` once; the products are taken in
+/// `u64` here so that they match C exactly whenever C does not wrap (and stay
+/// meaningful when it would).
+fn opj_j2k_profile_rate(numcomps: u32, comp: &openjpeg::opj_image_comp, max_cs_size: i32) -> f32 {
+    let num = u64::from(numcomps)
+        .wrapping_mul(u64::from(comp.w))
+        .wrapping_mul(u64::from(comp.h))
+        .wrapping_mul(u64::from(comp.prec));
+    let den = u64::from(max_cs_size as u32)
+        .wrapping_mul(8)
+        .wrapping_mul(u64::from(comp.dx))
+        .wrapping_mul(u64::from(comp.dy));
+    num as f32 / den as f32
 }
 
 /// Original C function: `opj_j2k_is_cinema_compliant` (openjpeg/src/lib/openjp2/j2k.c:7037).
@@ -5853,15 +5867,17 @@ impl opj_j2k {
             };
             if parameters.max_cs_size <= 0 {
                 if parameters.tcp_rates[(parameters.tcp_numlayers - 1) as usize] > 0.0 {
-                    let temp_size = (image.numcomps as f64
+                    // C rounds the quotient to `float` before flooring; keep
+                    // that rounding so the derived size limit matches C.
+                    let temp_size = ((image.numcomps as f64
                         * first_image_comp.w as f64
                         * first_image_comp.h as f64
                         * first_image_comp.prec as f64)
                         / (parameters.tcp_rates[(parameters.tcp_numlayers - 1) as usize] as f64
                             * 8.0
                             * first_image_comp.dx as f64
-                            * first_image_comp.dy as f64);
-                    if temp_size > i32::MAX as f64 {
+                            * first_image_comp.dy as f64)) as f32;
+                    if temp_size > i32::MAX as f32 {
                         parameters.max_cs_size = i32::MAX;
                     } else {
                         parameters.max_cs_size = temp_size.floor() as i32;
@@ -5877,14 +5893,11 @@ impl opj_j2k {
                     && parameters.tcp_numlayers == 1
                     && parameters.tcp_rates[0] == 0.0
                 {
-                    parameters.tcp_rates[0] = (image.numcomps as f32
-                        * first_image_comp.w as f32
-                        * first_image_comp.h as f32
-                        * first_image_comp.prec as f32)
-                        / ((parameters.max_cs_size as u32) as f32
-                            * 8.0
-                            * first_image_comp.dx as f32
-                            * first_image_comp.dy as f32);
+                    parameters.tcp_rates[0] = opj_j2k_profile_rate(
+                        image.numcomps,
+                        first_image_comp,
+                        parameters.max_cs_size,
+                    );
                 }
 
                 let temp_rate = (image.numcomps as f64
@@ -11602,5 +11615,29 @@ mod hardening_tests {
         })
         .unwrap();
         assert_eq!(decode(&data).unwrap().components[0].data.len(), 64);
+    }
+
+    #[test]
+    fn cinema_rate_rounds_like_c() {
+        // C evaluates numcomps * w * h * prec in OPJ_UINT32 and rounds to
+        // float once; a float product chain rounds twice and differs here.
+        let mut image = openjpeg::opj_image::default();
+        image.numcomps = 3;
+        image.comps_storage = (0..3)
+            .map(|_| openjpeg::opj_image_comp {
+                w: 4095,
+                h: 2159,
+                dx: 1,
+                dy: 1,
+                prec: 12,
+                ..Default::default()
+            })
+            .collect();
+        let mut p = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut p);
+        p.rsiz = OPJ_PROFILE_CINEMA_4K;
+        opj_j2k_set_cinema_parameters(&mut p, &image, &mut event::NoopEventReporter);
+        let expected = (3u32 * 4095 * 2159 * 12) as f32 / (OPJ_CINEMA_24_CS as u32 * 8) as f32;
+        assert_eq!(p.tcp_rates[0].to_bits(), expected.to_bits());
     }
 }
