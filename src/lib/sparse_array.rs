@@ -44,17 +44,25 @@ impl SparseArrayInt32 {
             return Err(SparseArrayError::InvalidGeometry);
         }
 
-        let block_size_bytes = block_width
+        // C: block_width * block_height * sizeof(i32) must fit in u32.
+        block_width
             .checked_mul(block_height)
             .and_then(|sample_count| sample_count.checked_mul(core::mem::size_of::<i32>() as u32))
             .ok_or(SparseArrayError::SizeOverflow)?;
-        let block_len = block_size_bytes / core::mem::size_of::<i32>() as u32;
 
         let block_count_hor = width.div_ceil(block_width);
         let block_count_ver = height.div_ceil(block_height);
         let block_count = block_count_hor
             .checked_mul(block_count_ver)
-            .ok_or(SparseArrayError::SizeOverflow)?;
+            .ok_or(SparseArrayError::SizeOverflow)? as usize;
+
+        // Fallible allocation: the block table size comes from (untrusted) tile
+        // geometry, so report failure instead of aborting on OOM (C returns NULL).
+        let mut data_blocks = Vec::new();
+        data_blocks
+            .try_reserve_exact(block_count)
+            .map_err(|_| SparseArrayError::SizeOverflow)?;
+        data_blocks.resize(block_count, None);
 
         Ok(Box::new(SparseArrayInt32 {
             width,
@@ -63,7 +71,7 @@ impl SparseArrayInt32 {
             block_height,
             block_count_hor,
             block_count_ver,
-            data_blocks: vec![None; block_count as usize],
+            data_blocks,
         }))
     }
 
@@ -99,6 +107,17 @@ impl SparseArrayInt32 {
                 return Ok(());
             }
             return Err(SparseArrayError::InvalidRegion);
+        }
+        // The fields are public: make sure the block table really matches the
+        // geometry before indexing it (a valid region implies a non-zero size).
+        if self.block_width == 0
+            || self.block_height == 0
+            || self.block_count_hor != self.width.div_ceil(self.block_width)
+            || self.block_count_ver != self.height.div_ceil(self.block_height)
+            || self.data_blocks.len()
+                != self.block_count_hor as usize * self.block_count_ver as usize
+        {
+            return Err(SparseArrayError::InvalidGeometry);
         }
 
         let region_w = x1 - x0;
@@ -242,5 +261,86 @@ impl SparseArrayInt32 {
             forgiving,
             SparseArrayOperation::Write(src),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_rejects_bad_geometry() {
+        assert_eq!(
+            SparseArrayInt32::create(0, 1, 1, 1).unwrap_err(),
+            SparseArrayError::InvalidGeometry
+        );
+        assert_eq!(
+            SparseArrayInt32::create(1, 1, 0x10000, 0x10000).unwrap_err(),
+            SparseArrayError::SizeOverflow
+        );
+        // 2^32 blocks of 1x1: block count overflows u32.
+        assert_eq!(
+            SparseArrayInt32::create(u32::MAX, u32::MAX, 1, 1).unwrap_err(),
+            SparseArrayError::SizeOverflow
+        );
+    }
+
+    #[test]
+    fn write_read_roundtrip_and_bounds() {
+        let mut sa = SparseArrayInt32::create(10, 7, 4, 3).unwrap();
+        let src: Vec<i32> = (0..70).collect();
+        sa.write(0, 0, 10, 7, &src, 1, 10, false).unwrap();
+        let mut dst = vec![0; 70];
+        sa.read(0, 0, 10, 7, &mut dst, 1, 10, false).unwrap();
+        assert_eq!(src, dst);
+
+        // Sub-region with column stride.
+        let mut sub = vec![0; 2 * 3 * 2];
+        sa.read(3, 2, 6, 4, &mut sub, 2, 6, false).unwrap();
+        assert_eq!(sub[0], 23);
+        assert_eq!(sub[2], 24);
+        assert_eq!(sub[6], 33);
+
+        // Out-of-range regions.
+        assert_eq!(
+            sa.read(0, 0, 11, 7, &mut dst, 1, 10, false),
+            Err(SparseArrayError::InvalidRegion)
+        );
+        assert_eq!(sa.read(0, 0, 11, 7, &mut dst, 1, 10, true), Ok(()));
+        assert_eq!(
+            sa.read(5, 0, 5, 7, &mut dst, 1, 10, false),
+            Err(SparseArrayError::InvalidRegion)
+        );
+        // Buffer too small for the region/stride.
+        let mut small = vec![0; 69];
+        assert_eq!(
+            sa.read(0, 0, 10, 7, &mut small, 1, 10, false),
+            Err(SparseArrayError::BufferTooSmall)
+        );
+        // Stride arithmetic overflow.
+        assert_eq!(
+            sa.read(0, 0, 10, 7, &mut dst, 1, u32::MAX, false),
+            Err(SparseArrayError::SizeOverflow)
+        );
+    }
+
+    #[test]
+    fn unwritten_blocks_read_as_zero() {
+        let mut sa = SparseArrayInt32::create(100, 100, 64, 64).unwrap();
+        sa.write(70, 70, 71, 71, &[5], 1, 1, false).unwrap();
+        let mut dst = vec![-1; 4];
+        sa.read(69, 69, 71, 71, &mut dst, 1, 2, false).unwrap();
+        assert_eq!(dst, [0, 0, 0, 5]);
+    }
+
+    #[test]
+    fn inconsistent_public_fields_are_rejected() {
+        let mut sa = SparseArrayInt32::create(8, 8, 4, 4).unwrap();
+        sa.data_blocks.pop();
+        let mut dst = vec![0; 64];
+        assert_eq!(
+            sa.read(0, 0, 8, 8, &mut dst, 1, 8, false),
+            Err(SparseArrayError::InvalidGeometry)
+        );
     }
 }
