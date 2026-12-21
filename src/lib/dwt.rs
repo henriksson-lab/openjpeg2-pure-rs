@@ -301,7 +301,8 @@ fn region_extent(rw: u32, rh: u32, stride: u32) -> Result<usize, DwtError> {
 
 /// Validate the decomposition levels `resolutions` (lowest first) that a
 /// transform walks, and return the largest buffer extent they touch with row
-/// stride `stride` (pass `u32::MAX` to skip the stride check).
+/// stride `stride` (`None` -- the sparse-array paths, which have no row
+/// buffer -- skips the stride check and returns 0).
 ///
 /// Invariants established for every level `r >= 1` (what the lifting kernels and
 /// the SIMD fast paths index by):
@@ -311,12 +312,22 @@ fn region_extent(rw: u32, rh: u32, stride: u32) -> Result<usize, DwtError> {
 ///   produced by the ceil-division in tcd. Hence `dn = len - sn` is `sn` or
 ///   `sn +- 1` and never negative;
 /// * `len <= stride`.
-fn check_levels(resolutions: &[tcd::opj_tcd_resolution], stride: u32) -> Result<usize, DwtError> {
+fn check_levels(
+    resolutions: &[tcd::opj_tcd_resolution],
+    stride: Option<u32>,
+) -> Result<usize, DwtError> {
+    // A sentinel stride (`u32::MAX`) would still feed `region_extent`, whose
+    // `(rh - 1) * stride` overflows a 32-bit `usize` for any level with two
+    // rows, failing every region decode on 32-bit targets.
+    let extent_of = |rw: u32, rh: u32| match stride {
+        Some(stride) => region_extent(rw, rh, stride),
+        None => Ok(0),
+    };
     let Some((first, rest)) = resolutions.split_first() else {
         return Err(DwtError::InvalidGeometry);
     };
     let (mut pw, mut ph) = res_dims(first)?;
-    let mut extent = region_extent(pw, ph, stride)?;
+    let mut extent = extent_of(pw, ph)?;
     for r in rest {
         let (rw, rh) = res_dims(r)?;
         let cas_x = (r.x0 & 1) as u32;
@@ -325,7 +336,7 @@ fn check_levels(resolutions: &[tcd::opj_tcd_resolution], stride: u32) -> Result<
         if pw != (rw + 1 - cas_x) / 2 || ph != (rh + 1 - cas_y) / 2 {
             return Err(DwtError::InvalidGeometry);
         }
-        extent = extent.max(region_extent(rw, rh, stride)?);
+        extent = extent.max(extent_of(rw, rh)?);
         pw = rw;
         ph = rh;
     }
@@ -1510,7 +1521,7 @@ pub fn opj_dwt_encode_procedure(
     if numres == 1 {
         return Ok(());
     }
-    let extent = check_levels(resolutions, w)?;
+    let extent = check_levels(resolutions, Some(w))?;
     if extent == 0 {
         // Every level is empty (e.g. an empty tile component, whose sample
         // buffer tcd leaves null): no sample is touched.
@@ -1894,7 +1905,7 @@ pub fn opj_dwt_decode_tile(
     if numres == 1 || w == 0 {
         return Ok(());
     }
-    let extent = check_levels(resolutions, w)?;
+    let extent = check_levels(resolutions, Some(w))?;
     if extent == 0 {
         // Every level is empty (e.g. an empty tile component, whose sample
         // buffer tcd leaves null): no sample is touched.
@@ -2767,7 +2778,7 @@ pub fn opj_dwt_decode_partial_tile(
             return Ok(());
         }
     }
-    check_levels(resolutions, u32::MAX)?;
+    check_levels(resolutions, None)?;
     let resolutions = level_geometry(resolutions);
 
     let Some(mut sa) = opj_dwt_init_sparse_array(tilec, numres) else {
@@ -3419,7 +3430,7 @@ pub fn opj_dwt_decode_tile_97(
     if numres == 1 {
         return Ok(());
     }
-    let extent = check_levels(resolutions, w)?;
+    let extent = check_levels(resolutions, Some(w))?;
     if extent == 0 {
         // Every level is empty (e.g. an empty tile component, whose sample
         // buffer tcd leaves null): no sample is touched.
@@ -3659,7 +3670,7 @@ pub fn opj_dwt_decode_partial_97(
             return Ok(());
         }
     }
-    check_levels(resolutions, u32::MAX)?;
+    check_levels(resolutions, None)?;
     let resolutions = level_geometry(resolutions);
 
     let Some(mut sa) = opj_dwt_init_sparse_array(tilec, numres) else {
