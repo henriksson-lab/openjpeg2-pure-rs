@@ -180,6 +180,82 @@ pub struct opj_stepsize {
     pub mant: i32,
 }
 
+/// The `J2K_MAX_POCS` progression-order records of a tile, allocated on
+/// first write. C embeds the 32-entry array (4.5 KB) in every tile's
+/// parameters; most tiles never use it, and a header may declare 65,535
+/// tiles. Reads of an unallocated table see default records.
+#[derive(Clone, Debug, Default)]
+pub struct PocTable(Option<Box<[openjpeg::opj_poc; J2K_MAX_POCS as usize]>>);
+
+static DEFAULT_POC: openjpeg::opj_poc = openjpeg::opj_poc {
+    resno0: 0,
+    compno0: 0,
+    layno1: 0,
+    resno1: 0,
+    compno1: 0,
+    layno0: 0,
+    precno0: 0,
+    precno1: 0,
+    prg1: openjpeg::opj_prog_order::Lrcp,
+    prg: openjpeg::opj_prog_order::Lrcp,
+    progorder: [0; 5],
+    tile: 0,
+    tx0: 0,
+    tx1: 0,
+    ty0: 0,
+    ty1: 0,
+    lay_s: 0,
+    res_s: 0,
+    comp_s: 0,
+    prc_s: 0,
+    lay_e: 0,
+    res_e: 0,
+    comp_e: 0,
+    prc_e: 0,
+    tx_s: 0,
+    tx_e: 0,
+    ty_s: 0,
+    ty_e: 0,
+    dx: 0,
+    dy: 0,
+    lay_t: 0,
+    res_t: 0,
+    comp_t: 0,
+    prc_t: 0,
+    tx0_t: 0,
+    ty0_t: 0,
+};
+
+impl PocTable {
+    pub const fn len(&self) -> usize {
+        J2K_MAX_POCS as usize
+    }
+    pub fn get(&self, i: usize) -> Option<&openjpeg::opj_poc> {
+        (i < self.len()).then(|| &self[i])
+    }
+}
+
+impl core::ops::Index<usize> for PocTable {
+    type Output = openjpeg::opj_poc;
+    fn index(&self, i: usize) -> &openjpeg::opj_poc {
+        match &self.0 {
+            Some(t) => &t[i],
+            None => {
+                assert!(i < self.len(), "POC index {i} out of range");
+                &DEFAULT_POC
+            }
+        }
+    }
+}
+
+impl core::ops::IndexMut<usize> for PocTable {
+    fn index_mut(&mut self, i: usize) -> &mut openjpeg::opj_poc {
+        &mut self
+            .0
+            .get_or_insert_with(|| Box::new([openjpeg::opj_poc::default(); J2K_MAX_POCS as usize]))[i]
+    }
+}
+
 #[derive(Debug)]
 /// Tile-component coding parameters for one component of one tile.
 pub struct opj_tccp {
@@ -323,7 +399,7 @@ pub struct opj_tcp {
     pub mct: u32,
     pub rates: [f32; 100],
     pub numpocs: u32,
-    pub pocs: [openjpeg::opj_poc; J2K_MAX_POCS as usize],
+    pub pocs: PocTable,
     pub ppt_markers_count: u32,
     pub ppt_markers_storage: Vec<opj_ppx_struct>,
     pub ppt_marker_data_storage: Vec<Vec<u8>>,
@@ -378,7 +454,7 @@ impl Default for opj_tcp {
             mct: 0,
             rates: [0.0; 100],
             numpocs: 0,
-            pocs: [openjpeg::opj_poc::default(); J2K_MAX_POCS as usize],
+            pocs: PocTable::default(),
             ppt_markers_count: 0,
             ppt_markers_storage: Vec::new(),
             ppt_marker_data_storage: Vec::new(),
@@ -424,7 +500,7 @@ impl Clone for opj_tcp {
             mct: self.mct,
             rates: self.rates,
             numpocs: self.numpocs,
-            pocs: self.pocs,
+            pocs: self.pocs.clone(),
             ppt_markers_count: self.ppt_markers_count,
             ppt_markers_storage: self.ppt_markers_storage.clone(),
             ppt_marker_data_storage: self.ppt_marker_data_storage.clone(),

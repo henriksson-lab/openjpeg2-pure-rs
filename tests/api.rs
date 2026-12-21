@@ -873,7 +873,8 @@ fn max_memory_counts_declared_tiles() {
     for off in [24usize, 28] {
         bytes[off..off + 4].copy_from_slice(&2u32.to_be_bytes());
     }
-    let e = Decoder::new().max_memory(32 << 20).decode(&bytes).unwrap_err();
+    // About 1.3 KB of parameters per declared tile.
+    let e = Decoder::new().max_memory(16 << 20).decode(&bytes).unwrap_err();
     assert!(matches!(e, Error::ResourceExhausted(_)), "{e:?}");
-    assert!(Decoder::new().max_memory(32 << 20).inspect(&bytes).is_ok());
+    assert!(Decoder::new().max_memory(16 << 20).inspect(&bytes).is_ok());
 }
