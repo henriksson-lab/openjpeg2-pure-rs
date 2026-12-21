@@ -401,15 +401,14 @@ fn region_with_reduce_matches_reduced_crop() {
                 let r = |v: u32| reduce_coord(v, reduce);
                 let decoder = Decoder::new().reduce(reduce).region(x, y, rw, rh);
                 // A region can be empty in a sub-sampled component at a
-                // reduced resolution; the codec then reports that the
-                // component could not be decoded.
+                // reduced resolution; that is rejected as a bad request.
                 let empty = full.components.iter().any(|c| {
                     let d = c.dx;
                     r((x + rw).div_ceil(d)) == r(x.div_ceil(d))
                         || r((y + rh).div_ceil(d)) == r(y.div_ceil(d))
                 });
                 if empty {
-                    assert!(matches!(decoder.decode(&bytes), Err(Error::InvalidData(_))));
+                    assert!(matches!(decoder.decode(&bytes), Err(Error::InvalidParameter(_))));
                     continue;
                 }
                 let part = decoder.decode(&bytes).unwrap();

@@ -56,6 +56,11 @@ mod api;
 #[path = "lib/error.rs"]
 mod error;
 
+// Compile the README's code blocks as doc tests so they cannot rot.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
 pub use api::convert;
 pub use api::{
     AlphaMode, ChannelType, ColorSpace, ComponentInfo, DecodedImage, DecodedImageInfo, Decoder,

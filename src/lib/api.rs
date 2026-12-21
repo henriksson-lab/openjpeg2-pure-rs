@@ -486,9 +486,11 @@ pub struct Image {
     pub width: u32,
     /// Image height (on the reduced grid after [`Decoder::reduce`]).
     pub height: u32,
-    /// Reference-grid x of the image area's left edge.
+    /// Reference-grid x of the image area's left edge (of the decoded
+    /// region, on the reduced grid, for a [`Decoder::region`] /
+    /// [`Decoder::reduce`] decode).
     pub x0: u32,
-    /// Reference-grid y of the image area's top edge.
+    /// Reference-grid y of the image area's top edge (see [`Image::x0`]).
     pub y0: u32,
     /// Signalled colour space.
     pub color_space: ColorSpace,
@@ -704,8 +706,8 @@ impl Image {
 
     /// Check what the JP2 writer can signal: one ICC profile, and at most
     /// one (non-premultiplied) opacity channel following the colour channels
-    /// of an sRGB, sYCC or greyscale image. The codec would otherwise drop
-    /// the channel definition with only a warning.
+    /// of an sRGB, sYCC or greyscale image; no other channel types. The codec
+    /// would otherwise drop the channel definition with only a warning.
     fn validate_jp2_metadata(&self) -> Result<()> {
         if let Some(icc) = &self.icc_profile {
             if icc.is_empty() || icc.len() > (u32::MAX - 11) as usize {
@@ -715,6 +717,16 @@ impl Image {
                     u32::MAX - 11
                 )));
             }
+        }
+        if let Some(i) = self
+            .components
+            .iter()
+            .position(|c| c.channel_type == ChannelType::Unspecified)
+        {
+            return Err(Error::Unsupported(format!(
+                "component {i}: the JP2 writer cannot signal ChannelType::Unspecified \
+                 (set it to Color to encode it as a colour channel)"
+            )));
         }
         let alpha: Vec<usize> = (0..self.components.len())
             .filter(|&i| self.components[i].channel_type.is_alpha())
@@ -815,7 +827,10 @@ impl Image {
 // ---------------------------------------------------------------------------
 
 /// How the 4th channel of [`OutputFormat::Rgba8`] is filled.
+///
+/// Marked `#[non_exhaustive]`: more alpha sources may be added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AlphaMode {
     /// Constant `0xFF`.
     Opaque,
@@ -883,7 +898,16 @@ pub enum Upsampling {
 
 /// Optional pre-decode validation of the decoded geometry (see
 /// [`Decoder::expect_image`]). Any field left `None` is not checked.
+///
+/// Marked `#[non_exhaustive]` so that more checks can be added; build it
+/// with [`ExpectedImage::new`] and the `with_*` setters:
+///
+/// ```
+/// let e = openjp2::ExpectedImage::new().with_width(1024).with_components(3);
+/// assert_eq!((e.width, e.height, e.components), (Some(1024), None, Some(3)));
+/// ```
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ExpectedImage {
     /// Expected output width (after [`Decoder::reduce`] / [`Decoder::region`]).
     pub width: Option<u32>,
@@ -893,6 +917,31 @@ pub struct ExpectedImage {
     /// the number of palette channels for a JP2 file with a palette, or the
     /// number of components selected with [`Decoder::components`].
     pub components: Option<u16>,
+}
+
+impl ExpectedImage {
+    /// No expectations (every check disabled).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Expect this output width.
+    pub fn with_width(mut self, width: u32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    /// Expect this output height.
+    pub fn with_height(mut self, height: u32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Expect this number of decoded components.
+    pub fn with_components(mut self, components: u16) -> Self {
+        self.components = Some(components);
+        self
+    }
 }
 
 /// Result of [`Decoder::decode_to_u8`]: geometry plus the packed buffer.
@@ -1082,8 +1131,17 @@ impl Decoder {
     pub fn decode_to_u8(&self, data: &[u8], output: OutputFormat) -> Result<DecodedImage> {
         let s = self.open(data, true)?;
         let (width, height, len) = self.validate_packed(&s, &output)?;
+        // Up to 255 x 255 output pixels per decoded sample (sub-sampled
+        // components are upsampled), so the header can announce far more
+        // than the decode itself allocates: reserve fallibly, before decoding.
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(len).map_err(|_| {
+            Error::ResourceExhausted(format!(
+                "cannot allocate {len} bytes for the {width}x{height} packed output"
+            ))
+        })?;
         let image = self.finish(s)?;
-        let mut pixels = vec![0u8; len];
+        pixels.resize(len, 0);
         pack(&image, &output, &mut pixels)?;
         Ok(DecodedImage {
             width,
@@ -1142,8 +1200,12 @@ impl Decoder {
             parameters.cp_layer = self.layers;
         }
         openjpeg::opj_setup_decoder(&mut codec, &parameters).map_err(err)?;
-        // Always set: the requested count is authoritative.
-        openjpeg::opj_codec_set_threads(&mut codec, threads).map_err(err)?;
+        // Always set for a decode: the requested count is authoritative. The
+        // pool spawns its workers immediately, so a header-only `inspect`
+        // (which never uses them) skips it; the count is still validated.
+        if apply {
+            openjpeg::opj_codec_set_threads(&mut codec, threads).map_err(err)?;
+        }
 
         // Borrow the caller's bytes instead of copying the whole codestream.
         let mut stream = ReadOnlyCursor::new(data);
@@ -1185,6 +1247,9 @@ impl Decoder {
                 // origins.
                 openjpeg::opj_set_decode_area(&mut codec, &mut image, 0, 0, 0, 0).map_err(err)?;
             }
+            if self.region.is_some() || self.reduce != 0 {
+                self.check_nonempty_components(&image)?;
+            }
         }
         Ok(Session {
             codec,
@@ -1192,6 +1257,38 @@ impl Decoder {
             image,
             diag,
         })
+    }
+
+    /// After a region / reduce has been applied: every component the decode
+    /// produces must keep at least one sample. A small region (or a small
+    /// image) can round to nothing on the reduced, sub-sampled component
+    /// grid; the codec would then fail with a misleading data error.
+    fn check_nonempty_components(&self, image: &opj_image) -> Result<()> {
+        let n = (image.numcomps as usize).min(image.comps_storage.len());
+        let all: Vec<u16>;
+        let selected: &[u16] = match &self.components {
+            Some(c) => c,
+            None => {
+                all = (0..n).map(|i| i as u16).collect();
+                &all
+            }
+        };
+        for &i in selected {
+            let Some(c) = image.comps_storage.get(usize::from(i)) else {
+                continue;
+            };
+            if c.w == 0 || c.h == 0 {
+                let area = match self.region {
+                    Some((x, y, w, h)) => format!("region ({x}, {y}) + {w}x{h}"),
+                    None => "the image".to_owned(),
+                };
+                return Err(Error::InvalidParameter(format!(
+                    "{area} leaves component {i} empty ({}x{}) at reduce = {}",
+                    c.w, c.h, self.reduce
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Checks on the request that need no header.
@@ -1602,8 +1699,10 @@ impl Encoder {
     /// [`ICC profile`](Image::icc_profile) is written to the `colr` box and a
     /// single [`ChannelType::Opacity`] component to a `cdef` box (sRGB, sYCC
     /// or greyscale images without ICC profile; the alpha component must
-    /// follow the colour components). For [`Format::J2k`] both are ignored:
-    /// a raw codestream cannot carry them.
+    /// follow the colour components); other layouts, pre-multiplied opacity
+    /// and [`ChannelType::Unspecified`] fail with [`Error::Unsupported`]
+    /// rather than being dropped. For [`Format::J2k`] the ICC profile and
+    /// channel types are ignored: a raw codestream cannot carry them.
     pub fn encode(&self, image: &Image) -> Result<Vec<u8>> {
         let (codec_format, jp2) = match self.format {
             Format::J2k => (openjpeg::CodecFormat::J2k, false),

@@ -42,41 +42,42 @@ The public API is a `Decoder` and an `Encoder` builder working on in-memory byte
 ```rust
 use openjp2::{ColorSpace, Decoder, Encoder, Format, Image, ImageComponent, Progression};
 
-let bytes = std::fs::read("in.jp2")?;
+fn example(bytes: &[u8]) -> Result<(), openjp2::Error> {
+    // Header only: geometry, resolution levels, layers, tile grid, ICC profile.
+    let info = Decoder::new().inspect(bytes)?;
+    println!("{}x{}, {} resolution levels", info.width, info.height, info.num_resolutions);
 
-// Header only: geometry, resolution levels, layers, tile grid, ICC profile.
-let info = Decoder::new().inspect(&bytes)?;
-println!("{}x{}, {} resolution levels", info.width, info.height, info.num_resolutions);
+    // Full decode to i32 component planes (format auto-detected).
+    let image = Decoder::new().threads(4).decode(bytes)?;
+    let first_component: &[i32] = &image.components[0].data;
 
-// Full decode to i32 component planes (format auto-detected).
-let image = Decoder::new().threads(4).decode(&bytes)?;
-let first_component: &[i32] = &image.components[0].data;
+    // Half resolution of a region (region in full-resolution reference-grid coordinates).
+    let part = Decoder::new()
+        .reduce(1)
+        .region(info.x0 + 256, info.y0 + 256, 512, 512)
+        .layers(2) // decode at most two quality layers
+        .decode(bytes)?;
 
-// Half resolution of a region (region in full-resolution reference-grid coordinates).
-let part = Decoder::new()
-    .reduce(1)
-    .region(info.x0 + 256, info.y0 + 256, 512, 512)
-    .layers(2) // decode at most two quality layers
-    .decode(&bytes)?;
-
-// Encode: lossless J2K by default; every setting is optional.
-let source = Image::new(
-    1,
-    1,
-    ColorSpace::Greyscale,
-    vec![ImageComponent::new(1, 1, 8, false, vec![128])?],
-)?;
-let codestream: Vec<u8> = Encoder::new().encode(&source)?;
-let lossy_jp2: Vec<u8> = Encoder::new()
-    .format(Format::Jp2)
-    .irreversible(true)
-    .quality_layers(&[40.0, 20.0, 10.0])
-    .progression(Progression::Rpcl)
-    .tile_size(512, 512)
-    .encode(&image)?;
+    // Encode: lossless J2K by default; every setting is optional.
+    let source = Image::new(
+        1,
+        1,
+        ColorSpace::Greyscale,
+        vec![ImageComponent::new(1, 1, 8, false, vec![128])?],
+    )?;
+    let codestream: Vec<u8> = Encoder::new().encode(&source)?;
+    let lossy_jp2: Vec<u8> = Encoder::new()
+        .format(Format::Jp2)
+        .irreversible(true)
+        .quality_layers(&[40.0, 20.0, 10.0])
+        .progression(Progression::Rpcl)
+        .tile_size(512, 512)
+        .encode(&image)?;
+    Ok(())
+}
 ```
 
-Decoded images carry the JP2 ICC profile (`Image::icc_profile`) and per-component channel types from the `cdef` box (`ImageComponent::channel_type`, e.g. `ChannelType::Opacity` for alpha); the JP2 encoder writes both back. All errors are `openjp2::Error`, whose message includes the codec's diagnostics.
+Decoded images carry the JP2 ICC profile (`Image::icc_profile`) and per-component channel types from the `cdef` box (`ImageComponent::channel_type`, e.g. `ChannelType::Opacity` for alpha); the JP2 encoder writes both back (ICC profile, or one opacity channel after the colour channels of an sRGB/sYCC/greyscale image; layouts it cannot signal are rejected with `Error::Unsupported`). All errors are `openjp2::Error`, whose message includes the codec's diagnostics.
 
 Runnable examples:
 
@@ -93,18 +94,20 @@ For callers that need packed bytes instead of component planes, use `Decoder::de
 use openjp2::{Decoder, ExpectedImage, OutputFormat};
 use std::num::NonZeroUsize;
 
-let bytes = std::fs::read("in.j2k")?;
-let rgb = OutputFormat::Interleaved8 {
-    channels: NonZeroUsize::new(3).unwrap(),
-};
-let decoded = Decoder::new()
-    // Optional: fail before decoding if the geometry is not what you expect.
-    .expect_image(ExpectedImage { width: Some(1024), height: Some(768), components: Some(3) })
-    .decode_to_u8(&bytes, rgb)?;
-println!("{}x{} packed bytes", decoded.width, decoded.height);
+fn packed(bytes: &[u8]) -> Result<(), openjp2::Error> {
+    let rgb = OutputFormat::Interleaved8 {
+        channels: NonZeroUsize::new(3).unwrap(),
+    };
+    let decoded = Decoder::new()
+        // Optional: fail before decoding if the geometry is not what you expect.
+        .expect_image(ExpectedImage::new().with_width(1024).with_height(768).with_components(3))
+        .decode_to_u8(bytes, rgb)?;
+    println!("{}x{} packed bytes", decoded.width, decoded.height);
 
-let mut buf = vec![0u8; decoded.pixels.len()];
-Decoder::new().decode_into_u8(&bytes, rgb, &mut buf)?;
+    let mut buf = vec![0u8; decoded.pixels.len()];
+    Decoder::new().decode_into_u8(bytes, rgb, &mut buf)?;
+    Ok(())
+}
 ```
 
 `reduce`, `region`, `layers` and `components` apply to the packed calls as well.

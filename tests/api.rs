@@ -556,11 +556,12 @@ fn packed_decode_of_palette_jp2_uses_palette_channels() {
         channels: std::num::NonZeroUsize::new(3).unwrap(),
     };
     let decoded = Decoder::new()
-        .expect_image(ExpectedImage {
-            width: Some(8),
-            height: Some(4),
-            components: Some(3),
-        })
+        .expect_image(
+            ExpectedImage::new()
+                .with_width(8)
+                .with_height(4)
+                .with_components(3),
+        )
         .decode_to_u8(&data, rgb)
         .expect("palette JP2 packs to RGB");
     let want: Vec<u8> = idx.iter().flat_map(|&k| PALETTE[k as usize]).collect();
@@ -617,5 +618,63 @@ fn encode_with_large_image_offset() {
     assert!(matches!(
         Encoder::new().encode(&image),
         Err(Error::InvalidImage(_))
+    ));
+}
+
+#[test]
+fn public_types_are_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync + 'static>() {}
+    assert_send_sync::<Decoder>();
+    assert_send_sync::<Encoder>();
+    assert_send_sync::<Image>();
+    assert_send_sync::<ImageComponent>();
+    assert_send_sync::<openjp2::ImageInfo>();
+    assert_send_sync::<openjp2::DecodedImage>();
+    assert_send_sync::<openjp2::DecodedImageInfo>();
+    assert_send_sync::<OutputFormat>();
+    assert_send_sync::<ExpectedImage>();
+    assert_send_sync::<Error>();
+    // Usable with `Box<dyn std::error::Error + Send + Sync>`.
+    let _: Box<dyn std::error::Error + Send + Sync> = Box::new(Error::UnknownFormat);
+}
+
+#[test]
+fn region_that_rounds_to_nothing_is_a_parameter_error() {
+    let image = make_image(16, 16, 1, 8);
+    let bytes = Encoder::new().resolutions(3).encode(&image).unwrap();
+    // [1, 2) on the full grid is [1, 1) at reduce 2.
+    let r = Decoder::new().reduce(2).region(1, 1, 1, 1).decode(&bytes);
+    assert!(is_invalid_parameter(r), "empty reduced region");
+    let r = Decoder::new()
+        .reduce(2)
+        .region(1, 1, 1, 1)
+        .decode_to_u8(&bytes, OutputFormat::Gray8 { channel: 0 });
+    assert!(is_invalid_parameter(r), "empty reduced region (packed)");
+    // [0, 1) survives as one sample.
+    let one = Decoder::new()
+        .reduce(2)
+        .region(0, 0, 1, 1)
+        .decode(&bytes)
+        .unwrap();
+    assert_eq!((one.width, one.height), (1, 1));
+}
+
+#[test]
+fn jp2_encode_rejects_unsignalable_channel_type() {
+    let mut image = make_image(8, 8, 1, 8);
+    image.color_space = ColorSpace::Greyscale;
+    image.components[0].channel_type = openjp2::ChannelType::Unspecified;
+    let r = Encoder::new().format(Format::Jp2).encode(&image);
+    assert!(matches!(r, Err(Error::Unsupported(_))), "{r:?}");
+    // A raw codestream carries no channel types: accepted.
+    Encoder::new().encode(&image).unwrap();
+}
+
+#[test]
+fn inspect_validates_but_ignores_threads() {
+    let bytes = Encoder::new().encode(&make_image(8, 8, 1, 8)).unwrap();
+    assert!(Decoder::new().threads(1024).inspect(&bytes).is_ok());
+    assert!(is_invalid_parameter(
+        Decoder::new().threads(1025).inspect(&bytes)
     ));
 }

@@ -18,11 +18,11 @@ runs; all input is a borrowed `&[u8]`.
 | `Decoder::new(format)?` | `Decoder::new()` (infallible; format is auto-detected) or `Decoder::new().format(format)` |
 | `.with_threads(n: i32)` | `.threads(n: usize)` (0 = calling thread, at most 1024) |
 | `decoder.decode(vec)` / `decoder.decode_slice(&bytes)` | `decoder.decode(&bytes)` |
-| `decoder.decode_reduced_slice(&bytes, r)` | `Decoder::new().reduce(r).decode(&bytes)` |
 | `decoder.decode_region(vec, x, y, w, h)` / `decode_region_slice(&bytes, x, y, w, h)` | `Decoder::new().region(x, y, w, h).decode(&bytes)` (combinable with `.reduce(r)`) |
 | `Decoder::inspect(&bytes, format)` | `Decoder::new().format(format).inspect(&bytes)` |
 | `Decoder::decode_to_u8(&bytes, DecodeOptions { format, threads, output, upsampling, expected })` | `Decoder::new().format(format).threads(t).upsampling(u).expect_image(e).decode_to_u8(&bytes, output)` |
 | `Decoder::decode_into_u8(&bytes, &options, &mut out)` | `Decoder::new()...decode_into_u8(&bytes, output, &mut out)` |
+| `ExpectedImage { width, height, components }` literal | `ExpectedImage::new().with_width(w).with_height(h).with_components(n)` (fields stay public for reading) |
 | `DecodeOptions` | removed; its fields are builder setters, `output` is an argument |
 | `Encoder::encode(&image, &EncodeOptions { .. })` | `Encoder::new()...encode(&image)` |
 | `EncodeOptions::format` | `.format(Format::J2k / Format::Jp2)` (default `J2k`) |
@@ -57,9 +57,17 @@ Other behaviour changes:
 - `ExpectedImage` is now checked by every decode method (not only the packed
   ones), against the output size after `reduce` / `region`.
 - `#[non_exhaustive]` was added to `Error`, `Format`, `ColorSpace`,
-  `ChannelType`, `OutputFormat`, `Upsampling`, `Image`, `ImageComponent`,
-  `ImageInfo`, `ComponentInfo`, `TileGrid`, `DecodedImage` and
-  `DecodedImageInfo`.
+  `ChannelType`, `OutputFormat`, `AlphaMode`, `Upsampling`, `Image`,
+  `ImageComponent`, `ImageInfo`, `ComponentInfo`, `TileGrid`,
+  `ExpectedImage`, `DecodedImage` and `DecodedImageInfo`.
+- A region (or `reduce` on a tiny image) that rounds to no samples of some
+  decoded component on the reduced grid is rejected up front with
+  `InvalidParameter` (it previously failed during decoding as invalid data).
+- `Decoder::decode_to_u8` reserves its output buffer fallibly before
+  decoding (`ResourceExhausted` instead of an allocation abort when
+  upsampling would produce an enormous buffer).
+- `Decoder::inspect` validates but no longer applies the thread count (it
+  used to spawn the whole worker pool just to read the header).
 - The `OPJ_NUM_THREADS` environment variable is no longer honoured (OpenJPEG
   reads it on every codec creation and spawns threads accordingly): the
   thread count given to the builder is authoritative, and 0 means the calling
@@ -79,7 +87,10 @@ Other behaviour changes:
   the JP2 `colr` box; the JP2 encoder writes them.
 - Channel definitions: `ImageComponent::channel_type` (`ChannelType::Color`,
   `Opacity`, `PremultipliedOpacity`, `Unspecified`) from the JP2 `cdef` box;
-  the JP2 encoder writes one opacity channel (sRGB, sYCC or greyscale images).
+  the JP2 encoder writes one opacity channel (sRGB, sYCC or greyscale images)
+  and rejects layouts it cannot signal (`PremultipliedOpacity`,
+  `Unspecified`, several opacity channels) with `Unsupported` instead of
+  silently dropping them.
 - `Encoder` settings `code_block_size(w, h)`, `progression(Progression)` and
   `tile_size(w, h)`, all validated with descriptive `InvalidParameter` errors.
 - `openjp2::Result<T>` alias.

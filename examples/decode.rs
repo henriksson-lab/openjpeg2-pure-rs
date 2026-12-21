@@ -11,13 +11,13 @@ use openjp2::{Decoder, Format};
 use std::io::Write;
 
 /// Map one codec sample (precision `prec`, possibly signed) to an 8-bit value.
+/// Decoded precision comes from the file (1..=38, more after palette
+/// expansion), so compute in `i64` with a clamped precision.
 fn to_u8(sample: i32, prec: u32, sgnd: bool) -> u8 {
+    let prec = prec.clamp(1, 62);
+    let s = i64::from(sample);
     // Shift signed samples into an unsigned [0, 2^prec) range first.
-    let s = if sgnd {
-        sample + (1 << (prec - 1))
-    } else {
-        sample
-    };
+    let s = if sgnd { s + (1i64 << (prec - 1)) } else { s };
     // Scale the `prec`-bit value down (or up) to 8 bits.
     let v = if prec > 8 {
         s >> (prec - 8)
@@ -85,7 +85,10 @@ fn main() {
     let comp0 = &image.components[0];
     let (cw, ch) = (comp0.width as usize, comp0.height as usize);
     let mut f = std::io::BufWriter::new(std::fs::File::create(&output).expect("create output"));
-    if n >= 3 {
+    // P6 needs three full-size planes; sub-sampled chroma falls back to P5.
+    let same_size =
+        |c: &openjp2::ImageComponent| (c.width, c.height) == (comp0.width, comp0.height);
+    if n >= 3 && image.components[..3].iter().all(same_size) {
         write!(f, "P6\n{cw} {ch}\n255\n").unwrap();
         let mut row = Vec::with_capacity(cw * ch * 3);
         for i in 0..cw * ch {
