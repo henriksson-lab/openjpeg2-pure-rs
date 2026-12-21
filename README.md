@@ -99,6 +99,8 @@ println!("{}x{} packed bytes", decoded.width, decoded.height);
 
 Packed decode does not apply color conversion automatically. For example, YCbCr codestream components are emitted as Y, Cb, Cr unless the caller explicitly converts them.
 
+Samples are clamped to 0..=255 without precision scaling or signed offset, so components deeper than 8 bits (or signed ones) saturate; use the component-plane `Decoder::decode` API for those. For JP2 files with a palette the output channels are the palette channels.
+
 ## Validation
 
 The test suite includes unit tests, lossless encode/decode round trips, and a decode parity gate against fixture baselines captured from the OpenJPEG C reference:

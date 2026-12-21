@@ -3,8 +3,8 @@
 //! Exercises the clean `api::{Decoder, Encoder, Format, Image}` facade.
 
 use openjp2::{
-    ColorSpace, DecodeOptions, Decoder, EncodeOptions, Encoder, Format, Image, ImageComponent,
-    OutputFormat, Upsampling,
+    AlphaMode, ColorSpace, DecodeOptions, Decoder, EncodeOptions, Encoder, Format, Image,
+    ImageComponent, OutputFormat, Upsampling,
 };
 use std::num::NonZeroUsize;
 
@@ -621,6 +621,84 @@ fn high_precision_lossless_roundtrip() {
         assert_eq!(
             decoded.components[0].data, data,
             "prec {prec} signed {signed}"
+        );
+    }
+}
+
+#[test]
+fn packed_decode_of_palette_jp2_uses_palette_channels() {
+    let (idx, base) = index_jp2();
+    let data = rewrite_jp2(
+        &base,
+        append_children(vec![
+            pclr_box(),
+            cmap_box(&[(0, 1, 0), (0, 1, 1), (0, 1, 2)]),
+        ]),
+        &[],
+    );
+    let rgb = OutputFormat::Interleaved8 {
+        channels: std::num::NonZeroUsize::new(3).unwrap(),
+    };
+    let decoded = Decoder::decode_to_u8(
+        &data,
+        DecodeOptions {
+            output: rgb,
+            expected: Some(openjp2::ExpectedImage {
+                width: Some(8),
+                height: Some(4),
+                components: Some(3),
+            }),
+            ..Default::default()
+        },
+    )
+    .expect("palette JP2 packs to RGB");
+    let want: Vec<u8> = idx.iter().flat_map(|&k| PALETTE[k as usize]).collect();
+    assert_eq!(decoded.pixels, want);
+
+    let mut buf = vec![0u8; want.len()];
+    let opts = DecodeOptions {
+        output: rgb,
+        ..Default::default()
+    };
+    Decoder::decode_into_u8(&data, &opts, &mut buf).unwrap();
+    assert_eq!(buf, want);
+
+    // A fourth channel does not exist after palette expansion.
+    let opts = DecodeOptions {
+        output: OutputFormat::Gray8 { channel: 3 },
+        ..Default::default()
+    };
+    assert_eq!(
+        Decoder::decode_to_u8(&data, opts).map(|_| ()),
+        Err(Error::ComponentCountMismatch)
+    );
+}
+
+#[test]
+fn packed_decode_rejects_huge_channel_counts() {
+    let bytes = Encoder::encode(&make_image(4, 4, 1, 8), &EncodeOptions::default()).unwrap();
+    for output in [
+        OutputFormat::Interleaved8 {
+            channels: std::num::NonZeroUsize::new(usize::MAX).unwrap(),
+        },
+        OutputFormat::Gray8 {
+            channel: usize::MAX,
+        },
+        OutputFormat::Rgba8 {
+            alpha: AlphaMode::FromComponent(usize::MAX),
+        },
+    ] {
+        let opts = DecodeOptions {
+            output,
+            ..Default::default()
+        };
+        assert_eq!(
+            Decoder::decode_to_u8(&bytes, opts).map(|_| ()),
+            Err(Error::ComponentCountMismatch)
+        );
+        assert_eq!(
+            Decoder::decode_into_u8(&bytes, &opts, &mut []).map(|_| ()),
+            Err(Error::ComponentCountMismatch)
         );
     }
 }

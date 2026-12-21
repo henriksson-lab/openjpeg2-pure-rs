@@ -815,6 +815,18 @@ pub fn opj_read_header(
     image.map(Some).ok_or(OpenJpegError::HeaderReadFailed)
 }
 
+/// For a JP2 decoder whose header declared a palette (PCLR + CMAP) that the
+/// decode will apply, the codestream component each output channel is built
+/// from (`None` for raw codestreams and JP2 files without an applied palette).
+/// Not part of the C API: lets the facade predict the decoded component
+/// layout before running the decode.
+pub(crate) fn opj_palette_component_map(p_codec: &opj_codec_private) -> Option<Vec<u16>> {
+    match &p_codec.codec {
+        CodecPayload::Jp2(jp2) => jp2.palette_component_map(),
+        _ => None,
+    }
+}
+
 /// Original C function: `opj_set_decoded_components` (openjpeg/src/lib/openjp2/openjpeg.c:485).
 pub fn opj_set_decoded_components(
     p_codec: &mut opj_codec_private,

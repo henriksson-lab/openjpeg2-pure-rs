@@ -16,7 +16,6 @@ use super::{image as image_mod, openjpeg};
 use core::num::NonZeroUsize;
 use openjpeg::{opj_codec_private, opj_image, opj_image_comp, OpenJpegError};
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 struct ReadOnlyCursor<'a> {
     inner: Cursor<&'a [u8]>,
@@ -411,8 +410,11 @@ impl Image {
             ColorSpace::Cmyk => openjpeg::opj_color_space::Cmyk,
             ColorSpace::Unknown => openjpeg::opj_color_space::Unknown,
         };
-        let mut image =
-            image_mod::opj_image_create(&parms, clrspc).map_err(|_| Error::DimensionMismatch)?;
+        // `opj_image_tile_create` sets up the component headers without
+        // allocating sample planes; the caller's planes are copied in below,
+        // so allocating zero-filled planes first would only double the peak
+        // memory of a large encode.
+        let mut image = image_mod::opj_image_tile_create(&parms, clrspc);
         image.x0 = self.x0;
         image.y0 = self.y0;
         // Overflow-checked in `validate_for_encode`.
@@ -441,6 +443,11 @@ pub enum AlphaMode {
 /// (upsampled), NOT RGB. [`OutputFormat::Rgba8`] is the only variant that
 /// assumes RGB semantics — use it only when the components genuinely are R, G, B
 /// in order; it appends an alpha channel (still no conversion).
+///
+/// Samples are clamped to `0..=255` as-is: there is no precision scaling and
+/// no signed offset, so components with more than 8 bits or signed samples
+/// saturate. For a JP2 file with a palette, "components" are the palette
+/// output channels (the decode expands the index component).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutputFormat {
     /// One component → 1 byte/pixel.
@@ -470,7 +477,9 @@ pub enum Upsampling {
 }
 
 /// Optional pre-decode geometry validation (mirrors the OpenSlide shim's
-/// guards). Any field left `None` is not checked.
+/// guards). Any field left `None` is not checked. `components` is the number
+/// of components the decode produces: the codestream component count, or for
+/// a JP2 file with a palette the number of palette channels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExpectedImage {
     pub width: Option<u32>,
@@ -640,22 +649,8 @@ impl Decoder {
     }
 
     /// Decode a rectangular area of a borrowed in-memory codestream into
-    /// component planes.
+    /// component planes. Same bounds rules as [`Decoder::decode_region`].
     pub fn decode_region_slice(
-        &mut self,
-        data: &[u8],
-        x: u32,
-        y: u32,
-        width: u32,
-        height: u32,
-    ) -> Result<Image, Error> {
-        catch_unwind(AssertUnwindSafe(|| {
-            self.decode_region_slice_inner(data, x, y, width, height)
-        }))
-        .map_err(|_| Error::DecodeFailed)?
-    }
-
-    fn decode_region_slice_inner(
         &mut self,
         data: &[u8],
         x: u32,
@@ -710,11 +705,7 @@ impl Decoder {
     /// Decode, upsample, and pack into a freshly-allocated buffer.
     pub fn decode_to_u8(data: &[u8], options: DecodeOptions) -> Result<DecodedImage, Error> {
         let (mut codec, mut stream, mut image) = Self::open(data, options.format, options.threads)?;
-        validate_expected(&image, options.expected.as_ref())?;
-        validate_packing(&image, &options.output)?;
-
-        let (width, height) = image_dims(&image)?;
-        let len = packed_len(width, height, options.output.channels())?;
+        let (width, height, len) = validate_packed_decode(&codec, &image, &options)?;
 
         openjpeg::opj_decode(&mut codec, &mut stream, &mut image)?;
         openjpeg::opj_end_decompress(&mut codec, &mut stream)?;
@@ -739,11 +730,7 @@ impl Decoder {
         out: &mut [u8],
     ) -> Result<DecodedImageInfo, Error> {
         let (mut codec, mut stream, mut image) = Self::open(data, options.format, options.threads)?;
-        validate_expected(&image, options.expected.as_ref())?;
-        validate_packing(&image, &options.output)?;
-
-        let (width, height) = image_dims(&image)?;
-        let len = packed_len(width, height, options.output.channels())?;
+        let (width, height, len) = validate_packed_decode(&codec, &image, options)?;
         if out.len() != len {
             return Err(Error::OutputBufferSize);
         }
@@ -765,14 +752,7 @@ impl Decoder {
         data: &[u8],
         format: Format,
         threads: usize,
-    ) -> Result<
-        (
-            Box<opj_codec_private>,
-            std::io::Cursor<Vec<u8>>,
-            Box<opj_image>,
-        ),
-        Error,
-    > {
+    ) -> Result<(Box<opj_codec_private>, ReadOnlyCursor<'_>, Box<opj_image>), Error> {
         let codec_format = match format.resolve(data)? {
             Format::J2k => openjpeg::CodecFormat::J2k,
             Format::Jp2 => openjpeg::CodecFormat::Jp2,
@@ -788,58 +768,102 @@ impl Decoder {
             openjpeg::opj_codec_set_threads(&mut codec, threads)?;
         }
 
-        let mut stream = std::io::Cursor::new(data.to_vec());
+        // Borrow the caller's bytes instead of copying the whole codestream.
+        let mut stream = ReadOnlyCursor::new(data);
         let image = openjpeg::opj_read_header(&mut stream, &mut codec)?.ok_or(Error::NoImage)?;
         Ok((codec, stream, image))
     }
 }
 
+/// Sub-sampled `(w, h)` of every component the decode will produce, as far as
+/// the header tells. For a JP2 file with a palette (PCLR + CMAP) the decode
+/// replaces the codestream components by one component per palette channel,
+/// each with the geometry of the codestream component it maps from, so the
+/// pre-decode checks must look at those rather than at the header components.
+/// Anything the header cannot predict (CDEF channel swaps, an invalid
+/// mapping that makes the decode fail) is re-checked by [`pack`] afterwards.
+fn output_geometry(codec: &opj_codec_private, image: &opj_image) -> Vec<(u32, u32)> {
+    let header: Vec<(u32, u32)> = image
+        .comps_storage
+        .iter()
+        .take(image.numcomps as usize)
+        .map(|c| (c.w, c.h))
+        .collect();
+    match openjpeg::opj_palette_component_map(codec) {
+        Some(map) if map.iter().all(|&cmp| usize::from(cmp) < header.len()) => {
+            map.iter().map(|&cmp| header[usize::from(cmp)]).collect()
+        }
+        _ => header,
+    }
+}
+
 /// Check decoded geometry against the caller's expectations (if any).
-fn validate_expected(image: &opj_image, expected: Option<&ExpectedImage>) -> Result<(), Error> {
+/// `ncomps` is the number of components the decode produces.
+fn validate_expected(
+    width: u32,
+    height: u32,
+    ncomps: usize,
+    expected: Option<&ExpectedImage>,
+) -> Result<(), Error> {
     let Some(e) = expected else { return Ok(()) };
-    let (w, h) = image_dims(image)?;
-    if e.width.is_some_and(|ew| ew != w)
-        || e.height.is_some_and(|eh| eh != h)
-        || e.components
-            .is_some_and(|ec| u32::from(ec) != image.numcomps)
+    if e.width.is_some_and(|ew| ew != width)
+        || e.height.is_some_and(|eh| eh != height)
+        || e.components.is_some_and(|ec| usize::from(ec) != ncomps)
     {
         return Err(Error::DimensionMismatch);
     }
     Ok(())
 }
 
-/// Which component indices an output format reads.
+/// Which component indices an output format reads: a contiguous range plus
+/// at most one extra index. Iterated lazily, so a huge
+/// `Interleaved8 { channels }` cannot drive an allocation (validation stops at
+/// the first index past the last component).
 fn source_components(output: &OutputFormat) -> impl Iterator<Item = usize> {
-    let v: Vec<usize> = match output {
-        OutputFormat::Gray8 { channel } => vec![*channel],
-        OutputFormat::Interleaved8 { channels } => (0..channels.get()).collect(),
+    let (range, extra) = match output {
+        OutputFormat::Gray8 { channel } => (0..0, Some(*channel)),
+        OutputFormat::Interleaved8 { channels } => (0..channels.get(), None),
         OutputFormat::Rgba8 { alpha } => match alpha {
-            AlphaMode::Opaque => vec![0, 1, 2],
-            AlphaMode::FromComponent(a) => vec![0, 1, 2, *a],
+            AlphaMode::Opaque => (0..3, None),
+            AlphaMode::FromComponent(a) => (0..3, Some(*a)),
         },
     };
-    v.into_iter()
+    range.chain(extra)
 }
 
 /// Validate that every component an output format reads exists and has geometry
 /// that evenly divides the image (so nearest-neighbour packing is in-bounds and
-/// well-defined). Runs before the decode so failures are cheap.
-fn validate_packing(image: &opj_image, output: &OutputFormat) -> Result<(), Error> {
-    let (width, height) = image_dims(image)?;
+/// well-defined). `comps` holds the `(w, h)` of each component. Runs before
+/// the decode so failures are cheap.
+fn validate_packing(
+    width: u32,
+    height: u32,
+    comps: &[(u32, u32)],
+    output: &OutputFormat,
+) -> Result<(), Error> {
     for idx in source_components(output) {
-        let comp = image
-            .comps_storage
-            .get(idx)
-            .ok_or(Error::ComponentCountMismatch)?;
-        if comp.w == 0
-            || comp.h == 0
-            || !width.is_multiple_of(comp.w)
-            || !height.is_multiple_of(comp.h)
-        {
+        let &(cw, ch) = comps.get(idx).ok_or(Error::ComponentCountMismatch)?;
+        if cw == 0 || ch == 0 || !width.is_multiple_of(cw) || !height.is_multiple_of(ch) {
             return Err(Error::UnsupportedSubsampling);
         }
     }
     Ok(())
+}
+
+/// Pre-decode checks shared by the packed-u8 entry points: geometry
+/// expectations, component availability/sub-sampling for `output`, and the
+/// packed buffer length (`width * height * channels`, overflow-checked).
+fn validate_packed_decode(
+    codec: &opj_codec_private,
+    image: &opj_image,
+    options: &DecodeOptions,
+) -> Result<(u32, u32, usize), Error> {
+    let (width, height) = image_dims(image)?;
+    let comps = output_geometry(codec, image);
+    validate_expected(width, height, comps.len(), options.expected.as_ref())?;
+    validate_packing(width, height, &comps, &options.output)?;
+    let len = packed_len(width, height, options.output.channels())?;
+    Ok((width, height, len))
 }
 
 #[inline]
@@ -1085,6 +1109,13 @@ mod packed_api_tests {
         NonZeroUsize::new(n).unwrap()
     }
 
+    /// `validate_packing` against the header components of `img`.
+    fn vp(img: &opj_image, out: &OutputFormat) -> Result<(), Error> {
+        let (w, h) = image_dims(img)?;
+        let comps: Vec<(u32, u32)> = img.comps_storage.iter().map(|c| (c.w, c.h)).collect();
+        validate_packing(w, h, &comps, out)
+    }
+
     /// Build a synthetic decoded image. `comps` = (comp_w, comp_h, data).
     fn mk_image(w: u32, h: u32, comps: Vec<(u32, u32, Vec<i32>)>) -> opj_image {
         let mut img = opj_image {
@@ -1209,13 +1240,13 @@ mod packed_api_tests {
         // comp wider than the image -> rejected (would divide-by-zero).
         let img = mk_image(4, 1, vec![(5, 1, vec![0; 5])]);
         assert_eq!(
-            validate_packing(&img, &OutputFormat::Gray8 { channel: 0 }),
+            vp(&img, &OutputFormat::Gray8 { channel: 0 }),
             Err(Error::UnsupportedSubsampling)
         );
         // non-divisible width (3 does not divide into comp.w=2 evenly: 3 % 2 != 0)
         let img2 = mk_image(3, 1, vec![(2, 1, vec![0, 1])]);
         assert_eq!(
-            validate_packing(&img2, &OutputFormat::Gray8 { channel: 0 }),
+            vp(&img2, &OutputFormat::Gray8 { channel: 0 }),
             Err(Error::UnsupportedSubsampling)
         );
     }
@@ -1224,14 +1255,34 @@ mod packed_api_tests {
     fn component_count_guard() {
         let img = mk_image(2, 2, vec![(2, 2, vec![0; 4])]);
         assert_eq!(
-            validate_packing(&img, &OutputFormat::Interleaved8 { channels: nz(3) }),
+            vp(&img, &OutputFormat::Interleaved8 { channels: nz(3) }),
             Err(Error::ComponentCountMismatch)
         );
         assert_eq!(
-            validate_packing(
+            vp(
                 &img,
                 &OutputFormat::Rgba8 {
                     alpha: AlphaMode::Opaque
+                }
+            ),
+            Err(Error::ComponentCountMismatch)
+        );
+        // Huge channel counts / indices are rejected without allocating.
+        assert_eq!(
+            vp(
+                &img,
+                &OutputFormat::Interleaved8 {
+                    channels: nz(usize::MAX)
+                }
+            ),
+            Err(Error::ComponentCountMismatch)
+        );
+        let img3 = mk_image(1, 1, vec![(1, 1, vec![0]); 3]);
+        assert_eq!(
+            vp(
+                &img3,
+                &OutputFormat::Rgba8 {
+                    alpha: AlphaMode::FromComponent(usize::MAX)
                 }
             ),
             Err(Error::ComponentCountMismatch)
@@ -1240,10 +1291,11 @@ mod packed_api_tests {
 
     #[test]
     fn expected_validation() {
-        let img = mk_image(4, 3, vec![(4, 3, vec![0; 12])]);
-        assert!(validate_expected(&img, None).is_ok());
+        assert!(validate_expected(4, 3, 1, None).is_ok());
         assert!(validate_expected(
-            &img,
+            4,
+            3,
+            1,
             Some(&ExpectedImage {
                 width: Some(4),
                 height: Some(3),
@@ -1253,7 +1305,9 @@ mod packed_api_tests {
         .is_ok());
         assert_eq!(
             validate_expected(
-                &img,
+                4,
+                3,
+                1,
                 Some(&ExpectedImage {
                     width: Some(5),
                     ..Default::default()

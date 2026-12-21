@@ -563,13 +563,17 @@ pub fn opj_jp2_check_color(
             }
         }
 
-        while nr_channels > 0 {
-            let found = (0..n).any(|i| cdef.info_storage[i].cn as u32 == nr_channels - 1);
-            if !found {
-                p_manager.emit(event::EventKind::Error, "Incomplete channel definitions.");
-                return false;
-            }
-            nr_channels -= 1;
+        // C scans all `n` entries for every channel (issue 397), which is
+        // O(n * nr_channels) ~ 1e9 steps for a 393 KB CDEF box. Every `cn` is
+        // `< nr_channels` (checked above), so a presence table gives the same
+        // answer in linear time.
+        let mut defined = vec![false; nr_channels as usize];
+        for info in &cdef.info_storage[..n] {
+            defined[info.cn as usize] = true;
+        }
+        if !defined.iter().all(|&d| d) {
+            p_manager.emit(event::EventKind::Error, "Incomplete channel definitions.");
+            return false;
         }
     }
 
@@ -1100,6 +1104,28 @@ pub fn opj_jp2_read_colr(
 }
 
 impl opj_jp2 {
+    /// Codestream component index of each channel the palette step of
+    /// [`Self::apply_color_postprocessing`] will produce, or `None` if no
+    /// palette will be applied (no PCLR+CMAP, PCLR/CMAP/CDEF ignored, or a
+    /// component subset selected). Indices are as read from the CMAP box and
+    /// not validated here.
+    pub(crate) fn palette_component_map(&self) -> Option<Vec<u16>> {
+        if self.ignore_pclr_cmap_cdef
+            || self
+                .j2k
+                .as_ref()
+                .is_some_and(|j2k| j2k.m_specific_param.m_decoder.m_numcomps_to_decode != 0)
+        {
+            return None;
+        }
+        let pclr = self.color.jp2_pclr.as_ref()?;
+        let n = usize::from(pclr.nr_channels);
+        if pclr.cmap_storage.len() < n || n == 0 {
+            return None;
+        }
+        Some(pclr.cmap_storage[..n].iter().map(|m| m.cmp).collect())
+    }
+
     /// Original C function: `opj_jp2_apply_color_postprocessing` (openjpeg/src/lib/openjp2/jp2.c:1597).
     pub fn apply_color_postprocessing(
         &mut self,
