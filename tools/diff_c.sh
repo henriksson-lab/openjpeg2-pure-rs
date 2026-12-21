@@ -66,7 +66,7 @@ debug-assertions = true
 overflow-checks = true
 TOML
   ( cd "$WORK/rdump" && CARGO_TARGET_DIR="$WORK/target" cargo build --release -q )
-  cp "$WORK/target/release/rdump" "$WORK/rdump.bin"
+  cmp -s "$WORK/target/release/rdump" "$WORK/rdump.bin" || cp "$WORK/target/release/rdump" "$WORK/rdump.bin"
 }
 
 cmd="${1:-run}"; shift || true

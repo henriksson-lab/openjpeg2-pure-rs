@@ -154,6 +154,7 @@ def gen(rng):
     if rng.random() < 0.05: spec.append(f"max_comp_size {rng.randint(100, 5000)}")
     if rng.random() < 0.03: spec.append(f"rsiz {rng.choice([3, 4, 0x400 | rng.randint(0, 11), 0x500 | rng.randint(0, 11)])}")
     if rng.random() < 0.1: spec.append("comment hello diff")
+    if rng.random() < 0.15: spec.append(f"threads {rng.choice([2, 3])}")  # output must not depend on it
     return spec, bytes(samples), dict(W=W, H=H, X0=X0, Y0=Y0, NC=NC, numres=numres, nl=nl, comps=comps)
 
 def parse_dump(path, rust):
@@ -204,6 +205,7 @@ def finding(kind, casedir, msg, files):
 def is_lossless(spec):
     d = {l.split(" ", 1)[0]: l.split(" ", 1)[1] for l in spec if " " in l}
     if d.get("irrev") == "1" or d.get("mode") == "64" or "poc" in d or "roi" in d or "max_cs_size" in d or "max_comp_size" in d or "rsiz" in d: return False
+    if any(l.startswith("extra GUARD_BITS") for l in spec): return False  # too few guard bits may clip
     if "quality" in d: return d["quality"].split(",")[-1] == "0"
     return d.get("rates", "0").split(",")[-1] == "0"
 
@@ -282,6 +284,11 @@ def main():
             stats["enc_eq"] += 1
             if is_lossless(spec) and not lossless_of(cout, sampf):
                 finding("shared_lossy", cd, f"{tag}\nboth encoders byte-identical but not lossless in a lossless config\n" + "\n".join(spec), [specf, sampf, cout])
+        # a successfully encoded stream must decode (HT mode 64 excepted: OpenJPEG has no HT encoder)
+        if "mode 64" not in spec and run([RDUMP, cout, f"{WORK}/u.dump", "0", "0", "-", "-", "0"])[0] != 0:
+            c_ok = run([CDUMP, cout, f"{WORK}/u.dump", "0", "0", "-", "-", "-1"])[0] == 0
+            finding("undecodable_C%d" % int(c_ok), cd, f"{tag}\nC-encoded stream: Rust decode fails, C decode ok={c_ok}\n"
+                    + "\n".join(spec), [specf, sampf, cout])
         # decode C's codestream with both under random settings
         srcs = [cout]
         if rrc == 0 and os.path.exists(rout) and os.path.exists(cout) and open(cout, "rb").read() != open(rout, "rb").read():
