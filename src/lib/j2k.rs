@@ -4827,24 +4827,14 @@ impl opj_j2k {
 }
 
 /// Original C function: `opj_j2k_get_default_thread_count` (openjpeg/src/lib/openjp2/j2k.c:6794).
+///
+/// Deliberate difference: C reads the `OPJ_NUM_THREADS` environment variable
+/// here, so every codec spawned worker threads at creation and a caller's
+/// "single-threaded" request was silently overridden. In this crate the
+/// thread count set through the public API is authoritative: codecs start
+/// single-threaded and the environment is ignored.
 pub fn opj_j2k_get_default_thread_count() -> usize {
-    let Ok(num_threads_str) = std::env::var("OPJ_NUM_THREADS") else {
-        return 0;
-    };
-    let mut num_cpus = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(0);
-    if num_threads_str == "ALL_CPUS" {
-        return num_cpus;
-    }
-    if num_cpus == 0 {
-        num_cpus = 32;
-    }
-    let mut num_threads = num_threads_str.parse::<usize>().unwrap_or(0);
-    if num_threads > 2 * num_cpus {
-        num_threads = 2 * num_cpus;
-    }
-    num_threads
+    0
 }
 
 impl opj_j2k {
