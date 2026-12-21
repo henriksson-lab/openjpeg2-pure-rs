@@ -4751,17 +4751,15 @@ pub fn opj_j2k_read_mco(
 
 /// Original C function: `opj_j2k_add_mct` (openjpeg/src/lib/openjp2/j2k.c:6484).
 pub fn opj_j2k_add_mct(p_tcp: &mut opj_tcp, p_image: &openjpeg::opj_image, p_index: u32) -> bool {
-    // C parity: the C lookup loop never advances its record pointer, so only
-    // the first MCC record can ever match `p_index`.
-    if p_tcp.m_nb_mcc_records == 0 {
-        return true;
-    }
-    let Some(&l_mcc_record) = p_tcp.m_mcc_records_storage.first() else {
+    // C's lookup loop never advances its record pointer, so only the first
+    // MCC record can match there; search all of them.
+    let l_nb_mcc = (p_tcp.m_nb_mcc_records as usize).min(p_tcp.m_mcc_records_storage.len());
+    let Some(&l_mcc_record) = p_tcp.m_mcc_records_storage[..l_nb_mcc]
+        .iter()
+        .find(|record| record.m_index == p_index)
+    else {
         return true;
     };
-    if l_mcc_record.m_index != p_index {
-        return true;
-    }
 
     if l_mcc_record.m_nb_comps != p_image.numcomps {
         return true;
@@ -8215,15 +8213,22 @@ pub fn opj_j2k_update_image_data(
         else {
             return false;
         };
+        let Some(l_min_res) = l_tilec
+            .minimum_num_resolutions
+            .checked_sub(1)
+            .and_then(|idx| l_tilec.resolutions_storage.get(idx as usize))
+        else {
+            return false;
+        };
+        // A sub-sampled tile-component can have no samples at the decoded
+        // resolution: it then has no packets, so resno_decoded stays 0 and
+        // the coordinates below would mix resolution levels. It contributes
+        // nothing to the image; C fails the whole decode here.
+        if l_min_res.x0 == l_min_res.x1 || l_min_res.y0 == l_min_res.y1 {
+            continue;
+        }
         let (res_x0, res_y0, res_x1, res_y1, src_data_stride, src_is_null) = if whole_tile_decoding
         {
-            let Some(l_min_res) = l_tilec
-                .minimum_num_resolutions
-                .checked_sub(1)
-                .and_then(|idx| l_tilec.resolutions_storage.get(idx as usize))
-            else {
-                return false;
-            };
             (
                 l_res.x0,
                 l_res.y0,
@@ -8612,6 +8617,94 @@ mod tile_part_tests {
         d.extend_from_slice(&[0xff, 0x90, 0, 10, 0, 0, 0, 0, 0, 14, 0, 1, 0xff, 0x93]);
         d.extend_from_slice(&[0xff, 0xd9]);
         d
+    }
+
+    #[test]
+    fn tile_component_without_samples() {
+        // Image x in [36, 111), tiles 45 wide from x = 19: the last tile
+        // covers [109, 111), where component 1 (dx = 3) has no sample.
+        let comp = |dx: u32, x0: u32, w: u32| openjpeg::opj_image_comptparm {
+            dx,
+            dy: 1,
+            w,
+            h: 4,
+            x0,
+            y0: 0,
+            prec: 8,
+            bpp: 8,
+            sgnd: 0,
+        };
+        let comps = [comp(1, 36, 75), comp(3, 12, 25)];
+        let mut img = image::opj_image_create(&comps, openjpeg::opj_color_space::Gray).unwrap();
+        img.x0 = 36;
+        img.x1 = 111;
+        img.y1 = 4;
+        img.comps_storage[0].data_storage = (0..300).map(|i| (i * 37) % 256).collect();
+        img.comps_storage[1].data_storage = (0..100).map(|i| (i * 11) % 256).collect();
+        let expected: Vec<Vec<i32>> =
+            img.comps_storage.iter().map(|c| c.data_storage.clone()).collect();
+        let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
+        let mut params = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut params);
+        params.numresolution = 3;
+        params.tile_size_on = true;
+        params.cp_tx0 = 19;
+        params.cp_tdx = 45;
+        params.cp_tdy = 4;
+        openjpeg::opj_setup_encoder(&mut codec, &mut params, &img).unwrap();
+        let mut stream = std::io::Cursor::new(Vec::<u8>::new());
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut stream).unwrap();
+        openjpeg::opj_encode(&mut codec, &mut stream).unwrap();
+        openjpeg::opj_end_compress(&mut codec, &mut stream).unwrap();
+        let data = stream.into_inner();
+
+        let decoded = Decoder::new().format(Format::J2k).decode(&data).unwrap();
+        let got: Vec<Vec<i32>> = decoded.components.iter().map(|c| c.data.clone()).collect();
+        assert_eq!(got, expected);
+        for reduce in 1..3 {
+            assert!(Decoder::new().format(Format::J2k).reduce(reduce).decode(&data).is_ok());
+        }
+        let region = Decoder::new().format(Format::J2k).region(40, 1, 71, 1).decode(&data);
+        assert_eq!(region.unwrap().components[0].data[..], expected[0][79..150]);
+    }
+
+    #[test]
+    fn mco_selects_any_mcc_record() {
+        let parm = openjpeg::opj_image_comptparm { w: 1, h: 1, dx: 1, dy: 1, prec: 8, bpp: 8, ..Default::default() };
+        let img = image::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
+        let record = |m_index, m_offset_array| opj_simple_mcc_decorrelation_data {
+            m_index,
+            m_nb_comps: 1,
+            m_offset_array,
+            ..Default::default()
+        };
+        let mut tcp = opj_tcp {
+            tccps_storage: vec![opj_tccp::default()],
+            m_mct_records_storage: vec![opj_mct_data {
+                m_element_type: 1,
+                m_data_storage: 5i32.to_be_bytes().to_vec(),
+                m_data_size: 4,
+                ..Default::default()
+            }],
+            m_mcc_records_storage: vec![record(1, None), record(2, Some(0))],
+            m_nb_mcc_records: 2,
+            ..Default::default()
+        };
+        assert!(opj_j2k_add_mct(&mut tcp, &img, 2));
+        assert_eq!(tcp.tccps_storage[0].m_dc_level_shift, 5);
+    }
+
+    #[test]
+    fn codestream_info_has_all_precinct_sizes() {
+        let src = source();
+        let mut j2k = opj_j2k::create_decompress().unwrap();
+        let mut stream = std::io::Cursor::new(src);
+        assert!(j2k.read_header(&mut stream, &mut event::NoopEventReporter).is_some());
+        let info = j2k_get_cstr_info(&mut j2k);
+        let tccp = &info.m_default_tile_info.tccp_info_storage[0];
+        assert_eq!(tccp.numresolutions, 2);
+        assert_eq!(tccp.prcw[..2], [15, 15]);
+        assert_eq!(tccp.prch[..2], [15, 15]);
     }
 
     #[test]
@@ -10011,11 +10104,16 @@ pub fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_in
         l_tccp_info.cblksty = l_tccp.cblksty;
         l_tccp_info.qmfbid = l_tccp.qmfbid;
         if l_tccp.numresolutions < OPJ_J2K_MAXRLVLS {
-            // C parity: C memcpy()s `numresolutions` *bytes* of the u32
-            // precinct arrays (an upstream quirk); reproduce that byte copy.
-            let nbytes = l_tccp.numresolutions as usize;
-            copy_u32_prefix_bytes(&mut l_tccp_info.prch, &l_tccp.prch_storage, nbytes);
-            copy_u32_prefix_bytes(&mut l_tccp_info.prcw, &l_tccp.prcw_storage, nbytes);
+            // C memcpy()s only `numresolutions` *bytes* of the u32 precinct
+            // arrays; copy all `numresolutions` entries.
+            let n = l_tccp.numresolutions as usize;
+            for (dst, src) in [
+                (&mut l_tccp_info.prch, &l_tccp.prch_storage),
+                (&mut l_tccp_info.prcw, &l_tccp.prcw_storage),
+            ] {
+                let n = n.min(dst.len()).min(src.len());
+                dst[..n].copy_from_slice(&src[..n]);
+            }
         }
 
         l_tccp_info.qntsty = l_tccp.qntsty;
@@ -10042,17 +10140,6 @@ pub fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_in
     }
 
     cstr_info
-}
-
-/// Copy the first `nbytes` bytes (native byte order) of `src` into `dst`.
-fn copy_u32_prefix_bytes(dst: &mut [u32], src: &[u32], nbytes: usize) {
-    let src_bytes: Vec<u8> = src.iter().flat_map(|v| v.to_ne_bytes()).collect();
-    let mut dst_bytes: Vec<u8> = dst.iter().flat_map(|v| v.to_ne_bytes()).collect();
-    let n = nbytes.min(src_bytes.len()).min(dst_bytes.len());
-    dst_bytes[..n].copy_from_slice(&src_bytes[..n]);
-    for (d, chunk) in dst.iter_mut().zip(dst_bytes.as_chunks::<4>().0) {
-        *d = u32::from_ne_bytes(*chunk);
-    }
 }
 
 /// Original C function: `j2k_get_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11763).
