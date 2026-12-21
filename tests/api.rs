@@ -813,3 +813,67 @@ fn region_with_reduce_on_tiny_offset_image() {
         assert_eq!(c.data.len(), (c.width * c.height) as usize);
     }
 }
+
+fn gradient(w: u32, h: u32) -> Image {
+    let data = (0..w * h).map(|i| ((i * 7) % 256) as i32).collect();
+    Image::new(w, h, ColorSpace::Greyscale, vec![ImageComponent::new(w, h, 8, false, data).unwrap()]).unwrap()
+}
+
+#[test]
+fn max_memory_generous_bound_changes_nothing() {
+    let img = gradient(64, 48);
+    let bytes = Encoder::new().tile_size(32, 32).encode(&img).unwrap();
+    let plain = Decoder::new().decode(&bytes).unwrap();
+    let bounded = Decoder::new().max_memory(64 << 20).decode(&bytes).unwrap();
+    assert_eq!(plain, bounded);
+    let region = Decoder::new().max_memory(64 << 20).reduce(1).region(8, 8, 40, 30).decode(&bytes);
+    assert!(region.is_ok());
+}
+
+#[test]
+fn max_memory_tight_bound_is_resource_exhausted() {
+    let img = gradient(64, 48);
+    let bytes = Encoder::new().encode(&img).unwrap();
+    // The output planes alone need 64 * 48 * 4 bytes.
+    let e = Decoder::new().max_memory(1000).decode(&bytes).unwrap_err();
+    assert!(matches!(e, Error::ResourceExhausted(_)), "{e:?}");
+    // Planes fit, but the tile's structures do not.
+    let e = Decoder::new().max_memory(64 * 48 * 4 + 100).decode(&bytes).unwrap_err();
+    assert!(matches!(e, Error::ResourceExhausted(_)), "{e:?}");
+}
+
+/// A tiny file whose header declares a 131 x 2^30 single-tile image: a small
+/// region of it would make the decoder build code-block structures for the
+/// whole tile (tens of gigabytes). The bound stops it before allocating.
+#[test]
+fn max_memory_stops_huge_declared_tile() {
+    let img = gradient(131, 8);
+    let mut bytes = Encoder::new().code_block_size(4, 4).encode(&img).unwrap();
+    assert_eq!(&bytes[2..4], &[0xFF, 0x51]);
+    for off in [12usize, 28] {
+        bytes[off..off + 4].copy_from_slice(&(1u32 << 30).to_be_bytes());
+    }
+    let t = std::time::Instant::now();
+    let e = Decoder::new()
+        .max_memory(256 << 20)
+        .region(0, 0, 131, 8)
+        .decode(&bytes)
+        .unwrap_err();
+    assert!(matches!(e, Error::ResourceExhausted(_)), "{e:?}");
+    assert!(e.to_string().contains("tile"), "per-tile check expected: {e}");
+    assert!(t.elapsed() < std::time::Duration::from_secs(5));
+}
+
+/// A header declaring 16,384 2x2 tiles: the per-tile parameters alone
+/// exceed a modest bound, so the decode is refused before any tile is read.
+#[test]
+fn max_memory_counts_declared_tiles() {
+    let img = gradient(256, 256);
+    let mut bytes = Encoder::new().encode(&img).unwrap();
+    for off in [24usize, 28] {
+        bytes[off..off + 4].copy_from_slice(&2u32.to_be_bytes());
+    }
+    let e = Decoder::new().max_memory(32 << 20).decode(&bytes).unwrap_err();
+    assert!(matches!(e, Error::ResourceExhausted(_)), "{e:?}");
+    assert!(Decoder::new().max_memory(32 << 20).inspect(&bytes).is_ok());
+}

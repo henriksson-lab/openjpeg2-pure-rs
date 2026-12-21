@@ -243,6 +243,7 @@ pub(crate) fn from_codec(e: OpenJpegError, stage: Stage, diag: &Diagnostics) -> 
         E::ThreadSetupFailed => Error::ResourceExhausted(msg("could not start worker threads")),
         E::CodecCreation => Error::ResourceExhausted(msg("could not create the codec")),
         E::SizeOverflow => Error::ResourceExhausted(msg("buffer size overflows usize")),
+        E::MemoryLimitExceeded => Error::ResourceExhausted(msg("decoder memory limit exceeded")),
         E::UndetectableFormat => Error::UnknownFormat,
         E::OutputBufferSize => Error::OutputBufferSize {
             expected: 0,

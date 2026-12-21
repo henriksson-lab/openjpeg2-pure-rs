@@ -149,6 +149,8 @@ not reproduced. Deliberate differences:
   allocates parameters for every declared tile when reading SIZ (a 270-byte header declaring 65,535
   tiles × 64 components costs upstream 5 GB). A SIZ marker with more than 2^22 tiles × components is
   rejected.
+- **`Decoder::max_memory`** bounds the decoder's working memory (not in upstream). It is off by
+  default; set it when decoding untrusted files, whose headers can declare enormous images.
 - **`Decoder::region`** must lie inside the image; `opj_decompress` clamps an oversized region with a
   warning.
 

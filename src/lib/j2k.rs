@@ -506,6 +506,124 @@ pub struct opj_encoding_param {
 pub struct opj_decoding_param {
     pub m_reduce: u32,
     pub m_layer: u32,
+    /// Approximate bound on decoder working memory in bytes (0 = none),
+    /// checked before each tile's structures are built. Not in C.
+    pub m_max_memory: u64,
+    /// Set when a decode stopped because of `m_max_memory`.
+    pub m_memory_limit_hit: bool,
+}
+
+/// Bytes of the sample planes of `image` (allocated or not), from the
+/// component sizes. Saturating.
+pub fn opj_image_sample_bytes(image: &openjpeg::opj_image) -> u64 {
+    image
+        .comps_storage
+        .iter()
+        .take(image.numcomps as usize)
+        .fold(0u64, |acc, c| {
+            acc.saturating_add((c.w as u64).saturating_mul(c.h as u64).saturating_mul(4))
+        })
+}
+
+/// Upper-bound estimate, in bytes, of what decoding tile `tileno` allocates
+/// on top of the output image: the tile's resolution / band / precinct /
+/// code-block structures and tag trees (built for every component and
+/// resolution, as `opj_tcd_init_tile` does) plus the decoded sample buffers
+/// of the components being decoded at the decoded resolution. Uses the
+/// tile's final coding parameters. Saturating: absurd geometry yields
+/// `u64::MAX`. Returns `(total, sample_buffer_part)`.
+fn estimate_tile_decode_memory(
+    cp: &opj_cp,
+    image: &openjpeg::opj_image,
+    tileno: u32,
+    reduce: u32,
+    decoded_comps: &[u32],
+) -> (u64, u64) {
+    use core::mem::size_of;
+    let Some(tcp) = cp.tcps_storage.get(tileno as usize) else {
+        return (0, 0);
+    };
+    if cp.tw == 0 {
+        return (0, 0);
+    }
+    let (p, q) = ((tileno % cp.tw) as u64, (tileno / cp.tw) as u64);
+    let tx0 = (cp.tx0 as u64 + p * cp.tdx as u64).max(image.x0 as u64);
+    let ty0 = (cp.ty0 as u64 + q * cp.tdy as u64).max(image.y0 as u64);
+    let tx1 = (cp.tx0 as u64 + (p + 1) * cp.tdx as u64).min(image.x1 as u64);
+    let ty1 = (cp.ty0 as u64 + (q + 1) * cp.tdy as u64).min(image.y1 as u64);
+    let ceil_shr = |v: u64, s: u32| if s >= 64 { (v > 0) as u64 } else { v.div_ceil(1u64 << s) };
+    let floor_shr = |v: u64, s: u32| if s >= 64 { 0 } else { v >> s };
+    let res_sz = size_of::<tcd::opj_tcd_resolution>() as u64;
+    let band_sz = size_of::<tcd::opj_tcd_band>() as u64;
+    let prc_sz = size_of::<tcd::opj_tcd_precinct>() as u64;
+    let cblk_sz = size_of::<tcd::opj_tcd_cblk_dec>() as u64;
+    let node_sz = size_of::<crate::tgt::TgtNode>() as u64;
+    // The tile's compressed data (copied out of the stream) stays live while
+    // the tile decodes.
+    let mut total: u64 = tcp.m_data_storage.capacity() as u64;
+    let mut samples: u64 = 0;
+    for (compno, (comp, tccp)) in image
+        .comps_storage
+        .iter()
+        .zip(tcp.tccps_storage.iter())
+        .enumerate()
+    {
+        if comp.dx == 0 || comp.dy == 0 {
+            continue;
+        }
+        let (cx0, cy0) = (tx0.div_ceil(comp.dx as u64), ty0.div_ceil(comp.dy as u64));
+        let (cx1, cy1) = (tx1.div_ceil(comp.dx as u64), ty1.div_ceil(comp.dy as u64));
+        let numres = tccp.numresolutions.min(33);
+        for resno in 0..numres {
+            let level = numres - 1 - resno;
+            let (rx0, ry0) = (ceil_shr(cx0, level), ceil_shr(cy0, level));
+            let (rx1, ry1) = (ceil_shr(cx1, level), ceil_shr(cy1, level));
+            let pdx = tccp.prcw_storage.get(resno as usize).copied().unwrap_or(15).min(31);
+            let pdy = tccp.prch_storage.get(resno as usize).copied().unwrap_or(15).min(31);
+            let (pw, ph) = if rx0 >= rx1 || ry0 >= ry1 {
+                (0, 0)
+            } else {
+                (
+                    ceil_shr(rx1, pdx) - floor_shr(rx0, pdx),
+                    ceil_shr(ry1, pdy) - floor_shr(ry0, pdy),
+                )
+            };
+            let nbands: u64 = if resno == 0 { 1 } else { 3 };
+            let (cbgw, cbgh) = if resno == 0 {
+                (pdx, pdy)
+            } else {
+                (pdx.saturating_sub(1), pdy.saturating_sub(1))
+            };
+            let cbw = tccp.cblkw.min(cbgw);
+            let cbh = tccp.cblkh.min(cbgh);
+            // Band size is at most the resolution size; every precinct holds
+            // at least one code-block per band.
+            let (bw, bh) = (rx1.saturating_sub(rx0), ry1.saturating_sub(ry0));
+            let precincts = pw.saturating_mul(ph).saturating_mul(nbands);
+            let cblks = (ceil_shr(bw, cbw).saturating_add(pw))
+                .saturating_mul(ceil_shr(bh, cbh).saturating_add(ph))
+                .saturating_mul(nbands);
+            total = total
+                .saturating_add(res_sz + nbands * band_sz)
+                .saturating_add(precincts.saturating_mul(prc_sz))
+                .saturating_add(cblks.saturating_mul(cblk_sz))
+                // Two tag trees per precinct: ~4/3 nodes per leaf plus levels.
+                .saturating_add(
+                    cblks
+                        .saturating_mul(3)
+                        .saturating_add(precincts.saturating_mul(32))
+                        .saturating_mul(node_sz),
+                );
+        }
+        let decoded = decoded_comps.is_empty() || decoded_comps.contains(&(compno as u32));
+        if decoded && numres > 0 {
+            let level = reduce.min(numres - 1);
+            let w = ceil_shr(cx1, level).saturating_sub(ceil_shr(cx0, level));
+            let h = ceil_shr(cy1, level).saturating_sub(ceil_shr(cy0, level));
+            samples = samples.saturating_add(w.saturating_mul(h).saturating_mul(4));
+        }
+    }
+    (total.saturating_add(samples), samples)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -8015,6 +8133,46 @@ impl opj_j2k {
         }
 
         let current_tile_number = p_j2k.m_current_tile_number;
+        let limit = p_j2k.m_cp.m_specific_param.m_dec.m_max_memory;
+        if limit != 0 {
+            if let Some(image) = p_j2k.m_private_image_storage.as_deref() {
+                let dec = &p_j2k.m_specific_param.m_decoder;
+                let selected = &dec.m_comps_indices_to_decode_storage
+                    [..(dec.m_numcomps_to_decode as usize).min(dec.m_comps_indices_to_decode_storage.len())];
+                let (tile, tile_samples) = estimate_tile_decode_memory(
+                    &p_j2k.m_cp,
+                    image,
+                    current_tile_number,
+                    p_j2k.m_cp.m_specific_param.m_dec.m_reduce,
+                    selected,
+                );
+                let output = p_j2k
+                    .m_output_image_storage
+                    .as_deref()
+                    .map_or(0, opj_image_sample_bytes);
+                // With a single tile, the decoded tile buffer becomes the
+                // output plane (moved, or the output is the tile window), so
+                // the two are not both live.
+                let live = if p_j2k.m_cp.tw == 1 && p_j2k.m_cp.th == 1 {
+                    tile.saturating_add(output.saturating_sub(tile_samples))
+                } else {
+                    tile.saturating_add(output)
+                };
+                // Margin for what the estimate leaves out: tier-1 and DWT
+                // scratch buffers, segment lists, allocator overhead.
+                let need = live.saturating_add(live / 8).saturating_add(256 << 10);
+                if need > limit {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        &format!(
+                            "Decoding tile {current_tile_number} needs about {need} bytes, over the memory limit of {limit} bytes"
+                        ),
+                    );
+                    p_j2k.m_cp.m_specific_param.m_dec.m_memory_limit_hit = true;
+                    return Err(());
+                }
+            }
+        }
         let Some(l_tcd) = p_j2k.m_tcd_storage.as_deref_mut() else {
             return Err(());
         };

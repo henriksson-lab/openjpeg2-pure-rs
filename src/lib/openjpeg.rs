@@ -132,6 +132,9 @@ pub enum OpenJpegError {
     CodecCreation,
     /// `read_header` returned no image (facade).
     NoImage,
+    /// The decode needed more working memory than the limit set with
+    /// [`opj_set_decoder_memory_limit`] (not in C).
+    MemoryLimitExceeded,
     /// The output stream could not be finalized into a byte buffer (facade).
     StreamFinalize,
     /// The container format could not be auto-detected from the leading bytes
@@ -892,7 +895,51 @@ pub fn opj_decode(
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
-    decoded.then_some(()).ok_or(OpenJpegError::DecodeFailed)
+    if decoded {
+        Ok(())
+    } else if decoder_memory_limit_hit(l_codec) {
+        Err(OpenJpegError::MemoryLimitExceeded)
+    } else {
+        Err(OpenJpegError::DecodeFailed)
+    }
+}
+
+/// Bound the decoder's working memory (approximately, in bytes; 0 = no
+/// bound). Checked before each tile's structures are built; exceeding it makes
+/// the decode fail with [`OpenJpegError::MemoryLimitExceeded`]. Not in C.
+pub fn opj_set_decoder_memory_limit(
+    p_codec: &mut opj_codec_private,
+    bytes: u64,
+) -> Result<(), OpenJpegError> {
+    if !p_codec.is_decompressor {
+        return Err(OpenJpegError::NotADecompressor);
+    }
+    let j2k = match &mut p_codec.codec {
+        CodecPayload::J2k(j2k) => j2k.as_mut(),
+        CodecPayload::Jp2(jp2) => jp2.j2k.as_deref_mut().ok_or(OpenJpegError::MissingCodec)?,
+        CodecPayload::None => return Err(OpenJpegError::MissingCodec),
+    };
+    j2k.m_cp.m_specific_param.m_dec.m_max_memory = bytes;
+    Ok(())
+}
+
+/// Number of tiles declared by the main header (after `opj_read_header`).
+pub fn opj_tile_count(p_codec: &opj_codec_private) -> Option<u64> {
+    let j2k = match &p_codec.codec {
+        CodecPayload::J2k(j2k) => Some(j2k.as_ref()),
+        CodecPayload::Jp2(jp2) => jp2.j2k.as_deref(),
+        CodecPayload::None => None,
+    }?;
+    Some(u64::from(j2k.m_cp.tw) * u64::from(j2k.m_cp.th))
+}
+
+fn decoder_memory_limit_hit(p_codec: &opj_codec_private) -> bool {
+    let j2k = match &p_codec.codec {
+        CodecPayload::J2k(j2k) => Some(j2k.as_ref()),
+        CodecPayload::Jp2(jp2) => jp2.j2k.as_deref(),
+        CodecPayload::None => None,
+    };
+    j2k.is_some_and(|j| j.m_cp.m_specific_param.m_dec.m_memory_limit_hit)
 }
 
 /// Original C function: `opj_set_decode_area` (openjpeg/src/lib/openjp2/openjpeg.c:535).

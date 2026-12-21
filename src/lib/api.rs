@@ -1055,6 +1055,7 @@ pub struct Decoder {
     components: Option<Vec<u16>>,
     upsampling: Upsampling,
     expected: Option<ExpectedImage>,
+    max_memory: Option<u64>,
 }
 
 /// One decode in progress: codec with the header read and every request
@@ -1144,6 +1145,28 @@ impl Decoder {
     /// [`Error::UnexpectedImage`]. Applies to every decode method.
     pub fn expect_image(mut self, expected: ExpectedImage) -> Self {
         self.expected = Some(expected);
+        self
+    }
+
+    /// Bound the decoder's working memory to about `bytes`: the decoded
+    /// component planes plus, for each tile, its code-block structures and
+    /// sample buffers. The bound is checked against conservative estimates
+    /// before the memory is allocated — once against the output planes and
+    /// per-tile parameters after the header is read, then before each tile —
+    /// and a decode that would exceed it fails with
+    /// [`Error::ResourceExhausted`]. Not counted: the input bytes, the packed
+    /// output of [`Decoder::decode_to_u8`] (whose size `width * height *
+    /// channels` is known from [`Decoder::inspect`]), thread stacks and small
+    /// per-thread scratch buffers.
+    ///
+    /// No bound is set by default, so every valid file decodes. A JPEG 2000
+    /// header can declare an image far larger than the file (gigapixels from a
+    /// few hundred bytes), so **set a bound when decoding untrusted input**.
+    /// The estimates run about 10–20% above the real peak; valid images need
+    /// roughly 4 bytes per decoded sample plus the compressed tile data and
+    /// code-block bookkeeping.
+    pub fn max_memory(mut self, bytes: u64) -> Self {
+        self.max_memory = Some(bytes);
         self
     }
 
@@ -1289,6 +1312,9 @@ impl Decoder {
             if self.region.is_some() || self.reduce != 0 {
                 self.check_nonempty_components(&image)?;
             }
+            if let Some(limit) = self.max_memory {
+                self.check_memory(&mut codec, &image, limit, &diag)?;
+            }
         }
         Ok(Session {
             codec,
@@ -1296,6 +1322,37 @@ impl Decoder {
             image,
             diag,
         })
+    }
+
+    /// Up-front part of [`Decoder::max_memory`]: the output planes and the
+    /// per-tile parameter array must fit; then hand the bound to the codec,
+    /// which checks each tile before building it.
+    fn check_memory(
+        &self,
+        codec: &mut opj_codec_private,
+        image: &opj_image,
+        limit: u64,
+        diag: &Diagnostics,
+    ) -> Result<()> {
+        let n = (image.numcomps as usize).min(image.comps_storage.len());
+        let planes: u64 = match &self.components {
+            Some(sel) => sel
+                .iter()
+                .filter_map(|&i| image.comps_storage.get(usize::from(i)))
+                .fold(0, |a, c| a.saturating_add(u64::from(c.w) * u64::from(c.h) * 4)),
+            None => crate::j2k::opj_image_sample_bytes(image),
+        };
+        let tiles = openjpeg::opj_tile_count(codec).unwrap_or(1);
+        let per_tile = core::mem::size_of::<crate::j2k::opj_tcp>() as u64
+            + n as u64 * core::mem::size_of::<crate::j2k::opj_tccp>() as u64;
+        let need = planes.saturating_add(tiles.saturating_mul(per_tile));
+        if need > limit {
+            return Err(Error::ResourceExhausted(format!(
+                "decoding needs at least about {need} bytes, over the memory limit of {limit} bytes"
+            )));
+        }
+        openjpeg::opj_set_decoder_memory_limit(codec, limit.max(1))
+            .map_err(|e| from_codec(e, Stage::Decode, diag))
     }
 
     /// After a region / reduce has been applied: every component the decode

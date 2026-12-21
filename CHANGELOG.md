@@ -95,6 +95,12 @@ Other behaviour changes:
   `Unsupported` instead of silently dropping them.
 - `Encoder` settings `code_block_size(w, h)`, `progression(Progression)` and
   `tile_size(w, h)`, all validated with descriptive `InvalidParameter` errors.
+- `Decoder::max_memory(bytes)`: bound the decoder's working memory. Checked
+  against conservative estimates (output planes and per-tile parameters after
+  the header; each tile's code-block structures and buffers before it is
+  built), failing with `ResourceExhausted` before allocating. Off by default;
+  recommended for untrusted input, since a header of a few hundred bytes can
+  declare a multi-gigapixel image.
 - `openjp2::Result<T>` alias.
 - This changelog.
 
