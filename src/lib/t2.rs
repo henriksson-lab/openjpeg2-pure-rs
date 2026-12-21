@@ -1457,7 +1457,14 @@ pub fn opj_t2_init_seg(
     let seg = &mut cblk.segs_storage[index as usize];
     tcd::opj_tcd_reinit_segment(seg);
 
-    if (cblksty & J2K_CCP_CBLKSTY_TERMALL) != 0 {
+    if (cblksty & J2K_CCP_CBLKSTY_HT) != 0 && index == 0 {
+        // HT (ISO 15444-15): the cleanup pass is a codeword segment of its
+        // own; SigProp/MagRef form the next one. C gives segment 0 the
+        // non-HT maxpasses (109, or 10 with LAZY), so when a later layer adds
+        // the refinement passes of a code-block whose cleanup pass came in an
+        // earlier layer, C stays on segment 0 and misreads the lengths.
+        seg.maxpasses = 1;
+    } else if (cblksty & J2K_CCP_CBLKSTY_TERMALL) != 0 {
         seg.maxpasses = 1;
     } else if (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0 {
         if first {
@@ -1565,6 +1572,111 @@ mod tests {
         // previous segment (24) was never initialised: maxpasses 0 -> 1
         assert_eq!(cblk.segs_storage[25].maxpasses, 1);
         assert!(opj_t2_init_seg(&mut cblk, T2_MAX_SEGS_PER_CBLK, 0, false).is_err());
+    }
+
+    /// One HT code-block whose cleanup pass is in layer 0 and whose
+    /// SigProp + MagRef passes are in layer 1: the second contribution is one
+    /// 2-pass codeword segment (segment 1) with an `Lblock + 1`-bit length.
+    #[test]
+    fn ht_refinement_passes_in_later_layer_start_segment_1() {
+        let mut image = openjpeg::opj_image {
+            numcomps: 1,
+            ..Default::default()
+        };
+        let mut cp = j2k::opj_cp::default();
+        let mut tcp = j2k::opj_tcp {
+            tccps_storage: vec![j2k::opj_tccp {
+                cblksty: J2K_CCP_CBLKSTY_HT,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut prc = tcd::opj_tcd_precinct {
+            x1: 4,
+            y1: 4,
+            cw: 1,
+            ch: 1,
+            cblks_dec_storage: vec![tcd::opj_tcd_cblk_dec::default()],
+            incltree: Some(tgt::TgtTree::create(1, 1).unwrap()),
+            imsbtree: Some(tgt::TgtTree::create(1, 1).unwrap()),
+            ..Default::default()
+        };
+        prc.cblks = tcd::TcdCblks::Dec(prc.cblks_dec_storage.as_mut_ptr());
+        let mut res = tcd::opj_tcd_resolution {
+            x1: 4,
+            y1: 4,
+            pw: 1,
+            ph: 1,
+            numbands: 1,
+            ..Default::default()
+        };
+        res.bands[0] = tcd::opj_tcd_band {
+            x1: 4,
+            y1: 4,
+            numbps: 8,
+            precincts_storage: vec![prc],
+            ..Default::default()
+        };
+        let mut tile = tcd::opj_tcd_tile {
+            numcomps: 1,
+            comps: vec![tcd::opj_tcd_tilecomp {
+                numresolutions: 1,
+                minimum_num_resolutions: 1,
+                resolutions_storage: vec![res],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut reporter = event::NoopEventReporter;
+        let mut it = pi::PiIterator {
+            tp_on: 0,
+            include: ptr::null_mut(),
+            include_storage: Vec::new(),
+            include_size: 0,
+            step_l: 0,
+            step_r: 0,
+            step_c: 0,
+            step_p: 0,
+            compno: 0,
+            resno: 0,
+            precno: 0,
+            layno: 0,
+            first: false,
+            poc: openjpeg::opj_poc::default(),
+            numcomps: 1,
+            comps: ptr::null_mut(),
+            comps_storage: Vec::new(),
+            tx0: 0,
+            ty0: 0,
+            tx1: 0,
+            ty1: 0,
+            x: 0,
+            y: 0,
+            dx: 0,
+            dy: 0,
+            manager: core::ptr::NonNull::from(&mut reporter as &mut dyn event::EventReporter),
+        };
+        let mut t2 = T2 {
+            image: &mut image,
+            cp: &mut cp,
+        };
+        // Layer 0: present, included, 0 missing MSBs, 1 pass, Lblock += 0,
+        // length 5 in 3 bits: 1 1 1 0 0 101.
+        let mut l0 = vec![0xe5u8];
+        l0.extend_from_slice(&[0x11; 5]);
+        assert_eq!(t2.decode_packet(&mut tile, &mut tcp, &mut it, &l0), Ok(6));
+        // Layer 1: present, included, 2 passes, Lblock += 0, length 6 in
+        // 3 + floor(log2 2) = 4 bits: 1 1 10 0 0110 (pad).
+        it.layno = 1;
+        let mut l1 = vec![0xe3u8, 0x00];
+        l1.extend_from_slice(&[0x22; 6]);
+        assert_eq!(t2.decode_packet(&mut tile, &mut tcp, &mut it, &l1), Ok(8));
+        let cblk = &tile.comps[0].resolutions_storage[0].bands[0].precincts_storage[0]
+            .cblks_dec_storage[0];
+        assert_eq!(cblk.numsegs, 2);
+        assert_eq!((cblk.segs_storage[0].len, cblk.segs_storage[0].real_num_passes), (5, 1));
+        assert_eq!((cblk.segs_storage[1].len, cblk.segs_storage[1].real_num_passes), (6, 2));
+        assert_eq!(cblk.numchunks, 2);
     }
 
     #[test]
