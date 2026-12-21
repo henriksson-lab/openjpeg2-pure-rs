@@ -3300,6 +3300,9 @@ impl T1 {
 
                 passno = 0;
                 while bpno >= 0 {
+                    // `numbps <= 25` (|sample| < 2^31 with 6 fraction bits), so
+                    // at most 73 passes; tcd allocates 100.
+                    assert!((passno as usize) < (*cblk).passes_storage.len());
                     let pass = (*cblk).passes_storage.as_mut_ptr().add(passno as usize);
                     let type_ = if bpno < (*cblk).numbps as i32 - 4
                         && passtype < 2
@@ -4152,6 +4155,34 @@ mod encode_buffer_tests {
             let big = encode(w, h, &vals, sty, true);
             assert!(small.0.len() > (4 * w * h + 74) as usize);
             assert_eq!(small, big);
+        }
+    }
+
+    /// Overflowing tiny buffers with every termination / bypass style: the
+    /// dropped-store path (and the cursor guards of restart / bypass flush)
+    /// must still end in the same bytes as an ample buffer.
+    #[test]
+    fn overflow_retry_matches_ample_for_all_styles() {
+        let styles = [
+            J2K_CCP_CBLKSTY_TERMALL | J2K_CCP_CBLKSTY_LAZY,
+            J2K_CCP_CBLKSTY_TERMALL | J2K_CCP_CBLKSTY_LAZY | J2K_CCP_CBLKSTY_PTERM,
+            J2K_CCP_CBLKSTY_TERMALL
+                | J2K_CCP_CBLKSTY_RESET
+                | J2K_CCP_CBLKSTY_SEGSYM
+                | J2K_CCP_CBLKSTY_PTERM,
+            J2K_CCP_CBLKSTY_LAZY | J2K_CCP_CBLKSTY_VSC | J2K_CCP_CBLKSTY_SEGSYM,
+        ];
+        let mut seed = 0x1234_5678u32;
+        for &sty in &styles {
+            for (w, h) in [(1u32, 1u32), (1, 3), (3, 1), (2, 2)] {
+                let vals: Vec<i32> = (0..w * h)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                        (seed >> 1) as i32 - 0x4000_0000
+                    })
+                    .collect();
+                assert_eq!(encode(w, h, &vals, sty, false), encode(w, h, &vals, sty, true));
+            }
         }
     }
 }

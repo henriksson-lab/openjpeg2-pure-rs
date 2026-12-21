@@ -50,8 +50,11 @@ pub struct MqcState {
 /// that it targets an address below `enc_limit`. A store that does not fit
 /// is dropped and `enc_overflow` is set; the coder state stays consistent
 /// (no panics), and the caller re-encodes into a larger buffer. Since stores
-/// never reach `enc_limit`, `bp` stays `<= enc_limit` and every read of
-/// `bp[0]` / `bp[-1]` stays inside the buffer.
+/// never reach `enc_limit`, `bp` stays `<= enc_limit`. The cursor only moves
+/// down in `restart_init_enc` / `bypass_flush_enc`, which check against
+/// `enc_base` (the buffer start), so `bp >= enc_base` as well; `bp[-1]` /
+/// `bp[-2]` are only read after checking they are `>= enc_base`. Every
+/// encoder read and write therefore stays inside the buffer.
 ///
 /// The coding methods have safe signatures but rely on this invariant (their
 /// `# Invariants` doc sections restate the part each one needs). To keep it
@@ -74,6 +77,10 @@ pub struct Mqc {
     /// Encoding: address of the last byte of the output buffer (stores must
     /// target addresses strictly below it).
     enc_limit: usize,
+    /// Encoding: address of the first byte of the output buffer (the
+    /// pre-start byte at `start - 1`). The cursor never moves below it, and
+    /// `bp[-1]` / `bp[-2]` are only read when they are at or above it.
+    enc_base: usize,
     /// Encoding: set when a store was dropped because the output buffer was
     /// too small.
     pub enc_overflow: bool,
@@ -681,6 +688,7 @@ impl Mqc {
         self.start = bp;
         self.end_of_byte_stream_counter = 0;
         self.enc_limit = buffer.as_ptr() as usize + (buffer.len() - 1);
+        self.enc_base = buffer.as_ptr() as usize;
         self.enc_overflow = false;
     }
 
@@ -704,10 +712,18 @@ impl Mqc {
             self.c <<= self.ct;
             self.byteout();
 
-            if *self.bp != 0xff {
+            // `bp < enc_limit` always holds here unless stores were dropped
+            // (overflow); keep `bp <= enc_limit` in that case too.
+            if *self.bp != 0xff && (self.bp as usize) < self.enc_limit {
                 self.bp = self.bp.add(1);
             }
         }
+    }
+
+    /// Whether `bp[-back]` lies inside the output buffer.
+    #[inline(always)]
+    fn enc_can_look_back(&self, back: usize) -> bool {
+        (self.bp as usize) >= self.enc_base.wrapping_add(back)
     }
 
     /// Original C function: `opj_mqc_bypass_init_enc` (openjpeg/src/lib/openjp2/mqc.c:229).
@@ -721,7 +737,7 @@ impl Mqc {
             debug_assert!(self.bp >= self.start);
             self.c = 0;
             self.ct = BYPASS_CT_INIT;
-            debug_assert!(*self.bp.sub(1) != 0xff);
+            debug_assert!(!self.enc_can_look_back(1) || *self.bp.sub(1) != 0xff);
         }
     }
 
@@ -762,6 +778,10 @@ impl Mqc {
     ///
     /// `mqc.bp` must point into a live MQC buffer with the previous byte readable.
     pub fn bypass_get_extra_bytes(&self, erterm: bool) -> u32 {
+        if !self.enc_can_look_back(1) {
+            // Unreachable for a consistent coder (`bp >= start` here).
+            return 1;
+        }
         unsafe {
             let needs_extra_byte =
                 self.ct < 7 || (self.ct == 7 && (erterm || *self.bp.sub(1) != 0xff));
@@ -776,6 +796,12 @@ impl Mqc {
     /// `mqc` must reference a live writable MQC byte buffer with the translated
     /// previous-byte sentinel readable and enough capacity for final bypass bytes.
     pub fn bypass_flush_enc(&mut self, erterm: bool) {
+        if !self.enc_can_look_back(1) {
+            // Unreachable for a consistent coder (`bp >= start` here): never
+            // read before the buffer; the caller re-encodes on overflow.
+            self.enc_overflow = true;
+            return;
+        }
         unsafe {
             let needs_extra_byte =
                 self.ct < 7 || (self.ct == 7 && (erterm || *self.bp.sub(1) != 0xff));
@@ -795,12 +821,16 @@ impl Mqc {
             } else if self.ct == 7 && *self.bp.sub(1) == 0xff {
                 debug_assert!(!erterm);
                 self.bp = self.bp.sub(1);
-            } else if self.ct == 8 && !erterm && *self.bp.sub(1) == 0x7f && *self.bp.sub(2) == 0xff
+            } else if self.ct == 8
+                && !erterm
+                && *self.bp.sub(1) == 0x7f
+                && self.enc_can_look_back(2)
+                && *self.bp.sub(2) == 0xff
             {
                 self.bp = self.bp.sub(2);
             }
 
-            debug_assert!(*self.bp.sub(1) != 0xff);
+            debug_assert!(!self.enc_can_look_back(1) || *self.bp.sub(1) != 0xff);
         }
     }
 
@@ -842,6 +872,14 @@ impl Mqc {
             self.a = 0x8000;
             self.c = 0;
             self.ct = 12;
+            // After a terminated pass `bp >= start`, so this stays at or above
+            // the pre-start byte. Guard it anyway: with dropped stores
+            // (overflow) `bp` does not advance, and repeated restarts must not
+            // walk the cursor (and later stores) out of the buffer.
+            if !self.enc_can_look_back(1) {
+                self.enc_overflow = true;
+                return;
+            }
             self.bp = self.bp.sub(1);
             debug_assert!(self.bp >= self.start.sub(1));
             debug_assert!(*self.bp != 0xff);

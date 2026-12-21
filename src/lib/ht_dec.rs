@@ -909,6 +909,30 @@ pub fn opj_t1_ht_decode_cblk(
     //   arithmetic uses `wrapping_offset` (no in-bounds requirement).
     // * The sigma/mbr arrays (4 x 132 u32) and the line-state bytes after them
     //   live in `t1.flags_storage`, sized for width <= 1024.
+    // * Bounds argument (all code-block sizes with `w, h <= 1024`,
+    //   `w * h <= 4096`, including `w` or `h` < 4 and partial last stripes):
+    //   - Cleanup: quad stores go to rows `y`, `y + 1` and columns `x..x+4`
+    //     of `decoded_data`; `locs` clears the columns `>= width` and, when
+    //     `y + 1 >= height`, the second row, and every store is guarded by a
+    //     `qinf` significance bit (checked `& !locs == 0` before the stores)
+    //     or a `locs` bit. `sip` / `sip_0` advance once per 8 columns
+    //     (index <= 127 < 132); `lsp` reads/writes stay below byte
+    //     `width / 2 + 3` of the line-state area (>= 8 KiB).
+    //   - MagRef (rows `y - 4..y` resp. the last partial stripe): stores only
+    //     where a sigma bit is set; sigma bits are only produced by the
+    //     cleanup for in-block samples, and each sigma word is zeroed after
+    //     its stripe's SPP and before the cleanup reuses it (buffers alternate
+    //     per stripe; `opj_t1_allocate_buffers` zeroes them per block).
+    //   - SigProp: candidate bits (`mbr`) come from dilating sigma and can
+    //     name samples outside the block, but stores require a `new_sig` bit,
+    //     which requires an `mbr` bit in a column `< end <= width - i` and,
+    //     for the last stripe, a row inside `pattern`; stripes handled inside
+    //     the main loop (`y - 8..y - 4` with `y <= height + 1`) lie wholly
+    //     inside the block.
+    //   - The sigma/mbr word walks read index `<= width / 8 + 1 <= 129`.
+    //   - Shifts: `p` (= numbps) is in `1..=31` (`zero_bplanes <= mb <= 30`),
+    //     and `p >= 2` whenever `num_passes > 1`, so `p - 1` / `p - 2` shifts
+    //     are in range; `U_q <= zero_bplanes + 1 <= 31` bounds `m_n`.
     // * The C `assert(dp[..] != 0)` / `assert(dp[..] == 0)` sanity checks of
     //   the SPP/MRP passes are compiled out in release C builds and can be
     //   violated by malformed codestreams, so they are not translated (an
@@ -2224,6 +2248,108 @@ mod robustness_tests {
         let mut rep = NoopEventReporter;
         let rep = NonNull::from(&mut rep as &mut dyn event::EventReporter);
         opj_t1_ht_decode_cblk(t1, &mut cblk, 0, 0, cblksty, rep, thread::MutexHandle::NONE, false)
+    }
+
+    /// Like `run`, but decodes into an exactly `w * h` sized `decoded_data`
+    /// (the region-decode path) surrounded by canaries, and checks that no
+    /// store lands outside the code-block.
+    #[allow(clippy::too_many_arguments)]
+    fn run_canary(
+        t1: &mut t1::T1,
+        w: i32,
+        h: i32,
+        data: &mut [u8],
+        segs: &[(u32, u32)],
+        mb: u32,
+        numbps: u32,
+        cblksty: u32,
+    ) -> bool {
+        const GUARD: usize = 64;
+        const CANARY: i32 = 0x5A5A_5A5A;
+        let n = (w * h) as usize;
+        let mut buf = vec![CANARY; n + 2 * GUARD];
+        buf[GUARD..GUARD + n].fill(0);
+        let mut cblk = tcd::opj_tcd_cblk_dec {
+            x1: w,
+            y1: h,
+            mb,
+            numbps,
+            ..Default::default()
+        };
+        cblk.chunks_storage.push(tcd::opj_tcd_seg_data_chunk {
+            data: data.as_mut_ptr(),
+            len: data.len() as u32,
+        });
+        cblk.numchunks = 1;
+        cblk.numchunksalloc = 1;
+        for &(len, passes) in segs {
+            cblk.segs_storage.push(tcd::opj_tcd_seg {
+                len,
+                numpasses: passes,
+                real_num_passes: passes,
+                ..Default::default()
+            });
+        }
+        cblk.numsegs = segs.len() as u32;
+        cblk.real_num_segs = cblk.numsegs;
+        cblk.decoded_data = buf.as_mut_ptr().wrapping_add(GUARD);
+        let mut rep = NoopEventReporter;
+        let rep = NonNull::from(&mut rep as &mut dyn event::EventReporter);
+        let ok =
+            opj_t1_ht_decode_cblk(t1, &mut cblk, 0, 0, cblksty, rep, thread::MutexHandle::NONE, false);
+        assert!(buf[..GUARD].iter().all(|&v| v == CANARY), "store before block {w}x{h}");
+        assert!(buf[GUARD + n..].iter().all(|&v| v == CANARY), "store after block {w}x{h}");
+        ok
+    }
+
+    /// Random cleanup / SigProp / MagRef data for edge geometries: every
+    /// store stays inside the `w * h` block (checked with canaries).
+    #[test]
+    fn random_three_pass_codeblocks_stay_in_bounds() {
+        let iters = if cfg!(miri) { 8u32 } else { 6000 };
+        let dims: [(i32, i32); 12] = [
+            (1, 1),
+            (1, 2),
+            (2, 1),
+            (3, 5),
+            (5, 3),
+            (1, 1024),
+            (1024, 1),
+            (4, 1024),
+            (1024, 4),
+            (9, 6),
+            (13, 7),
+            (64, 64),
+        ];
+        let mut rng = Rng(0x0dd5_17e5_c0de_b10c);
+        let mut t1 = t1::T1::create(false);
+        let mut decoded = 0;
+        for iter in 0..iters {
+            let (w, h) = dims[(iter as usize) % dims.len()];
+            let (w, h) = if cfg!(miri) { (w.min(9), h.min(9)) } else { (w, h) };
+            let lcup = 4 + rng.below(if cfg!(miri) { 60 } else { 600 });
+            let len2 = 1 + rng.below(if cfg!(miri) { 40 } else { 400 });
+            let mut data: Vec<u8> = (0..lcup + len2)
+                .map(|_| match rng.below(4) {
+                    0 => 0,
+                    1 => rng.below(0x80) as u8,
+                    _ => rng.next() as u8,
+                })
+                .collect();
+            let scup = 2 + rng.below((lcup - 1).min(4078));
+            let l = lcup as usize;
+            data[l - 1] = (scup >> 4) as u8;
+            data[l - 2] = (data[l - 2] & 0xf0) | (scup & 0xf) as u8;
+            let mb = 2 + rng.below(29);
+            let numbps = 2 + rng.below(mb - 1);
+            let cblksty = if rng.below(2) == 0 { J2K_CCP_CBLKSTY_VSC } else { 0 };
+            let segs = [(lcup, 1), (len2, 2)];
+            if run_canary(&mut t1, w, h, &mut data, &segs, mb, numbps, cblksty) {
+                decoded += 1;
+            }
+        }
+        // Make sure the passes past the cleanup are actually exercised.
+        assert!(cfg!(miri) || decoded > iters / 10, "only {decoded} decoded");
     }
 
     #[test]
