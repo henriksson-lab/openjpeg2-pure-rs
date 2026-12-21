@@ -1,0 +1,161 @@
+//! Encode an arbitrary small image with arbitrary EncodeOptions, then decode
+//! the result. For the "plain lossless" subset (reversible, single rate 0,
+//! no subsampling, origin 0, in-range samples) the round-trip must be exact.
+use arbitrary::Unstructured;
+use openjp2::{ColorSpace, EncodeOptions, Encoder, Format, Image, ImageComponent};
+
+#[derive(Debug)]
+struct Case {
+    image: Image,
+    opts: EncodeOptions,
+    plain_lossless: bool,
+}
+
+fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
+    let wild = u.ratio(1, 8)?; // occasionally allow out-of-spec parameters
+    let width: u32 = u.int_in_range(1..=48)?;
+    let height: u32 = u.int_in_range(1..=48)?;
+    let x0: u32 = if u.ratio(1, 4)? { u.int_in_range(0..=40)? } else { 0 };
+    let y0: u32 = if u.ratio(1, 4)? { u.int_in_range(0..=40)? } else { 0 };
+    let ncomp: usize = if wild { u.int_in_range(1..=8)? } else { u.int_in_range(1..=4)? };
+    let color_space = *u.choose(&[
+        ColorSpace::Srgb,
+        ColorSpace::Greyscale,
+        ColorSpace::Sycc,
+        ColorSpace::Eycc,
+        ColorSpace::Cmyk,
+        ColorSpace::Unknown,
+    ])?;
+    let same_prec = u.arbitrary::<bool>()?;
+    let prec0: u8 = if wild { u.int_in_range(0..=40)? } else { u.int_in_range(1..=16)? };
+    let sgnd0: bool = u.arbitrary()?;
+    let mut comps = Vec::new();
+    let mut plain = x0 == 0 && y0 == 0;
+    for _ in 0..ncomp {
+        let (dx, dy) = if u.ratio(1, 4)? {
+            (u.int_in_range(1..=4)?, u.int_in_range(1..=4)?)
+        } else {
+            (1u32, 1u32)
+        };
+        if dx != 1 || dy != 1 {
+            plain = false;
+        }
+        let (mut cw, mut ch) = ((x0 + width).div_ceil(dx) - x0.div_ceil(dx), (y0 + height).div_ceil(dy) - y0.div_ceil(dy));
+        if wild && u.ratio(1, 4)? {
+            cw = u.int_in_range(0..=64)?;
+            ch = u.int_in_range(0..=64)?;
+            plain = false;
+        }
+        let (prec, signed) = if same_prec {
+            (prec0, sgnd0)
+        } else if wild {
+            (u.int_in_range(0..=40)?, u.arbitrary()?)
+        } else {
+            (u.int_in_range(1..=16)?, u.arbitrary()?)
+        };
+        if !(1..=16).contains(&prec) {
+            plain = false;
+        }
+        let p = prec.clamp(1, 31) as u32;
+        let (lo, hi): (i64, i64) = if signed {
+            (-(1i64 << (p - 1)), (1i64 << (p - 1)) - 1)
+        } else {
+            (0, (1i64 << p) - 1)
+        };
+        let out_of_range = wild && u.ratio(1, 4)?;
+        if out_of_range {
+            plain = false;
+        }
+        let n = cw as usize * ch as usize;
+        let mut data = Vec::with_capacity(n);
+        let pattern: u8 = u.arbitrary()?;
+        let seed: u32 = u.arbitrary()?;
+        let mut s = seed | 1;
+        for i in 0..n {
+            let v: i64 = if out_of_range {
+                u.arbitrary::<i32>().unwrap_or(i as i32) as i64
+            } else {
+                match pattern % 4 {
+                    0 => lo + (i as i64 % (hi - lo + 1)),
+                    1 => if i % 2 == 0 { lo } else { hi },
+                    2 => {
+                        s ^= s << 13;
+                        s ^= s >> 17;
+                        s ^= s << 5;
+                        lo + (s as i64).rem_euclid(hi - lo + 1)
+                    }
+                    _ => match u.arbitrary::<u8>() {
+                        Ok(b) => lo + (b as i64 * (hi - lo) / 255),
+                        Err(_) => lo,
+                    },
+                }
+            };
+            data.push(v as i32);
+        }
+        comps.push(ImageComponent {
+            width: cw,
+            height: ch,
+            dx,
+            dy,
+            precision: prec,
+            signed,
+            data,
+        });
+    }
+    let image = Image { width, height, x0, y0, color_space, components: comps };
+
+    let format = *u.choose(&[Format::J2k, Format::J2k, Format::Jp2, Format::Auto])?;
+    let threads = if u.ratio(1, 4)? { 4 } else { 0 };
+    let irreversible = u.ratio(1, 3)?;
+    let use_mct = u.arbitrary()?;
+    let nrates = if wild { u.int_in_range(0..=6)? } else { u.int_in_range(1..=3)? };
+    let mut rates = Vec::new();
+    for _ in 0..nrates {
+        let r = if wild && u.ratio(1, 3)? {
+            f32::from_bits(u.arbitrary()?)
+        } else if u.ratio(1, 3)? {
+            0.0
+        } else {
+            u.int_in_range(1u8..=200)? as f32
+        };
+        rates.push(r);
+    }
+    if irreversible || rates.len() != 1 || rates[0] != 0.0 {
+        plain = false;
+    }
+    let num_resolutions = if u.arbitrary()? {
+        Some(if wild { u.int_in_range(-2..=40)? } else { u.int_in_range(1..=8)? })
+    } else {
+        None
+    };
+    let opts = EncodeOptions { format, threads, irreversible, use_mct, rates, num_resolutions };
+    Ok(Case { image, opts, plain_lossless: plain && format != Format::Auto })
+}
+
+pub fn run(bytes: &[u8]) {
+    let mut u = Unstructured::new(bytes);
+    let Ok(case) = gen(&mut u) else { return };
+    let Ok(encoded) = Encoder::encode(&case.image, &case.opts) else {
+        return;
+    };
+    let fmt = case.opts.format;
+    let dec = openjp2::Decoder::new(fmt).and_then(|mut d| d.decode_slice(&encoded));
+    if !case.plain_lossless {
+        return;
+    }
+    let decoded = match dec {
+        Ok(d) => d,
+        Err(e) => panic!("decode of freshly encoded lossless stream failed: {e:?}"),
+    };
+    assert_eq!(decoded.width, case.image.width, "width");
+    assert_eq!(decoded.height, case.image.height, "height");
+    assert_eq!(decoded.components.len(), case.image.components.len(), "ncomp");
+    for (i, (a, b)) in case.image.components.iter().zip(&decoded.components).enumerate() {
+        assert_eq!((a.width, a.height), (b.width, b.height), "comp {i} dims");
+        assert_eq!(a.precision, b.precision, "comp {i} precision");
+        assert_eq!(a.signed, b.signed, "comp {i} signedness");
+        if a.data != b.data {
+            panic!("lossless mismatch in component {i}");
+        }
+    }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "seedgen"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[dependencies]
+openjpeg2-pure-rs = { path = "../.." }
+
+[workspace]

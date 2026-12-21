@@ -1,0 +1,19 @@
+[package]
+name = "fuzz-regress"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+# Stable-Rust regression gate for fuzz findings: replays every file in
+# fuzz/repro/ through the same logic the fuzz targets use.
+#   cargo test --manifest-path fuzz/regress/Cargo.toml
+[dependencies]
+openjpeg2-pure-rs = { path = "../.." }
+arbitrary = "1"
+
+[profile.dev]
+opt-level = 2        # keep debug-assertions/overflow checks, but run fast
+debug-assertions = true
+overflow-checks = true
+
+[workspace]

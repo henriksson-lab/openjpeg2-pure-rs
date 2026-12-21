@@ -1,0 +1,10 @@
+target
+corpus
+artifacts
+coverage
+logs
+seedgen/target
+regress/target
+artifacts_round1
+artifacts_old
+artifacts_*
