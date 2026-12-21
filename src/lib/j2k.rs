@@ -3183,9 +3183,8 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> Result<u32, J2kSodError> {
         let p_j2k = self;
-        unsafe {
+        {
             let _ = p_stream;
-            let l_cstr_info: *mut openjpeg::opj_codestream_info = core::ptr::null_mut();
             let mut marker_info: Option<Box<tcd::opj_tcd_marker_info>> = None;
 
             if p_data.len() < 4 {
@@ -3209,7 +3208,13 @@ impl opj_j2k {
             p_tile_coder.cur_tp_num = current_tile_part_number;
 
             if current_tile_part_number == 0 {
-                (*(*p_tile_coder.tcd_image).tiles).packno = 0;
+                if let Some(tile) = p_tile_coder
+                    .tcd_image_storage
+                    .as_deref_mut()
+                    .and_then(|tcd_image| tcd_image.tile_storage.as_deref_mut())
+                {
+                    tile.packno = 0;
+                }
             }
 
             if write_plt {
@@ -4545,7 +4550,7 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
+        {
             let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
             let l_cbd_size = 6u32.wrapping_add(l_image.numcomps);
 
@@ -4572,15 +4577,16 @@ impl opj_j2k {
             cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_image.numcomps, 2);
             offset += 2;
 
-            let mut l_comp = l_image.comps_storage.as_ptr();
-            for _ in 0..l_image.numcomps {
+            if l_image.comps_storage.len() < l_image.numcomps as usize {
+                return false;
+            }
+            for l_comp in &l_image.comps_storage[..l_image.numcomps as usize] {
                 cio::opj_write_bytes_be_buf(
                     &mut l_current_data[offset..],
-                    ((*l_comp).sgnd << 7) | ((*l_comp).prec.wrapping_sub(1)),
+                    (l_comp.sgnd << 7) | (l_comp.prec.wrapping_sub(1)),
                     1,
                 );
                 offset += 1;
-                l_comp = l_comp.add(1);
             }
 
             if p_stream
@@ -6135,7 +6141,9 @@ pub fn opj_j2k_add_tlmarker(
     pos: i64,
     len: u32,
 ) {
-    let tile_index = &mut cstr_index.tile_index_storage[tileno as usize];
+    let Some(tile_index) = cstr_index.tile_index_storage.get_mut(tileno as usize) else {
+        return;
+    };
     if (tile_index.marknum + 1) > tile_index.maxmarknum {
         tile_index.maxmarknum += 100;
         tile_index.marker_storage.resize(
@@ -8987,90 +8995,96 @@ pub fn j2k_dump_image_comp_header(
 
 /// Original C function: `j2k_get_cstr_info` (openjpeg/src/lib/openjp2/j2k.c:11687).
 pub fn j2k_get_cstr_info(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_info_v2> {
-    unsafe {
-        let numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
-        let mut cstr_info = Box::new(openjpeg::opj_codestream_info_v2::default());
-        let cstr_info_ptr = &mut *cstr_info as *mut openjpeg::opj_codestream_info_v2;
+    let mut cstr_info = Box::new(openjpeg::opj_codestream_info_v2::default());
+    // Before the main header has been read there is nothing to report.
+    let (Some(image), Some(l_default_tile)) = (
+        p_j2k.m_private_image_storage.as_deref(),
+        p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref(),
+    ) else {
+        return cstr_info;
+    };
+    let numcomps = image.numcomps;
 
-        (*cstr_info_ptr).nbcomps = numcomps;
-        (*cstr_info_ptr).tx0 = p_j2k.m_cp.tx0;
-        (*cstr_info_ptr).ty0 = p_j2k.m_cp.ty0;
-        (*cstr_info_ptr).tdx = p_j2k.m_cp.tdx;
-        (*cstr_info_ptr).tdy = p_j2k.m_cp.tdy;
-        (*cstr_info_ptr).tw = p_j2k.m_cp.tw;
-        (*cstr_info_ptr).th = p_j2k.m_cp.th;
+    cstr_info.nbcomps = numcomps;
+    cstr_info.tx0 = p_j2k.m_cp.tx0;
+    cstr_info.ty0 = p_j2k.m_cp.ty0;
+    cstr_info.tdx = p_j2k.m_cp.tdx;
+    cstr_info.tdy = p_j2k.m_cp.tdy;
+    cstr_info.tw = p_j2k.m_cp.tw;
+    cstr_info.th = p_j2k.m_cp.th;
 
-        let l_default_tile = p_j2k
-            .m_specific_param
-            .m_decoder
-            .m_default_tcp_storage
-            .as_deref()
-            .unwrap() as *const opj_tcp as *mut opj_tcp;
-        (*cstr_info_ptr).m_default_tile_info.csty = (*l_default_tile).csty;
-        (*cstr_info_ptr).m_default_tile_info.prg = (*l_default_tile).prg;
-        (*cstr_info_ptr).m_default_tile_info.numlayers = (*l_default_tile).numlayers;
-        (*cstr_info_ptr).m_default_tile_info.mct = (*l_default_tile).mct;
+    cstr_info.m_default_tile_info.csty = l_default_tile.csty;
+    cstr_info.m_default_tile_info.prg = l_default_tile.prg;
+    cstr_info.m_default_tile_info.numlayers = l_default_tile.numlayers;
+    cstr_info.m_default_tile_info.mct = l_default_tile.mct;
 
-        (*cstr_info_ptr)
-            .m_default_tile_info
-            .tccp_info_storage
-            .resize(
-                (*cstr_info_ptr).nbcomps as usize,
-                openjpeg::opj_tccp_info::default(),
-            );
-        for compno in 0..numcomps {
-            let l_tccp = (*l_default_tile).tccps.add(compno as usize);
-            let l_tccp_info = (*cstr_info_ptr)
-                .m_default_tile_info
-                .tccp_info_storage
-                .as_mut_ptr()
-                .add(compno as usize);
-
-            (*l_tccp_info).csty = (*l_tccp).csty;
-            (*l_tccp_info).numresolutions = (*l_tccp).numresolutions;
-            (*l_tccp_info).cblkw = (*l_tccp).cblkw;
-            (*l_tccp_info).cblkh = (*l_tccp).cblkh;
-            (*l_tccp_info).cblksty = (*l_tccp).cblksty;
-            (*l_tccp_info).qmfbid = (*l_tccp).qmfbid;
-            if (*l_tccp).numresolutions < OPJ_J2K_MAXRLVLS {
-                core::ptr::copy_nonoverlapping(
-                    (*l_tccp).prch as *const u8,
-                    (*l_tccp_info).prch.as_mut_ptr() as *mut u8,
-                    (*l_tccp).numresolutions as usize,
-                );
-                core::ptr::copy_nonoverlapping(
-                    (*l_tccp).prcw as *const u8,
-                    (*l_tccp_info).prcw.as_mut_ptr() as *mut u8,
-                    (*l_tccp).numresolutions as usize,
-                );
-            }
-
-            (*l_tccp_info).qntsty = (*l_tccp).qntsty;
-            (*l_tccp_info).numgbits = (*l_tccp).numgbits;
-
-            let numbands = if (*l_tccp).qntsty == J2K_CCP_QNTSTY_SIQNT {
-                1
-            } else {
-                (*l_tccp).numresolutions as i32 * 3 - 2
-            };
-            if numbands < OPJ_J2K_MAXBANDS as i32 {
-                for bandno in 0..numbands {
-                    let l_stepsize = ((*l_tccp).stepsizes).add(bandno as usize);
-                    (*l_tccp_info).stepsizes_mant[bandno as usize] = (*l_stepsize).mant as u32;
-                    (*l_tccp_info).stepsizes_expn[bandno as usize] = (*l_stepsize).expn as u32;
-                }
-            }
-
-            (*l_tccp_info).roishift = (*l_tccp).roishift;
+    cstr_info
+        .m_default_tile_info
+        .tccp_info_storage
+        .resize(numcomps as usize, openjpeg::opj_tccp_info::default());
+    for (l_tccp_info, l_tccp) in cstr_info
+        .m_default_tile_info
+        .tccp_info_storage
+        .iter_mut()
+        .zip(&l_default_tile.tccps_storage)
+    {
+        l_tccp_info.csty = l_tccp.csty;
+        l_tccp_info.numresolutions = l_tccp.numresolutions;
+        l_tccp_info.cblkw = l_tccp.cblkw;
+        l_tccp_info.cblkh = l_tccp.cblkh;
+        l_tccp_info.cblksty = l_tccp.cblksty;
+        l_tccp_info.qmfbid = l_tccp.qmfbid;
+        if l_tccp.numresolutions < OPJ_J2K_MAXRLVLS {
+            // C parity: C memcpy()s `numresolutions` *bytes* of the u32
+            // precinct arrays (an upstream quirk); reproduce that byte copy.
+            let nbytes = l_tccp.numresolutions as usize;
+            copy_u32_prefix_bytes(&mut l_tccp_info.prch, &l_tccp.prch_storage, nbytes);
+            copy_u32_prefix_bytes(&mut l_tccp_info.prcw, &l_tccp.prcw_storage, nbytes);
         }
 
-        cstr_info
+        l_tccp_info.qntsty = l_tccp.qntsty;
+        l_tccp_info.numgbits = l_tccp.numgbits;
+
+        let numbands = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
+            1
+        } else {
+            l_tccp.numresolutions as i32 * 3 - 2
+        };
+        if numbands > 0 && numbands < OPJ_J2K_MAXBANDS as i32 {
+            for (bandno, l_stepsize) in l_tccp
+                .stepsizes_storage
+                .iter()
+                .take(numbands as usize)
+                .enumerate()
+            {
+                l_tccp_info.stepsizes_mant[bandno] = l_stepsize.mant as u32;
+                l_tccp_info.stepsizes_expn[bandno] = l_stepsize.expn as u32;
+            }
+        }
+
+        l_tccp_info.roishift = l_tccp.roishift;
+    }
+
+    cstr_info
+}
+
+/// Copy the first `nbytes` bytes (native byte order) of `src` into `dst`.
+fn copy_u32_prefix_bytes(dst: &mut [u32], src: &[u32], nbytes: usize) {
+    let src_bytes: Vec<u8> = src.iter().flat_map(|v| v.to_ne_bytes()).collect();
+    let mut dst_bytes: Vec<u8> = dst.iter().flat_map(|v| v.to_ne_bytes()).collect();
+    let n = nbytes.min(src_bytes.len()).min(dst_bytes.len());
+    dst_bytes[..n].copy_from_slice(&src_bytes[..n]);
+    for (d, chunk) in dst.iter_mut().zip(dst_bytes.chunks_exact(4)) {
+        *d = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
     }
 }
 
 /// Original C function: `j2k_get_cstr_index` (openjpeg/src/lib/openjp2/j2k.c:11763).
 pub fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_index> {
-    let src = p_j2k.cstr_index_storage.as_deref().unwrap();
+    // Encoders (and decoders before creation) have no codestream index.
+    let Some(src) = p_j2k.cstr_index_storage.as_deref() else {
+        return Box::new(openjpeg::opj_codestream_index::default());
+    };
     let mut dst = Box::new(openjpeg::opj_codestream_index {
         main_head_start: src.main_head_start,
         main_head_end: src.main_head_end,
@@ -9082,26 +9096,30 @@ pub fn j2k_get_cstr_index(p_j2k: &mut opj_j2k) -> Box<openjpeg::opj_codestream_i
     });
 
     if !src.marker_storage.is_empty() {
-        dst.marker_storage = src.marker_storage[..src.marknum as usize].to_vec();
+        dst.marker_storage = src.marker_storage[..(src.marknum as usize).min(src.marker_storage.len())].to_vec();
     }
 
     if !src.tile_index_storage.is_empty() {
         dst.tile_index_storage =
             vec![openjpeg::opj_tile_index::default(); src.nb_of_tiles as usize];
-        for it_tile in 0..src.nb_of_tiles as usize {
+        for it_tile in 0..(src.nb_of_tiles as usize).min(src.tile_index_storage.len()) {
             let src_tile = &src.tile_index_storage[it_tile];
             let dst_tile = &mut dst.tile_index_storage[it_tile];
 
             dst_tile.marknum = src_tile.marknum;
             if !src_tile.marker_storage.is_empty() {
                 dst_tile.marker_storage =
-                    src_tile.marker_storage[..src_tile.marknum as usize].to_vec();
+                    src_tile.marker_storage
+                        [..(src_tile.marknum as usize).min(src_tile.marker_storage.len())]
+                        .to_vec();
             }
 
             dst_tile.nb_tps = src_tile.nb_tps;
             if !src_tile.tp_index_storage.is_empty() {
                 dst_tile.tp_index_storage =
-                    src_tile.tp_index_storage[..src_tile.nb_tps as usize].to_vec();
+                    src_tile.tp_index_storage
+                        [..(src_tile.nb_tps as usize).min(src_tile.tp_index_storage.len())]
+                        .to_vec();
             }
         }
     }
