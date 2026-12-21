@@ -2783,6 +2783,11 @@ impl T1 {
                 let mut off = 0usize;
                 for chunk in chunks {
                     let len = chunk.len as usize;
+                    if len == 0 {
+                        // Nothing to copy; `data` may be null (a default
+                        // chunk), which `from_raw_parts` forbids even for 0.
+                        continue;
+                    }
                     // SAFETY: each chunk borrows `len` readable bytes of the
                     // tile codestream buffer (set up by t2); the destination
                     // range is in bounds since `off + len <= cblk_len`.
