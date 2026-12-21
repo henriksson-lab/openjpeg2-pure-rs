@@ -11,6 +11,20 @@ pub static OPJ_MCT_NORMS_REAL: [f64; 3] = [1.732, 1.805, 1.573];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MctError {
     NoComponents,
+    /// A coefficient matrix or component buffer is shorter than required.
+    InvalidSize,
+}
+
+/// Truncates the three component slices to their common length. The SIMD
+/// kernels index all three planes with `c0.len()`, so unequal lengths would
+/// otherwise read/write out of bounds (UB) in release builds.
+fn common3<'a, T>(
+    c0: &'a mut [T],
+    c1: &'a mut [T],
+    c2: &'a mut [T],
+) -> (&'a mut [T], &'a mut [T], &'a mut [T]) {
+    let n = c0.len().min(c1.len()).min(c2.len());
+    (&mut c0[..n], &mut c1[..n], &mut c2[..n])
 }
 
 /// Original C function: `opj_mct_get_mct_norms` (openjpeg/src/lib/openjp2/mct.c:62).
@@ -29,8 +43,7 @@ pub fn opj_mct_get_mct_norms_real() -> &'static [f64; 3] {
 /// pure integer add/sub/arithmetic-shift), matching the C reference which is
 /// itself SSE2 on any x86-64 build.
 pub fn opj_mct_encode(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
-    debug_assert_eq!(c0.len(), c1.len());
-    debug_assert_eq!(c0.len(), c2.len());
+    let (c0, c1, c2) = common3(c0, c1, c2);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     if std::is_x86_feature_detected!("sse2") {
         // Safety: sse2 confirmed present.
@@ -51,8 +64,7 @@ fn mct_encode_scalar(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
 
 /// Original C function: `opj_mct_decode` (openjpeg/src/lib/openjp2/mct.c:145).
 pub fn opj_mct_decode(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
-    debug_assert_eq!(c0.len(), c1.len());
-    debug_assert_eq!(c0.len(), c2.len());
+    let (c0, c1, c2) = common3(c0, c1, c2);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     if std::is_x86_feature_detected!("sse2") {
         // Safety: sse2 confirmed present.
@@ -73,6 +85,8 @@ fn mct_decode_scalar(c0: &mut [i32], c1: &mut [i32], c2: &mut [i32]) {
 }
 
 /// Original C function: `opj_mct_getnorm` (openjpeg/src/lib/openjp2/mct.c:204).
+///
+/// Panics if `compno >= 3` (the RCT only has three components).
 pub fn opj_mct_getnorm(compno: u32) -> f64 {
     OPJ_MCT_NORMS[compno as usize]
 }
@@ -82,8 +96,7 @@ pub fn opj_mct_getnorm(compno: u32) -> f64 {
 /// The SSE kernel keeps the exact scalar operation order (`((r*YR)+(g*YG))+(b*YB)`,
 /// no FMA contraction), so it is bit-identical to the scalar path.
 pub fn opj_mct_encode_real(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
-    debug_assert_eq!(c0.len(), c1.len());
-    debug_assert_eq!(c0.len(), c2.len());
+    let (c0, c1, c2) = common3(c0, c1, c2);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     if std::is_x86_feature_detected!("sse") {
         // Safety: sse confirmed present.
@@ -104,8 +117,7 @@ fn mct_encode_real_scalar(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
 
 /// Original C function: `opj_mct_decode_real` (openjpeg/src/lib/openjp2/mct.c:282).
 pub fn opj_mct_decode_real(c0: &mut [f32], c1: &mut [f32], c2: &mut [f32]) {
-    debug_assert_eq!(c0.len(), c1.len());
-    debug_assert_eq!(c0.len(), c2.len());
+    let (c0, c1, c2) = common3(c0, c1, c2);
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
     if std::is_x86_feature_detected!("sse") {
         // Safety: sse confirmed present.
@@ -136,15 +148,16 @@ pub fn opj_mct_encode_custom(
     n: usize,
 ) -> Result<(), MctError> {
     let p_nb_comp = p_data.len();
-    let l_nb_mat_coeff = p_nb_comp * p_nb_comp;
     let l_multiplicator: u32 = 1 << 13;
 
     if p_nb_comp == 0 {
         Err(MctError::NoComponents)
     } else {
-        debug_assert!(p_coding_data.len() >= l_nb_mat_coeff);
-        for component in p_data.iter() {
-            debug_assert!(component.len() >= n);
+        let l_nb_mat_coeff = p_nb_comp
+            .checked_mul(p_nb_comp)
+            .ok_or(MctError::InvalidSize)?;
+        if p_coding_data.len() < l_nb_mat_coeff || p_data.iter().any(|c| c.len() < n) {
+            return Err(MctError::InvalidSize);
         }
 
         let mut l_current_data = vec![0i32; p_nb_comp];
@@ -168,11 +181,12 @@ pub fn opj_mct_encode_custom(
                 let mut transformed_value = 0i32;
                 let mut k = 0usize;
                 while k < p_nb_comp {
+                    // C `opj_int_fix_mul`: the range assert is debug-only there and
+                    // the result is truncated to 32 bits in release builds. The
+                    // product of two i32 plus 4096 always fits in i64.
                     let temp = i64::from(l_current_matrix[j * p_nb_comp + k])
                         * i64::from(l_current_data[k])
                         + 4096;
-                    assert!((temp >> 13) <= i64::from(i32::MAX));
-                    assert!((temp >> 13) >= i64::from(i32::MIN));
                     transformed_value = transformed_value.wrapping_add((temp >> 13) as i32);
                     k += 1;
                 }
@@ -197,9 +211,11 @@ pub fn opj_mct_decode_custom(
     if p_nb_comp == 0 {
         Err(MctError::NoComponents)
     } else {
-        debug_assert!(p_decoding_data.len() >= p_nb_comp * p_nb_comp);
-        for component in p_data.iter() {
-            debug_assert!(component.len() >= n);
+        let l_nb_mat_coeff = p_nb_comp
+            .checked_mul(p_nb_comp)
+            .ok_or(MctError::InvalidSize)?;
+        if p_decoding_data.len() < l_nb_mat_coeff || p_data.iter().any(|c| c.len() < n) {
+            return Err(MctError::InvalidSize);
         }
 
         let mut l_current_data = vec![0.0f32; p_nb_comp];
@@ -231,8 +247,14 @@ pub fn opj_mct_decode_custom(
 
 /// Original C function: `opj_calculate_norms` (openjpeg/src/lib/openjp2/mct.c:444).
 pub fn opj_calculate_norms(p_norms: &mut [f64], p_nb_comps: u32, p_matrix: &[f32]) {
-    debug_assert!(p_norms.len() >= p_nb_comps as usize);
-    debug_assert!(p_matrix.len() >= p_nb_comps as usize * p_nb_comps as usize);
+    // Never index past either buffer (release builds skip the debug_asserts).
+    if p_norms.len() < p_nb_comps as usize
+        || (p_nb_comps as usize)
+            .checked_mul(p_nb_comps as usize)
+            .is_none_or(|n| p_matrix.len() < n)
+    {
+        return;
+    }
     let mut i = 0usize;
     while i < p_nb_comps as usize {
         p_norms[i] = 0.0;
@@ -253,6 +275,54 @@ pub fn opj_calculate_norms(p_norms: &mut [f64], p_nb_comps: u32, p_matrix: &[f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unequal_plane_lengths_are_truncated_not_ub() {
+        let mut c0 = vec![10i32; 9];
+        let mut c1 = vec![20i32; 5];
+        let mut c2 = vec![30i32; 7];
+        opj_mct_decode(&mut c0, &mut c1, &mut c2);
+        assert_eq!(&c0[5..], &[10; 4]);
+        assert_eq!(&c2[5..], &[30; 2]);
+        let mut f0 = vec![1.0f32; 3];
+        let mut f1 = vec![1.0f32; 8];
+        let mut f2 = vec![1.0f32; 8];
+        opj_mct_encode_real(&mut f0, &mut f1, &mut f2);
+        assert_eq!(&f1[3..], &[1.0; 5]);
+    }
+
+    #[test]
+    fn custom_mct_validates_sizes() {
+        let m = [1.0f32; 9];
+        let mut a = vec![1.0f32; 4];
+        let mut b = vec![1.0f32; 4];
+        let mut c = vec![1.0f32; 3];
+        {
+            let mut d: Vec<&mut [f32]> = vec![&mut a, &mut b, &mut c];
+            assert_eq!(opj_mct_decode_custom(&m, &mut d, 4), Err(MctError::InvalidSize));
+            assert_eq!(opj_mct_decode_custom(&m[..8], &mut d, 3), Err(MctError::InvalidSize));
+            assert_eq!(opj_mct_decode_custom(&m, &mut d, 3), Ok(()));
+        }
+        assert_eq!(a[0], 3.0);
+        let mut d: Vec<&mut [f32]> = Vec::new();
+        assert_eq!(opj_mct_decode_custom(&m, &mut d, 3), Err(MctError::NoComponents));
+
+        // Encode: extreme values must not panic (C truncates in release).
+        let big = [1.0e6f32; 4];
+        let mut x = vec![i32::MAX; 2];
+        let mut y = vec![i32::MIN; 2];
+        let mut e: Vec<&mut [i32]> = vec![&mut x, &mut y];
+        assert_eq!(opj_mct_encode_custom(&big, &mut e, 2), Ok(()));
+        assert_eq!(opj_mct_encode_custom(&big, &mut e, 3), Err(MctError::InvalidSize));
+    }
+
+    #[test]
+    fn calculate_norms_short_buffers_do_not_panic() {
+        let mut norms = [0.0f64; 2];
+        opj_calculate_norms(&mut norms, 3, &[1.0; 9]);
+        opj_calculate_norms(&mut norms, 2, &[3.0, 0.0, 4.0, 0.0]);
+        assert_eq!(norms, [5.0, 0.0]);
+    }
 
     /// A cheap deterministic pseudo-random sequence (no rand dependency).
     fn lcg(seed: &mut u32) -> i32 {
