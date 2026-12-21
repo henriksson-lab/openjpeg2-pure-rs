@@ -193,6 +193,11 @@ impl T2<'_> {
                 }
             }
         } else {
+            // Packets of earlier progressions are already in the codestream
+            // (see `opj_pi_mark_poc_included`).
+            for prev in 0..p_pino {
+                pi::opj_pi_mark_poc_included(&mut l_pi, l_cp, p_tile_no, prev);
+            }
             pi::opj_pi_create_encode(
                 &mut l_pi[..],
                 l_cp,
@@ -1674,8 +1679,20 @@ mod tests {
         let cblk = &tile.comps[0].resolutions_storage[0].bands[0].precincts_storage[0]
             .cblks_dec_storage[0];
         assert_eq!(cblk.numsegs, 2);
-        assert_eq!((cblk.segs_storage[0].len, cblk.segs_storage[0].real_num_passes), (5, 1));
-        assert_eq!((cblk.segs_storage[1].len, cblk.segs_storage[1].real_num_passes), (6, 2));
+        assert_eq!(
+            (
+                cblk.segs_storage[0].len,
+                cblk.segs_storage[0].real_num_passes
+            ),
+            (5, 1)
+        );
+        assert_eq!(
+            (
+                cblk.segs_storage[1].len,
+                cblk.segs_storage[1].real_num_passes
+            ),
+            (6, 2)
+        );
         assert_eq!(cblk.numchunks, 2);
     }
 

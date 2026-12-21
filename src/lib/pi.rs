@@ -937,7 +937,103 @@ pub fn opj_pi_share_include(pis: &mut [PiIterator<'_>], pino: usize) {
     }
 }
 
+/// Number of precinct-position windows `opj_pi_create_encode` walks for a
+/// position-driven progression (RPCL, PCRL, CPRL): `[tx_s, tx_e)` cut at
+/// multiples of `dx`, times the same for y.
+fn opj_pi_position_windows(tx0: u32, tx1: u32, ty0: u32, ty1: u32, dx: u32, dy: u32) -> u32 {
+    let count = |a: u32, b: u32, d: u32| {
+        let d = d.max(1);
+        if b > a {
+            (b - 1) / d - a / d + 1
+        } else {
+            1
+        }
+    };
+    count(tx0, tx1, dx).saturating_mul(count(ty0, ty1, dy))
+}
+
+/// `prc_e` for one progression: the precinct count bound used by the
+/// tile-part split (`opj_j2k_get_num_tp`) and by LRCP/RLCP tile-part
+/// iteration.
+///
+/// For position-driven progressions the 'P' level of a tile-part split walks
+/// spatial windows of the minimal precinct step, not precinct indices. C
+/// still multiplies the tile-part count by the tile's maximal precinct count,
+/// so when there are more windows than that (per-resolution precinct sizes)
+/// the last windows / resolutions are never written: packets are dropped and
+/// "lossless" output is lossy or undecodable; with fewer windows C pads with
+/// tile-parts that repeat the last window's packets. The window count is the
+/// exact number of tile-parts the 'P' level needs.
+fn opj_pi_prc_e(
+    prg: openjpeg::opj_prog_order,
+    max_prec: u32,
+    tx0: u32,
+    tx1: u32,
+    ty0: u32,
+    ty1: u32,
+    dx: u32,
+    dy: u32,
+) -> u32 {
+    match prg {
+        Rpcl | Pcrl | Cprl => opj_pi_position_windows(tx0, tx1, ty0, ty1, dx, dy),
+        _ => max_prec,
+    }
+}
+
+/// Marks every packet of progression `pino` as included in the tile's shared
+/// include table, without producing packets.
+///
+/// The encoder builds a fresh packet iterator (and include table) for every
+/// tile-part it writes, while the decoder walks all progressions of a tile
+/// with one include table, skipping packets an earlier progression already
+/// delivered. Before writing progression `p`, t2 replays progressions
+/// `0..p` with this so that overlapping progressions do not write a packet
+/// twice (C does, which desynchronises the decoder). Progressions that do
+/// not overlap are unaffected.
+pub fn opj_pi_mark_poc_included(
+    pis: &mut [PiIterator<'_>],
+    cp: &j2k::opj_cp,
+    tileno: u32,
+    pino: u32,
+) {
+    let Some(tcp) = cp
+        .tcps_storage
+        .get(tileno as usize)
+        .and_then(|tcps| tcps.pocs.get(pino as usize))
+    else {
+        return;
+    };
+    if pino as usize >= pis.len() {
+        return;
+    }
+    opj_pi_share_include(pis, pino as usize);
+    let pi = &mut pis[pino as usize];
+    pi.first = true;
+    pi.poc.prg = tcp.prg;
+    pi.poc.resno0 = tcp.res_s;
+    pi.poc.resno1 = tcp.res_e;
+    pi.poc.compno0 = tcp.comp_s;
+    pi.poc.compno1 = tcp.comp_e;
+    pi.poc.layno0 = tcp.lay_s;
+    pi.poc.layno1 = tcp.lay_e;
+    pi.poc.precno0 = tcp.prc_s;
+    pi.poc.precno1 = tcp.prc_e;
+    pi.poc.tx0 = tcp.tx_s;
+    pi.poc.ty0 = tcp.ty_s;
+    pi.poc.tx1 = tcp.tx_e;
+    pi.poc.ty1 = tcp.ty_e;
+    let tp_on = core::mem::replace(&mut pi.tp_on, 0);
+    while pi.next() {}
+    pi.tp_on = tp_on;
+}
+
 /// Original C function: `opj_pi_update_encode_poc_and_final` (openjpeg/src/lib/openjp2/pi.c:1081).
+///
+/// Unlike C, every progression's layer range starts at 0 (ISO 15444-1 POC
+/// semantics: a progression covers layers `0..LYEpoc`, packets already sent
+/// are skipped, which is also how the decoder walks it). C sets
+/// `lay_s = lay_e` (an empty range) when a later POC raises the end layer,
+/// so those packets were never written.
 pub fn opj_pi_update_encode_poc_and_final(
     p_cp: &mut j2k::opj_cp,
     p_tileno: u32,
@@ -962,7 +1058,9 @@ pub fn opj_pi_update_encode_poc_and_final(
         poc.lay_s = 0;
         poc.prg = poc.prg1;
         poc.prc_s = 0;
-        poc.prc_e = p_max_prec;
+        poc.prc_e = opj_pi_prc_e(
+            poc.prg, p_max_prec, p_tx0, p_tx1, p_ty0, p_ty1, p_dx_min, p_dy_min,
+        );
         poc.tx_s = p_tx0;
         poc.tx_e = p_tx1;
         poc.ty_s = p_ty0;
@@ -971,7 +1069,6 @@ pub fn opj_pi_update_encode_poc_and_final(
         poc.dy = p_dy_min;
     }
     for pino in 1..l_poc_bound {
-        let prev_lay_e = l_tcp.pocs[pino - 1].lay_e;
         let poc = &mut l_tcp.pocs[pino];
         poc.comp_s = poc.compno0;
         poc.comp_e = poc.compno1;
@@ -980,8 +1077,10 @@ pub fn opj_pi_update_encode_poc_and_final(
         poc.lay_e = poc.layno1;
         poc.prg = poc.prg1;
         poc.prc_s = 0;
-        poc.lay_s = if poc.lay_e > prev_lay_e { poc.lay_e } else { 0 };
-        poc.prc_e = p_max_prec;
+        poc.lay_s = 0;
+        poc.prc_e = opj_pi_prc_e(
+            poc.prg, p_max_prec, p_tx0, p_tx1, p_ty0, p_ty1, p_dx_min, p_dy_min,
+        );
         poc.tx_s = p_tx0;
         poc.tx_e = p_tx1;
         poc.ty_s = p_ty0;
@@ -1019,7 +1118,9 @@ pub fn opj_pi_update_encode_not_poc(
         poc.lay_e = l_numlayers;
         poc.prg = l_prg;
         poc.prc_s = 0;
-        poc.prc_e = p_max_prec;
+        poc.prc_e = opj_pi_prc_e(
+            l_prg, p_max_prec, p_tx0, p_tx1, p_ty0, p_ty1, p_dx_min, p_dy_min,
+        );
         poc.tx_s = p_tx0;
         poc.tx_e = p_tx1;
         poc.ty_s = p_ty0;
@@ -1176,8 +1277,11 @@ pub fn opj_pi_initialise_encode<'a>(
     let numcomps = p_image.numcomps;
     let (mut l_pi, encoding) =
         opj_pi_build(p_image, p_cp, p_tile_no, |tcp| tcp.numlayers, manager)?;
-    l_pi[0].tp_on = p_cp.m_specific_param.m_enc.m_tp_on as u8;
+    // C enables tile-part mode only in the first iterator, so the
+    // iterators of later progressions ignored the tile-part's window /
+    // precinct range and wrote all of it in every tile-part.
     for pi in l_pi.iter_mut() {
+        pi.tp_on = p_cp.m_specific_param.m_enc.m_tp_on as u8;
         pi.dx = encoding.dx_min;
         pi.dy = encoding.dy_min;
     }
@@ -1229,6 +1333,59 @@ fn opj_pi_step_down(v: u32, d: u32) -> u32 {
     v.wrapping_sub(d).wrapping_sub(v % d.max(1))
 }
 
+/// Start of the position window ending at `end` (C: `end - d - end % d`),
+/// clamped to the tile origin `start`.
+#[inline]
+fn opj_pi_window_start(end: u32, d: u32, start: u32) -> u32 {
+    let v = opj_pi_step_down(end, d);
+    if v < start || v > end {
+        start
+    } else {
+        v
+    }
+}
+
+/// Number of tile-parts the split of progression `tcp` at `tppos` steps
+/// through: the product of the range lengths of its first `tppos + 1`
+/// levels, in its own order `prog`.
+fn opj_pi_tp_split_needed(tcp: &openjpeg::opj_poc, prog: &[u8], tppos: i32) -> u64 {
+    let mut n = 1u64;
+    for &c in prog.iter().take((tppos.max(-1) + 1) as usize) {
+        let len = match c {
+            b'C' => tcp.comp_e.saturating_sub(tcp.comp_s),
+            b'R' => tcp.res_e.saturating_sub(tcp.res_s),
+            b'P' => tcp.prc_e.saturating_sub(tcp.prc_s),
+            b'L' => tcp.lay_e.saturating_sub(tcp.lay_s),
+            _ => 1,
+        };
+        n = n.saturating_mul(u64::from(len));
+    }
+    n
+}
+
+/// Number of tile-parts `opj_j2k_get_num_tp` writes for progression `tcp`:
+/// the product of the range ends of the first `tppos + 1` levels of the
+/// tile's main progression `main_prg`.
+fn opj_pi_tp_split_given(
+    tcp: &openjpeg::opj_poc,
+    main_prg: openjpeg::opj_prog_order,
+    tppos: i32,
+) -> u64 {
+    let main = j2k::opj_j2k_convert_progression_order(main_prg).as_bytes();
+    let mut n = 1u64;
+    for &c in main.iter().take((tppos.max(-1) + 1) as usize) {
+        let end = match c {
+            b'C' => tcp.comp_e,
+            b'R' => tcp.res_e,
+            b'P' => tcp.prc_e,
+            b'L' => tcp.lay_e,
+            _ => 1,
+        };
+        n = n.saturating_mul(u64::from(end));
+    }
+    n
+}
+
 /// Original C function: `opj_pi_create_encode` (openjpeg/src/lib/openjp2/pi.c:1796).
 ///
 /// Works on a copy of the progression record `cp.tcps[tileno].pocs[pino]`
@@ -1260,6 +1417,9 @@ pub fn opj_pi_create_encode(
     let prog_at = |i: i32| prog.get(i as usize).copied().unwrap_or(0);
     let mut incr_top = 1;
     let mut reset_x: u32;
+    // Set when the tile-part asks for a step past the last one at every
+    // level (see below).
+    let mut exhausted = false;
     current_pi.first = true;
     current_pi.poc.prg = tcp.prg;
 
@@ -1274,6 +1434,31 @@ pub fn opj_pi_create_encode(
         current_pi.poc.compno1 = tcp.comp_e;
         current_pi.poc.layno0 = tcp.lay_s;
         current_pi.poc.layno1 = tcp.lay_e;
+        current_pi.poc.precno0 = tcp.prc_s;
+        current_pi.poc.precno1 = tcp.prc_e;
+        current_pi.poc.tx0 = tcp.tx_s;
+        current_pi.poc.ty0 = tcp.ty_s;
+        current_pi.poc.tx1 = tcp.tx_e;
+        current_pi.poc.ty1 = tcp.ty_e;
+        return;
+    }
+
+    // `opj_j2k_get_num_tp` sizes the tile-part split with the tile's main
+    // progression (and the range ends), while the split below steps the
+    // levels of this progression's own order. When a POC uses another order
+    // and needs more tile-parts than it was given, C silently drops the
+    // packets of the missing tile-parts (or fails with "accessing precno").
+    // Then put the whole progression in its first tile-part and leave the
+    // others empty.
+    if opj_pi_tp_split_needed(&tcp, prog, tppos)
+        > opj_pi_tp_split_given(&tcp, cp.tcps_storage[tileno as usize].prg, tppos)
+    {
+        current_pi.poc.resno0 = tcp.res_s;
+        current_pi.poc.resno1 = tcp.res_e;
+        current_pi.poc.compno0 = tcp.comp_s;
+        current_pi.poc.compno1 = tcp.comp_e;
+        current_pi.poc.layno0 = tcp.lay_s;
+        current_pi.poc.layno1 = if tpnum == 0 { tcp.lay_e } else { tcp.lay_s };
         current_pi.poc.precno0 = tcp.prc_s;
         current_pi.poc.precno1 = tcp.prc_e;
         current_pi.poc.tx0 = tcp.tx_s;
@@ -1381,9 +1566,15 @@ pub fn opj_pi_create_encode(
                         current_pi.poc.precno1 = tcp.prc_t;
                     }
                     _ => {
-                        current_pi.poc.tx0 = opj_pi_step_down(tcp.tx0_t, tcp.dx);
+                        // The current window ends at tx0_t; it starts one
+                        // step before, but never before the tile (C: no
+                        // clamp, so the first window of a tile whose origin
+                        // is not on the step grid started outside the tile,
+                        // where the precinct at the tile origin is not found
+                        // or its index wraps: "accessing precno=4294967295").
+                        current_pi.poc.tx0 = opj_pi_window_start(tcp.tx0_t, tcp.dx, tcp.tx_s);
                         current_pi.poc.tx1 = tcp.tx0_t;
-                        current_pi.poc.ty0 = opj_pi_step_down(tcp.ty0_t, tcp.dy);
+                        current_pi.poc.ty0 = opj_pi_window_start(tcp.ty0_t, tcp.dy, tcp.ty_s);
                         current_pi.poc.ty1 = tcp.ty0_t;
                     }
                 },
@@ -1401,6 +1592,7 @@ pub fn opj_pi_create_encode(
                                 incr_top = 1;
                             } else {
                                 incr_top = 0;
+                                exhausted = true;
                             }
                         } else {
                             current_pi.poc.resno0 = tcp.res_t;
@@ -1419,6 +1611,7 @@ pub fn opj_pi_create_encode(
                                 incr_top = 1;
                             } else {
                                 incr_top = 0;
+                                exhausted = true;
                             }
                         } else {
                             current_pi.poc.compno0 = tcp.comp_t;
@@ -1437,6 +1630,7 @@ pub fn opj_pi_create_encode(
                                 incr_top = 1;
                             } else {
                                 incr_top = 0;
+                                exhausted = true;
                             }
                         } else {
                             current_pi.poc.layno0 = tcp.lay_t;
@@ -1456,6 +1650,7 @@ pub fn opj_pi_create_encode(
                                     incr_top = 1;
                                 } else {
                                     incr_top = 0;
+                                    exhausted = true;
                                 }
                             } else {
                                 current_pi.poc.precno0 = tcp.prc_t;
@@ -1476,6 +1671,7 @@ pub fn opj_pi_create_encode(
                                         reset_x = 1;
                                     } else {
                                         incr_top = 0;
+                                        exhausted = true;
                                         reset_x = 0;
                                     }
                                 } else {
@@ -1504,6 +1700,13 @@ pub fn opj_pi_create_encode(
             }
             i -= 1;
         }
+    }
+    if exhausted {
+        // Every level is at its end: this tile-part has nothing left to
+        // carry. C re-runs the last tuple here, writing its packets a second
+        // time (harmless only at the very end of a tile; between two
+        // progressions it desynchronises the decoder). Emit no packets.
+        current_pi.poc.layno1 = current_pi.poc.layno0;
     }
     cp.tcps_storage[tileno as usize].pocs[pino as usize] = tcp;
 }
@@ -1763,5 +1966,228 @@ mod tests {
         assert!(!opj_pi_check_next_level(-1, &poc, b"LRCP"));
         // Unknown progression ("") must not index out of bounds.
         assert!(!opj_pi_check_next_level(3, &poc, b""));
+    }
+
+    #[test]
+    fn position_windows_and_prc_e() {
+        // [0, 40) x [0, 40) cut every 32 x 16: 2 x 3 windows.
+        assert_eq!(opj_pi_position_windows(0, 40, 0, 40, 32, 16), 6);
+        // Unaligned origin: [20, 70) at step 32 -> [20,32) [32,64) [64,70).
+        assert_eq!(opj_pi_position_windows(20, 70, 0, 1, 32, 32), 3);
+        assert_eq!(opj_pi_position_windows(5, 5, 0, 0, 0, 0), 1);
+        // Position progressions need one tile-part per window; LRCP/RLCP
+        // keep the precinct count.
+        assert_eq!(opj_pi_prc_e(Rpcl, 4, 0, 40, 0, 40, 32, 16), 6);
+        assert_eq!(opj_pi_prc_e(Cprl, 9, 0, 40, 0, 40, 32, 16), 6);
+        assert_eq!(opj_pi_prc_e(Lrcp, 4, 0, 40, 0, 40, 32, 16), 4);
+        // Window start never precedes the tile origin.
+        assert_eq!(opj_pi_window_start(32, 32, 20), 20);
+        assert_eq!(opj_pi_window_start(64, 32, 20), 32);
+    }
+
+    #[test]
+    fn later_poc_layer_range_starts_at_zero() {
+        let mut cp = j2k::opj_cp {
+            tcps_storage: vec![j2k::opj_tcp::default()],
+            ..Default::default()
+        };
+        let tcp = &mut cp.tcps_storage[0];
+        tcp.numpocs = 1;
+        tcp.pocs[0].layno1 = 1;
+        tcp.pocs[1].layno1 = 2;
+        opj_pi_update_encode_poc_and_final(&mut cp, 0, 0, 8, 0, 8, 1, 1, 8, 8);
+        let pocs = &cp.tcps_storage[0].pocs;
+        assert_eq!((pocs[1].lay_s, pocs[1].lay_e), (0, 2));
+    }
+
+    /// Encodes `w x h` noise losslessly through the internal encoder API
+    /// with `setup` applied to the parameters, and checks the public decoder
+    /// returns the samples.
+    fn encode_roundtrip(
+        w: u32,
+        h: u32,
+        setup: impl FnOnce(&mut openjpeg::opj_cparameters),
+    ) -> usize {
+        use super::super::image as image_mod;
+        let mut p = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut p);
+        setup(&mut p);
+        let parm = openjpeg::opj_image_comptparm {
+            dx: 1,
+            dy: 1,
+            w,
+            h,
+            prec: 8,
+            ..Default::default()
+        };
+        let mut im = image_mod::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
+        im.x1 = w;
+        im.y1 = h;
+        let mut seed = 12345u32;
+        let mut samples = vec![];
+        for v in im.comps_storage[0].data_storage.iter_mut() {
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+            *v = ((seed >> 16) & 0xff) as i32;
+            samples.push(*v);
+        }
+        let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
+        openjpeg::opj_setup_encoder(&mut codec, &mut p, &im).unwrap();
+        let mut out = std::io::Cursor::new(Vec::<u8>::new());
+        openjpeg::opj_start_compress(&mut codec, &mut im, &mut out).unwrap();
+        openjpeg::opj_encode(&mut codec, &mut out).unwrap();
+        openjpeg::opj_end_compress(&mut codec, &mut out).unwrap();
+        let out = out.into_inner();
+        let decoded = crate::Decoder::new().decode(&out).unwrap();
+        assert_eq!(decoded.components[0].data, samples);
+        out.len()
+    }
+
+    /// RPCL tile-parts split per component with per-resolution precincts:
+    /// 6 position windows but only 4 precincts at most, so C wrote 12 of the
+    /// 18 tile-parts and dropped resolution 2.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn rpcl_tile_parts_with_precincts_are_lossless() {
+        encode_roundtrip(40, 40, |p| {
+            p.numresolution = 3;
+            p.prog_order = Rpcl;
+            p.csty |= 1;
+            p.res_spec = 3;
+            p.prcw_init[..3].copy_from_slice(&[64, 128, 8]);
+            p.prch_init[..3].copy_from_slice(&[64, 8, 8]);
+            p.tp_on = 1;
+            p.tp_flag = b'C' as i8;
+        });
+    }
+
+    /// A second POC raising the end layer: C gave it an empty layer range.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn poc_raising_end_layer_is_lossless() {
+        encode_roundtrip(16, 16, |p| {
+            p.numresolution = 2;
+            p.tcp_numlayers = 2;
+            p.tcp_rates[..2].copy_from_slice(&[20.0, 0.0]);
+            p.cp_disto_alloc = true;
+            for (i, layno1) in [1u32, 2].into_iter().enumerate() {
+                let q = &mut p.poc[i];
+                q.tile = 1;
+                q.resno1 = 2;
+                q.compno1 = 1;
+                q.layno1 = layno1;
+                q.prg1 = Lrcp;
+            }
+            p.numpocs = 2;
+        });
+    }
+
+    /// CPRL tile-parts per layer on a tile whose origin (20) is not on the
+    /// precinct-step grid (16): C's windows started at 16, outside the tile,
+    /// where the resolution-1 precinct (step 32) at the tile origin is never
+    /// found.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn cprl_layer_tile_parts_on_unaligned_tile_are_lossless() {
+        encode_roundtrip(40, 24, |p| {
+            p.numresolution = 3;
+            p.prog_order = Cprl;
+            p.tile_size_on = true;
+            p.cp_tdx = 20;
+            p.cp_tdy = 24;
+            p.csty |= 1;
+            p.res_spec = 3;
+            p.prcw_init[..3].copy_from_slice(&[16, 16, 16]);
+            p.prch_init[..3].copy_from_slice(&[16, 16, 16]);
+            p.tp_on = 1;
+            p.tp_flag = b'L' as i8;
+        });
+    }
+
+    /// Tile-parts per component (split sized with the main RLCP order) with
+    /// a CPRL POC that has two precinct windows per resolution: C's split
+    /// stepped C, P, R through only the R x L x C = 3 tile-parts it was
+    /// given and failed ("accessing precno"); the POC now goes in one
+    /// tile-part.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn poc_with_other_order_and_tile_parts_is_lossless() {
+        encode_roundtrip(16, 32, |p| {
+            p.numresolution = 3;
+            p.prog_order = Rlcp;
+            p.csty |= 1;
+            p.res_spec = 3;
+            p.prcw_init[..3].copy_from_slice(&[16, 16, 16]);
+            p.prch_init[..3].copy_from_slice(&[16, 16, 16]);
+            for (i, (resno1, prg1)) in [(1u32, Rlcp), (3, Cprl)].into_iter().enumerate() {
+                let q = &mut p.poc[i];
+                q.tile = 1;
+                q.resno1 = resno1;
+                q.compno1 = 1;
+                q.layno1 = 1;
+                q.prg1 = prg1;
+            }
+            p.numpocs = 2;
+            p.tp_on = 1;
+            p.tp_flag = b'C' as i8;
+        });
+    }
+
+    /// RPCL tile-parts per position window with two RPCL progressions and
+    /// 16x16 precincts (two windows): C left tile-part mode off in the
+    /// iterator of the second progression, so each of its tile-parts wrote
+    /// the packets of every window again (decodable, as the duplicates
+    /// follow the complete progression, but bloated).
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn later_poc_tile_parts_split_its_packets() {
+        let setup = |p: &mut openjpeg::opj_cparameters| {
+            p.numresolution = 2;
+            p.prog_order = Rpcl;
+            p.csty |= 1;
+            p.res_spec = 2;
+            p.prcw_init[..2].copy_from_slice(&[16, 16]);
+            p.prch_init[..2].copy_from_slice(&[16, 16]);
+            for (i, resno1) in [1u32, 2].into_iter().enumerate() {
+                let q = &mut p.poc[i];
+                q.tile = 1;
+                q.resno1 = resno1;
+                q.compno1 = 1;
+                q.layno1 = 1;
+                q.prg1 = Rpcl;
+            }
+            p.numpocs = 2;
+        };
+        let whole = encode_roundtrip(16, 32, setup);
+        let split = encode_roundtrip(16, 32, |p| {
+            setup(p);
+            p.tp_on = 1;
+            p.tp_flag = b'P' as i8;
+        });
+        // 2 + 4 tile-parts instead of 1 + 1: four more SOT + SOD (14 bytes).
+        assert_eq!(split, whole + 4 * 14);
+    }
+
+    /// LRCP tile-parts per resolution with a first POC over resolution 1
+    /// only: the split hands it 2 tile-parts for 1 resolution. C re-ran the
+    /// last step for the spare tile-part, writing the resolution-1 packet a
+    /// second time where the decoder expects the next progression.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn spare_tile_part_is_empty() {
+        encode_roundtrip(16, 16, |p| {
+            p.numresolution = 2;
+            for (i, resno0) in [1u32, 0].into_iter().enumerate() {
+                let q = &mut p.poc[i];
+                q.tile = 1;
+                q.resno0 = resno0;
+                q.resno1 = 2;
+                q.compno1 = 1;
+                q.layno1 = 1;
+                q.prg1 = Lrcp;
+            }
+            p.numpocs = 2;
+            p.tp_on = 1;
+            p.tp_flag = b'R' as i8;
+        });
     }
 }
