@@ -2432,6 +2432,14 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
             }
         }
 
+        // A zero-area code-block (an empty band or precinct projection, e.g.
+        // a high-pass band with no rows) has nothing to copy out, and its
+        // offset can lie past the end of the tile buffer: computing that
+        // pointer (as the C code does) would already be out of bounds.
+        if cblk_w == 0 || cblk_h == 0 {
+            return;
+        }
+
         debug_assert!(!(*cblk).decoded_data.is_null() || !(*tilec).data.is_null());
 
         if !(*cblk).decoded_data.is_null() {
@@ -2944,8 +2952,14 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
         }
 
         let cblk_w = t1.w;
-        let cblk_h = t1.h;
-        let tiledp = (*tilec).data.add(
+        // A zero-area code-block (empty band / precinct projection) has
+        // nothing to copy in (`encode_cblk` below still records zero passes),
+        // and its offset can lie past the end of the tile buffer: make the
+        // copy loops empty and only form the pointer with wrapping arithmetic
+        // (it is dereferenced only for a non-empty block, where it is in
+        // bounds).
+        let cblk_h = if cblk_w == 0 { 0 } else { t1.h };
+        let tiledp = (*tilec).data.wrapping_add(
             (y as usize)
                 .wrapping_mul(tile_w as usize)
                 .wrapping_add(x as usize),
@@ -4181,6 +4195,37 @@ mod encode_buffer_tests {
                     })
                     .collect();
                 assert_eq!(encode(w, h, &vals, sty, false), encode(w, h, &vals, sty, true));
+            }
+        }
+    }
+}
+
+/// Zero-area code-blocks: a 4x1 image at `y0 = 2` with two resolution levels
+/// has row-less HL / HH bands at resolution 1, each holding one zero-height
+/// code-block whose tile offset (row 1 of a one-row tile buffer) lies past
+/// the buffer. Under Miri the copy-in / copy-out pointer arithmetic for those
+/// blocks must stay in bounds.
+#[cfg(test)]
+mod empty_cblk_tests {
+    use crate::api::{ColorSpace, Decoder, Encoder, Image, ImageComponent};
+
+    #[test]
+    fn zero_height_band_codeblocks_roundtrip() {
+        let data = vec![10, 200, 30, 77];
+        let comp = ImageComponent::new(4, 1, 8, false, data.clone()).unwrap();
+        let image = Image::new(4, 1, ColorSpace::Greyscale, vec![comp])
+            .unwrap()
+            .with_origin(0, 2);
+        for irreversible in [false, true] {
+            let cs = Encoder::new()
+                .resolutions(2)
+                .tile_size(4, 4)
+                .irreversible(irreversible)
+                .encode(&image)
+                .unwrap();
+            let out = Decoder::new().decode(&cs).unwrap();
+            if !irreversible {
+                assert_eq!(out.components[0].data, data);
             }
         }
     }
