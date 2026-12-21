@@ -10,6 +10,8 @@ use std::ptr::NonNull;
 // Translation scaffold for OpenJPEG core module `tcd`.
 
 const OPJ_J2K_DEFAULT_NB_SEGS: u32 = 10;
+/// Maximum number of resolution levels (C `OPJ_J2K_MAXRLVLS`).
+const OPJ_J2K_MAXRLVLS: usize = 33;
 const J2K_CCP_CBLKSTY_PTERM: u32 = 0x10;
 const OPJ_PROFILE_CINEMA_2K: u16 = 0x0003;
 const OPJ_PROFILE_CINEMA_S4K: u16 = 0x0006;
@@ -32,6 +34,14 @@ pub enum TcdError {
     T1DecodeFailed,
     T2DecodeFailed,
     T2EncodeFailed,
+    /// Tile number out of range for the coding parameters.
+    InvalidTileNumber,
+    /// Component index/count inconsistent with the image.
+    InvalidComponent,
+    /// A tile-component buffer is missing or smaller than its geometry needs.
+    InconsistentTileData,
+    /// Allocation of tile data failed.
+    OutOfMemory,
 }
 
 /// One coding pass emitted for an encoded code-block.
@@ -455,13 +465,23 @@ impl opj_tcd {
             let tcd_tile = (*self.tcd_image).tiles;
             let tcd_tcp = self.tcp;
             let cp = self.cp;
-            let matrice_ptr = (*cp).m_specific_param.m_enc.m_matrice as *const i32;
+            // Bounds-checked view of the fixed-allocation matrix (`m_matrice`
+            // caches `m_matrice_storage`'s pointer).
+            let matrice_src: &[i32] = &(*cp).m_specific_param.m_enc.m_matrice_storage;
+            // The local table below is [100 layers][33 resolutions][3 bands];
+            // j2k enforces these limits, but never index past them.
+            if (*tcd_tcp).numlayers > 100 || layno >= 100 {
+                return;
+            }
 
             let mut compno = 0;
             while compno < (*tcd_tile).numcomps {
                 let tilec = (*tcd_tile).comps.as_mut_ptr().add(compno as usize);
                 let img_comp = (*self.image).comps_storage.as_ptr().add(compno as usize);
                 let mut matrice = [[[0i32; 3]; 33]; 100];
+                if (*tilec).numresolutions as usize > OPJ_J2K_MAXRLVLS {
+                    return;
+                }
 
                 let mut i = 0;
                 while i < (*tcd_tcp).numlayers {
@@ -471,7 +491,8 @@ impl opj_tcd {
                         while k < 3 {
                             let idx = (i * (*tilec).numresolutions * 3 + j * 3 + k) as usize;
                             matrice[i as usize][j as usize][k as usize] =
-                                ((*matrice_ptr.add(idx) as f32) * ((*img_comp).prec as f32 / 16.0))
+                                ((matrice_src.get(idx).copied().unwrap_or(0) as f32)
+                                    * ((*img_comp).prec as f32 / 16.0))
                                     as i32;
                             k += 1;
                         }
@@ -913,11 +934,40 @@ impl opj_tcd {
     }
 }
 
+/// Reserves room for `len` elements in `v` (fallibly) and grows it to at least
+/// `len` default elements. Sizes come from untrusted header values, so an
+/// allocation failure must become a decode error rather than an abort.
+fn try_grow<T: Clone + Default>(v: &mut Vec<T>, len: usize) -> Result<(), ()> {
+    if v.len() < len {
+        v.try_reserve_exact(len - v.len()).map_err(|_| ())?;
+        v.resize(len, T::default());
+    }
+    Ok(())
+}
+
+/// Allocates a zero-filled `Vec<i32>` of `len` samples, or `None` on failure.
+fn try_zeroed_samples(len: usize) -> Option<Vec<i32>> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).ok()?;
+    v.resize(len, 0);
+    Some(v)
+}
+
 /// Original C function: `opj_alloc_tile_component_data` (openjpeg/src/lib/openjp2/tcd.c:760).
-pub fn opj_alloc_tile_component_data(l_tilec: &mut opj_tcd_tilecomp) {
+///
+/// Returns `false` if the allocation failed (as in C).
+pub fn opj_alloc_tile_component_data(l_tilec: &mut opj_tcd_tilecomp) -> bool {
     if l_tilec.data.is_null() || l_tilec.data_size_needed > l_tilec.data_size {
         let sample_count = l_tilec.data_size_needed / size_of::<i32>();
-        l_tilec.data_storage = vec![0; sample_count];
+        let Some(storage) = try_zeroed_samples(sample_count) else {
+            l_tilec.data_storage = Vec::new();
+            l_tilec.data = ptr::null_mut();
+            l_tilec.data_size = 0;
+            l_tilec.data_size_needed = 0;
+            l_tilec.owns_data = false;
+            return false;
+        };
+        l_tilec.data_storage = storage;
         l_tilec.data = if l_tilec.data_storage.is_empty() {
             ptr::null_mut()
         } else {
@@ -926,6 +976,7 @@ pub fn opj_alloc_tile_component_data(l_tilec: &mut opj_tcd_tilecomp) {
         l_tilec.data_size = l_tilec.data_size_needed;
         l_tilec.owns_data = true;
     }
+    true
 }
 
 impl opj_tcd {
@@ -939,16 +990,41 @@ impl opj_tcd {
     ) -> bool {
         unsafe {
             let l_cp = self.cp;
-            let l_tcp = (*l_cp).tcps.add(p_tile_no as usize);
+            // Validate the indices/array sizes the raw-pointer walk below relies
+            // on (C trusts j2k for these; a mismatch here would be an OOB access).
+            if (*l_cp).tw == 0 || p_tile_no as usize >= (*l_cp).tcps_storage.len() {
+                manager.emit(event::EventKind::Error, "Invalid tile number");
+                return false;
+            }
+            let l_tcp = (*l_cp).tcps_storage.as_mut_ptr().add(p_tile_no as usize);
             let l_tile = (*self.tcd_image).tiles;
-            let mut l_tccp = (*l_tcp).tccps;
+            let numcomps = (*l_tile).numcomps as usize;
+            if (*l_tcp).tccps_storage.len() < numcomps
+                || (*l_tile).comps.len() < numcomps
+                || (*self.image).comps_storage.len() < numcomps
+                || (*self.image).numcomps as usize != numcomps
+            {
+                manager.emit(event::EventKind::Error, "Inconsistent number of components");
+                return false;
+            }
+            let mut l_tccp = (*l_tcp).tccps_storage.as_mut_ptr();
             let mut l_tilec = (*l_tile).comps.as_mut_ptr();
             let l_image = self.image;
             let mut l_image_comp = (*l_image).comps_storage.as_mut_ptr();
             let p = p_tile_no % (*l_cp).tw;
             let q = p_tile_no / (*l_cp).tw;
 
-            let l_tx0 = (*l_cp).tx0 + p * (*l_cp).tdx;
+            // C relies on "can't be greater than l_image->x1 so won't overflow";
+            // check it instead of wrapping/panicking on a bogus SIZ.
+            let (Some(l_tx0), Some(l_ty0)) = (
+                p.checked_mul((*l_cp).tdx)
+                    .and_then(|v| v.checked_add((*l_cp).tx0)),
+                q.checked_mul((*l_cp).tdy)
+                    .and_then(|v| v.checked_add((*l_cp).ty0)),
+            ) else {
+                manager.emit(event::EventKind::Error, "Tile coordinates overflow");
+                return false;
+            };
             (*l_tile).x0 = l_tx0.max((*l_image).x0) as i32;
             (*l_tile).x1 = l_tx0.saturating_add((*l_cp).tdx).min((*l_image).x1) as i32;
             if (*l_tile).x0 < 0 || (*l_tile).x1 <= (*l_tile).x0 {
@@ -959,7 +1035,6 @@ impl opj_tcd {
                 return false;
             }
 
-            let l_ty0 = (*l_cp).ty0 + q * (*l_cp).tdy;
             (*l_tile).y0 = l_ty0.max((*l_image).y0) as i32;
             (*l_tile).y1 = l_ty0.saturating_add((*l_cp).tdy).min((*l_image).y1) as i32;
             if (*l_tile).y0 < 0 || (*l_tile).y1 <= (*l_tile).y0 {
@@ -980,6 +1055,57 @@ impl opj_tcd {
 
             let mut compno = 0;
             while compno < (*l_tile).numcomps {
+                // Defensive checks for values j2k is expected to have validated
+                // (divisors, shift amounts and the fixed-size per-resolution /
+                // per-band tables indexed below).
+                {
+                    let tccp = &*l_tccp;
+                    let numres = tccp.numresolutions as usize;
+                    if (*l_image_comp).dx == 0
+                        || (*l_image_comp).dy == 0
+                        || (*l_image_comp).dx > i32::MAX as u32
+                        || (*l_image_comp).dy > i32::MAX as u32
+                    {
+                        manager.emit(event::EventKind::Error, "Invalid component sub-sampling");
+                        return false;
+                    }
+                    if numres == 0
+                        || numres > OPJ_J2K_MAXRLVLS
+                        || tccp.prcw_storage.len() < numres
+                        || tccp.prch_storage.len() < numres
+                        || tccp.stepsizes_storage.len() < 3 * numres - 2
+                    {
+                        manager.emit(
+                            event::EventKind::Error,
+                            "Invalid number of resolutions for tile component",
+                        );
+                        return false;
+                    }
+                    if tccp.cblkw > 30 || tccp.cblkh > 30 {
+                        manager.emit(event::EventKind::Error, "Invalid code-block size");
+                        return false;
+                    }
+                    for resno in 0..numres {
+                        let (pdx, pdy) = (tccp.prcw_storage[resno], tccp.prch_storage[resno]);
+                        // Precinct exponent 0 is only allowed for the lowest
+                        // resolution (Table A.21); larger than 30 would overflow
+                        // the i32 shifts below.
+                        if pdx > 30 || pdy > 30 || (resno != 0 && (pdx == 0 || pdy == 0)) {
+                            manager.emit(event::EventKind::Error, "Invalid precinct size");
+                            return false;
+                        }
+                    }
+                    if tccp.numresolutions == (*l_cp).m_specific_param.m_dec.m_reduce {
+                        // numresolutions == m_reduce would give
+                        // minimum_num_resolutions == 0 (underflow when indexing
+                        // `minimum_num_resolutions - 1` later).
+                        manager.emit(
+                            event::EventKind::Error,
+                            "Number of resolutions to remove is not lower than the number of resolutions",
+                        );
+                        return false;
+                    }
+                }
                 (*l_image_comp).resno_decoded = 0;
                 (*l_tilec).x0 = ((i64::from((*l_tile).x0) + i64::from((*l_image_comp).dx) - 1)
                     / i64::from((*l_image_comp).dx)) as i32;
@@ -1044,7 +1170,9 @@ impl opj_tcd {
 
                 let mut l_level_no = (*l_tilec).numresolutions;
                 let mut l_res = (*l_tilec).resolutions_storage.as_mut_ptr();
-                let mut l_step_size = (*l_tccp).stepsizes;
+                // Bounds of stepsizes/prcw/prch (>= 3*numres-2 / numres entries)
+                // were validated above.
+                let mut l_step_size = (*l_tccp).stepsizes_storage.as_ptr();
 
                 let mut resno = 0;
                 while resno < (*l_tilec).numresolutions {
@@ -1061,8 +1189,8 @@ impl opj_tcd {
                     (*l_res).y1 =
                         ((i64::from((*l_tilec).y1) + level_scale - 1) >> l_level_no) as i32;
 
-                    let l_pdx = *((*l_tccp).prcw).add(resno as usize);
-                    let l_pdy = *((*l_tccp).prch).add(resno as usize);
+                    let l_pdx = (&(*l_tccp).prcw_storage)[resno as usize];
+                    let l_pdy = (&(*l_tccp).prch_storage)[resno as usize];
                     let l_tl_prc_x_start = ((*l_res).x0 >> l_pdx) << l_pdx;
                     let l_tl_prc_y_start = ((*l_res).y0 >> l_pdy) << l_pdy;
                     let precinct_scale_x = 1i64 << l_pdx;
@@ -1186,9 +1314,15 @@ impl opj_tcd {
                         (*l_band).numbps = (*l_step_size).expn + (*l_tccp).numgbits as i32 - 1;
 
                         if (*l_band).precincts_storage.len() < l_nb_precincts as usize {
-                            (*l_band)
-                                .precincts_storage
-                                .resize(l_nb_precincts as usize, opj_tcd_precinct::default());
+                            if try_grow(&mut (*l_band).precincts_storage, l_nb_precincts as usize)
+                                .is_err()
+                            {
+                                manager.emit(
+                                    event::EventKind::Error,
+                                    "Not enough memory to handle band precints",
+                                );
+                                return false;
+                            }
                             (*l_band).precincts_data_size = ((*l_band).precincts_storage.len())
                                 .wrapping_mul(size_of::<opj_tcd_precinct>())
                                 as u32;
@@ -1227,23 +1361,33 @@ impl opj_tcd {
                                 ((brcblkxend - tlcblkxstart) >> cblkwidthexpn) as u32;
                             (*l_current_precinct).ch =
                                 ((brcblkyend - tlcblkystart) >> cblkheightexpn) as u32;
-                            let l_nb_code_blocks =
-                                (*l_current_precinct).cw * (*l_current_precinct).ch;
-                            if u32::MAX / (sizeof_block as u32) < l_nb_code_blocks {
+                            let Some(l_nb_code_blocks) = (*l_current_precinct)
+                                .cw
+                                .checked_mul((*l_current_precinct).ch)
+                                .filter(|&n| u32::MAX / (sizeof_block as u32) >= n)
+                            else {
                                 manager.emit(
                                     event::EventKind::Error,
                                     "Size of code block data exceeds system limits",
                                 );
                                 return false;
-                            }
+                            };
                             if is_encoder {
                                 if (*l_current_precinct).cblks_enc_storage.len()
                                     < l_nb_code_blocks as usize
                                 {
-                                    (*l_current_precinct).cblks_enc_storage.resize(
+                                    if try_grow(
+                                        &mut (*l_current_precinct).cblks_enc_storage,
                                         l_nb_code_blocks as usize,
-                                        opj_tcd_cblk_enc::default(),
-                                    );
+                                    )
+                                    .is_err()
+                                    {
+                                        manager.emit(
+                                            event::EventKind::Error,
+                                            "Not enough memory for code-blocks",
+                                        );
+                                        return false;
+                                    }
                                     (*l_current_precinct).block_size =
                                         ((*l_current_precinct).cblks_enc_storage.len())
                                             .wrapping_mul(size_of::<opj_tcd_cblk_enc>())
@@ -1261,10 +1405,18 @@ impl opj_tcd {
                                 if (*l_current_precinct).cblks_dec_storage.len()
                                     < l_nb_code_blocks as usize
                                 {
-                                    (*l_current_precinct).cblks_dec_storage.resize(
+                                    if try_grow(
+                                        &mut (*l_current_precinct).cblks_dec_storage,
                                         l_nb_code_blocks as usize,
-                                        opj_tcd_cblk_dec::default(),
-                                    );
+                                    )
+                                    .is_err()
+                                    {
+                                        manager.emit(
+                                            event::EventKind::Error,
+                                            "Not enough memory for code-blocks",
+                                        );
+                                        return false;
+                                    }
                                     (*l_current_precinct).block_size =
                                         ((*l_current_precinct).cblks_dec_storage.len())
                                             .wrapping_mul(size_of::<opj_tcd_cblk_dec>())
@@ -1492,12 +1644,21 @@ impl opj_tcd {
                 l_size_comp = 4;
             }
 
-            let l_res = &l_tile_comp.resolutions_storage
-                [(l_tile_comp.minimum_num_resolutions - 1) as usize];
+            let l_res = l_tile_comp
+                .minimum_num_resolutions
+                .checked_sub(1)
+                .and_then(|r| l_tile_comp.resolutions_storage.get(r as usize))
+                .ok_or(TcdError::InconsistentTileData)?;
             let (w, h) = if take_into_account_partial_decoding && !self.whole_tile_decoding {
-                (l_res.win_x1 - l_res.win_x0, l_res.win_y1 - l_res.win_y0)
+                (
+                    l_res.win_x1.saturating_sub(l_res.win_x0),
+                    l_res.win_y1.saturating_sub(l_res.win_y0),
+                )
             } else {
-                ((l_res.x1 - l_res.x0) as u32, (l_res.y1 - l_res.y0) as u32)
+                (
+                    l_res.x1.saturating_sub(l_res.x0).max(0) as u32,
+                    l_res.y1.saturating_sub(l_res.y0).max(0) as u32,
+                )
             };
 
             let l_temp = w
@@ -1525,10 +1686,15 @@ impl opj_tcd {
         // points stay in this localized block.
         unsafe {
             if self.cur_tp_num == 0 {
+                if p_tile_no as usize >= (*self.cp).tcps_storage.len() {
+                    return Err(TcdError::InvalidTileNumber);
+                }
                 self.tcd_tileno = p_tile_no;
-                self.tcp = (*self.cp).tcps.add(p_tile_no as usize);
+                self.tcp = (*self.cp).tcps_storage.as_mut_ptr().add(p_tile_no as usize);
 
-                self.dc_level_shift_encode();
+                if self.dc_level_shift_encode().is_err() {
+                    return Err(TcdError::MctEncodeFailed);
+                }
                 if self.mct_encode().is_err() {
                     return Err(TcdError::MctEncodeFailed);
                 }
@@ -1566,8 +1732,32 @@ impl opj_tcd {
         // duration of a tcd operation; the still-unsafe t2/t1 decode entry points
         // are called below within this block.
         unsafe {
+            if p_tile_no as usize >= (*self.cp).tcps_storage.len() {
+                return Err(TcdError::InvalidTileNumber);
+            }
+            let numcomps = (*self.image).numcomps as usize;
+            {
+                let tile = &*(*self.tcd_image).tiles;
+                if tile.comps.len() < numcomps
+                    || (*self.image).comps_storage.len() < numcomps
+                    || (*(*self.cp).tcps_storage.as_ptr().add(p_tile_no as usize))
+                        .tccps_storage
+                        .len()
+                        < numcomps
+                {
+                    return Err(TcdError::InvalidComponent);
+                }
+            }
+            if numcomps_to_decode as usize > comps_indices.len()
+                || comps_indices[..numcomps_to_decode as usize]
+                    .iter()
+                    .any(|&c| c as usize >= numcomps)
+            {
+                p_manager.emit(event::EventKind::Error, "Invalid component index");
+                return Err(TcdError::InvalidComponent);
+            }
             self.tcd_tileno = p_tile_no;
-            self.tcp = (*self.cp).tcps.add(p_tile_no as usize);
+            self.tcp = (*self.cp).tcps_storage.as_mut_ptr().add(p_tile_no as usize);
             self.win_x0 = win_x0;
             self.win_y0 = win_y0;
             self.win_x1 = win_x1;
@@ -1616,16 +1806,20 @@ impl opj_tcd {
                         .comps
                         .as_mut_ptr()
                         .add(compno as usize);
-                    let l_res = (*tilec)
-                        .resolutions_storage
-                        .as_mut_ptr()
-                        .add(((*tilec).minimum_num_resolutions - 1) as usize);
                     if !self.used_component.is_empty() && !self.used_component[compno as usize] {
                         compno += 1;
                         continue;
                     }
-                    let res_w = ((*l_res).x1 - (*l_res).x0) as usize;
-                    let res_h = ((*l_res).y1 - (*l_res).y0) as usize;
+                    let tilec_ref = &*tilec;
+                    let Some(l_res) = tilec_ref
+                        .minimum_num_resolutions
+                        .checked_sub(1)
+                        .and_then(|r| tilec_ref.resolutions_storage.get(r as usize))
+                    else {
+                        return Err(TcdError::InconsistentTileData);
+                    };
+                    let res_w = (l_res.x1 - l_res.x0) as usize;
+                    let res_h = (l_res.y1 - l_res.y0) as usize;
                     if res_h > 0 && res_w > usize::MAX / res_h {
                         p_manager.emit(
                             event::EventKind::Error,
@@ -1643,7 +1837,13 @@ impl opj_tcd {
                     }
                     l_data_size *= size_of::<u32>();
                     (*tilec).data_size_needed = l_data_size;
-                    opj_alloc_tile_component_data(&mut *tilec);
+                    if !opj_alloc_tile_component_data(&mut *tilec) {
+                        p_manager.emit(
+                            event::EventKind::Error,
+                            "Size of tile data exceeds system limits",
+                        );
+                        return Err(TcdError::OutOfMemory);
+                    }
                     compno += 1;
                 }
             } else {
@@ -1713,12 +1913,6 @@ impl opj_tcd {
                         .as_mut_ptr()
                         .add(compno as usize);
                     let image_comp = (*self.image).comps_storage.as_ptr().add(compno as usize);
-                    let res = (*tilec)
-                        .resolutions_storage
-                        .as_mut_ptr()
-                        .add((*image_comp).resno_decoded as usize);
-                    let w = ((*res).win_x1 - (*res).win_x0) as usize;
-                    let h = ((*res).win_y1 - (*res).win_y0) as usize;
 
                     (*tilec).data_win_storage.clear();
                     (*tilec).data_win = ptr::null_mut();
@@ -1727,6 +1921,15 @@ impl opj_tcd {
                         compno += 1;
                         continue;
                     }
+                    let tilec_ref = &*tilec;
+                    let Some(res) = tilec_ref
+                        .resolutions_storage
+                        .get((*image_comp).resno_decoded as usize)
+                    else {
+                        return Err(TcdError::InconsistentTileData);
+                    };
+                    let w = res.win_x1.saturating_sub(res.win_x0) as usize;
+                    let h = res.win_y1.saturating_sub(res.win_y0) as usize;
                     if w > 0 && h > 0 {
                         if w > usize::MAX / h {
                             p_manager.emit(
@@ -1743,7 +1946,14 @@ impl opj_tcd {
                             );
                             return Err(TcdError::TileDataSizeExceedsSystemLimits);
                         }
-                        (*tilec).data_win_storage = vec![0; l_data_size];
+                        let Some(storage) = try_zeroed_samples(l_data_size) else {
+                            p_manager.emit(
+                                event::EventKind::Error,
+                                "Size of tile data exceeds system limits",
+                            );
+                            return Err(TcdError::OutOfMemory);
+                        };
+                        (*tilec).data_win_storage = storage;
                         (*tilec).data_win = (*tilec).data_win_storage.as_mut_ptr();
                     }
                     compno += 1;
@@ -1756,7 +1966,7 @@ impl opj_tcd {
             if !self.mct_decode(p_manager) {
                 return Err(TcdError::MctDecodeFailed);
             }
-            self.dc_level_shift_decode();
+            self.dc_level_shift_decode()?;
 
             Ok(())
         }
@@ -1795,26 +2005,14 @@ impl opj_tcd {
         for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter()) {
             let mut l_size_comp = l_img_comp.prec >> 3;
             let l_remaining = l_img_comp.prec & 7;
-            let l_res = &l_tilec.resolutions_storage[l_img_comp.resno_decoded as usize];
             // On decode `data`/`data_win` are the cached ptrs of the *_storage siblings.
-            let (l_width, l_height, l_stride, src): (u32, u32, u32, &[i32]) = if whole {
-                let l_width = (l_res.x1 - l_res.x0) as u32;
-                let l_height = (l_res.y1 - l_res.y0) as u32;
-                let full_res =
-                    &l_tilec.resolutions_storage[(l_tilec.minimum_num_resolutions - 1) as usize];
-                (
-                    l_width,
-                    l_height,
-                    (full_res.x1 - full_res.x0) as u32 - l_width,
-                    &l_tilec.data_storage,
-                )
+            let (l_width, l_height, l_stride, use_win) =
+                tilecomp_output_geometry(l_tilec, l_img_comp.resno_decoded, whole)
+                    .ok_or(TcdError::InconsistentTileData)?;
+            let src: &[i32] = if use_win {
+                &l_tilec.data_win_storage
             } else {
-                (
-                    l_res.win_x1 - l_res.win_x0,
-                    l_res.win_y1 - l_res.win_y0,
-                    0,
-                    &l_tilec.data_win_storage,
-                )
+                &l_tilec.data_storage
             };
 
             if l_remaining != 0 {
@@ -1822,6 +2020,31 @@ impl opj_tcd {
             }
             if l_size_comp == 3 {
                 l_size_comp = 4;
+            }
+            let bytes_per_sample = match l_size_comp {
+                1 => 1usize,
+                2 => 2,
+                _ => 4,
+            };
+
+            // Bounds-check source and destination once per component so the
+            // copy loop below cannot index out of range. (The destination size
+            // check above uses minimum_num_resolutions, which may differ from
+            // resno_decoded.)
+            let nb_samples = l_width as usize * l_height as usize;
+            let required = required_samples(l_width, l_height, l_stride);
+            if required > src.len() {
+                return Err(TcdError::InconsistentTileData);
+            }
+            if nb_samples
+                    .checked_mul(bytes_per_sample)
+                    .and_then(|n| n.checked_add(dest_offset))
+                    .is_none_or(|end| end > p_dest.len())
+            {
+                return Err(TcdError::DecodedTileDataTooSmall {
+                    required: l_data_size,
+                    actual: p_dest.len(),
+                });
             }
 
             let mut idx = 0usize;
@@ -1891,37 +2114,67 @@ impl opj_tcd {
     pub fn t1_decode(&mut self, p_manager: &mut dyn event::EventReporter) -> Result<(), TcdError> {
         // Borrowed self.tcd_image/tcp derefs + the still-unsafe self-aliasing
         // opj_t1_decode_cblks call (raw tilec pointing into self) stay here.
+        /// Waits for all queued pool jobs when dropped, including on unwind:
+        /// the jobs hold raw pointers to `p_manager_mutex`, `decode_ok` and the
+        /// reporter, all of which live in this stack frame.
+        struct WaitOnDrop(Option<NonNull<thread::RustThreadPool>>);
+        impl Drop for WaitOnDrop {
+            fn drop(&mut self) {
+                // SAFETY: `thread_pool` is a live view of the pool owned by
+                // the codec, which outlives the tcd decode call.
+                thread::opj_thread_pool_wait_completion(
+                    self.0.map(|tp| unsafe { tp.as_ref() }),
+                    0,
+                );
+            }
+        }
+
         unsafe {
             let l_tile = (*self.tcd_image).tiles;
-            let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
-            let mut l_tccp = (*self.tcp).tccps;
+            let numcomps = (*l_tile).numcomps as usize;
+            // Per-component coding style, copied out up front (indexing the
+            // tccp storage instead of walking the raw `tccps` pointer).
+            let tccp_params: Vec<(u32, i32, u32)> = {
+                let tccps = &(*self.tcp).tccps_storage;
+                if tccps.len() < numcomps {
+                    return Err(TcdError::InvalidComponent);
+                }
+                tccps[..numcomps]
+                    .iter()
+                    .map(|c| (c.cblksty, c.roishift, c.qmfbid))
+                    .collect()
+            };
             let mut decode_ok = true;
             let mut check_pterm = false;
             let p_manager_mutex = thread::RustMutex::default();
             let p_manager_mutex_handle = Some(NonNull::from(&p_manager_mutex));
+            // Declared after everything the jobs borrow, so it drops first.
+            let wait_guard = WaitOnDrop(self.thread_pool);
+            // Discard a stale flag from an earlier operation.
+            let _ = thread::opj_thread_pool_take_job_panicked(
+                self.thread_pool.map(|tp| tp.as_ref()),
+            );
 
             if (*self.tcp).num_layers_to_decode == (*self.tcp).numlayers
-                && ((*l_tccp).cblksty & J2K_CCP_CBLKSTY_PTERM) != 0
+                && tccp_params
+                    .first()
+                    .is_some_and(|&(cblksty, _, _)| cblksty & J2K_CCP_CBLKSTY_PTERM != 0)
             {
                 check_pterm = true;
             }
 
-            let mut compno = 0;
-            while compno < (*l_tile).numcomps {
-                if !self.used_component.is_empty() && !self.used_component[compno as usize] {
-                    l_tile_comp = l_tile_comp.add(1);
-                    l_tccp = l_tccp.add(1);
-                    compno += 1;
+            for (compno, &(cblksty, roishift, qmfbid)) in tccp_params.iter().enumerate() {
+                if !self.used_component.is_empty() && !self.used_component[compno] {
                     continue;
                 }
 
                 t1::opj_t1_decode_cblks(
                     self,
                     &mut decode_ok,
-                    compno,
-                    (*l_tccp).cblksty,
-                    (*l_tccp).roishift,
-                    (*l_tccp).qmfbid,
+                    compno as u32,
+                    cblksty,
+                    roishift,
+                    qmfbid,
                     &mut *p_manager,
                     p_manager_mutex_handle,
                     check_pterm,
@@ -1929,13 +2182,13 @@ impl opj_tcd {
                 if !decode_ok {
                     break;
                 }
-
-                l_tile_comp = l_tile_comp.add(1);
-                l_tccp = l_tccp.add(1);
-                compno += 1;
             }
 
-            thread::opj_thread_pool_wait_completion(self.thread_pool.map(|tp| tp.as_ref()), 0);
+            drop(wait_guard);
+            if thread::opj_thread_pool_take_job_panicked(self.thread_pool.map(|tp| tp.as_ref())) {
+                p_manager.emit(event::EventKind::Error, "Tier-1 decoding job panicked");
+                return Err(TcdError::T1DecodeFailed);
+            }
             if decode_ok {
                 Ok(())
             } else {
@@ -1970,13 +2223,19 @@ impl opj_tcd {
                 continue;
             }
             // Safety: self.tcp / self.image are borrowed views into the live cp / image.
-            let qmfbid = unsafe {
-                let tcp = &*tcp_ptr;
-                tcp.tccps_storage[compno].qmfbid
+            let Some(qmfbid) = (unsafe { &*tcp_ptr })
+                .tccps_storage
+                .get(compno)
+                .map(|c| c.qmfbid)
+            else {
+                return Err(TcdError::InvalidComponent);
             };
-            let resno_decoded = unsafe {
-                let image = &*image_ptr;
-                image.comps_storage[compno].resno_decoded
+            let Some(resno_decoded) = (unsafe { &*image_ptr })
+                .comps_storage
+                .get(compno)
+                .map(|c| c.resno_decoded)
+            else {
+                return Err(TcdError::InvalidComponent);
             };
             let tilec = &mut tile.comps[compno];
             let res = if qmfbid == 1 {
@@ -2009,19 +2268,11 @@ impl opj_tcd {
         let tcp_ptr = self.tcp;
         let whole = self.whole_tile_decoding;
         // Safety: self.tcp / self.image are borrowed views into the live cp / caller
-        // image; read the tcp scalars we need up front.
-        let (mct, matrix_ptr, qmfbid) = unsafe {
-            let tcp = &*tcp_ptr;
-            (
-                tcp.mct,
-                tcp.m_mct_decoding_matrix,
-                tcp.tccps_storage[0].qmfbid,
-            )
-        };
+        // image (separate allocations from self's tile storage).
+        let tcp = unsafe { &*tcp_ptr };
         let image = unsafe { &*image_ptr };
-        let resno = |c: usize| image.comps_storage[c].resno_decoded;
 
-        if mct == 0 || !self.used_component.is_empty() {
+        if tcp.mct == 0 || !self.used_component.is_empty() {
             return true;
         }
 
@@ -2033,55 +2284,75 @@ impl opj_tcd {
             .as_mut()
             .unwrap();
         let numcomps = tile.numcomps as usize;
+        if numcomps == 0 {
+            return true;
+        }
+        if tile.comps.len() < numcomps
+            || image.comps_storage.len() < numcomps
+            || tcp.tccps_storage.is_empty()
+        {
+            p_manager.emit(event::EventKind::Error, "Inconsistent number of components");
+            return false;
+        }
+        let qmfbid = tcp.tccps_storage[0].qmfbid;
+        let resno = |c: usize| image.comps_storage[c].resno_decoded;
+        let dim_error = |p_manager: &mut dyn event::EventReporter| {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Tiles don't all have the same dimension. Skip the MCT step.",
+            );
+            false
+        };
 
         // Sample count + cross-component dimension validation (all reads).
         let l_samples = if whole {
             let m0 = tile.comps[0].minimum_num_resolutions;
-            let r0 = &tile.comps[0].resolutions_storage[(m0 - 1) as usize];
+            let res_at = |c: usize| {
+                m0.checked_sub(1)
+                    .and_then(|r| tile.comps[c].resolutions_storage.get(r as usize))
+            };
+            let Some(r0) = res_at(0) else {
+                return dim_error(p_manager);
+            };
             let samples = (r0.x1 - r0.x0) as usize * (r0.y1 - r0.y0) as usize;
             if numcomps >= 3 {
                 if m0 != tile.comps[1].minimum_num_resolutions
                     || m0 != tile.comps[2].minimum_num_resolutions
                 {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        "Tiles don't all have the same dimension. Skip the MCT step.",
-                    );
-                    return false;
+                    return dim_error(p_manager);
                 }
-                let r1 = &tile.comps[1].resolutions_storage[(m0 - 1) as usize];
-                let r2 = &tile.comps[2].resolutions_storage[(m0 - 1) as usize];
+                let (Some(r1), Some(r2)) = (res_at(1), res_at(2)) else {
+                    return dim_error(p_manager);
+                };
                 if resno(0) != resno(1)
                     || resno(0) != resno(2)
                     || (r1.x1 - r1.x0) as usize * (r1.y1 - r1.y0) as usize != samples
                     || (r2.x1 - r2.x0) as usize * (r2.y1 - r2.y0) as usize != samples
                 {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        "Tiles don't all have the same dimension. Skip the MCT step.",
-                    );
-                    return false;
+                    return dim_error(p_manager);
                 }
             }
             samples
         } else {
-            let r0 = &tile.comps[0].resolutions_storage[resno(0) as usize];
-            let samples = (r0.win_x1 - r0.win_x0) as usize * (r0.win_y1 - r0.win_y0) as usize;
+            let res_at = |c: usize| tile.comps[c].resolutions_storage.get(resno(c) as usize);
+            let win_samples = |r: &opj_tcd_resolution| {
+                r.win_x1.saturating_sub(r.win_x0) as usize
+                    * r.win_y1.saturating_sub(r.win_y0) as usize
+            };
+            let Some(r0) = res_at(0) else {
+                return dim_error(p_manager);
+            };
+            let samples = win_samples(r0);
             if numcomps >= 3 {
-                let r1 = &tile.comps[1].resolutions_storage[resno(1) as usize];
-                let r2 = &tile.comps[2].resolutions_storage[resno(2) as usize];
+                let (Some(r1), Some(r2)) = (res_at(1), res_at(2)) else {
+                    return dim_error(p_manager);
+                };
                 if resno(0) != resno(1)
                     || resno(0) != resno(2)
-                    || (r1.win_x1 - r1.win_x0) as usize * (r1.win_y1 - r1.win_y0) as usize
-                        != samples
-                    || (r2.win_x1 - r2.win_x0) as usize * (r2.win_y1 - r2.win_y0) as usize
-                        != samples
+                    || win_samples(r1) != samples
+                    || win_samples(r2) != samples
                 {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        "Tiles don't all have the same dimension. Skip the MCT step.",
-                    );
-                    return false;
+                    return dim_error(p_manager);
                 }
             }
             samples
@@ -2096,15 +2367,36 @@ impl opj_tcd {
                 &mut c.data_win_storage[..n]
             }
         }
+        // Every buffer the transform touches must hold `l_samples` values. C only
+        // validates the first three components, so a custom (mct == 2) transform
+        // over components of different sizes overflowed their buffers there.
+        let n_used = if tcp.mct == 2 { numcomps } else { 3 };
+        if numcomps >= 3
+            && tile.comps[..n_used].iter().any(|c| {
+                let len = if whole {
+                    c.data_storage.len()
+                } else {
+                    c.data_win_storage.len()
+                };
+                len < l_samples
+            })
+        {
+            return dim_error(p_manager);
+        }
 
         if numcomps >= 3 {
-            if mct == 2 {
-                if matrix_ptr.is_null() {
+            if tcp.mct == 2 {
+                if tcp.m_mct_decoding_matrix.is_null() {
                     return true;
                 }
-                // Safety: m_mct_decoding_matrix is a borrowed numcomps*numcomps f32 matrix.
-                let l_decoding_matrix = unsafe {
-                    core::slice::from_raw_parts(matrix_ptr as *const f32, numcomps * numcomps)
+                // The decoding matrix is numcomps x numcomps f32 (C allocates
+                // image->numcomps^2); validate rather than trust the raw pointer.
+                let Some(l_decoding_matrix) = numcomps
+                    .checked_mul(numcomps)
+                    .and_then(|n| tcp.m_mct_decoding_matrix_storage.get(..n))
+                else {
+                    p_manager.emit(event::EventKind::Error, "Invalid MCT decoding matrix size");
+                    return false;
                 };
                 let mut l_data: Vec<&mut [f32]> = tile
                     .comps
@@ -2116,10 +2408,9 @@ impl opj_tcd {
                     return false;
                 }
             } else {
-                let mut it = tile.comps.iter_mut();
-                let c0 = it.next().unwrap();
-                let c1 = it.next().unwrap();
-                let c2 = it.next().unwrap();
+                let [c0, c1, c2, ..] = &mut tile.comps[..] else {
+                    return false;
+                };
                 if qmfbid == 1 {
                     mct::opj_mct_decode(
                         sel(c0, whole, l_samples),
@@ -2151,7 +2442,7 @@ impl opj_tcd {
     /// `p_tcd` must contain valid TCP/TCD/image pointers, and each decoded tile
     /// component data/data-window buffer must be writable for the selected decode
     /// geometry.
-    pub fn dc_level_shift_decode(&mut self) {
+    pub fn dc_level_shift_decode(&mut self) -> Result<(), TcdError> {
         let tcp_ptr = self.tcp;
         let image_ptr = self.image;
         let whole = self.whole_tile_decoding;
@@ -2173,43 +2464,29 @@ impl opj_tcd {
             // image; index their storage per component and copy the scalars we need.
             let (qmfbid, shift) = unsafe {
                 let tcp = &*tcp_ptr;
-                let c = &tcp.tccps_storage[compno];
+                let c = tcp
+                    .tccps_storage
+                    .get(compno)
+                    .ok_or(TcdError::InvalidComponent)?;
                 (c.qmfbid, c.m_dc_level_shift)
             };
             let (resno_decoded, sgnd, prec) = unsafe {
                 let image = &*image_ptr;
-                let ic = &image.comps_storage[compno];
+                let ic = image
+                    .comps_storage
+                    .get(compno)
+                    .ok_or(TcdError::InvalidComponent)?;
                 (ic.resno_decoded, ic.sgnd, ic.prec)
             };
 
             // Compute geometry from the resolutions (immutable) before the mutable
             // sample-buffer borrow; `use_win` selects data_win vs data (both are cached
             // as_mut_ptr()s of their *_storage siblings on the decode path).
-            let l_res = &l_tile_comp.resolutions_storage[resno_decoded as usize];
-            let (l_width, l_height, l_stride, use_win) = if !whole {
-                (
-                    l_res.win_x1 - l_res.win_x0,
-                    l_res.win_y1 - l_res.win_y0,
-                    0u32,
-                    true,
-                )
-            } else {
-                let full_res = &l_tile_comp.resolutions_storage
-                    [(l_tile_comp.minimum_num_resolutions - 1) as usize];
-                let width = (l_res.x1 - l_res.x0) as u32;
-                (
-                    width,
-                    (l_res.y1 - l_res.y0) as u32,
-                    (full_res.x1 - full_res.x0) as u32 - width,
-                    false,
-                )
-            };
+            let (l_width, l_height, l_stride, use_win) =
+                tilecomp_output_geometry(l_tile_comp, resno_decoded, whole)
+                    .ok_or(TcdError::InconsistentTileData)?;
 
-            let (l_min, l_max) = if sgnd != 0 {
-                (-(1i32 << (prec - 1)), (1i32 << (prec - 1)) - 1)
-            } else {
-                (0, ((1u32 << prec) - 1) as i32)
-            };
+            let (l_min, l_max) = sample_range(prec, sgnd != 0);
 
             if l_width != 0 && l_height != 0 {
                 let data = if use_win {
@@ -2219,6 +2496,11 @@ impl opj_tcd {
                 };
                 let w = l_width as usize;
                 let row_stride = w + l_stride as usize;
+                // Validate once that every row lies inside the buffer, so the
+                // row slicing below cannot panic.
+                if required_samples(l_width, l_height, l_stride) > data.len() {
+                    return Err(TcdError::InconsistentTileData);
+                }
                 // Hoist the per-component `qmfbid` branch out of the pixel loop, and
                 // walk each row as a slice (`iter_mut`) so the inner loop has no
                 // per-pixel bounds check. Math is identical to the C reference.
@@ -2284,6 +2566,7 @@ impl opj_tcd {
                 }
             }
         }
+        Ok(())
     }
 
     /// Original C function: `opj_tcd_get_encoder_input_buffer_size` (openjpeg/src/lib/openjp2/tcd.c:2438).
@@ -2320,8 +2603,11 @@ impl opj_tcd {
                 l_size_comp = 4;
             }
 
-            l_data_size += l_size_comp as usize
-                * ((l_tilec.x1 - l_tilec.x0) as usize * (l_tilec.y1 - l_tilec.y0) as usize);
+            // Saturating: an overflowing size can never match the caller's
+            // buffer length, so copy_tile_data rejects it.
+            l_data_size = l_data_size.saturating_add(
+                (l_size_comp as usize).saturating_mul(tilecomp_sample_count(l_tilec)),
+            );
         }
 
         l_data_size
@@ -2333,35 +2619,39 @@ impl opj_tcd {
     ///
     /// `p_tcd` must contain valid TCP/TCD tile pointers, and each tile component's
     /// data buffer must be writable for its full tile sample count.
-    pub fn dc_level_shift_encode(&mut self) {
-        unsafe {
-            let l_tile = (*self.tcd_image).tiles;
-            let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
-            let mut l_tccp = (*self.tcp).tccps;
+    pub fn dc_level_shift_encode(&mut self) -> Result<(), TcdError> {
+        // Safety: self.tcp is a borrowed view of the live cp's tcp.
+        let tcp = unsafe { &*self.tcp };
+        let tile = self
+            .tcd_image_storage
+            .as_mut()
+            .unwrap()
+            .tile_storage
+            .as_mut()
+            .unwrap();
+        let numcomps = tile.numcomps as usize;
+        if tcp.tccps_storage.len() < numcomps || tile.comps.len() < numcomps {
+            return Err(TcdError::InvalidComponent);
+        }
 
-            let mut compno = 0;
-            while compno < (*l_tile).numcomps {
-                let mut l_current_ptr = (*l_tile_comp).data;
-                let l_nb_elem = ((*l_tile_comp).x1 - (*l_tile_comp).x0) as usize
-                    * ((*l_tile_comp).y1 - (*l_tile_comp).y0) as usize;
-
-                let mut i = 0;
-                while i < l_nb_elem {
-                    if (*l_tccp).qmfbid == 1 {
-                        *l_current_ptr = (*l_current_ptr).wrapping_sub((*l_tccp).m_dc_level_shift);
-                    } else {
-                        *(l_current_ptr as *mut f32) =
-                            (*l_current_ptr).wrapping_sub((*l_tccp).m_dc_level_shift) as f32;
-                    }
-                    l_current_ptr = l_current_ptr.add(1);
-                    i += 1;
+        for (l_tile_comp, l_tccp) in tile.comps[..numcomps]
+            .iter_mut()
+            .zip(&tcp.tccps_storage[..numcomps])
+        {
+            let data = tilecomp_encode_samples(l_tile_comp)?;
+            let shift = l_tccp.m_dc_level_shift;
+            if l_tccp.qmfbid == 1 {
+                for v in data.iter_mut() {
+                    *v = v.wrapping_sub(shift);
                 }
-
-                l_tccp = l_tccp.add(1);
-                l_tile_comp = l_tile_comp.add(1);
-                compno += 1;
+            } else {
+                // Stores the f32 bit pattern in the i32 slot (C `*(float*)ptr`).
+                for v in data.iter_mut() {
+                    *v = (v.wrapping_sub(shift) as f32).to_bits() as i32;
+                }
             }
         }
+        Ok(())
     }
 
     /// Original C function: `opj_tcd_mct_encode` (openjpeg/src/lib/openjp2/tcd.c:2507).
@@ -2371,74 +2661,69 @@ impl opj_tcd {
     /// `p_tcd` must contain valid TCP/TCD tile pointers, and tile-component sample
     /// buffers must be valid for the tile geometry used to build MCT input slices.
     pub fn mct_encode(&mut self) -> Result<(), TcdError> {
-        unsafe {
-            let l_tile = (*self.tcd_image).tiles;
-            let mut l_tile_comp = (*l_tile).comps.as_mut_ptr();
-            let samples = ((*l_tile_comp).x1 - (*l_tile_comp).x0) as usize
-                * ((*l_tile_comp).y1 - (*l_tile_comp).y0) as usize;
-            let l_tcp = self.tcp;
+        // Safety: self.tcp is a borrowed view of the live cp's tcp.
+        let tcp = unsafe { &*self.tcp };
+        if tcp.mct == 0 {
+            return Ok(());
+        }
+        let tile = self
+            .tcd_image_storage
+            .as_mut()
+            .unwrap()
+            .tile_storage
+            .as_mut()
+            .unwrap();
+        let numcomps = tile.numcomps as usize;
+        if tile.comps.len() < numcomps || numcomps == 0 {
+            return Err(TcdError::MctEncodeFailed);
+        }
+        let samples = tilecomp_sample_count(&tile.comps[0]);
 
-            if (*self.tcp).mct == 0 {
+        if tcp.mct == 2 {
+            if tcp.m_mct_coding_matrix.is_null() {
                 return Ok(());
             }
-
-            if (*self.tcp).mct == 2 {
-                if (*self.tcp).m_mct_coding_matrix.is_null() {
-                    return Ok(());
-                }
-
-                let l_coding_matrix = core::slice::from_raw_parts(
-                    (*self.tcp).m_mct_coding_matrix as *const f32,
-                    ((*l_tile).numcomps as usize) * ((*l_tile).numcomps as usize),
-                );
-                let mut l_data = Vec::<&mut [i32]>::with_capacity((*l_tile).numcomps as usize);
-                let mut i = 0;
-                while i < (*l_tile).numcomps {
-                    l_data.push(core::slice::from_raw_parts_mut(
-                        (*l_tile_comp).data,
-                        samples,
-                    ));
-                    l_tile_comp = l_tile_comp.add(1);
-                    i += 1;
-                }
-
-                if mct::opj_mct_encode_custom(l_coding_matrix, &mut l_data, samples).is_err() {
+            let l_coding_matrix = numcomps
+                .checked_mul(numcomps)
+                .and_then(|n| tcp.m_mct_coding_matrix_storage.get(..n))
+                .ok_or(TcdError::MctEncodeFailed)?;
+            let mut l_data = Vec::<&mut [i32]>::with_capacity(numcomps);
+            for comp in tile.comps[..numcomps].iter_mut() {
+                // All components must have the size of the first one.
+                if tilecomp_sample_count(comp) != samples {
                     return Err(TcdError::MctEncodeFailed);
                 }
-            } else if (*(*l_tcp).tccps).qmfbid == 0 {
-                mct::opj_mct_encode_real(
-                    core::slice::from_raw_parts_mut(
-                        (*(*l_tile).comps.as_mut_ptr().add(0)).data as *mut f32,
-                        samples,
-                    ),
-                    core::slice::from_raw_parts_mut(
-                        (*(*l_tile).comps.as_mut_ptr().add(1)).data as *mut f32,
-                        samples,
-                    ),
-                    core::slice::from_raw_parts_mut(
-                        (*(*l_tile).comps.as_mut_ptr().add(2)).data as *mut f32,
-                        samples,
-                    ),
-                );
-            } else {
-                mct::opj_mct_encode(
-                    core::slice::from_raw_parts_mut(
-                        (*(*l_tile).comps.as_mut_ptr().add(0)).data,
-                        samples,
-                    ),
-                    core::slice::from_raw_parts_mut(
-                        (*(*l_tile).comps.as_mut_ptr().add(1)).data,
-                        samples,
-                    ),
-                    core::slice::from_raw_parts_mut(
-                        (*(*l_tile).comps.as_mut_ptr().add(2)).data,
-                        samples,
-                    ),
-                );
+                l_data.push(tilecomp_encode_samples(comp)?);
             }
 
-            Ok(())
+            if mct::opj_mct_encode_custom(l_coding_matrix, &mut l_data, samples).is_err() {
+                return Err(TcdError::MctEncodeFailed);
+            }
+        } else {
+            let [c0, c1, c2, ..] = &mut tile.comps[..numcomps] else {
+                return Err(TcdError::MctEncodeFailed);
+            };
+            if tilecomp_sample_count(c1) != samples || tilecomp_sample_count(c2) != samples {
+                return Err(TcdError::MctEncodeFailed);
+            }
+            let (d0, d1, d2) = (
+                tilecomp_encode_samples(c0)?,
+                tilecomp_encode_samples(c1)?,
+                tilecomp_encode_samples(c2)?,
+            );
+            let qmfbid = tcp.tccps_storage.first().map_or(1, |c| c.qmfbid);
+            if qmfbid == 0 {
+                mct::opj_mct_encode_real(
+                    samples_as_f32_mut(d0),
+                    samples_as_f32_mut(d1),
+                    samples_as_f32_mut(d2),
+                );
+            } else {
+                mct::opj_mct_encode(d0, d1, d2);
+            }
         }
+
+        Ok(())
     }
 
     /// Original C function: `opj_tcd_dwt_encode` (openjpeg/src/lib/openjp2/tcd.c:2565).
@@ -2461,9 +2746,12 @@ impl opj_tcd {
 
         for compno in 0..numcomps {
             // Safety: self.tcp is a borrowed view into the live cp's tcps.
-            let qmfbid = unsafe {
-                let tcp = &*tcp_ptr;
-                tcp.tccps_storage[compno].qmfbid
+            let Some(qmfbid) = (unsafe { &*tcp_ptr })
+                .tccps_storage
+                .get(compno)
+                .map(|c| c.qmfbid)
+            else {
+                return Err(TcdError::DwtEncodeFailed);
             };
             let tilec = &mut tile.comps[compno];
             let res = if qmfbid == 1 {
@@ -2505,10 +2793,13 @@ impl opj_tcd {
                 // No MCT norms (null in C) → empty slice; getwmsedec treats it as absent.
                 (&[][..], (*image_ptr).numcomps)
             } else {
-                (
-                    core::slice::from_raw_parts(tcp.mct_norms, (*image_ptr).numcomps as usize),
-                    (*image_ptr).numcomps,
-                )
+                // `mct_norms` caches `mct_norms_storage`; use the bounds-checked
+                // storage (numcomps entries) instead of the raw pointer.
+                let numcomps = (*image_ptr).numcomps;
+                match tcp.mct_norms_storage.get(..numcomps as usize) {
+                    Some(norms) => (norms, numcomps),
+                    None => return Err(TcdError::T1EncodeFailed),
+                }
             }
         };
 
@@ -2600,6 +2891,8 @@ impl opj_tcd {
     /// destination buffer must be valid for its component sample count, and `p_src`
     /// must contain the complete packed tile payload for those components.
     pub fn copy_tile_data(&mut self, p_src: &[u8]) -> Result<(), TcdError> {
+        // Safety: self.image is a borrowed view of the caller's image; the tile
+        // comes from self's owned storage.
         unsafe {
             let l_data_size = self.get_encoder_input_buffer_size();
             if l_data_size != p_src.len() {
@@ -2617,8 +2910,7 @@ impl opj_tcd {
             for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter_mut()) {
                 let mut l_size_comp = l_img_comp.prec >> 3;
                 let l_remaining = l_img_comp.prec & 7;
-                let l_nb_elem =
-                    (l_tilec.x1 - l_tilec.x0) as usize * (l_tilec.y1 - l_tilec.y0) as usize;
+                let l_nb_elem = tilecomp_sample_count(l_tilec);
 
                 if l_remaining != 0 {
                     l_size_comp += 1;
@@ -2628,7 +2920,7 @@ impl opj_tcd {
                     l_size_comp = 4;
                 }
 
-                let dest = core::slice::from_raw_parts_mut(l_tilec.data, l_nb_elem);
+                let dest = tilecomp_encode_samples(l_tilec)?;
                 if l_size_comp == 1 {
                     let src = &p_src[src_offset..src_offset + l_nb_elem];
                     if l_img_comp.sgnd != 0 {
@@ -2671,6 +2963,95 @@ impl opj_tcd {
 
             Ok(())
         }
+    }
+}
+
+/// Number of samples of a tile component (`(x1 - x0) * (y1 - y0)`).
+fn tilecomp_sample_count(tilec: &opj_tcd_tilecomp) -> usize {
+    tilec.x1.saturating_sub(tilec.x0).max(0) as usize
+        * tilec.y1.saturating_sub(tilec.y0).max(0) as usize
+}
+
+/// The encoder-side sample buffer of a tile component, as a slice of exactly
+/// `tilecomp_sample_count` samples.
+///
+/// On the encode path `data` either points into `data_storage` (owned) or
+/// aliases the caller's image component buffer for single-tile images, so it
+/// cannot always be expressed as an owned slice.
+fn tilecomp_encode_samples(tilec: &mut opj_tcd_tilecomp) -> Result<&mut [i32], TcdError> {
+    let n = tilecomp_sample_count(tilec);
+    if n == 0 {
+        return Ok(&mut []);
+    }
+    if tilec.data.is_null() {
+        return Err(TcdError::InconsistentTileData);
+    }
+    if tilec.owns_data {
+        // `data` is the cached pointer of `data_storage`: use the safe slice.
+        if tilec.data == tilec.data_storage.as_mut_ptr() && tilec.data_storage.len() >= n {
+            return Ok(&mut tilec.data_storage[..n]);
+        }
+        return Err(TcdError::InconsistentTileData);
+    }
+    // SAFETY: a non-owned `data` is set by j2k to the image component buffer,
+    // which holds the full component (w * h >= tile-component samples for the
+    // single-tile case it is used in) and outlives the encode call; it is not
+    // otherwise borrowed while this slice lives (exclusive `&mut tilec`).
+    Ok(unsafe { core::slice::from_raw_parts_mut(tilec.data, n) })
+}
+
+/// Returns `(width, height, stride, use_data_win)` of the decoded samples of
+/// `tilec` at resolution `resno_decoded`, as used by the DC level shift and the
+/// tile output copy. `None` if the resolution indices or extents are invalid.
+fn tilecomp_output_geometry(
+    tilec: &opj_tcd_tilecomp,
+    resno_decoded: u32,
+    whole: bool,
+) -> Option<(u32, u32, u32, bool)> {
+    let l_res = tilec.resolutions_storage.get(resno_decoded as usize)?;
+    if !whole {
+        Some((
+            l_res.win_x1.checked_sub(l_res.win_x0)?,
+            l_res.win_y1.checked_sub(l_res.win_y0)?,
+            0,
+            true,
+        ))
+    } else {
+        let full_res = tilec
+            .resolutions_storage
+            .get(tilec.minimum_num_resolutions.checked_sub(1)? as usize)?;
+        let width = u32::try_from(l_res.x1.checked_sub(l_res.x0)?).ok()?;
+        let height = u32::try_from(l_res.y1.checked_sub(l_res.y0)?).ok()?;
+        let full_width = u32::try_from(full_res.x1.checked_sub(full_res.x0)?).ok()?;
+        Some((width, height, full_width.checked_sub(width)?, false))
+    }
+}
+
+/// Number of samples a `width x height` region with `stride` extra samples per
+/// row spans in its buffer (0 for an empty region).
+fn required_samples(width: u32, height: u32, stride: u32) -> usize {
+    if width == 0 || height == 0 {
+        return 0;
+    }
+    (height as usize - 1) * (width as usize + stride as usize) + width as usize
+}
+
+/// `(min, max)` sample values for a component of `prec` bits. Identical to the
+/// C expressions for 1 <= prec <= 31; other precisions (rejected by j2k) are
+/// clamped instead of overflowing the shifts.
+fn sample_range(prec: u32, sgnd: bool) -> (i32, i32) {
+    let prec = prec.min(32);
+    if prec == 0 {
+        return (0, 0);
+    }
+    if sgnd {
+        let half = 1i64 << (prec - 1);
+        (
+            (-half).max(i64::from(i32::MIN)) as i32,
+            (half - 1).min(i64::from(i32::MAX)) as i32,
+        )
+    } else {
+        (0, ((1i64 << prec) - 1).min(i64::from(i32::MAX)) as i32)
     }
 }
 
@@ -2958,5 +3339,89 @@ mod dc_simd_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    #[test]
+    fn sample_range_matches_c_and_never_overflows() {
+        assert_eq!(sample_range(8, false), (0, 255));
+        assert_eq!(sample_range(8, true), (-128, 127));
+        assert_eq!(sample_range(31, false), (0, i32::MAX));
+        assert_eq!(sample_range(31, true), (-(1 << 30), (1 << 30) - 1));
+        // Out-of-spec precisions (rejected by j2k) must not panic.
+        assert_eq!(sample_range(32, false), (0, i32::MAX));
+        assert_eq!(sample_range(32, true), (i32::MIN, i32::MAX));
+        assert_eq!(sample_range(0, true), (0, 0));
+        assert_eq!(sample_range(u32::MAX, false), (0, i32::MAX));
+    }
+
+    #[test]
+    fn required_samples_spans_rows() {
+        assert_eq!(required_samples(0, 5, 3), 0);
+        assert_eq!(required_samples(4, 0, 3), 0);
+        assert_eq!(required_samples(4, 1, 3), 4);
+        assert_eq!(required_samples(4, 3, 2), 2 * 6 + 4);
+    }
+
+    fn tilec_with_res(res: &[(i32, i32, i32, i32)], min_res: u32) -> opj_tcd_tilecomp {
+        let mut t = opj_tcd_tilecomp::default();
+        t.numresolutions = res.len() as u32;
+        t.minimum_num_resolutions = min_res;
+        t.resolutions_storage = res
+            .iter()
+            .map(|&(x0, y0, x1, y1)| opj_tcd_resolution {
+                x0,
+                y0,
+                x1,
+                y1,
+                win_x0: 1,
+                win_y0: 1,
+                win_x1: 3,
+                win_y1: 2,
+                ..Default::default()
+            })
+            .collect();
+        t
+    }
+
+    #[test]
+    fn output_geometry_validates_indices() {
+        let t = tilec_with_res(&[(0, 0, 4, 3), (0, 0, 8, 6)], 2);
+        assert_eq!(tilecomp_output_geometry(&t, 0, true), Some((4, 3, 4, false)));
+        assert_eq!(tilecomp_output_geometry(&t, 1, true), Some((8, 6, 0, false)));
+        assert_eq!(tilecomp_output_geometry(&t, 0, false), Some((2, 1, 0, true)));
+        // resno_decoded out of range / minimum_num_resolutions == 0.
+        assert_eq!(tilecomp_output_geometry(&t, 2, true), None);
+        let t0 = tilec_with_res(&[(0, 0, 4, 3)], 0);
+        assert_eq!(tilecomp_output_geometry(&t0, 0, true), None);
+        // Decoded resolution wider than the full one: stride would underflow.
+        let bad = tilec_with_res(&[(0, 0, 9, 3), (0, 0, 8, 6)], 2);
+        assert_eq!(tilecomp_output_geometry(&bad, 0, true), None);
+    }
+
+    #[test]
+    fn encode_samples_rejects_missing_buffers() {
+        let mut t = opj_tcd_tilecomp {
+            x1: 4,
+            y1: 2,
+            ..Default::default()
+        };
+        assert_eq!(
+            tilecomp_encode_samples(&mut t).err(),
+            Some(TcdError::InconsistentTileData)
+        );
+        t.data_size_needed = 4 * 8;
+        assert!(opj_alloc_tile_component_data(&mut t));
+        assert_eq!(tilecomp_encode_samples(&mut t).unwrap().len(), 8);
+        // Owned buffer smaller than the geometry.
+        t.x1 = 5;
+        assert_eq!(
+            tilecomp_encode_samples(&mut t).err(),
+            Some(TcdError::InconsistentTileData)
+        );
     }
 }

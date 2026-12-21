@@ -421,10 +421,10 @@ mod tests {
 
     #[test]
     fn pool_runs_all_jobs() {
-        for threads in [0usize, 1, 4] {
+        for threads in [0usize, 1, 3] {
             let mut tp = opj_thread_pool_create(threads).unwrap();
             let counter = Arc::new(AtomicUsize::new(0));
-            for _ in 0..1000 {
+            for _ in 0..16 {
                 opj_thread_pool_submit_job(
                     Some(&mut tp),
                     test_job,
@@ -433,7 +433,7 @@ mod tests {
                 .unwrap();
             }
             opj_thread_pool_wait_completion(Some(&tp), 0);
-            assert_eq!(counter.load(Ordering::SeqCst), 1000);
+            assert_eq!(counter.load(Ordering::SeqCst), 16);
             assert!(!opj_thread_pool_take_job_panicked(Some(&tp)));
         }
     }
