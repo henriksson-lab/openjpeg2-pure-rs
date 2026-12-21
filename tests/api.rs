@@ -619,6 +619,100 @@ fn encode_with_large_image_offset() {
         Encoder::new().encode(&image),
         Err(Error::InvalidImage(_))
     ));
+    // The last encodable end coordinate is 2^31 - 2^15 (the 2^15 precinct
+    // grid must fit i32); one past it is an image error, not a failed encode.
+    let lim = (1u32 << 31) - (1 << 15);
+    let image = make_image(16, 8, 1, 8).with_origin(lim - 16, lim - 8);
+    let bytes = Encoder::new().encode(&image).unwrap();
+    assert_eq!(
+        Decoder::new().decode(&bytes).unwrap().components,
+        image.components
+    );
+    let image = make_image(16, 8, 1, 8).with_origin(lim - 15, 0);
+    let r = Encoder::new().encode(&image);
+    assert!(matches!(r, Err(Error::InvalidImage(_))), "{r:?}");
+}
+
+/// The documented nearest-neighbour packing of decoded planes: pixel `x`
+/// (reference grid) takes sample `floor(x / dx) - ceil(x0 / dx)`, clamped.
+fn ref_upsample(img: &Image, k: usize) -> Vec<u8> {
+    let c = &img.components[k];
+    let (w, h) = (img.width, img.height);
+    let mut out = Vec::new();
+    for y in img.y0..img.y0 + h {
+        let r = (y / c.dy)
+            .saturating_sub(img.y0.div_ceil(c.dy))
+            .min(c.height - 1);
+        for x in img.x0..img.x0 + w {
+            let q = (x / c.dx)
+                .saturating_sub(img.x0.div_ceil(c.dx))
+                .min(c.width - 1);
+            out.push(c.data[(r * c.width + q) as usize].clamp(0, 255) as u8);
+        }
+    }
+    out
+}
+
+#[test]
+fn packed_output_upsamples_odd_sizes_and_origins() {
+    // Odd-sized 4:2:0 and 3x1 sub-sampled images at non-aligned origins, as
+    // packed output (all components and each one alone) at every reduce
+    // level, whole and with a region.
+    for (w, h, x0, y0, dx, dy) in [(5, 5, 0, 0, 2, 2), (7, 3, 1, 3, 2, 2), (11, 4, 5, 2, 3, 1)] {
+        let comp = |cw: u32, ch: u32, c: u32| {
+            let data = (0..cw * ch)
+                .map(|i| pattern(i % cw, i / cw, c, 8))
+                .collect();
+            ImageComponent::new(cw, ch, 8, false, data).unwrap()
+        };
+        let sub = |d: u32, o: u32, n: u32| (o + n).div_ceil(d) - o.div_ceil(d);
+        let (cw, ch) = (sub(dx, x0, w), sub(dy, y0, h));
+        let image = Image::new(
+            w,
+            h,
+            ColorSpace::Sycc,
+            vec![
+                comp(w, h, 0),
+                comp(cw, ch, 1).with_subsampling(dx, dy),
+                comp(cw, ch, 2).with_subsampling(dx, dy),
+            ],
+        )
+        .unwrap()
+        .with_origin(x0, y0);
+        let bytes = Encoder::new().resolutions(2).encode(&image).unwrap();
+        for reduce in 0..2 {
+            for region in [None, Some((x0 + 1, y0 + 1, w - 1, h - 1))] {
+                let mut d = Decoder::new().reduce(reduce);
+                if let Some((x, y, rw, rh)) = region {
+                    d = d.region(x, y, rw, rh);
+                }
+                let planes = d.decode(&bytes).unwrap();
+                let three = d
+                    .decode_to_u8(
+                        &bytes,
+                        OutputFormat::Interleaved8 {
+                            channels: NonZeroUsize::new(3).unwrap(),
+                        },
+                    )
+                    .unwrap();
+                assert_eq!((three.width, three.height), (planes.width, planes.height));
+                let refs: Vec<Vec<u8>> = (0..3).map(|k| ref_upsample(&planes, k)).collect();
+                let want: Vec<u8> = (0..refs[0].len())
+                    .flat_map(|i| refs.iter().map(move |r| r[i]))
+                    .collect();
+                assert_eq!(
+                    three.pixels, want,
+                    "{w}x{h}@({x0},{y0}) r{reduce} {region:?}"
+                );
+                for k in 1..3 {
+                    let one = d
+                        .decode_to_u8(&bytes, OutputFormat::Gray8 { channel: k })
+                        .unwrap();
+                    assert_eq!(one.pixels, refs[k]);
+                }
+            }
+        }
+    }
 }
 
 #[test]

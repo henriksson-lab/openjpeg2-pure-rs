@@ -10,9 +10,15 @@ fn nz(n: usize) -> NonZeroUsize {
 
 /// `validate_packing` against the header components of `img`.
 fn vp(img: &opj_image, out: &OutputFormat) -> Result<()> {
-    let (w, h) = image_dims(img)?;
-    let comps: Vec<(u32, u32)> = img.comps_storage.iter().map(|c| (c.w, c.h)).collect();
-    validate_packing(w, h, &comps, out)
+    let (width, height) = image_dims(img)?;
+    let area = Area {
+        x0: img.x0,
+        y0: img.y0,
+        width,
+        height,
+    };
+    let comps: Vec<CompGeom> = img.comps_storage.iter().map(CompGeom::of).collect();
+    validate_packing(area, &comps, out)
 }
 
 /// Build a synthetic decoded image. `comps` = (comp_w, comp_h, data).
@@ -158,19 +164,46 @@ fn clamp_to_u8() {
 }
 
 #[test]
-fn subsampling_guard_rejects_non_divisible_and_oversize() {
-    // comp wider than the image -> rejected (would divide-by-zero).
+fn subsampling_guard_rejects_inconsistent_geometry() {
+    // comp wider than the image -> rejected.
     let img = mk_image(4, 1, vec![(5, 1, vec![0; 5])]);
     assert!(matches!(
         vp(&img, &OutputFormat::Gray8 { channel: 0 }),
         Err(Error::Unsupported(_))
     ));
-    // non-divisible width (3 does not divide into comp.w=2 evenly: 3 % 2 != 0)
-    let img2 = mk_image(3, 1, vec![(2, 1, vec![0, 1])]);
+    // 2 samples at dx = 1 cannot span 3 pixels.
+    let mut img2 = mk_image(3, 1, vec![(2, 1, vec![0, 1])]);
     assert!(matches!(
         vp(&img2, &OutputFormat::Gray8 { channel: 0 }),
         Err(Error::Unsupported(_))
     ));
+    // ... but at dx = 2 they do (odd width, ceil(3 / 2) = 2).
+    img2.comps_storage[0].dx = 2;
+    let mut out = [0u8; 3];
+    pack(&img2, &OutputFormat::Gray8 { channel: 0 }, &mut out).unwrap();
+    assert_eq!(out, [0, 0, 1]);
+}
+
+#[test]
+fn upsampling_follows_subsampling_factor_and_origin() {
+    // 6 pixels, dx = 4: samples sit at x = 0 and 4.
+    let mut img = mk_image(6, 1, vec![(2, 1, vec![10, 20])]);
+    img.comps_storage[0].dx = 4;
+    let mut out = [0u8; 6];
+    pack(&img, &OutputFormat::Gray8 { channel: 0 }, &mut out).unwrap();
+    assert_eq!(out, [10, 10, 10, 10, 20, 20]);
+    // Area [1, 6) x [1, 4), dx = dy = 2: sample columns at x = 2, 4 and rows
+    // at y = 2; pixel x = 1 / y = 1 precede the first sample and take it.
+    let mut img = mk_image(5, 3, vec![(2, 1, vec![1, 2])]);
+    img.x0 = 1;
+    img.y0 = 1;
+    img.x1 = 6;
+    img.y1 = 4;
+    img.comps_storage[0].dx = 2;
+    img.comps_storage[0].dy = 2;
+    let mut out = [0u8; 15];
+    pack(&img, &OutputFormat::Gray8 { channel: 0 }, &mut out).unwrap();
+    assert_eq!(out, [1, 1, 1, 2, 2, 1, 1, 1, 2, 2, 1, 1, 1, 2, 2]);
 }
 
 #[test]

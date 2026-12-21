@@ -61,6 +61,10 @@ const MAX_COMPONENTS: usize = 16384;
 /// gain, so above 24 bits the encode silently loses data (and can overflow
 /// `i32` in the DWT), exactly as in the C reference.
 const MAX_ENCODE_PRECISION: u8 = 24;
+/// Largest component-grid end coordinate (`ceil(x1 / dx)`) the encoder
+/// handles: the tile coder rounds it up to the default 2^15 precinct size and
+/// requires the result to fit `i32` (C `opj_tcd_init_tile`).
+const MAX_ENCODE_COMP_COORD: u32 = (1 << 31) - (1 << 15);
 /// Maximum number of quality layers (`opj_cparameters::tcp_rates` capacity).
 const MAX_LAYERS: usize = 100;
 /// Maximum number of worker threads (the codec spawns them all up front).
@@ -669,6 +673,19 @@ impl Image {
                     c.precision
                 ));
             }
+            // The tile coder rounds each component's extent up to the
+            // (default 2^15) precinct grid in `i32` and fails with "Integer
+            // overflow" beyond it, as C does: reject that here, as an image
+            // error, instead of failing mid-encode.
+            if x1.div_ceil(c.dx) > MAX_ENCODE_COMP_COORD
+                || y1.div_ceil(c.dy) > MAX_ENCODE_COMP_COORD
+            {
+                return bad(format!(
+                    "component {i}: image area ({}, {}) + {}x{} at sub-sampling {}x{} ends beyond \
+                     the encodable component grid (2^31 - 2^15)",
+                    self.x0, self.y0, self.width, self.height, c.dx, c.dy
+                ));
+            }
             let expect_w = x1.div_ceil(c.dx) - self.x0.div_ceil(c.dx);
             let expect_h = y1.div_ceil(c.dy) - self.y0.div_ceil(c.dy);
             if expect_w == 0 || expect_h == 0 {
@@ -906,7 +923,14 @@ impl OutputFormat {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Upsampling {
-    /// Nearest-neighbour (sample replication).
+    /// Nearest-neighbour (sample replication), as OpenJPEG's
+    /// `opj_decompress -upsample`: the output pixel at reference-grid
+    /// position `x` (on the reduced grid after [`Decoder::reduce`]) takes the
+    /// component sample at `floor(x / dx)`, i.e. each sample is repeated
+    /// `dx` times from its grid position `k * dx`, and pixels before the
+    /// first sample position (an image origin that is not a multiple of
+    /// `dx`) take the first sample. Likewise vertically with `dy`. Odd
+    /// image sizes and origins are supported.
     #[default]
     Nearest,
 }
@@ -1356,19 +1380,19 @@ impl Decoder {
         image_dims(&reduced)
     }
 
-    /// Sub-sampled `(w, h)` of every component the decode will produce, as
+    /// Sub-sampled geometry of every component the decode will produce, as
     /// far as the header tells: the selected components, or for a JP2 file
     /// with a palette (PCLR + CMAP) one component per palette channel with
     /// the geometry of the codestream component it maps from. Anything the
     /// header cannot predict (CDEF channel swaps, an invalid mapping that
     /// makes the decode fail) is re-checked by [`pack`] afterwards.
-    fn output_geometry(&self, s: &Session<'_>) -> Vec<(u32, u32)> {
+    fn output_geometry(&self, s: &Session<'_>) -> Vec<CompGeom> {
         let image = &s.image;
-        let header: Vec<(u32, u32)> = image
+        let header: Vec<CompGeom> = image
             .comps_storage
             .iter()
             .take(image.numcomps as usize)
-            .map(|c| (c.w, c.h))
+            .map(CompGeom::of)
             .collect();
         let map: Option<Vec<u16>> = self
             .components
@@ -1396,8 +1420,14 @@ impl Decoder {
         let (width, height) = self.output_dims(&s.image)?;
         let comps = self.output_geometry(s);
         self.check_expected(width, height, comps.len())?;
+        let area = Area {
+            x0: reduce_coord(s.image.x0, self.reduce),
+            y0: reduce_coord(s.image.y0, self.reduce),
+            width,
+            height,
+        };
         match self.upsampling {
-            Upsampling::Nearest => validate_packing(width, height, &comps, output)?,
+            Upsampling::Nearest => validate_packing(area, &comps, output)?,
         }
         let len = packed_len(width, height, output.channels())?;
         Ok((width, height, len))
@@ -1451,30 +1481,74 @@ fn missing_component(idx: usize, n: usize) -> Error {
     ))
 }
 
-fn uneven_subsampling(idx: usize, cw: u32, ch: u32, width: u32, height: u32) -> Error {
-    Error::Unsupported(format!(
-        "component {idx} is {cw}x{ch}, which does not evenly divide the {width}x{height} output; \
-         packed output needs integer sub-sampling factors"
-    ))
+/// Sub-sampled geometry of one decoded component, as the packer needs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompGeom {
+    w: u32,
+    h: u32,
+    dx: u32,
+    dy: u32,
 }
 
-/// Validate that every component an output format reads exists and has
-/// geometry that evenly divides the image (so nearest-neighbour packing is
-/// in-bounds and well-defined). `comps` holds the `(w, h)` of each component.
-/// Runs before the decode so failures are cheap.
-fn validate_packing(
+impl CompGeom {
+    fn of(c: &opj_image_comp) -> Self {
+        CompGeom {
+            w: c.w,
+            h: c.h,
+            dx: c.dx,
+            dy: c.dy,
+        }
+    }
+}
+
+/// Output area of a packed decode on the (reduced) reference grid.
+#[derive(Clone, Copy, Debug)]
+struct Area {
+    x0: u32,
+    y0: u32,
     width: u32,
     height: u32,
-    comps: &[(u32, u32)],
-    output: &OutputFormat,
-) -> Result<()> {
+}
+
+/// Number of samples a component with sub-sampling `d` has over the
+/// reference-grid span `[origin, origin + len)`: `ceil(x1 / d) - ceil(x0 / d)`.
+/// This also holds on the reduced grid, because
+/// `ceil(ceil(x / 2^r) / d) == ceil(ceil(x / d) / 2^r)`.
+fn subsampled_len(origin: u32, len: u32, d: u32) -> u64 {
+    let x0 = u64::from(origin);
+    (x0 + u64::from(len)).div_ceil(u64::from(d)) - x0.div_ceil(u64::from(d))
+}
+
+/// Check that component `idx` covers the output area exactly with its
+/// sub-sampling factors, so nearest-neighbour upsampling is well defined
+/// and in bounds.
+fn check_component_geometry(idx: usize, c: CompGeom, area: Area) -> Result<()> {
+    let ok = c.dx != 0
+        && c.dy != 0
+        && c.w != 0
+        && c.h != 0
+        && u64::from(c.w) == subsampled_len(area.x0, area.width, c.dx)
+        && u64::from(c.h) == subsampled_len(area.y0, area.height, c.dy);
+    if ok {
+        return Ok(());
+    }
+    Err(Error::Unsupported(format!(
+        "component {idx} is {}x{} with sub-sampling {}x{}, which does not cover the {}x{} output \
+         area at ({}, {}); packed output needs every component to span the image area",
+        c.w, c.h, c.dx, c.dy, area.width, area.height, area.x0, area.y0
+    )))
+}
+
+/// Validate that every component an output format reads exists and spans
+/// the image area with its sub-sampling factors (so nearest-neighbour
+/// packing is in-bounds and well-defined). Runs before the decode so
+/// failures are cheap.
+fn validate_packing(area: Area, comps: &[CompGeom], output: &OutputFormat) -> Result<()> {
     for idx in source_components(output) {
-        let &(cw, ch) = comps
+        let &c = comps
             .get(idx)
             .ok_or_else(|| missing_component(idx, comps.len()))?;
-        if cw == 0 || ch == 0 || !width.is_multiple_of(cw) || !height.is_multiple_of(ch) {
-            return Err(uneven_subsampling(idx, cw, ch, width, height));
-        }
+        check_component_geometry(idx, c, area)?;
     }
     Ok(())
 }
@@ -1485,13 +1559,19 @@ fn clamp_u8(v: i32) -> u8 {
 }
 
 /// Pack component `idx` into output channel `chan` (byte stride `stride`),
-/// upsampling to `width`x`height` by nearest-neighbour. Geometry is
-/// re-checked here because the decode can change it (CDEF swaps).
+/// upsampling to the output area by nearest-neighbour sample replication.
+/// Geometry is re-checked here because the decode can change it (CDEF swaps).
+///
+/// The output pixel at reference-grid position `X` (on the reduced grid
+/// after `reduce`) takes component sample `floor(X / dx) - ceil(x0 / dx)`,
+/// i.e. the sample whose grid position `k * dx` is the closest one at or
+/// before `X`; pixels before the first sample position (a non-aligned
+/// origin) take the first sample. This is the upsampling of OpenJPEG's
+/// `opj_decompress -upsample`.
 fn pack_channel(
     comps: &[opj_image_comp],
     idx: usize,
-    width: u32,
-    height: u32,
+    area: Area,
     out: &mut [u8],
     chan: usize,
     stride: usize,
@@ -1499,13 +1579,9 @@ fn pack_channel(
     let comp = comps
         .get(idx)
         .ok_or_else(|| missing_component(idx, comps.len()))?;
-    let (cw, ch) = (comp.w, comp.h);
-    if cw == 0 || ch == 0 || !width.is_multiple_of(cw) || !height.is_multiple_of(ch) {
-        return Err(uneven_subsampling(idx, cw, ch, width, height));
-    }
-    let (width, height, cw, ch) = (width as usize, height as usize, cw as usize, ch as usize);
-    let sub_x = width / cw;
-    let sub_y = height / ch;
+    let g = CompGeom::of(comp);
+    check_component_geometry(idx, g, area)?;
+    let (cw, ch) = (g.w as usize, g.h as usize);
     let data = &comp.data_storage;
     if data.len() < cw * ch {
         return Err(Error::InvalidData(format!(
@@ -1513,12 +1589,32 @@ fn pack_channel(
             data.len()
         )));
     }
-    for y in 0..height {
-        let row = (y / sub_y) * cw;
-        let mut o = y * width * stride + chan;
-        for x in 0..width {
-            out[o] = clamp_u8(data[row + x / sub_x]);
-            o += stride;
+    let width = area.width as usize;
+    // Index of the first sample column / row; the leading output pixels of
+    // a non-aligned origin map one step before it and are clamped onto it.
+    let cx0 = area.x0.div_ceil(g.dx);
+    let cy0 = area.y0.div_ceil(g.dy);
+    let first_col = i64::from(area.x0 / g.dx) - i64::from(cx0);
+    let first_phase = area.x0 % g.dx;
+    for y in 0..area.height {
+        // `area.y0 + y < y1 <= u32::MAX`.
+        let row = (((area.y0 + y) / g.dy).saturating_sub(cy0) as usize).min(ch - 1) * cw;
+        let src = &data[row..row + cw];
+        let dst = &mut out[y as usize * width * stride..][..width * stride];
+        if g.dx == 1 {
+            for (o, &v) in dst.iter_mut().skip(chan).step_by(stride).zip(src) {
+                *o = clamp_u8(v);
+            }
+            continue;
+        }
+        let (mut col, mut phase) = (first_col, first_phase);
+        for o in dst.iter_mut().skip(chan).step_by(stride) {
+            *o = clamp_u8(src[(col.max(0) as usize).min(cw - 1)]);
+            phase += 1;
+            if phase == g.dx {
+                phase = 0;
+                col += 1;
+            }
         }
     }
     Ok(())
@@ -1527,6 +1623,12 @@ fn pack_channel(
 /// Pack a decoded image into `out` per `output`. No colour conversion.
 fn pack(image: &opj_image, output: &OutputFormat, out: &mut [u8]) -> Result<()> {
     let (width, height) = image_dims(image)?;
+    let area = Area {
+        x0: image.x0,
+        y0: image.y0,
+        width,
+        height,
+    };
     let len = packed_len(width, height, output.channels())?;
     if out.len() != len {
         return Err(Error::InvalidData(format!(
@@ -1536,7 +1638,7 @@ fn pack(image: &opj_image, output: &OutputFormat, out: &mut [u8]) -> Result<()> 
     let comps = &image.comps_storage[..(image.numcomps as usize).min(image.comps_storage.len())];
     match output {
         OutputFormat::Gray8 { channel } => {
-            pack_channel(comps, *channel, width, height, out, 0, 1)?;
+            pack_channel(comps, *channel, area, out, 0, 1)?;
         }
         OutputFormat::Interleaved8 { channels } => {
             let n = channels.get();
@@ -1544,12 +1646,12 @@ fn pack(image: &opj_image, output: &OutputFormat, out: &mut [u8]) -> Result<()> 
                 return Err(missing_component(n - 1, comps.len()));
             }
             for c in 0..n {
-                pack_channel(comps, c, width, height, out, c, n)?;
+                pack_channel(comps, c, area, out, c, n)?;
             }
         }
         OutputFormat::Rgba8 { alpha } => {
             for c in 0..3 {
-                pack_channel(comps, c, width, height, out, c, 4)?;
+                pack_channel(comps, c, area, out, c, 4)?;
             }
             match alpha {
                 AlphaMode::Opaque => {
@@ -1558,7 +1660,7 @@ fn pack(image: &opj_image, output: &OutputFormat, out: &mut [u8]) -> Result<()> 
                     }
                 }
                 AlphaMode::FromComponent(a) => {
-                    pack_channel(comps, *a, width, height, out, 3, 4)?;
+                    pack_channel(comps, *a, area, out, 3, 4)?;
                 }
             }
         }
@@ -1712,8 +1814,11 @@ impl Encoder {
 
     /// Encode `image` into a codestream (or JP2 file).
     ///
-    /// The image area `x0..x0+width`, `y0..y0+height` must lie within
-    /// `0..=i32::MAX` on the reference grid. For [`Format::Jp2`] the image's
+    /// The image area `x0..x0+width`, `y0..y0+height` must end at most at
+    /// `2^31 - 2^15` on the reference grid (each component's sub-sampled
+    /// grid, `ceil(x1 / dx)`, must: the tile coder rounds it up to the
+    /// 2^15-sample default precinct in `i32`, as in OpenJPEG); otherwise
+    /// [`Error::InvalidImage`]. For [`Format::Jp2`] the image's
     /// [`ICC profile`](Image::icc_profile) is written to the `colr` box and a
     /// single [`ChannelType::Opacity`] component to a `cdef` box (sRGB, sYCC
     /// or greyscale images without ICC profile; the alpha component must
@@ -1861,7 +1966,11 @@ impl Encoder {
 pub mod convert {
     /// Selects the exact matrix + rounding. Named by behaviour, not vendor, so
     /// it stays general.
+    ///
+    /// Marked `#[non_exhaustive]`: further matrices / rounding rules may be
+    /// added.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[non_exhaustive]
     pub enum YCbCrTransform {
         /// BT.601 full-range coefficients with the OpenSlide shim's exact
         /// rounding: `round()` on the R/B terms, and a fixed-point `>>16` green

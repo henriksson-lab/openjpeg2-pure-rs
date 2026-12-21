@@ -32,8 +32,9 @@ pub enum Error {
     /// header or decoding.
     InvalidData(String),
     /// The input or request uses a feature this crate does not support (for
-    /// example a component sub-sampling that the packed 8-bit output cannot
-    /// represent, or an alpha layout the JP2 writer cannot signal).
+    /// example a decoded component whose geometry does not span the image
+    /// area, which the packed 8-bit output cannot upsample, or an alpha
+    /// layout the JP2 writer cannot signal).
     Unsupported(String),
     /// A builder or argument value is out of range or inconsistent with the
     /// input (for example `reduce` not lower than the codestream's number of
