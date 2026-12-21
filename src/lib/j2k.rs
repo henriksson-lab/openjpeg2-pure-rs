@@ -8027,9 +8027,15 @@ pub fn opj_j2k_update_image_data(
                 l_img_comp_dest.data_storage = core::mem::take(&mut l_tilec.data_win_storage);
                 l_tilec.data_win = core::ptr::null_mut();
             }
-            if l_img_comp_dest.data_storage.len() < dest_w * l_img_comp_dest.h as usize {
+            let dest_len = dest_w * l_img_comp_dest.h as usize;
+            if l_img_comp_dest.data_storage.len() < dest_len {
                 return false;
             }
+            // The moved buffer may carry extra rows below the area (whole-tile
+            // decoding chosen for a region at a reduced resolution: the
+            // condition above does not check the source's bottom margin). C
+            // hands over the pointer and never notices; drop them here.
+            l_img_comp_dest.data_storage.truncate(dest_len);
             continue;
         } else if l_img_comp_dest.data_storage.is_empty() {
             let l_height = l_img_comp_dest.h as usize;

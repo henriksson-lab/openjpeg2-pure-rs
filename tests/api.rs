@@ -694,3 +694,28 @@ fn inspect_validates_but_ignores_threads() {
         Decoder::new().threads(1025).inspect(&bytes)
     ));
 }
+
+/// Region + reduce where the decoder picks whole-tile decoding: the moved tile
+/// buffer has extra rows below the area, which must not leak into the image.
+#[test]
+fn region_with_reduce_on_tiny_offset_image() {
+    for irreversible in [false, true] {
+        let comp = ImageComponent::new(2, 3, 8, false, vec![10, 20, 30, 40, 50, 60]).unwrap();
+        let img = Image::new(2, 3, ColorSpace::Greyscale, vec![comp])
+            .unwrap()
+            .with_origin(1, 2);
+        let bytes = Encoder::new()
+            .irreversible(irreversible)
+            .resolutions(4)
+            .tile_size(33, 29)
+            .encode(&img)
+            .unwrap();
+        let out = Decoder::new()
+            .reduce(1)
+            .region(2, 2, 1, 2)
+            .decode(&bytes)
+            .unwrap();
+        let c = &out.components[0];
+        assert_eq!(c.data.len(), (c.width * c.height) as usize);
+    }
+}
