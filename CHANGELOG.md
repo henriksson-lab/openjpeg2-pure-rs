@@ -1,0 +1,138 @@
+# Changelog
+
+## 0.2.0
+
+This release redesigns the public API (breaking) and hardens the codec against
+malformed input. Output for valid input is unchanged: decoding stays byte-exact
+with OpenJPEG on the parity fixtures, and the encoder produces the same bytes
+as 0.1 for the same settings.
+
+### Breaking changes / migration
+
+The decoder and encoder are now builders. Settings are chained on
+`Decoder::new()` / `Encoder::new()` and validated when the terminal method
+runs; all input is a borrowed `&[u8]`.
+
+| 0.1 | 0.2 |
+| --- | --- |
+| `Decoder::new(format)?` | `Decoder::new()` (infallible; format is auto-detected) or `Decoder::new().format(format)` |
+| `.with_threads(n: i32)` | `.threads(n: usize)` (0 = calling thread, at most 1024) |
+| `decoder.decode(vec)` / `decoder.decode_slice(&bytes)` | `decoder.decode(&bytes)` |
+| `decoder.decode_reduced_slice(&bytes, r)` | `Decoder::new().reduce(r).decode(&bytes)` |
+| `decoder.decode_region(vec, x, y, w, h)` / `decode_region_slice(&bytes, x, y, w, h)` | `Decoder::new().region(x, y, w, h).decode(&bytes)` (combinable with `.reduce(r)`) |
+| `Decoder::inspect(&bytes, format)` | `Decoder::new().format(format).inspect(&bytes)` |
+| `Decoder::decode_to_u8(&bytes, DecodeOptions { format, threads, output, upsampling, expected })` | `Decoder::new().format(format).threads(t).upsampling(u).expect(e).decode_to_u8(&bytes, output)` |
+| `Decoder::decode_into_u8(&bytes, &options, &mut out)` | `Decoder::new()...decode_into_u8(&bytes, output, &mut out)` |
+| `DecodeOptions` | removed; its fields are builder setters, `output` is an argument |
+| `Encoder::encode(&image, &EncodeOptions { .. })` | `Encoder::new()...encode(&image)` |
+| `EncodeOptions::format` | `.format(Format::J2k / Format::Jp2)` (default `J2k`) |
+| `EncodeOptions::threads` | `.threads(n)` |
+| `EncodeOptions::irreversible` | `.irreversible(bool)` |
+| `EncodeOptions::use_mct` | `.mct(bool)` |
+| `EncodeOptions::rates: Vec<f32>` | `.quality_layers(&[f32])` |
+| `EncodeOptions::num_resolutions: Option<i32>` | `.resolutions(u32)` (omit for the size-based default) |
+| `ImageInfo::numcomps` | `info.components.len()` |
+| `Image { .. }` / `ImageComponent { .. }` struct literals | `Image::new(..)` / `ImageComponent::new(..)` plus `with_origin`, `with_icc_profile`, `with_subsampling`, `with_channel_type`; the fields stay public for reading and mutation |
+| `Error` (= internal `OpenJpegError`, ~30 unit variants) | new `Error` enum, see below |
+
+Error kinds (`#[non_exhaustive]`, `Display` + `std::error::Error`):
+
+| `Error` variant | Replaces / meaning |
+| --- | --- |
+| `UnknownFormat` | `UndetectableFormat` on decode (`Format::Auto` and no recognised signature) |
+| `InvalidData(String)` | `HeaderReadFailed`, `DecodeFailed`, `DecompressionFailed`, `NoImage`, ...: corrupt, truncated or inconsistent input |
+| `Unsupported(String)` | `UnsupportedSubsampling`; alpha layouts the JP2 writer cannot signal |
+| `InvalidParameter(String)` | `InvalidParameter`, `InvalidThreadCount`, `ComponentCountMismatch` (packed output reading a missing component), out-of-range regions (was `DimensionMismatch`), `Format::Auto` on encode (was `UndetectableFormat`), encoder setup rejections |
+| `InvalidImage(String)` | `InvalidImage`, and `DimensionMismatch` / `ComponentCountMismatch` from `Image` construction and encode validation |
+| `OutputBufferSize { expected, actual }` | `OutputBufferSize` |
+| `UnexpectedImage(String)` | `DimensionMismatch` from an `ExpectedImage` check |
+| `ResourceExhausted(String)` | `SizeOverflow`, thread start-up failures |
+| `Encode(String)` | `EncodeFailed`, `CompressionFailed`, ... |
+
+Decode and encode errors include the codec's own diagnostic messages, e.g.
+`invalid JPEG 2000 data: failed to read the header: Stream too short`.
+
+Other behaviour changes:
+
+- `ExpectedImage` is now checked by every decode method (not only the packed
+  ones), against the output size after `reduce` / `region`.
+- `#[non_exhaustive]` was added to `Error`, `Format`, `ColorSpace`,
+  `ChannelType`, `OutputFormat`, `Upsampling`, `Image`, `ImageComponent`,
+  `ImageInfo`, `ComponentInfo`, `TileGrid`, `DecodedImage` and
+  `DecodedImageInfo`.
+- The `OPJ_NUM_THREADS` environment variable is no longer honoured (OpenJPEG
+  reads it on every codec creation and spawns threads accordingly): the
+  thread count given to the builder is authoritative, and 0 means the calling
+  thread.
+
+### Added
+
+- `Decoder::layers(n)`: decode at most `n` quality layers.
+- `Decoder::components(&[u16])`: decode a subset of the codestream components
+  (no colour post-processing, as in OpenJPEG's `opj_set_decoded_components`).
+- `Decoder::region` and `Decoder::reduce` can be combined, also for the packed
+  8-bit output (previously packed decoding was full-image, full-resolution only).
+- `ImageInfo` reports `num_resolutions` (the maximum `reduce` is
+  `num_resolutions - 1`), `num_layers`, the tile grid (`TileGrid`), the image
+  origin and the ICC profile.
+- ICC profiles: `Image::icc_profile` / `ImageInfo::icc_profile` are read from
+  the JP2 `colr` box; the JP2 encoder writes them.
+- Channel definitions: `ImageComponent::channel_type` (`ChannelType::Color`,
+  `Opacity`, `PremultipliedOpacity`, `Unspecified`) from the JP2 `cdef` box;
+  the JP2 encoder writes one opacity channel (sRGB, sYCC or greyscale images).
+- `Encoder` settings `code_block_size(w, h)`, `progression(Progression)` and
+  `tile_size(w, h)`, all validated with descriptive `InvalidParameter` errors.
+- `openjp2::Result<T>` alias.
+- This changelog.
+
+### Robustness
+
+The whole codec was hardened against malformed and hostile input. Every public
+entry point now returns an `Error` instead of panicking, reading or writing out
+of bounds, looping forever or attempting header-driven multi-gigabyte
+allocations. In detail:
+
+- JP2 box parsing (box lengths, `ihdr`, `bpcc`, `colr`, `pclr`, `cmap`,
+  `cdef`) is fully validated; palette and channel-definition application is
+  bounds-checked.
+- Codestream marker parsing (SIZ, COD/COC, QCD/QCC, POC, PPM/PPT, TLM, MCT/MCC,
+  SOT/SOD) validates lengths and values; tile, image and code-block buffers are
+  allocated fallibly and sized from validated geometry.
+- Packet decoding (t2), packet iterators (pi), tag trees, tier-1 (MQ and HTJ2K
+  block decoders), the DWT and the multi-component transforms were rewritten
+  or audited for safe indexing, overflow-free arithmetic and consistent
+  geometry; packets with zero passes or absurd segment counts are rejected.
+- Encoder parameters and images are validated up front (precision 1..=24, at
+  most 100 layers, resolution counts, POCs, precinct sizes, tile grids,
+  custom MCT data, fixed-quality layer matrices); encoder API misuse is
+  rejected instead of corrupting state.
+- Threading: worker panics are contained, mutex poisoning is tolerated, thread
+  counts are capped at 1024, and a data race / aliasing violation in the
+  tier-1 job hand-off was removed. Several Stacked Borrows violations found by
+  Miri were fixed; small encode/decode smoke tests run under Miri.
+- cargo-fuzz targets (`decode`, `inspect`, `encode`) and a stable-Rust
+  regression harness (`fuzz/regress`) replaying every reproducer were added.
+
+### Fixed
+
+- Progression-order changes (POC): every iterator of a tile now shares the
+  include table (codestreams with a POC, and Cinema 4K encoding, panicked), and
+  loops start at the POC origin (RPCL tiles with `ty0 > 0` failed to decode;
+  POCs with non-zero origins iterated the wrong packets).
+- Tile-part encoding split on a non-leading progression letter produced
+  duplicated parts and failed (tile-part position initialised as in C).
+- HTJ2K region (partial) decoding returned all-zero (or flat) code-blocks; it
+  now returns the decoded samples (also broken in OpenJPEG).
+- MQ encoder: small code-blocks with many terminated passes (e.g. 1x1 with
+  `TERMALL`) overflowed the code-block buffer (OpenJPEG issue #1283); the
+  buffer now grows and the block is re-encoded.
+- Packed 8-bit decode of JP2 files with a palette checked the codestream
+  components instead of the palette channels; huge channel counts no longer
+  overflow while validating.
+- Lossless encodes with `mct(true)` are rejected unless the first three
+  components share size, sub-sampling and precision (C silently produced
+  lossy output).
+- Encoding an image with a large reference-grid origin no longer sizes buffers
+  from the empty area before it (gigabyte allocations); the tile grid starts
+  at the image origin.
+- Custom MCT matrix inversion treats a zero or NaN final pivot as singular.
