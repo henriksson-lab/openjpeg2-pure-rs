@@ -596,6 +596,19 @@ pub struct opj_j2k_dec {
     pub m_skip_data: bool,
     pub m_nb_tile_parts_correction_checked: bool,
     pub m_nb_tile_parts_correction: bool,
+    /// PPM: the merged packed packet headers of the main header. C decodes
+    /// every tile from one running cursor into them, which only works when the
+    /// tiles are decoded in codestream order, each from contiguous tile-parts;
+    /// here each tile gets its own tile-parts' headers (`select_ppm_tile_data`).
+    pub m_ppm_merged: Vec<u8>,
+    /// PPM: `(offset, length)` in `m_ppm_merged` of each `Nppm` chunk, one per
+    /// tile-part in codestream order.
+    pub m_ppm_chunks: Vec<(usize, usize)>,
+    /// PPM: sorted codestream offsets of the SOT markers known so far (from
+    /// TLM, else as read); the index of a tile-part's SOT is its PPM chunk.
+    pub m_ppm_sot_positions: Vec<i64>,
+    /// PPM: per tile, the chunk indices of the tile-parts read for it.
+    pub m_ppm_tile_parts: Vec<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2776,7 +2789,16 @@ pub fn opj_j2k_read_ppm(
 }
 
 /// Original C function: `opj_j2k_merge_ppm` (openjpeg/src/lib/openjp2/j2k.c:3989).
-pub fn opj_j2k_merge_ppm(cp: &mut opj_cp, p_manager: &mut dyn event::EventReporter) -> bool {
+///
+/// `chunks` receives one `(offset, length)` range into the merged buffer per
+/// `Nppm` field, i.e. per tile-part in codestream order (see
+/// [`opj_j2k::select_ppm_tile_data`]).
+pub fn opj_j2k_merge_ppm(
+    cp: &mut opj_cp,
+    chunks: &mut Vec<(usize, usize)>,
+    p_manager: &mut dyn event::EventReporter,
+) -> bool {
+    chunks.clear();
     if !cp.ppm {
         return true;
     }
@@ -2812,6 +2834,7 @@ pub fn opj_j2k_merge_ppm(cp: &mut opj_cp, p_manager: &mut dyn event::EventReport
                     p_manager.emit(event::EventKind::Error, "Too large value for Nppm");
                     return false;
                 }
+                chunks.push((ppm_buffer_storage.len(), l_n_ppm as usize));
 
                 let available = marker_data.len() - offset;
                 if available >= l_n_ppm as usize {
@@ -6409,6 +6432,18 @@ pub fn opj_j2k_add_tlmarker(
     marker.pos = pos;
     marker.len = len as i32;
     tile_index.marknum += 1;
+
+    if type_ == J2K_MS_SOT {
+        let l_current_tile_part = tile_index.current_tpsno;
+        if l_current_tile_part < tile_index.nb_tps {
+            if let Some(tp) = tile_index
+                .tp_index_storage
+                .get_mut(l_current_tile_part as usize)
+            {
+                tp.start_pos = pos;
+            }
+        }
+    }
 }
 
 /// Original C function: `opj_j2k_end_decompress` (openjpeg/src/lib/openjp2/j2k.c:8479).
@@ -6997,7 +7032,8 @@ impl opj_j2k {
                 return false;
             }
 
-            if !opj_j2k_merge_ppm(&mut p_j2k.m_cp, p_manager) {
+            let mut ppm_chunks = Vec::new();
+            if !opj_j2k_merge_ppm(&mut p_j2k.m_cp, &mut ppm_chunks, p_manager) {
                 p_manager.emit(event::EventKind::Error, "Failed to merge PPM data");
                 return false;
             }
@@ -7013,6 +7049,39 @@ impl opj_j2k {
             }
 
             p_j2k.build_tp_index_from_tlm(p_manager);
+
+            if p_j2k.m_cp.ppm {
+                let decoder = &mut p_j2k.m_specific_param.m_decoder;
+                decoder.m_ppm_merged = core::mem::take(&mut p_j2k.m_cp.ppm_buffer_storage);
+                decoder.m_ppm_chunks = ppm_chunks;
+                decoder.m_ppm_sot_positions.clear();
+                decoder.m_ppm_tile_parts.clear();
+                // With a usable TLM, tile-parts may be reached by seeking past
+                // others: take all SOT offsets from it.
+                if !decoder.m_tlm.m_is_invalid {
+                    let mut l_pos = main_head_end;
+                    for info in decoder
+                        .m_tlm
+                        .m_tile_part_infos_storage
+                        .iter()
+                        .take(decoder.m_tlm.m_entries_count as usize)
+                    {
+                        if decoder
+                            .m_ppm_sot_positions
+                            .last()
+                            .is_some_and(|&p| p >= l_pos)
+                        {
+                            decoder.m_ppm_sot_positions.clear();
+                            break;
+                        }
+                        decoder.m_ppm_sot_positions.push(l_pos);
+                        l_pos += i64::from(info.m_length);
+                    }
+                }
+                p_j2k.m_cp.ppm_len = 0;
+                p_j2k.m_cp.ppm_data_off = 0;
+                p_j2k.m_cp.ppm_data_size = 0;
+            }
 
             p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
 
@@ -7424,13 +7493,22 @@ impl opj_j2k {
                     p_j2k.m_specific_param.m_decoder.m_last_sot_read_pos = l_marker_pos;
                 }
 
+                if l_marker_handler.id == J2K_MS_SOT && p_j2k.m_cp.ppm {
+                    p_j2k.record_ppm_tile_part(l_marker_pos);
+                }
+
                 if p_j2k.m_specific_param.m_decoder.m_skip_data {
-                    if p_stream
-                        .seek(SeekFrom::Current(
-                            p_j2k.m_specific_param.m_decoder.m_sot_length as i64,
-                        ))
-                        .is_err()
-                    {
+                    // A skipped tile-part with Psot = 0 extends to the end of the
+                    // codestream (m_sot_length is 0 then). Skip it like read_sod
+                    // would read it, up to the trailing EOC. C skips 0 bytes and
+                    // then reads the tile-part as data of a tile outside the
+                    // decode area, failing region decodes of valid streams.
+                    let l_skip = if p_j2k.m_specific_param.m_decoder.m_last_tile_part {
+                        opj_j2k_stream_remaining(p_stream).saturating_sub(2)
+                    } else {
+                        u64::from(p_j2k.m_specific_param.m_decoder.m_sot_length)
+                    };
+                    if p_stream.seek(SeekFrom::Current(l_skip as i64)).is_err() {
                         p_manager.emit(event::EventKind::Error, "Stream too short");
                         return Err(());
                     }
@@ -7624,6 +7702,10 @@ impl opj_j2k {
             }
         }
 
+        if p_j2k.m_cp.ppm {
+            p_j2k.select_ppm_tile_data(p_j2k.m_current_tile_number);
+        }
+
         let Some(current_tcp) = p_j2k
             .m_cp
             .tcps_storage
@@ -7690,6 +7772,56 @@ impl opj_j2k {
 }
 
 impl opj_j2k {
+    /// PPM: note that the tile-part whose SOT marker starts at `sot_pos` was
+    /// read for the current tile. Its index in codestream order selects its
+    /// `Nppm` chunk.
+    fn record_ppm_tile_part(&mut self, sot_pos: i64) {
+        let tileno = self.m_current_tile_number as usize;
+        let Some(tcp) = self.m_cp.tcps_storage.get(tileno) else {
+            return;
+        };
+        let first_part = tcp.m_current_tile_part_number <= 0;
+        let decoder = &mut self.m_specific_param.m_decoder;
+        let ordinal = match decoder.m_ppm_sot_positions.binary_search(&sot_pos) {
+            Ok(i) => i,
+            Err(i) => {
+                decoder.m_ppm_sot_positions.insert(i, sot_pos);
+                i
+            }
+        };
+        if decoder.m_ppm_tile_parts.len() <= tileno {
+            decoder.m_ppm_tile_parts.resize(tileno + 1, Vec::new());
+        }
+        let parts = &mut decoder.m_ppm_tile_parts[tileno];
+        if first_part {
+            parts.clear();
+        }
+        parts.push(ordinal as u32);
+    }
+
+    /// PPM: make `cp.ppm_buffer_storage` hold the packed packet headers of the
+    /// tile-parts read for `tileno` (the cursor t2 decodes the tile from).
+    fn select_ppm_tile_data(&mut self, tileno: u32) {
+        let decoder = &self.m_specific_param.m_decoder;
+        let mut buf = core::mem::take(&mut self.m_cp.ppm_buffer_storage);
+        buf.clear();
+        if let Some(parts) = decoder.m_ppm_tile_parts.get(tileno as usize) {
+            for &ordinal in parts {
+                if let Some(&(start, len)) = decoder.m_ppm_chunks.get(ordinal as usize) {
+                    if let Some(chunk) = decoder.m_ppm_merged.get(start..start.saturating_add(len))
+                    {
+                        buf.extend_from_slice(chunk);
+                    }
+                }
+            }
+        }
+        let cp = &mut self.m_cp;
+        cp.ppm_len = u32::try_from(buf.len()).unwrap_or(u32::MAX);
+        cp.ppm_data_size = cp.ppm_len;
+        cp.ppm_data_off = 0;
+        cp.ppm_buffer_storage = buf;
+    }
+
     /// Release the compressed tile-part data accumulated for `tileno`.
     fn release_tile_data(&mut self, tileno: u32) {
         if let Some(tcp) = self.m_cp.tcps_storage.get_mut(tileno as usize) {
@@ -8086,6 +8218,178 @@ pub fn opj_j2k_update_image_data(
     }
 
     true
+}
+
+#[cfg(test)]
+mod tile_part_tests {
+    //! Valid codestreams with unusual tile-part layouts, rebuilt from a small
+    //! SOP/EPH-coded two-tile stream. Tiny, so they also run under Miri.
+    use super::*;
+    use crate::{Decoder, Format};
+
+    struct TilePart {
+        tile: u16,
+        part: u8,
+        nparts: u8,
+        header: Vec<u8>,
+        data: Vec<u8>,
+    }
+
+    fn be16(d: &[u8], at: usize) -> usize {
+        usize::from(u16::from_be_bytes([d[at], d[at + 1]]))
+    }
+
+    fn segment(marker: u16, body: &[u8]) -> Vec<u8> {
+        let mut v = marker.to_be_bytes().to_vec();
+        v.extend_from_slice(&((body.len() + 2) as u16).to_be_bytes());
+        v.extend_from_slice(body);
+        v
+    }
+
+    /// 16x8 grey image, two 8x8 tiles, SOP + EPH, lossless.
+    fn source() -> Vec<u8> {
+        let parm = openjpeg::opj_image_comptparm {
+            dx: 1,
+            dy: 1,
+            w: 16,
+            h: 8,
+            x0: 0,
+            y0: 0,
+            prec: 8,
+            bpp: 8,
+            sgnd: 0,
+        };
+        let mut img = image::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
+        img.x1 = 16;
+        img.y1 = 8;
+        img.comps_storage[0].data_storage = (0..128).map(|i| (i * 37 + i / 16) % 256).collect();
+        let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
+        let mut params = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut params);
+        params.numresolution = 2;
+        params.csty = (J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH) as i32;
+        params.tile_size_on = true;
+        params.cp_tdx = 8;
+        params.cp_tdy = 8;
+        openjpeg::opj_setup_encoder(&mut codec, &mut params, &img).unwrap();
+        let mut stream = std::io::Cursor::new(Vec::<u8>::new());
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut stream).unwrap();
+        openjpeg::opj_encode(&mut codec, &mut stream).unwrap();
+        openjpeg::opj_end_compress(&mut codec, &mut stream).unwrap();
+        stream.into_inner()
+    }
+
+    /// Split into main header (after SOC, without TLM) and tile-parts.
+    fn parse(d: &[u8]) -> (Vec<u8>, Vec<TilePart>) {
+        let mut p = 2;
+        let mut main = Vec::new();
+        while be16(d, p) != J2K_MS_SOT as usize {
+            let len = be16(d, p + 2);
+            if be16(d, p) != J2K_MS_TLM as usize {
+                main.extend_from_slice(&d[p..p + 2 + len]);
+            }
+            p += 2 + len;
+        }
+        let mut tps = Vec::new();
+        while be16(d, p) == J2K_MS_SOT as usize {
+            let psot = u32::from_be_bytes([d[p + 6], d[p + 7], d[p + 8], d[p + 9]]) as usize;
+            let mut q = p + 12;
+            while be16(d, q) != J2K_MS_SOD as usize {
+                q += 2 + be16(d, q + 2);
+            }
+            tps.push(TilePart {
+                tile: be16(d, p + 4) as u16,
+                part: d[p + 10],
+                nparts: d[p + 11],
+                header: d[p + 12..q].to_vec(),
+                data: d[q + 2..p + psot].to_vec(),
+            });
+            p += psot;
+        }
+        (main, tps)
+    }
+
+    fn build(main: &[u8], tps: &[TilePart], last_psot_zero: bool) -> Vec<u8> {
+        let mut out = vec![0xff, 0x4f];
+        out.extend_from_slice(main);
+        for (i, tp) in tps.iter().enumerate() {
+            let len = 12 + tp.header.len() + 2 + tp.data.len();
+            let psot = if last_psot_zero && i + 1 == tps.len() { 0 } else { len as u32 };
+            out.extend_from_slice(&[0xff, 0x90, 0, 10]);
+            out.extend_from_slice(&tp.tile.to_be_bytes());
+            out.extend_from_slice(&psot.to_be_bytes());
+            out.extend_from_slice(&[tp.part, tp.nparts]);
+            out.extend_from_slice(&tp.header);
+            out.extend_from_slice(&[0xff, 0x93]);
+            out.extend_from_slice(&tp.data);
+        }
+        out.extend_from_slice(&[0xff, 0xd9]);
+        out
+    }
+
+    /// Move every packet header (SOP .. EPH) into one PPM marker segment.
+    fn to_ppm(main: &[u8], tps: &mut [TilePart]) -> Vec<u8> {
+        let mut ppm = vec![0u8]; // Zppm
+        for tp in tps.iter_mut() {
+            let (mut headers, mut bodies) = (Vec::new(), Vec::new());
+            let d = &tp.data;
+            let mut i = 0;
+            while i < d.len() {
+                assert_eq!(&d[i..i + 2], &[0xff, 0x91]);
+                let eph = i + 6 + d[i + 6..].windows(2).position(|w| w == [0xff, 0x92]).unwrap();
+                let next = d[eph + 2..]
+                    .windows(2)
+                    .position(|w| w == [0xff, 0x91])
+                    .map_or(d.len(), |k| eph + 2 + k);
+                bodies.extend_from_slice(&d[i..i + 6]);
+                headers.extend_from_slice(&d[i + 6..eph + 2]);
+                bodies.extend_from_slice(&d[eph + 2..next]);
+                i = next;
+            }
+            ppm.extend_from_slice(&(headers.len() as u32).to_be_bytes());
+            ppm.extend_from_slice(&headers);
+            tp.data = bodies;
+        }
+        let mut m = main.to_vec();
+        m.extend_from_slice(&segment(J2K_MS_PPM as u16, &ppm));
+        m
+    }
+
+    fn decode(data: &[u8], region: Option<(u32, u32, u32, u32)>) -> Vec<i32> {
+        let mut d = Decoder::new().format(Format::J2k);
+        if let Some((x, y, w, h)) = region {
+            d = d.region(x, y, w, h);
+        }
+        d.decode(data).unwrap().components.remove(0).data
+    }
+
+    #[test]
+    fn skipped_last_tile_part_with_psot_zero() {
+        let src = source();
+        let (main, tps) = parse(&src);
+        let psot0 = build(&main, &tps, true);
+        assert_eq!(decode(&psot0, None), decode(&src, None));
+        // Tile 1 (Psot = 0) lies outside the region and is skipped.
+        let left = Some((1, 1, 6, 6));
+        assert_eq!(decode(&psot0, left), decode(&src, left));
+    }
+
+    #[test]
+    fn ppm_headers_follow_the_tile_parts() {
+        let src = source();
+        let (main, mut tps) = parse(&src);
+        let ppm_main = to_ppm(&main, &mut tps);
+        let ppm = build(&ppm_main, &tps, false);
+        assert_eq!(decode(&ppm, None), decode(&src, None));
+        // Tile 0 is skipped: tile 1 must not decode tile 0's headers.
+        let right = Some((9, 1, 6, 6));
+        assert_eq!(decode(&ppm, right), decode(&src, right));
+        // Tiles in reverse codestream order (PPM chunks stay in that order).
+        let (_, mut rev) = parse(&src);
+        rev.reverse();
+        let ppm_main = to_ppm(&main, &mut rev);
+        assert_eq!(decode(&build(&ppm_main, &rev, false), None), decode(&src, None));
+    }
 }
 
 /// Original C function: `opj_j2k_update_image_dimensions` (openjpeg/src/lib/openjp2/j2k.c:10430).
