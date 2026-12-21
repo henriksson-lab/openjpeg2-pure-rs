@@ -543,9 +543,10 @@ pub fn opj_jp2_check_color(
         let n = (cdef.n as usize).min(cdef.info_storage.len());
         let mut nr_channels = image.numcomps;
 
+        // cdef describes the output channels, i.e. the CMAP entries if any.
         if let Some(pclr) = color.jp2_pclr.as_ref() {
             if !pclr.cmap_storage.is_empty() {
-                nr_channels = pclr.nr_channels as u32;
+                nr_channels = pclr.cmap_storage.len() as u32;
             }
         }
 
@@ -581,14 +582,27 @@ pub fn opj_jp2_check_color(
         if pclr.cmap_storage.is_empty() {
             return true;
         }
+        // `nr_channels` is the palette column count (NPC); `nr_outputs` the
+        // CMAP entry count, one per output channel (ISO 15444-1 I.5.3.5).
+        // C reads exactly NPC entries, dropping the direct-mapped (MTYP 0)
+        // channels that follow the palette columns; for NPC entries the
+        // checks below are C's.
         let nr_channels = pclr.nr_channels as usize;
+        let nr_outputs = pclr.cmap_storage.len();
         let mut is_sane = true;
-        if pclr.cmap_storage.len() < nr_channels {
+        if nr_outputs < nr_channels {
             p_manager.emit(event::EventKind::Error, "Insufficient data for CMAP box.");
             return false;
         }
+        // Each output channel is a full component plane: bound the
+        // expansion by the palette columns plus one direct-mapped channel
+        // per codestream component (C's limit is 255 channels).
+        if nr_outputs > nr_channels + image.numcomps as usize {
+            p_manager.emit(event::EventKind::Error, "Too many CMAP entries.");
+            return false;
+        }
 
-        for i in 0..nr_channels {
+        for i in 0..nr_outputs {
             if pclr.cmap_storage[i].cmp as u32 >= image.numcomps {
                 p_manager.emit(event::EventKind::Error, "Invalid component index.");
                 is_sane = false;
@@ -597,7 +611,7 @@ pub fn opj_jp2_check_color(
 
         let mut pcol_usage = vec![false; nr_channels];
 
-        for i in 0..nr_channels {
+        for i in 0..nr_outputs {
             let mtyp = pclr.cmap_storage[i].mtyp;
             let pcol = pclr.cmap_storage[i].pcol;
             if mtyp != 0 && mtyp != 1 {
@@ -691,18 +705,32 @@ pub fn opj_jp2_apply_pclr(
         return false;
     }
 
-    for (i, map) in cmap[..nr_channels].iter().enumerate() {
+    // One output channel per CMAP entry (ISO 15444-1 I.5.3.5), palette
+    // columns first (`pcol == i`, an OpenJPEG limitation), then any
+    // direct-mapped channels.
+    for (i, map) in cmap.iter().enumerate() {
         let cmp = map.cmp as usize;
         let pcol = map.pcol as usize;
         let valid_mapping = match map.mtyp {
             0 => pcol == 0,
-            1 => pcol == i,
+            1 => pcol == i && pcol < nr_channels,
             _ => false,
         };
         if cmp >= numcomps || !valid_mapping {
             p_manager.emit(
                 event::EventKind::Error,
                 "Invalid component mapping in opj_jp2_apply_pclr().",
+            );
+            return false;
+        }
+        // Palette entries are decoded into 32-bit samples. Bit depths of
+        // 33..=38 are legal (and parsed correctly by `opj_jp2_read_pclr`) but
+        // cannot be represented; C reads 4 bytes of each and misparses the
+        // rest of the box.
+        if map.mtyp == 1 && channel_size[pcol] > 32 {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Palette entries wider than 32 bits are not supported.",
             );
             return false;
         }
@@ -723,13 +751,13 @@ pub fn opj_jp2_apply_pclr(
     }
 
     let old_components = &image.comps_storage;
-    let mut new_components = Vec::with_capacity(nr_channels);
+    let mut new_components = Vec::with_capacity(cmap.len());
     let top_k = nr_entries - 1;
 
     // Validated above: mtyp == 0 implies pcol == 0 (direct use, output
     // channel i), mtyp == 1 implies pcol == i, so output channel i is always
     // built from cmap[i] and only `pcol` selects the palette column.
-    for (i, map) in cmap[..nr_channels].iter().enumerate() {
+    for map in cmap {
         let src = &old_components[map.cmp as usize];
         let max = src.w as usize * src.h as usize;
         let src_data = &src.data_storage[..max];
@@ -763,6 +791,15 @@ pub fn opj_jp2_apply_pclr(
                 ((entries[k * nr_channels + pcol] << ext) as i32) >> ext
             }));
         }
+        // A direct-mapped channel is the component itself. C labels it
+        // with the bit depth and sign of the palette column of the same
+        // index instead.
+        let (prec, sgnd) = if map.mtyp == 0 {
+            (src.prec, src.sgnd)
+        } else {
+            let pcol = map.pcol as usize;
+            (u32::from(channel_size[pcol]), u32::from(channel_sign[pcol]))
+        };
         new_components.push(openjpeg::opj_image_comp {
             dx: src.dx,
             dy: src.dy,
@@ -770,9 +807,9 @@ pub fn opj_jp2_apply_pclr(
             h: src.h,
             x0: src.x0,
             y0: src.y0,
-            prec: u32::from(channel_size[i]),
+            prec,
             bpp: src.bpp,
-            sgnd: u32::from(channel_sign[i]),
+            sgnd,
             resno_decoded: src.resno_decoded,
             factor: src.factor,
             data_storage: data,
@@ -780,8 +817,8 @@ pub fn opj_jp2_apply_pclr(
         });
     }
 
+    image.numcomps = new_components.len() as u32;
     image.comps_storage = new_components;
-    image.numcomps = nr_channels as u32;
 
     true
 }
@@ -846,11 +883,17 @@ pub fn opj_jp2_read_pclr(
     let mut idx = 0usize;
     for _ in 0..nr_entries {
         for i in 0..nr_channels as usize {
-            let bytes_to_read = ((jp2_pclr.channel_size_storage[i] as u32 + 7) >> 3).min(4);
+            // Each entry takes ceil(B / 8) bytes (B <= 128). C caps the read
+            // at 4 bytes, misparsing every later entry of a palette with a
+            // 33..=38-bit column; keep the low 32 bits here (such columns are
+            // rejected by `opj_jp2_apply_pclr`).
+            let bytes_to_read = (jp2_pclr.channel_size_storage[i] as u32 + 7) >> 3;
             if offset as u32 + bytes_to_read > p_pclr_header_size {
                 return false;
             }
-            let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], bytes_to_read);
+            let low = bytes_to_read.min(4);
+            let skip = (bytes_to_read - low) as usize;
+            let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset + skip..], low);
             offset += bytes_to_read as usize;
             jp2_pclr.entries_storage[idx] = l_value;
             idx += 1;
@@ -887,12 +930,21 @@ pub fn opj_jp2_read_cmap(
         p_manager.emit(event::EventKind::Error, "Insufficient data for CMAP box.");
         return false;
     }
+    // One entry per output channel, as many as the box holds (ISO 15444-1
+    // I.5.3.5). C reads only NPC entries and so drops direct-mapped channels
+    // that follow the palette columns. More than NPC + 16384 (the component
+    // limit) cannot pass `opj_jp2_check_color`.
+    let nr_entries = (p_cmap_header_size / 4) as usize;
+    if nr_entries > nr_channels as usize + 16384 {
+        p_manager.emit(event::EventKind::Error, "Too many CMAP entries.");
+        return false;
+    }
 
     pclr.cmap_storage
-        .resize(nr_channels as usize, opj_jp2_cmap_comp::default());
+        .resize(nr_entries, opj_jp2_cmap_comp::default());
 
     let mut offset = 0usize;
-    for i in 0..nr_channels as usize {
+    for i in 0..nr_entries {
         pclr.cmap_storage[i].cmp =
             cio::opj_read_bytes_be_buf(&p_cmap_header_data[offset..], 2) as u16;
         offset += 2;
@@ -1141,7 +1193,7 @@ impl opj_jp2 {
         if pclr.cmap_storage.len() < n || n == 0 {
             return None;
         }
-        Some(pclr.cmap_storage[..n].iter().map(|m| m.cmp).collect())
+        Some(pclr.cmap_storage.iter().map(|m| m.cmp).collect())
     }
 
     /// Original C function: `opj_jp2_apply_color_postprocessing` (openjpeg/src/lib/openjp2/jp2.c:1597).
@@ -2772,6 +2824,45 @@ mod hardening_tests {
         assert_eq!(image.comps_storage[0].data_storage, vec![127, 128, 255]);
         assert_eq!(image.comps_storage[1].data_storage, vec![127, -128, -1]);
         assert_eq!(image.comps_storage[1].sgnd, 1);
+    }
+
+    #[test]
+    fn cmap_entries_beyond_palette_columns_are_direct_channels() {
+        let mut ev = event::NoopEventReporter;
+        let mut jp2 = opj_jp2::default();
+        // NPC = 2 (4-bit and 38-bit columns), 2 entries; the 38-bit entries
+        // take 5 bytes each.
+        let mut pclr = vec![0, 2, 2, 3, 37];
+        pclr.extend_from_slice(&[1, 0x20, 0, 0, 0, 9, 2, 0, 0, 0, 0, 7]);
+        assert!(opj_jp2_read_pclr(&mut jp2, &mut pclr, &mut ev));
+        assert_eq!(jp2.color.jp2_pclr.as_ref().unwrap().entries_storage, vec![1, 9, 2, 7]);
+        // Palette column 0, then component 0 and component 1 used directly.
+        let mut cmap = vec![0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0];
+        assert!(opj_jp2_read_cmap(&mut jp2, &mut cmap, &mut ev));
+        assert_eq!(jp2.color.jp2_pclr.as_ref().unwrap().cmap_storage.len(), 3);
+
+        let mut image = image_1comp(2, 1, vec![1, 0]);
+        let mut second = image.comps_storage[0].clone();
+        second.prec = 12;
+        second.sgnd = 1;
+        second.data_storage = vec![-5, 6];
+        image.comps_storage.push(second);
+        image.numcomps = 2;
+        // Direct-mapped channels keep their component's precision and sign.
+        assert!(opj_jp2_check_color(&mut image, &mut jp2.color, &mut ev));
+        assert!(opj_jp2_apply_pclr(&mut image, &mut jp2.color, &mut ev));
+        assert_eq!(image.numcomps, 3);
+        let c = &image.comps_storage;
+        assert_eq!((c[0].prec, c[0].sgnd, &c[0].data_storage[..]), (4, 0, &[2, 1][..]));
+        assert_eq!((c[1].prec, c[1].sgnd, &c[1].data_storage[..]), (8, 0, &[1, 0][..]));
+        assert_eq!((c[2].prec, c[2].sgnd, &c[2].data_storage[..]), (12, 1, &[-5, 6][..]));
+
+        // A used 38-bit column cannot be represented: clean error.
+        let pclr = jp2.color.jp2_pclr.as_mut().unwrap();
+        pclr.cmap_storage.truncate(2);
+        pclr.cmap_storage[1] = opj_jp2_cmap_comp { cmp: 0, mtyp: 1, pcol: 1 };
+        let mut image = image_1comp(2, 1, vec![1, 0]);
+        assert!(!opj_jp2_apply_pclr(&mut image, &mut jp2.color, &mut ev));
     }
 
     #[test]
