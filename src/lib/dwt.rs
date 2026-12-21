@@ -4804,7 +4804,9 @@ mod simd_tests {
 mod simd_guard_tests {
     use super::*;
 
-    const GUARD: usize = 13;
+    // Wider than any vector store (AVX-512: 16 lanes, two stores per batch)
+    // and than a row stride in the column tests.
+    const GUARD: usize = 64;
     const SENT_I: i32 = 0x5EED_5EED;
     const SENT_F: f32 = -12345.678;
 
