@@ -11,7 +11,8 @@ pub enum EventKind {
 }
 
 /// Sink for codec diagnostics.
-pub trait EventReporter {
+/// `Send` because tier-1 worker threads emit through it (serialized by a mutex).
+pub trait EventReporter: Send {
     fn emit(&mut self, event_type: EventKind, msg: &str);
 }
 
@@ -33,7 +34,7 @@ where
 
 impl<F> EventReporter for CallbackEventReporter<F>
 where
-    F: FnMut(EventKind, &str),
+    F: FnMut(EventKind, &str) + Send,
 {
     fn emit(&mut self, event_type: EventKind, msg: &str) {
         (self.callback)(event_type, msg);

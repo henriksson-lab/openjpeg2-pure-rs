@@ -2260,9 +2260,23 @@ impl opj_tcd {
                     .collect()
             };
             let mut decode_ok = true;
+            // Shared with every job of every component: created once, then
+            // only accessed atomically through `t1::pret_flag` until all jobs
+            // are done (a fresh `&mut decode_ok` per component would both race
+            // with running jobs and invalidate the pointers they hold).
+            let decode_ok_handle = NonNull::from(&mut decode_ok);
+            // Same for the reporter: one raw handle for all jobs. The lifetime
+            // is erased because jobs are `'static` boxes; `wait_guard` below
+            // guarantees no job outlives this frame.
+            let p_manager_handle = core::mem::transmute::<
+                NonNull<dyn event::EventReporter + '_>,
+                NonNull<dyn event::EventReporter>,
+            >(NonNull::from(&mut *p_manager));
             let mut check_pterm = false;
             let p_manager_mutex = thread::RustMutex::default();
-            let p_manager_mutex_handle = Some(NonNull::from(&p_manager_mutex));
+            // SAFETY: `wait_guard` (declared after this) waits for every job
+            // holding the handle before `p_manager_mutex` is dropped.
+            let p_manager_mutex_handle = thread::MutexHandle::new(&p_manager_mutex);
             // Declared after everything the jobs borrow, so it drops first.
             let wait_guard = WaitOnDrop(self.thread_pool);
             // Discard a stale flag from an earlier operation.
@@ -2284,21 +2298,23 @@ impl opj_tcd {
 
                 t1::opj_t1_decode_cblks(
                     self,
-                    &mut decode_ok,
+                    decode_ok_handle,
                     compno as u32,
                     cblksty,
                     roishift,
                     qmfbid,
-                    &mut *p_manager,
+                    p_manager_handle,
                     p_manager_mutex_handle,
                     check_pterm,
                 );
-                if !decode_ok {
+                if !t1::pret_flag(decode_ok_handle).load(core::sync::atomic::Ordering::Relaxed) {
                     break;
                 }
             }
 
             drop(wait_guard);
+            // All jobs are finished: plain accesses are fine again.
+            let decode_ok = t1::pret_flag(decode_ok_handle).load(core::sync::atomic::Ordering::Relaxed);
             if thread::opj_thread_pool_take_job_panicked(self.thread_pool.map(|tp| tp.as_ref())) {
                 p_manager.emit(event::EventKind::Error, "Tier-1 decoding job panicked");
                 return Err(TcdError::T1DecodeFailed);

@@ -14,22 +14,37 @@ pub type OpjJobFn = unsafe fn(ThreadJobPayload, &mut RustTls);
 
 /// Shared mutex used by translated worker jobs that update shared state.
 pub type RustMutex = Mutex<()>;
-pub type MutexHandle = Option<NonNull<RustMutex>>;
+/// Optional handle to a [`RustMutex`] shared with worker jobs.
+///
+/// Building a `Some` handle is `unsafe` ([`MutexHandle::new`]): the caller
+/// promises the mutex outlives every copy of the handle. That contract is what
+/// makes the safe [`lock_manager`] sound.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MutexHandle(Option<NonNull<RustMutex>>);
+
+impl MutexHandle {
+    /// No mutex: locking yields no guard (single-threaded callers).
+    pub const NONE: MutexHandle = MutexHandle(None);
+
+    /// # Safety
+    ///
+    /// `mutex` must stay alive (and not move) until every copy of the returned
+    /// handle is gone, i.e. until all jobs holding it have completed.
+    pub unsafe fn new(mutex: &RustMutex) -> MutexHandle {
+        MutexHandle(Some(NonNull::from(mutex)))
+    }
+}
 
 /// Locks the optional event-manager mutex, returning a guard held for the
-/// caller's scope so event emission is serialized across worker threads. `None`
-/// (no serialization required) yields no guard.
+/// caller's scope so event emission is serialized across worker threads. A
+/// [`MutexHandle::NONE`] handle (no serialization required) yields no guard.
 ///
-/// This encapsulates the single `NonNull::as_ref` dereference of the handle, so
-/// callers need no `unsafe`.
+/// The guard's lifetime is not tied to the handle; callers must drop it within
+/// the scope in which the handle is valid (they always bind it to a local).
 pub fn lock_manager(handle: MutexHandle) -> Option<std::sync::MutexGuard<'static, ()>> {
-    // SAFETY: a `Some` handle is always built via `NonNull::from(&mutex)` from a
-    // live `RustMutex` created higher on the stack (tcd t1_decode / t1 encode)
-    // that outlives every job using it: the owner waits for pool completion
-    // (also on unwind, see `tcd::opj_tcd::t1_decode`) before the mutex is
-    // dropped. The `'static` guard lifetime is a lie the caller must not rely
-    // on: the guard has to be dropped within the job's emit scope.
-    handle.map(|mutex| lock_ignore_poison(unsafe { mutex.as_ref() }))
+    // SAFETY: a `Some` handle can only be built by `MutexHandle::new`, whose
+    // contract guarantees the mutex is alive while any copy of the handle is.
+    handle.0.map(|mutex| lock_ignore_poison(unsafe { mutex.as_ref() }))
 }
 
 /// Locks `mutex`, recovering the guard if a previous holder panicked. The pool

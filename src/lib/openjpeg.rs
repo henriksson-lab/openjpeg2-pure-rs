@@ -719,7 +719,10 @@ pub fn opj_codec_set_threads(
     p_codec: &mut opj_codec_private,
     num_threads: i32,
 ) -> Result<(), OpenJpegError> {
-    if num_threads < 0 {
+    // Upper bound: every thread is a real OS thread spawned up front, so an
+    // absurd count would exhaust the system before failing. C has no cap.
+    const MAX_THREADS: i32 = 1024;
+    if !(0..=MAX_THREADS).contains(&num_threads) {
         return Err(OpenJpegError::InvalidThreadCount);
     }
 

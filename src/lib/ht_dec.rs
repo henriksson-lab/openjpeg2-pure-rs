@@ -2223,7 +2223,7 @@ mod robustness_tests {
         cblk.real_num_segs = cblk.numsegs;
         let mut rep = NoopEventReporter;
         let rep = NonNull::from(&mut rep as &mut dyn event::EventReporter);
-        opj_t1_ht_decode_cblk(t1, &mut cblk, 0, 0, cblksty, rep, None, false)
+        opj_t1_ht_decode_cblk(t1, &mut cblk, 0, 0, cblksty, rep, thread::MutexHandle::NONE, false)
     }
 
     #[test]

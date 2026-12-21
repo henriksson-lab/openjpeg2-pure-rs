@@ -2212,7 +2212,7 @@ impl T1 {
 /// `p` must point to a live `bool` that outlives all jobs holding it (the
 /// submitter waits for job completion before the flag goes out of scope), and
 /// all concurrent accesses must go through this helper.
-unsafe fn pret_flag<'a>(p: NonNull<bool>) -> &'a AtomicBool {
+pub(crate) unsafe fn pret_flag<'a>(p: NonNull<bool>) -> &'a AtomicBool {
     // SAFETY: see the function contract; `bool` and `AtomicBool` have the same
     // size and alignment.
     unsafe { AtomicBool::from_ptr(p.as_ptr()) }
@@ -2492,12 +2492,12 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
 /// a valid component index for the current tile — guaranteed by the caller loop.
 pub fn opj_t1_decode_cblks(
     tcd: &mut tcd::opj_tcd,
-    pret: &mut bool,
+    pret: NonNull<bool>,
     compno: u32,
     cblksty: u32,
     roishift: i32,
     qmfbid: u32,
-    p_manager: &mut dyn event::EventReporter,
+    p_manager: NonNull<dyn event::EventReporter>,
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
 ) {
@@ -2508,14 +2508,10 @@ pub fn opj_t1_decode_cblks(
             .comps
             .as_mut_ptr()
             .add(compno as usize);
-        // Queued T1 decode jobs are waited on by the enclosing TCD decode loop
-        // before the borrowed reporter can go out of scope. Keep this bridge
-        // local until thread jobs carry scoped borrows directly.
-        let p_manager = core::mem::transmute::<
-            NonNull<dyn event::EventReporter + '_>,
-            NonNull<dyn event::EventReporter>,
-        >(NonNull::from(p_manager));
-        let pret_handle = NonNull::from(&mut *pret);
+        // `pret` and `p_manager` are created once by the caller (tcd
+        // `t1_decode`) before its component loop and shared by every job of
+        // every component; the caller waits for all jobs before they die.
+        let pret_handle = pret;
         // Jobs already submitted may clear the flag concurrently.
         let pret_atomic = pret_flag(pret_handle);
         let tp = tcd.thread_pool;
@@ -3051,7 +3047,9 @@ pub fn opj_t1_encode_cblks(
         let tile_distortion = NonNull::from(&mut tile.distotile);
         let pret_handle = NonNull::from(&mut ret);
         let mutex = thread::RustMutex::default();
-        let mutex_handle = Some(NonNull::from(&mutex));
+        // SAFETY: the wait guard below waits for every job holding the
+        // handle before `mutex` is dropped.
+        let mutex_handle = thread::MutexHandle::new(&mutex);
         let numcomps = tile.numcomps;
         // Bounds-checked: the raw `tcp.tccps` pointer may be stale.
         let Some(tccps) = tcp.tccps_storage.get(..numcomps as usize) else {
@@ -3928,7 +3926,7 @@ mod robustness_tests {
         cblk.numsegs = cblk.real_num_segs;
         let mut rep = NoopEventReporter;
         let rep = NonNull::from(&mut rep as &mut dyn event::EventReporter);
-        t1.decode_cblk(&mut cblk, 0, roishift, cblksty, rep, None, true)
+        t1.decode_cblk(&mut cblk, 0, roishift, cblksty, rep, thread::MutexHandle::NONE, true)
     }
 
     #[test]
