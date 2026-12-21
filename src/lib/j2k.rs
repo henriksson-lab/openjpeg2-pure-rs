@@ -696,6 +696,13 @@ pub struct opj_j2k_enc {
     /// Where the codec is in the compression sequence (defense in depth:
     /// out-of-order calls are rejected instead of running on stale state).
     pub m_phase: EncoderPhase,
+    /// Set while a tile is re-written into a grown output buffer: its
+    /// samples are already transformed and code-blocks coded, so the first
+    /// tile-part only re-runs rate allocation and packet writing.
+    pub m_tile_t2_only: bool,
+    /// Set when writing the current tile failed only because the output
+    /// buffer was too small (after the tile was transformed and coded).
+    pub m_tile_out_of_space: bool,
 }
 
 /// Compression sequence state: `setup_encoder` -> `start_compress` ->
@@ -1262,35 +1269,32 @@ pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
     let Some(l_current_poc) = tcp.pocs.get(pino as usize) else {
         return 0;
     };
-    let prog = opj_j2k_convert_progression_order(tcp.prg);
-    let (comp_e, res_e, prc_e, lay_e) = (
-        l_current_poc.comp_e,
-        l_current_poc.res_e,
-        l_current_poc.prc_e,
-        l_current_poc.lay_e,
-    );
 
     if cp.m_specific_param.m_enc.m_tp_on {
-        let prog = prog.as_bytes();
-        let mut i = 0usize;
-        // An unknown progression order maps to "" (C asserts strlen > 0).
-        while i < prog.len().min(4) {
-            let prog_ch = prog[i];
-            match prog_ch {
-                b'C' => tpnum = tpnum.saturating_mul(comp_e),
-                b'R' => tpnum = tpnum.saturating_mul(res_e),
-                b'P' => tpnum = tpnum.saturating_mul(prc_e),
-                b'L' => tpnum = tpnum.saturating_mul(lay_e),
-                _ => {}
-            }
-            if cp.m_specific_param.m_enc.m_tp_flag == prog_ch {
-                cp.m_specific_param.m_enc.m_tp_pos = i as i32;
-                break;
-            }
-            i += 1;
+        // As in C, the split position is that of the tile-part flag in the
+        // tile's progression (an unknown order maps to "").
+        let tile_prog = opj_j2k_convert_progression_order(tcp.prg).as_bytes();
+        let flag = cp.m_specific_param.m_enc.m_tp_flag;
+        if let Some(pos) = tile_prog.iter().take(4).position(|&c| c == flag) {
+            cp.m_specific_param.m_enc.m_tp_pos = pos as i32;
         }
-    } else {
-        tpnum = 1;
+        // The packet iterator (opj_pi_create_encode) then walks the levels
+        // 0..=tp_pos of the POC's own progression, each over S..E. C counts
+        // with the tile's progression and E alone, which disagrees for a POC
+        // whose order differs or whose ranges do not start at 0: C then
+        // writes duplicate or missing packets. Identical otherwise.
+        let tp_pos = cp.m_specific_param.m_enc.m_tp_pos.clamp(0, 3) as usize;
+        let poc_prog = opj_j2k_convert_progression_order(l_current_poc.prg).as_bytes();
+        for &prog_ch in poc_prog.iter().take(tp_pos + 1) {
+            let n = match prog_ch {
+                b'C' => l_current_poc.comp_e.saturating_sub(l_current_poc.comp_s),
+                b'R' => l_current_poc.res_e.saturating_sub(l_current_poc.res_s),
+                b'P' => l_current_poc.prc_e.saturating_sub(l_current_poc.prc_s),
+                b'L' => l_current_poc.lay_e.saturating_sub(l_current_poc.lay_s),
+                _ => 1,
+            };
+            tpnum = tpnum.saturating_mul(n);
+        }
     }
 
     tpnum
@@ -3139,6 +3143,7 @@ impl opj_j2k {
         let _ = p_stream;
 
         if p_data.len() < 12 {
+            p_j2k.note_out_of_space();
             p_manager.emit(
                 event::EventKind::Error,
                 "Not enough bytes in output buffer to write SOT marker",
@@ -3457,6 +3462,7 @@ impl opj_j2k {
             let mut marker_info: Option<Box<tcd::opj_tcd_marker_info>> = None;
 
             if p_data.len() < 4 {
+                p_j2k.note_out_of_space();
                 p_manager.emit(
                     event::EventKind::Error,
                     "Not enough bytes in output buffer to write SOD marker",
@@ -3491,6 +3497,7 @@ impl opj_j2k {
             }
 
             if l_remaining_data < reserved_bytes_for_plt {
+                p_j2k.note_out_of_space();
                 p_manager.emit(
                     event::EventKind::Error,
                     "Not enough bytes in output buffer to write SOD marker",
@@ -3506,19 +3513,67 @@ impl opj_j2k {
                 &mut p_j2k.m_private_image_storage,
                 &mut p_j2k.m_tp,
             );
-            let encoded_tile_bytes = match p_tile_coder.encode_tile(
-                current_tile_number,
-                &mut p_data[2..2 + l_remaining_data as usize],
-                None,
-                marker_info.as_deref_mut(),
-                p_manager,
-            ) {
+            let t2_only = p_j2k.m_specific_param.m_encoder.m_tile_t2_only;
+            let dest = &mut p_data[2..2 + l_remaining_data as usize];
+            let encoded = if t2_only && current_tile_part_number == 0 {
+                // Re-write into a grown buffer: the tile is already
+                // transformed and T1-coded (see post_write_tile).
+                p_tile_coder.rate_allocate_encode(dest, None, p_manager);
+                p_tile_coder.t2_encode(dest, None, marker_info.as_deref_mut(), p_manager)
+            } else {
+                p_tile_coder.encode_tile(
+                    current_tile_number,
+                    dest,
+                    None,
+                    marker_info.as_deref_mut(),
+                    p_manager,
+                )
+            };
+            let encoded_tile_bytes = match encoded {
                 Ok(bytes_written) => bytes_written,
-                Err(_) => {
+                Err(e) => {
+                    // T2 runs after the transforms and T1; its only data-
+                    // dependent failure is running out of output buffer.
+                    if e == tcd::TcdError::T2EncodeFailed {
+                        p_j2k.m_specific_param.m_encoder.m_tile_out_of_space = true;
+                    }
                     p_manager.emit(event::EventKind::Error, "Cannot encode tile");
                     return Err(J2kSodError::TileEncodeFailed);
                 }
             };
+            // ROI (max-shift): a decoder places a code-block's bit-planes at
+            // roishift + numbps and supports at most 30 (C's decoder and ours
+            // refuse more). C writes such streams anyway; refuse instead.
+            if current_tile_part_number == 0 && !t2_only {
+                let tcp = &p_j2k.m_cp.tcps_storage[current_tile_number as usize];
+                if let Some(tile) = p_tile_coder
+                    .tcd_image_storage
+                    .as_deref()
+                    .and_then(|img| img.tile_storage.as_deref())
+                {
+                    for (tilec, tccp) in tile.comps.iter().zip(&tcp.tccps_storage) {
+                        if tccp.roishift <= 0 {
+                            continue;
+                        }
+                        let too_deep = tilec.resolutions_storage.iter().any(|res| {
+                            res.bands.iter().any(|band| {
+                                band.precincts_storage.iter().any(|prc| {
+                                    prc.cblks_enc_storage.iter().any(|cblk| {
+                                        u64::from(cblk.numbps) + tccp.roishift as u64 > 30
+                                    })
+                                })
+                            })
+                        });
+                        if too_deep {
+                            p_manager.emit(
+                                event::EventKind::Error,
+                                "ROI shift too large: bit-planes + shift exceed 30",
+                            );
+                            return Err(J2kSodError::TileEncodeFailed);
+                        }
+                    }
+                }
+            }
             let mut data_written = encoded_tile_bytes.wrapping_add(2);
 
             if write_plt {
@@ -3902,27 +3957,35 @@ impl opj_j2k {
             let Some(comps) = image.comps_storage.get(..numcomps as usize) else {
                 return false;
             };
-            let mut size = 0u64;
+            // C sizes this from the nominal tdx x tdy tile (`nominal`). The
+            // size is also the byte budget of the tile (t2 fails beyond it,
+            // and rate allocation caps a layer at it), so keep C's value
+            // whenever it is moderate: a tile larger than the image, or an
+            // image origin away from the tile origin, is common, and a
+            // smaller budget fails encodes (e.g. TERMALL, ROI) that C
+            // completes. Only a nominal tile far larger than the image
+            // (huge tdx/tdy around a small image: up to 4 GiB) falls back
+            // to the tile∩image size (`clamped`), which a tile never exceeds.
+            const NOMINAL_CAP_BITS: u64 = 8 * (64 << 20);
+            let mut nominal = 0u64;
+            let mut clamped = 0u64;
             for l_img_comp in comps {
                 if l_img_comp.dx == 0 || l_img_comp.dy == 0 {
                     return false;
                 }
-                // C sizes this from the nominal tdx x tdy tile. A tile never
-                // covers more of a component than the whole image does, so
-                // clamp to that: identical whenever the tile fits inside the
-                // image, and a far-away tile origin (huge tdx/tdy around a
-                // small image) no longer asks for gigabytes of scratch.
                 let comp_w = u64::from(img_x1.div_ceil(l_img_comp.dx))
                     - u64::from(img_x0.div_ceil(l_img_comp.dx));
                 let comp_h = u64::from(img_y1.div_ceil(l_img_comp.dy))
                     - u64::from(img_y0.div_ceil(l_img_comp.dy));
-                size = size.saturating_add(
-                    u64::from(tdx.div_ceil(l_img_comp.dx)).min(comp_w)
-                        * u64::from(tdy.div_ceil(l_img_comp.dy)).min(comp_h)
-                        * u64::from(l_img_comp.prec),
+                let (tw, th) = (
+                    u64::from(tdx.div_ceil(l_img_comp.dx)),
+                    u64::from(tdy.div_ceil(l_img_comp.dy)),
                 );
+                let prec = u64::from(l_img_comp.prec);
+                nominal = nominal.saturating_add(tw.saturating_mul(th).saturating_mul(prec));
+                clamped = clamped.saturating_add(tw.min(comp_w) * th.min(comp_h) * prec);
             }
-            size
+            nominal.min(clamped.max(NOMINAL_CAP_BITS))
         };
 
         l_tile_size = (l_tile_size as f64 * 1.4 / 8.0) as u64;
@@ -5048,14 +5111,23 @@ impl opj_j2k {
 }
 
 /// Original C function: `opj_j2k_initialise_4K_poc` (openjpeg/src/lib/openjp2/j2k.c:6870).
-pub fn opj_j2k_initialise_4_k_poc(poc: &mut [openjpeg::opj_poc], numres: i32) -> u32 {
+///
+/// The POCs span `numcomps` components; C hard-codes 3, which drops every
+/// packet of further components when a non-compliant 4-component image is
+/// encoded with the 4K parameters (the profile is then cleared but the POCs
+/// stay).
+pub fn opj_j2k_initialise_4_k_poc(
+    poc: &mut [openjpeg::opj_poc],
+    numres: i32,
+    numcomps: u32,
+) -> u32 {
     assert!(poc.len() >= 2);
     poc[0].tile = 1;
     poc[0].resno0 = 0;
     poc[0].compno0 = 0;
     poc[0].layno1 = 1;
     poc[0].resno1 = (numres - 1) as u32;
-    poc[0].compno1 = 3;
+    poc[0].compno1 = numcomps;
     poc[0].prg1 = Cprl;
 
     poc[1].tile = 1;
@@ -5063,7 +5135,7 @@ pub fn opj_j2k_initialise_4_k_poc(poc: &mut [openjpeg::opj_poc], numres: i32) ->
     poc[1].compno0 = 0;
     poc[1].layno1 = 1;
     poc[1].resno1 = numres as u32;
-    poc[1].compno1 = 3;
+    poc[1].compno1 = numcomps;
     poc[1].prg1 = Cprl;
 
     2
@@ -5151,8 +5223,11 @@ pub fn opj_j2k_set_cinema_parameters(
     parameters.prog_order = Cprl;
 
     if parameters.rsiz == OPJ_PROFILE_CINEMA_4K {
-        parameters.numpocs =
-            opj_j2k_initialise_4_k_poc(&mut parameters.poc, parameters.numresolution);
+        parameters.numpocs = opj_j2k_initialise_4_k_poc(
+            &mut parameters.poc,
+            parameters.numresolution,
+            image.numcomps,
+        );
     } else {
         parameters.numpocs = 0;
     }
@@ -5844,6 +5919,20 @@ impl opj_j2k {
                 );
                 return false;
             }
+            // T1 codes coefficients with 6 fractional bits in an i32: beyond 24
+            // bits (25 without a wavelet transform) C and this port silently
+            // produce streams that do not decode to the input. Refuse instead.
+            let max_prec = if parameters.numresolution <= 1 { 25 } else { 24 };
+            if image.comps_storage[..image.numcomps as usize]
+                .iter()
+                .any(|comp| comp.prec > max_prec)
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Component precision above 24 bits (25 with a single resolution) cannot be encoded",
+                );
+                return false;
+            }
             if image.x0 >= image.x1
                 || image.y0 >= image.y1
                 || parameters.cp_tx0 < 0
@@ -6232,20 +6321,23 @@ impl opj_j2k {
                     let mut i = 0u32;
                     while i < parameters.numpocs {
                         if tileno + 1 == parameters.poc[i as usize].tile {
+                            // C reads POC[numpocs_tile] here, i.e. the k-th
+                            // POC of the whole list instead of this tile's k-th
+                            // one: POCs listed for other tiles first get applied
+                            // to the wrong tile (duplicate / missing packets).
+                            let src = &parameters.poc[i as usize];
                             let tcp_poc = &mut tcp.pocs[numpocs_tile as usize];
-                            if parameters.poc[numpocs_tile as usize].compno0 >= image.numcomps {
+                            if src.compno0 >= image.numcomps {
                                 p_manager.emit(event::EventKind::Error, "Invalid compno0 for POC");
                                 return false;
                             }
-                            tcp_poc.resno0 = parameters.poc[numpocs_tile as usize].resno0;
-                            tcp_poc.compno0 = parameters.poc[numpocs_tile as usize].compno0;
-                            tcp_poc.layno1 = parameters.poc[numpocs_tile as usize].layno1;
-                            tcp_poc.resno1 = parameters.poc[numpocs_tile as usize].resno1;
-                            tcp_poc.compno1 = parameters.poc[numpocs_tile as usize]
-                                .compno1
-                                .min(image.numcomps);
-                            tcp_poc.prg1 = parameters.poc[numpocs_tile as usize].prg1;
-                            tcp_poc.tile = parameters.poc[numpocs_tile as usize].tile;
+                            tcp_poc.resno0 = src.resno0;
+                            tcp_poc.compno0 = src.compno0;
+                            tcp_poc.layno1 = src.layno1;
+                            tcp_poc.resno1 = src.resno1;
+                            tcp_poc.compno1 = src.compno1.min(image.numcomps);
+                            tcp_poc.prg1 = src.prg1;
+                            tcp_poc.tile = src.tile;
                             numpocs_tile += 1;
                         }
                         i += 1;
@@ -6463,6 +6555,14 @@ impl opj_j2k {
                                     l_prch[it_res as usize] =
                                         size_prch.checked_ilog2().unwrap_or(0);
                                 }
+                            }
+                            // A 1-sample precinct gives exponent 0, which only
+                            // resolution 0 may signal (Table A.21); C writes
+                            // it anyway and the stream cannot be decoded
+                            // (not even by C). Use the smallest legal size.
+                            if it_res > 0 {
+                                l_prcw[it_res as usize] = l_prcw[it_res as usize].max(1);
+                                l_prch[it_res as usize] = l_prch[it_res as usize].max(1);
                             }
                             p += 1;
                             it_res -= 1;
@@ -11108,6 +11208,20 @@ impl opj_j2k {
                     let l_current_tile_size = p_tcd.get_encoder_input_buffer_size();
                     if l_reuse_data == 0 {
                         if l_current_tile_size > l_max_tile_size {
+                            // usize::MAX signals an inconsistent image; any
+                            // size may also simply not be allocatable.
+                            if l_current_data_storage
+                                .try_reserve_exact(
+                                    l_current_tile_size - l_current_data_storage.len(),
+                                )
+                                .is_err()
+                            {
+                                p_manager.emit(
+                                    event::EventKind::Error,
+                                    "Not enough memory to encode tile",
+                                );
+                                return false;
+                            }
                             l_current_data_storage.resize(l_current_tile_size, 0);
                             l_max_tile_size = l_current_tile_size;
                         }
@@ -11516,8 +11630,45 @@ pub fn opj_j2k_get_tile_data(p_tcd: &mut tcd::opj_tcd, p_data: &mut [u8]) -> boo
     true
 }
 
+/// Event sink for one attempt at writing a tile: kept so that the errors of an
+/// attempt that is retried with a larger buffer are not reported.
+#[derive(Default)]
+struct TileAttemptEvents(Vec<(event::EventKind, String)>);
+
+impl event::EventReporter for TileAttemptEvents {
+    fn emit(&mut self, event_type: event::EventKind, msg: &str) {
+        self.0.push((event_type, msg.to_owned()));
+    }
+}
+
+impl TileAttemptEvents {
+    fn forward(self, to: &mut dyn event::EventReporter, errors: bool) {
+        for (kind, msg) in self.0 {
+            if errors || kind != event::EventKind::Error {
+                to.emit(kind, &msg);
+            }
+        }
+    }
+}
+
 impl opj_j2k {
+    /// Record that writing the current tile ran out of output buffer, when
+    /// the tile has already been transformed and coded (a later tile-part,
+    /// or a re-write), so that `post_write_tile` may retry with more room.
+    fn note_out_of_space(&mut self) {
+        let enc = &mut self.m_specific_param.m_encoder;
+        if enc.m_current_tile_part_number > 0 || enc.m_tile_t2_only {
+            enc.m_tile_out_of_space = true;
+        }
+    }
+
     /// Original C function: `opj_j2k_post_write_tile` (openjpeg/src/lib/openjp2/j2k.c:12978).
+    ///
+    /// The output buffer is sized as in C (`update_rates`), but that estimate
+    /// is not an upper bound (low-precision noise, TERMALL, ROI): where C
+    /// fails with "insufficient output buffer", the tile's packets are
+    /// re-written into a buffer of twice the size, up to 64 times the
+    /// estimate. Output where C succeeds is unchanged (same first attempt).
     pub fn post_write_tile(
         &mut self,
         p_stream: &mut dyn cio::CodecStream,
@@ -11533,13 +11684,46 @@ impl opj_j2k {
                 .len()
                 >= l_tile_size
         );
+        let max_size = l_tile_size.saturating_mul(64).min(u32::MAX as usize);
+        let tlm_offset = p_j2k.m_specific_param.m_encoder.m_tlm_sot_offsets_current;
         // Move the encoded-tile scratch buffer out of `p_j2k` so it can be passed
         // as a slice alongside `&mut p_j2k` to the tile-part writers without a
         // borrow conflict, then move it back. (This is why the C kept a raw pointer
         // aliasing the owned Vec; `mem::take` expresses the same thing safely.)
         let mut encoded_tile =
             std::mem::take(&mut p_j2k.m_specific_param.m_encoder.m_encoded_tile_data_storage);
-        let ok = p_j2k.post_write_tile_body(&mut encoded_tile[..l_tile_size], p_stream, p_manager);
+        let mut size = l_tile_size;
+        let ok = loop {
+            p_j2k.m_specific_param.m_encoder.m_tile_out_of_space = false;
+            let mut events = TileAttemptEvents::default();
+            let ok = p_j2k.post_write_tile_body(&mut encoded_tile[..size], p_stream, &mut events);
+            let retry =
+                !ok && p_j2k.m_specific_param.m_encoder.m_tile_out_of_space && size < max_size;
+            let new_size = size.saturating_mul(2).min(max_size);
+            if retry
+                && (encoded_tile.len() >= new_size
+                    || encoded_tile
+                        .try_reserve_exact(new_size - encoded_tile.len())
+                        .is_ok())
+            {
+                events.forward(p_manager, false);
+                if encoded_tile.len() < new_size {
+                    encoded_tile.resize(new_size, 0);
+                }
+                size = new_size;
+                // Undo the partial attempt (nothing reached the stream).
+                let enc = &mut p_j2k.m_specific_param.m_encoder;
+                enc.m_current_tile_part_number = 0;
+                enc.m_current_poc_tile_part_number = 0;
+                enc.m_tlm_sot_offsets_current = tlm_offset;
+                enc.m_tile_t2_only = true;
+                continue;
+            }
+            events.forward(p_manager, true);
+            break ok;
+        };
+        p_j2k.m_specific_param.m_encoder.m_tile_t2_only = false;
+        p_j2k.m_specific_param.m_encoder.m_tile_out_of_space = false;
         p_j2k.m_specific_param.m_encoder.m_encoded_tile_data_storage = encoded_tile;
         ok
     }
@@ -11576,6 +11760,27 @@ impl opj_j2k {
 
         l_available_data = l_available_data.wrapping_sub(l_nb_bytes_written);
         l_nb_bytes_written = l_tile_size - l_available_data;
+
+        // Some POC / tile-part combinations make the packet iterator emit a
+        // packet more than once (C writes such streams, or overflows its
+        // buffer); a conformant stream holds each packet at most once.
+        let written = p_j2k
+            .m_tcd_storage
+            .as_deref()
+            .and_then(|tcd| tcd.tcd_image_storage.as_deref())
+            .and_then(|img| img.tile_storage.as_deref())
+            .map_or(0, |tile| tile.packno);
+        if let Some(image) = p_j2k.m_private_image_storage.as_deref() {
+            let expected =
+                pi::opj_get_encoding_packet_count(image, &p_j2k.m_cp, p_j2k.m_current_tile_number);
+            if written > expected {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Packets written more than once; unsupported POC / tile-part combination",
+                );
+                return false;
+            }
+        }
 
         if p_stream
             .write_all(&encoded_tile[..l_nb_bytes_written])
@@ -12426,6 +12631,162 @@ mod hardening_tests {
         })
         .unwrap();
         assert_eq!(decode(&data).unwrap().components[0].data.len(), 64);
+    }
+
+    #[test]
+    fn roi_shift_beyond_decodable_bit_planes_is_rejected() {
+        // 8-bit samples code into at least 8 bit-planes: a shift of 23 needs
+        // 31 or more, which no decoder accepts.
+        assert!(encode_raw(16, 16, |p| {
+            p.roi_compno = 0;
+            p.roi_shift = 23;
+        })
+        .is_err());
+        let data = encode_raw(16, 16, |p| {
+            p.roi_compno = 0;
+            p.roi_shift = 10;
+        })
+        .unwrap();
+        let expect: Vec<i32> = (0..16 * 16).map(|i| (i * 37) % 256).collect();
+        assert_eq!(decode(&data).unwrap().components[0].data, expect);
+    }
+
+    #[test]
+    fn poc_with_tile_parts_counts_the_poc_ranges() {
+        // Second POC starts at resolution 1: C counts resE (3) tile-parts for
+        // it instead of 2 and writes packets twice (buffer overflow in C).
+        let data = encode_raw(32, 32, |p| {
+            p.numresolution = 3;
+            p.tp_on = 1;
+            p.tp_flag = b'R' as i8;
+            p.numpocs = 2;
+            for (poc, (r0, r1, prg)) in p.poc.iter_mut().zip([
+                (0, 1, openjpeg::opj_prog_order::Rpcl),
+                (1, 3, openjpeg::opj_prog_order::Lrcp),
+            ]) {
+                poc.tile = 1;
+                poc.resno0 = r0;
+                poc.resno1 = r1;
+                poc.compno0 = 0;
+                poc.compno1 = 1;
+                poc.layno1 = 1;
+                poc.prg1 = prg;
+            }
+        })
+        .unwrap();
+        let expect: Vec<i32> = (0..32 * 32).map(|i| (i * 37) % 256).collect();
+        assert_eq!(decode(&data).unwrap().components[0].data, expect);
+    }
+
+    #[test]
+    fn precision_beyond_t1_range_is_rejected() {
+        let setup = |prec: u32, numres: i32| {
+            let parm = openjpeg::opj_image_comptparm {
+                dx: 1,
+                dy: 1,
+                w: 8,
+                h: 8,
+                prec,
+                ..Default::default()
+            };
+            let mut img =
+                image::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
+            img.x1 = 8;
+            img.y1 = 8;
+            let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
+            let mut params = openjpeg::opj_cparameters::default();
+            openjpeg::opj_set_default_encoder_parameters(&mut params);
+            params.numresolution = numres;
+            openjpeg::opj_setup_encoder(&mut codec, &mut params, &img).is_ok()
+        };
+        assert!(setup(24, 2));
+        assert!(setup(25, 1));
+        assert!(!setup(25, 2));
+        assert!(!setup(26, 1));
+    }
+
+    #[test]
+    fn pocs_listed_for_another_tile_first_go_to_their_own_tile() {
+        // C gives tile 1 the first two POCs of the list (one belongs to tile
+        // 2), so tile 1 repeats resolution 0 and misses resolution 1.
+        let data = encode_raw(32, 16, |p| {
+            p.tile_size_on = true;
+            p.cp_tdx = 16;
+            p.cp_tdy = 16;
+            p.numpocs = 3;
+            for (poc, (tile, r0, r1)) in p.poc.iter_mut().zip([(2, 0, 2), (1, 0, 1), (1, 1, 2)]) {
+                poc.tile = tile;
+                poc.resno0 = r0;
+                poc.resno1 = r1;
+                poc.compno1 = 1;
+                poc.layno1 = 1;
+                poc.prg1 = openjpeg::opj_prog_order::Rlcp;
+            }
+        })
+        .unwrap();
+        let expect: Vec<i32> = (0..32 * 16).map(|i| (i * 37) % 256).collect();
+        assert_eq!(decode(&data).unwrap().components[0].data, expect);
+    }
+
+    #[test]
+    fn cinema_4k_pocs_cover_every_component() {
+        let mut poc = [openjpeg::opj_poc::default(); 2];
+        assert_eq!(opj_j2k_initialise_4_k_poc(&mut poc, 7, 4), 2);
+        assert!(poc.iter().all(|p| p.compno0 == 0 && p.compno1 == 4));
+    }
+
+    #[test]
+    fn noisy_one_bit_image_grows_tile_buffer() {
+        // C's tile buffer estimate (1.4 bits per sample + 500 bytes) is too
+        // small for 1-bit noise; C fails with "insufficient output buffer".
+        let (w, h) = (128u32, 128u32);
+        let data: Vec<i32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                (((x.wrapping_mul(73856093) ^ y.wrapping_mul(19349663)).wrapping_mul(0x9E37_79B1))
+                    >> 31) as i32
+            })
+            .collect();
+        let comp = ImageComponent::new(w, h, 1, false, data.clone()).unwrap();
+        let image = Image::new(w, h, ColorSpace::Greyscale, vec![comp]).unwrap();
+        let out = Encoder::new().encode(&image).unwrap();
+        assert_eq!(decode(&out).unwrap().components[0].data, data);
+    }
+
+    #[test]
+    fn halved_precincts_never_signal_exponent_zero_above_resolution_0() {
+        // [64,64],[32,32] halved down 8 resolutions reaches a 1x1 precinct
+        // at resolution 1; C writes PPx = 0 there (undecodable).
+        let data = encode_raw(50, 40, |p| {
+            p.tile_size_on = true;
+            p.cp_tdx = 128;
+            p.cp_tdy = 128;
+            p.numresolution = 8;
+            p.csty |= J2K_CP_CSTY_PRT as i32;
+            p.res_spec = 2;
+            p.prcw_init[..2].copy_from_slice(&[64, 32]);
+            p.prch_init[..2].copy_from_slice(&[64, 32]);
+        })
+        .unwrap();
+        let expect: Vec<i32> = (0..50 * 40).map(|i| (i * 37) % 256).collect();
+        assert_eq!(decode(&data).unwrap().components[0].data, expect);
+    }
+
+    #[test]
+    fn tile_larger_than_image_keeps_c_tile_budget() {
+        // TERMALL on 4x4 code-blocks needs more than the tile∩image budget;
+        // C budgets the nominal 128x128 tile and succeeds, so must we.
+        let data = encode_raw(32, 32, |p| {
+            p.tile_size_on = true;
+            p.cp_tdx = 128;
+            p.cp_tdy = 128;
+            p.mode = 4;
+            p.cblockw_init = 4;
+            p.cblockh_init = 4;
+        })
+        .unwrap();
+        let expect: Vec<i32> = (0..32 * 32).map(|i| (i * 37) % 256).collect();
+        assert_eq!(decode(&data).unwrap().components[0].data, expect);
     }
 
     #[test]
