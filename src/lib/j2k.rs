@@ -3717,12 +3717,27 @@ impl opj_j2k {
 
         let mut l_tile_size = {
             let image = p_j2k.m_private_image_storage.as_deref().unwrap();
+            let Some(comps) = image.comps_storage.get(..numcomps as usize) else {
+                return false;
+            };
             let mut size = 0u64;
-            for l_img_comp in &image.comps_storage[..numcomps as usize] {
-                size = size.wrapping_add(
-                    tdx.div_ceil(l_img_comp.dx) as u64
-                        * tdy.div_ceil(l_img_comp.dy) as u64
-                        * l_img_comp.prec as u64,
+            for l_img_comp in comps {
+                if l_img_comp.dx == 0 || l_img_comp.dy == 0 {
+                    return false;
+                }
+                // C sizes this from the nominal tdx x tdy tile. A tile never
+                // covers more of a component than the whole image does, so
+                // clamp to that: identical whenever the tile fits inside the
+                // image, and a far-away tile origin (huge tdx/tdy around a
+                // small image) no longer asks for gigabytes of scratch.
+                let comp_w = u64::from(img_x1.div_ceil(l_img_comp.dx))
+                    - u64::from(img_x0.div_ceil(l_img_comp.dx));
+                let comp_h = u64::from(img_y1.div_ceil(l_img_comp.dy))
+                    - u64::from(img_y0.div_ceil(l_img_comp.dy));
+                size = size.saturating_add(
+                    u64::from(tdx.div_ceil(l_img_comp.dx)).min(comp_w)
+                        * u64::from(tdy.div_ceil(l_img_comp.dy)).min(comp_h)
+                        * u64::from(l_img_comp.prec),
                 );
             }
             size
@@ -3737,14 +3752,17 @@ impl opj_j2k {
         }
 
         p_j2k.m_specific_param.m_encoder.m_encoded_tile_size = l_tile_size as u32;
-        p_j2k
-            .m_specific_param
-            .m_encoder
-            .m_encoded_tile_data_storage
-            .resize(
-                p_j2k.m_specific_param.m_encoder.m_encoded_tile_size as usize,
-                0,
-            );
+        let encoded_tile = &mut p_j2k.m_specific_param.m_encoder.m_encoded_tile_data_storage;
+        let wanted = l_tile_size as usize;
+        if wanted > encoded_tile.len()
+            && encoded_tile
+                .try_reserve_exact(wanted - encoded_tile.len())
+                .is_err()
+        {
+            p_j2k.m_specific_param.m_encoder.m_encoded_tile_size = 0;
+            return false;
+        }
+        encoded_tile.resize(wanted, 0);
 
         if p_j2k.m_specific_param.m_encoder.m_tlm {
             p_j2k
@@ -11420,5 +11438,18 @@ mod hardening_tests {
             p.tp_flag = b'C' as i8;
         })
         .is_err());
+    }
+
+    #[test]
+    fn huge_nominal_tile_does_not_size_scratch_from_tile() {
+        // One 2^30 x 2^30 tile around an 8x8 image: the encoded-tile scratch
+        // must follow the image, not the nominal tile (was a 4 GiB buffer).
+        let data = encode_raw(8, 8, |p| {
+            p.tile_size_on = true;
+            p.cp_tdx = 1 << 30;
+            p.cp_tdy = 1 << 30;
+        })
+        .unwrap();
+        assert_eq!(decode(&data).unwrap().components[0].data.len(), 64);
     }
 }
