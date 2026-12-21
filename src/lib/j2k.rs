@@ -293,11 +293,11 @@ impl Clone for opj_mct_data {
 pub struct opj_simple_mcc_decorrelation_data {
     pub m_index: u32,
     pub m_nb_comps: u32,
-    // KEPT: points INTO the tcp's m_mct_records array (not its own storage);
-    // relocated via offset arithmetic in Clone. No _storage sibling to own it.
-    pub m_decorrelation_array: *mut opj_mct_data,
-    // KEPT: points INTO the tcp's m_mct_records array; see m_decorrelation_array.
-    pub m_offset_array: *mut opj_mct_data,
+    /// Index into the owning tcp's `m_mct_records_storage` (was a raw pointer
+    /// into that array in C).
+    pub m_decorrelation_array: Option<u32>,
+    /// Index into the owning tcp's `m_mct_records_storage`.
+    pub m_offset_array: Option<u32>,
     pub m_is_irreversible: bool,
 }
 
@@ -354,16 +354,9 @@ pub struct opj_tcp {
     // KEPT: read cross-module (tcd.rs) via the raw pointer.
     pub m_mct_coding_matrix: *mut f32,
     pub m_mct_coding_matrix_storage: Vec<f32>,
-    // KEPT: aliases m_mct_records_storage, but mcc records store raw pointers
-    // INTO this array and Clone relocates them via offset_from/offset, so the
-    // pointer identity must be preserved. Removing it would break that math.
-    pub m_mct_records: *mut opj_mct_data,
     pub m_mct_records_storage: Vec<opj_mct_data>,
     pub m_nb_mct_records: u32,
     pub m_nb_max_mct_records: u32,
-    // KEPT: aliases m_mcc_records_storage but is iterated via .add()/pointer
-    // arithmetic during encode; kept for parity with the offset-based logic.
-    pub m_mcc_records: *mut opj_simple_mcc_decorrelation_data,
     pub m_mcc_records_storage: Vec<opj_simple_mcc_decorrelation_data>,
     pub m_nb_mcc_records: u32,
     pub m_nb_max_mcc_records: u32,
@@ -405,11 +398,9 @@ impl Default for opj_tcp {
             m_mct_decoding_matrix_storage: Vec::new(),
             m_mct_coding_matrix: core::ptr::null_mut(),
             m_mct_coding_matrix_storage: Vec::new(),
-            m_mct_records: core::ptr::null_mut(),
             m_mct_records_storage: Vec::new(),
             m_nb_mct_records: 0,
             m_nb_max_mct_records: 0,
-            m_mcc_records: core::ptr::null_mut(),
             m_mcc_records_storage: Vec::new(),
             m_nb_mcc_records: 0,
             m_nb_max_mcc_records: 0,
@@ -453,11 +444,9 @@ impl Clone for opj_tcp {
             m_mct_decoding_matrix_storage: self.m_mct_decoding_matrix_storage.clone(),
             m_mct_coding_matrix: core::ptr::null_mut(),
             m_mct_coding_matrix_storage: self.m_mct_coding_matrix_storage.clone(),
-            m_mct_records: core::ptr::null_mut(),
             m_mct_records_storage: self.m_mct_records_storage.clone(),
             m_nb_mct_records: self.m_nb_mct_records,
             m_nb_max_mct_records: self.m_nb_max_mct_records,
-            m_mcc_records: core::ptr::null_mut(),
             m_mcc_records_storage: self.m_mcc_records_storage.clone(),
             m_nb_mcc_records: self.m_nb_mcc_records,
             m_nb_max_mcc_records: self.m_nb_max_mcc_records,
@@ -497,44 +486,6 @@ impl Clone for opj_tcp {
         }
         if !cloned.m_mct_coding_matrix_storage.is_empty() {
             cloned.m_mct_coding_matrix = cloned.m_mct_coding_matrix_storage.as_mut_ptr();
-        }
-        if !cloned.m_mct_records_storage.is_empty() {
-            let old_mct_records = self.m_mct_records;
-            let new_mct_records = cloned.m_mct_records_storage.as_mut_ptr();
-            cloned.m_mct_records = new_mct_records;
-            if !cloned.m_mcc_records_storage.is_empty() {
-                cloned.m_mcc_records = cloned.m_mcc_records_storage.as_mut_ptr();
-                let mut i = 0;
-                while i < cloned.m_mcc_records_storage.len() {
-                    if !cloned.m_mcc_records_storage[i]
-                        .m_decorrelation_array
-                        .is_null()
-                        && !old_mct_records.is_null()
-                    {
-                        let offset = unsafe {
-                            cloned.m_mcc_records_storage[i]
-                                .m_decorrelation_array
-                                .offset_from(old_mct_records)
-                        };
-                        cloned.m_mcc_records_storage[i].m_decorrelation_array =
-                            unsafe { new_mct_records.offset(offset) };
-                    }
-                    if !cloned.m_mcc_records_storage[i].m_offset_array.is_null()
-                        && !old_mct_records.is_null()
-                    {
-                        let offset = unsafe {
-                            cloned.m_mcc_records_storage[i]
-                                .m_offset_array
-                                .offset_from(old_mct_records)
-                        };
-                        cloned.m_mcc_records_storage[i].m_offset_array =
-                            unsafe { new_mct_records.offset(offset) };
-                    }
-                    i += 1;
-                }
-            }
-        } else if !cloned.m_mcc_records_storage.is_empty() {
-            cloned.m_mcc_records = cloned.m_mcc_records_storage.as_mut_ptr();
         }
         cloned
     }
@@ -1528,14 +1479,12 @@ pub fn opj_j2k_read_siz(
         OPJ_J2K_MCT_DEFAULT_NB_RECORDS as usize,
         opj_mct_data::default(),
     );
-    l_default_tcp.m_mct_records = l_default_tcp.m_mct_records_storage.as_mut_ptr();
     l_default_tcp.m_nb_max_mct_records = OPJ_J2K_MCT_DEFAULT_NB_RECORDS;
 
     l_default_tcp.m_mcc_records_storage.resize(
         OPJ_J2K_MCC_DEFAULT_NB_RECORDS as usize,
         opj_simple_mcc_decorrelation_data::default(),
     );
-    l_default_tcp.m_mcc_records = l_default_tcp.m_mcc_records_storage.as_mut_ptr();
     l_default_tcp.m_nb_max_mcc_records = OPJ_J2K_MCC_DEFAULT_NB_RECORDS;
 
     for i in 0..l_image.numcomps as usize {
@@ -3302,133 +3251,124 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> i32 {
         let p_j2k = self;
-        unsafe {
-            let mut l_sot_length_pb_detected = 0;
-            let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        let mut l_sot_length_pb_detected = false;
+        let tileno = p_j2k.m_current_tile_number as usize;
+        if tileno >= p_j2k.m_cp.tcps_storage.len() {
+            return 0;
+        }
 
-            if p_j2k.m_specific_param.m_decoder.m_last_tile_part {
-                p_j2k.m_specific_param.m_decoder.m_sot_length =
-                    (opj_j2k_stream_remaining(p_stream) as i64 - 2) as u32;
-            } else if p_j2k.m_specific_param.m_decoder.m_sot_length >= 2 {
-                p_j2k.m_specific_param.m_decoder.m_sot_length = p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_sot_length
-                    .wrapping_sub(2);
+        let l_remaining = opj_j2k_stream_remaining(p_stream);
+        if p_j2k.m_specific_param.m_decoder.m_last_tile_part {
+            // C: (OPJ_UINT32)(bytes_left - 2). With < 2 bytes left that wraps
+            // to a huge value that C then rejects; reject explicitly here.
+            if l_remaining < 2 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Tile part length size inconsistent with stream length",
+                );
+                return 0;
+            }
+            p_j2k.m_specific_param.m_decoder.m_sot_length =
+                u32::try_from(l_remaining - 2).unwrap_or(u32::MAX);
+        } else if p_j2k.m_specific_param.m_decoder.m_sot_length >= 2 {
+            p_j2k.m_specific_param.m_decoder.m_sot_length -= 2;
+        }
+        let l_sot_length = p_j2k.m_specific_param.m_decoder.m_sot_length;
+
+        // Number of bytes actually readable for this tile-part: a Psot larger
+        // than the remaining stream (tolerated in non-strict mode) must not
+        // drive the allocation size.
+        let mut l_read_len = 0usize;
+        if l_sot_length != 0 {
+            if u64::from(l_sot_length) > l_remaining {
+                if p_j2k.m_cp.strict {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        "Tile part length size inconsistent with stream length",
+                    );
+                    return 0;
+                } else {
+                    p_manager.emit(
+                        event::EventKind::Warning,
+                        "Tile part length size inconsistent with stream length",
+                    );
+                }
             }
 
-            let l_tile_len = &mut (*l_tcp).m_data_size as *mut u32;
+            if l_sot_length > u32::MAX - OPJ_COMMON_CBLK_DATA_EXTRA {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "m_sot_length > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA",
+                );
+                return 0;
+            }
 
-            if p_j2k.m_specific_param.m_decoder.m_sot_length != 0 {
-                if p_j2k.m_specific_param.m_decoder.m_sot_length as i64
-                    > opj_j2k_stream_remaining(p_stream) as i64
-                {
-                    if p_j2k.m_cp.strict {
-                        p_manager.emit(
-                            event::EventKind::Error,
-                            "Tile part length size inconsistent with stream length",
-                        );
-                        return 0;
-                    } else {
-                        p_manager.emit(
-                            event::EventKind::Warning,
-                            "Tile part length size inconsistent with stream length",
-                        );
+            let l_tcp = &mut p_j2k.m_cp.tcps_storage[tileno];
+            if l_tcp.m_data_size > u32::MAX - OPJ_COMMON_CBLK_DATA_EXTRA - l_sot_length {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "*l_tile_len > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA - m_sot_length",
+                );
+                return 0;
+            }
+
+            l_read_len = (u64::from(l_sot_length).min(l_remaining)) as usize;
+            l_tcp.m_data_storage.resize(
+                l_tcp.m_data_size as usize + l_read_len + OPJ_COMMON_CBLK_DATA_EXTRA as usize,
+                0,
+            );
+            l_tcp.m_data = l_tcp.m_data_storage.as_mut_ptr();
+        } else {
+            l_sot_length_pb_detected = true;
+        }
+
+        let l_current_pos = p_stream.stream_position().unwrap_or(0) as i64 - 2;
+        if let Some(l_cstr_index) = p_j2k.cstr_index_storage.as_deref_mut() {
+            if let Some(l_tile_index) = l_cstr_index.tile_index_storage.get_mut(tileno) {
+                let l_current_tile_part = l_tile_index.current_tpsno;
+                if l_current_tile_part < l_tile_index.nb_tps {
+                    if let Some(l_tp_index) = l_tile_index
+                        .tp_index_storage
+                        .get_mut(l_current_tile_part as usize)
+                    {
+                        l_tp_index.end_header = l_current_pos;
+                        l_tp_index.end_pos = l_current_pos + l_sot_length as i64 + 2;
                     }
                 }
-
-                if p_j2k.m_specific_param.m_decoder.m_sot_length
-                    > u32::MAX.wrapping_sub(OPJ_COMMON_CBLK_DATA_EXTRA)
-                {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        "m_sot_length > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA",
-                    );
-                    return 0;
-                }
-
-                if *l_tile_len
-                    > u32::MAX
-                        .wrapping_sub(OPJ_COMMON_CBLK_DATA_EXTRA)
-                        .wrapping_sub(p_j2k.m_specific_param.m_decoder.m_sot_length)
-                {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        "*l_tile_len > UINT_MAX - OPJ_COMMON_CBLK_DATA_EXTRA - m_sot_length",
-                    );
-                    return 0;
-                }
-
-                (*l_tcp).m_data_storage.resize(
-                    (*l_tile_len)
-                        .wrapping_add(p_j2k.m_specific_param.m_decoder.m_sot_length)
-                        .wrapping_add(OPJ_COMMON_CBLK_DATA_EXTRA) as usize,
-                    0,
-                );
-                (*l_tcp).m_data = (*l_tcp).m_data_storage.as_mut_ptr();
-            } else {
-                l_sot_length_pb_detected = 1;
-            }
-
-            let l_cstr_index = p_j2k.cstr_index;
-            let l_current_pos = p_stream.stream_position().unwrap_or(0) as i64 - 2;
-            let l_tile_index = (*l_cstr_index)
-                .tile_index_storage
-                .as_mut_ptr()
-                .add(p_j2k.m_current_tile_number as usize);
-            let l_current_tile_part = (*l_tile_index).current_tpsno;
-            if !(*l_tile_index).tp_index_storage.is_empty()
-                && l_current_tile_part < (*l_tile_index).nb_tps
-            {
-                let l_tp_index = (*l_tile_index)
-                    .tp_index_storage
-                    .as_mut_ptr()
-                    .add(l_current_tile_part as usize);
-                (*l_tp_index).end_header = l_current_pos;
-                (*l_tp_index).end_pos =
-                    l_current_pos + p_j2k.m_specific_param.m_decoder.m_sot_length as i64 + 2;
             }
 
             opj_j2k_add_tlmarker(
                 p_j2k.m_current_tile_number,
-                &mut *l_cstr_index,
+                l_cstr_index,
                 J2K_MS_SOD,
                 l_current_pos,
-                p_j2k
-                    .m_specific_param
-                    .m_decoder
-                    .m_sot_length
-                    .wrapping_add(2),
+                l_sot_length.wrapping_add(2),
             );
+        }
 
-            let l_current_read_size_result = if l_sot_length_pb_detected == 0 {
-                cio::read_available(
-                    p_stream,
-                    core::slice::from_raw_parts_mut(
-                        (*l_tcp).m_data.add(*l_tile_len as usize),
-                        p_j2k.m_specific_param.m_decoder.m_sot_length as usize,
-                    ),
-                )
-            } else {
-                Ok(0)
-            };
-            let l_current_read_size = match l_current_read_size_result {
+        let l_tcp = &mut p_j2k.m_cp.tcps_storage[tileno];
+        let l_current_read_size = if !l_sot_length_pb_detected {
+            let start = l_tcp.m_data_size as usize;
+            match cio::read_available(p_stream, &mut l_tcp.m_data_storage[start..start + l_read_len])
+            {
                 Ok(size) => size,
                 Err(_) => {
                     p_manager.emit(event::EventKind::Error, "Stream too short");
                     return 0;
                 }
-            };
-
-            if l_current_read_size != p_j2k.m_specific_param.m_decoder.m_sot_length as usize {
-                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
-            } else {
-                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
             }
+        } else {
+            0
+        };
 
-            *l_tile_len = (*l_tile_len).wrapping_add(l_current_read_size as u32);
-            1
+        if l_current_read_size != l_sot_length as usize {
+            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_NEOC;
+        } else {
+            p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
         }
+
+        l_tcp.m_data_size += l_current_read_size as u32;
+        1
     }
 }
 
@@ -3730,34 +3670,44 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
-            if !p_j2k.write_cbd(p_stream, p_manager) {
-                return false;
-            }
-
-            let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-            let mut l_mct_record = (*l_tcp).m_mct_records;
-            for _ in 0..(*l_tcp).m_nb_mct_records {
-                if !p_j2k.write_mct_record(&*l_mct_record, p_stream, p_manager) {
-                    return false;
-                }
-                l_mct_record = l_mct_record.add(1);
-            }
-
-            let mut l_mcc_record = (*l_tcp).m_mcc_records;
-            for _ in 0..(*l_tcp).m_nb_mcc_records {
-                if !p_j2k.write_mcc_record(&*l_mcc_record, p_stream, p_manager) {
-                    return false;
-                }
-                l_mcc_record = l_mcc_record.add(1);
-            }
-
-            if !p_j2k.write_mco(p_stream, p_manager) {
-                return false;
-            }
-
-            true
+        if !p_j2k.write_cbd(p_stream, p_manager) {
+            return false;
         }
+
+        let tileno = p_j2k.m_current_tile_number as usize;
+        let Some(l_tcp) = p_j2k.m_cp.tcps_storage.get(tileno) else {
+            return false;
+        };
+        let l_mct_records: Vec<opj_mct_data> = l_tcp
+            .m_mct_records_storage
+            .iter()
+            .take(l_tcp.m_nb_mct_records as usize)
+            .cloned()
+            .collect();
+        let l_mcc_records: Vec<opj_simple_mcc_decorrelation_data> = l_tcp
+            .m_mcc_records_storage
+            .iter()
+            .take(l_tcp.m_nb_mcc_records as usize)
+            .copied()
+            .collect();
+
+        for l_mct_record in &l_mct_records {
+            if !p_j2k.write_mct_record(l_mct_record, p_stream, p_manager) {
+                return false;
+            }
+        }
+
+        for l_mcc_record in &l_mcc_records {
+            if !p_j2k.write_mcc_record(l_mcc_record, p_stream, p_manager) {
+                return false;
+            }
+        }
+
+        if !p_j2k.write_mco(p_stream, p_manager) {
+            return false;
+        }
+
+        true
     }
 }
 
@@ -3899,56 +3849,60 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
-            let l_mct_size = 10u32.wrapping_add(p_mct_record.m_data_size);
+        let Some(mct_data) = p_mct_record
+            .m_data_storage
+            .get(..p_mct_record.m_data_size as usize)
+        else {
+            return false;
+        };
+        let Some(l_mct_size) = 10u32.checked_add(p_mct_record.m_data_size) else {
+            return false;
+        };
 
-            if l_mct_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
-                p_j2k
-                    .m_specific_param
-                    .m_encoder
-                    .m_header_tile_data_storage
-                    .resize(l_mct_size as usize, 0);
-                p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mct_size;
-            }
-
-            let l_current_data = &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage
-                [..l_mct_size as usize];
-            let mut offset = 0usize;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCT, 2);
-            offset += 2;
-            cio::opj_write_bytes_be_buf(
-                &mut l_current_data[offset..],
-                l_mct_size.wrapping_sub(2),
-                2,
-            );
-            offset += 2;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
-            offset += 2;
-
-            let l_tmp = (p_mct_record.m_index & 0xff)
-                | ((p_mct_record.m_array_type as u32) << 8)
-                | ((p_mct_record.m_element_type as u32) << 10);
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmp, 2);
-            offset += 2;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
-            offset += 2;
-
-            let mct_data = if p_mct_record.m_data_size == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(p_mct_record.m_data, p_mct_record.m_data_size as usize)
-            };
-            l_current_data[offset..offset + mct_data.len()].copy_from_slice(mct_data);
-
-            if p_stream
-                .write_all(&l_current_data[..l_mct_size as usize])
-                .is_err()
-            {
-                return false;
-            }
-
-            true
+        if l_mct_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
+            p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .resize(l_mct_size as usize, 0);
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mct_size;
         }
+
+        let l_current_data =
+            &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage[..l_mct_size as usize];
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCT, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mct_size - 2, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
+        offset += 2;
+
+        let l_tmp = (p_mct_record.m_index & 0xff)
+            | ((p_mct_record.m_array_type as u32) << 8)
+            | ((p_mct_record.m_element_type as u32) << 10);
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmp, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
+        offset += 2;
+
+        l_current_data[offset..offset + mct_data.len()].copy_from_slice(mct_data);
+
+        p_stream.write_all(&l_current_data[..]).is_ok()
+    }
+}
+
+/// Select the tcp a decoder marker applies to: the current tile's tcp inside a
+/// tile-part header, otherwise the decoder's default tcp.
+fn opj_j2k_decoding_tcp<'a>(
+    cp: &'a mut opj_cp,
+    decoder: &'a mut opj_j2k_dec,
+    current_tile_number: u32,
+) -> Option<&'a mut opj_tcp> {
+    if decoder.m_state == J2K_STATE_TPH {
+        cp.tcps_storage.get_mut(current_tile_number as usize)
+    } else {
+        decoder.m_default_tcp_storage.as_deref_mut()
     }
 }
 
@@ -3958,117 +3912,85 @@ pub fn opj_j2k_read_mct(
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref_mut()
-                .unwrap() as *mut opj_tcp
-        };
+    let p_header_size = p_header_data.len() as u32;
+    let Some(l_tcp) = opj_j2k_decoding_tcp(
+        &mut p_j2k.m_cp,
+        &mut p_j2k.m_specific_param.m_decoder,
+        p_j2k.m_current_tile_number,
+    ) else {
+        return 0;
+    };
 
-        if p_header_size < 2 {
-            p_manager.emit(event::EventKind::Error, "Error reading MCT marker");
-            return 0;
-        }
-
-        let mut offset = 0usize;
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-        if l_tmp != 0 {
-            p_manager.emit(
-                event::EventKind::Warning,
-                "Cannot take in charge mct data within multiple MCT records",
-            );
-            return 1;
-        }
-
-        if p_header_size <= 6 {
-            p_manager.emit(event::EventKind::Error, "Error reading MCT marker");
-            return 0;
-        }
-
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-
-        let l_indix = l_tmp & 0xff;
-        let mut l_mct_data = (*l_tcp).m_mct_records;
-        let mut i = 0u32;
-        while i < (*l_tcp).m_nb_mct_records {
-            if (*l_mct_data).m_index == l_indix {
-                break;
-            }
-            l_mct_data = l_mct_data.add(1);
-            i = i.wrapping_add(1);
-        }
-
-        if i == (*l_tcp).m_nb_mct_records {
-            if (*l_tcp).m_nb_mct_records == (*l_tcp).m_nb_max_mct_records {
-                let old_mct_records = (*l_tcp).m_mct_records;
-                (*l_tcp).m_nb_max_mct_records = (*l_tcp).m_nb_max_mct_records.wrapping_add(10);
-                (*l_tcp).m_mct_records_storage.resize(
-                    (*l_tcp).m_nb_max_mct_records as usize,
-                    opj_mct_data::default(),
-                );
-                let new_mct_records = (*l_tcp).m_mct_records_storage.as_mut_ptr();
-
-                if new_mct_records != old_mct_records && !old_mct_records.is_null() {
-                    let mut j = 0u32;
-                    let mut l_mcc_record = (*l_tcp).m_mcc_records;
-                    while j < (*l_tcp).m_nb_mcc_records {
-                        if !(*l_mcc_record).m_decorrelation_array.is_null() {
-                            let offset = (*l_mcc_record)
-                                .m_decorrelation_array
-                                .offset_from(old_mct_records);
-                            (*l_mcc_record).m_decorrelation_array = new_mct_records.offset(offset);
-                        }
-                        if !(*l_mcc_record).m_offset_array.is_null() {
-                            let offset =
-                                (*l_mcc_record).m_offset_array.offset_from(old_mct_records);
-                            (*l_mcc_record).m_offset_array = new_mct_records.offset(offset);
-                        }
-                        l_mcc_record = l_mcc_record.add(1);
-                        j = j.wrapping_add(1);
-                    }
-                }
-
-                (*l_tcp).m_mct_records = new_mct_records;
-            }
-
-            l_mct_data = (*l_tcp)
-                .m_mct_records
-                .add((*l_tcp).m_nb_mct_records as usize);
-            (*l_tcp).m_nb_mct_records = (*l_tcp).m_nb_mct_records.wrapping_add(1);
-        }
-
-        (*l_mct_data).m_data_storage.clear();
-        (*l_mct_data).m_data = core::ptr::null_mut();
-        (*l_mct_data).m_data_size = 0;
-
-        (*l_mct_data).m_index = l_indix;
-        (*l_mct_data).m_array_type = ((l_tmp >> 8) & 3) as u8;
-        (*l_mct_data).m_element_type = ((l_tmp >> 10) & 3) as u8;
-
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-        if l_tmp != 0 {
-            p_manager.emit(
-                event::EventKind::Warning,
-                "Cannot take in charge multiple MCT markers",
-            );
-            return 1;
-        }
-
-        (*l_mct_data).m_data_storage = p_header_data[offset..].to_vec();
-        (*l_mct_data).m_data = (*l_mct_data).m_data_storage.as_mut_ptr();
-        (*l_mct_data).m_data_size = (*l_mct_data).m_data_storage.len() as u32;
-
-        1
+    if p_header_size < 2 {
+        p_manager.emit(event::EventKind::Error, "Error reading MCT marker");
+        return 0;
     }
+
+    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[0..], 2);
+    if l_tmp != 0 {
+        p_manager.emit(
+            event::EventKind::Warning,
+            "Cannot take in charge mct data within multiple MCT records",
+        );
+        return 1;
+    }
+
+    if p_header_size <= 6 {
+        p_manager.emit(event::EventKind::Error, "Error reading MCT marker");
+        return 0;
+    }
+
+    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[2..], 2);
+    let l_indix = l_tmp & 0xff;
+    let l_nb = l_tcp.m_nb_mct_records as usize;
+    let l_record_idx = match l_tcp
+        .m_mct_records_storage
+        .iter()
+        .take(l_nb)
+        .position(|record| record.m_index == l_indix)
+    {
+        Some(idx) => idx,
+        None => {
+            if l_tcp.m_nb_mct_records == l_tcp.m_nb_max_mct_records {
+                l_tcp.m_nb_max_mct_records = l_tcp
+                    .m_nb_max_mct_records
+                    .saturating_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
+            }
+            // The record count is bounded by the 256 possible 8-bit indices.
+            let l_needed = (l_nb + 1).max(l_tcp.m_nb_max_mct_records as usize);
+            if l_tcp.m_mct_records_storage.len() < l_needed {
+                l_tcp
+                    .m_mct_records_storage
+                    .resize(l_needed, opj_mct_data::default());
+            }
+            l_tcp.m_nb_mct_records += 1;
+            l_nb
+        }
+    };
+
+    let l_mct_data = &mut l_tcp.m_mct_records_storage[l_record_idx];
+    l_mct_data.m_data_storage = Vec::new();
+    l_mct_data.m_data = core::ptr::null_mut();
+    l_mct_data.m_data_size = 0;
+
+    l_mct_data.m_index = l_indix;
+    l_mct_data.m_array_type = ((l_tmp >> 8) & 3) as u8;
+    l_mct_data.m_element_type = ((l_tmp >> 10) & 3) as u8;
+
+    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[4..], 2);
+    if l_tmp != 0 {
+        p_manager.emit(
+            event::EventKind::Warning,
+            "Cannot take in charge multiple MCT markers",
+        );
+        return 1;
+    }
+
+    l_mct_data.m_data_storage = p_header_data[6..].to_vec();
+    l_mct_data.m_data = l_mct_data.m_data_storage.as_mut_ptr();
+    l_mct_data.m_data_size = l_mct_data.m_data_storage.len() as u32;
+
+    1
 }
 
 impl opj_j2k {
@@ -4080,91 +4002,108 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
-            let (l_nb_bytes_for_comp, l_mask) = if p_mcc_record.m_nb_comps > 255 {
-                (2u32, 0x8000u32)
-            } else {
-                (1u32, 0u32)
-            };
+        let (l_nb_bytes_for_comp, l_mask) = if p_mcc_record.m_nb_comps > 255 {
+            (2u32, 0x8000u32)
+        } else {
+            (1u32, 0u32)
+        };
 
-            let l_mcc_size = p_mcc_record
-                .m_nb_comps
-                .wrapping_mul(2)
-                .wrapping_mul(l_nb_bytes_for_comp)
-                .wrapping_add(19);
-            if l_mcc_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
-                p_j2k
-                    .m_specific_param
-                    .m_encoder
-                    .m_header_tile_data_storage
-                    .resize(l_mcc_size as usize, 0);
-                p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mcc_size;
-            }
-
-            let l_current_data = &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage
-                [..l_mcc_size as usize];
-            let mut offset = 0usize;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCC, 2);
-            offset += 2;
-            cio::opj_write_bytes_be_buf(
-                &mut l_current_data[offset..],
-                l_mcc_size.wrapping_sub(2),
-                2,
-            );
-            offset += 2;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
-            offset += 2;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], p_mcc_record.m_index, 1);
-            offset += 1;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
-            offset += 2;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 1, 2);
-            offset += 2;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0x1, 1);
-            offset += 1;
-            cio::opj_write_bytes_be_buf(
-                &mut l_current_data[offset..],
-                p_mcc_record.m_nb_comps | l_mask,
-                2,
-            );
-            offset += 2;
-
-            for i in 0..p_mcc_record.m_nb_comps {
-                cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], i, l_nb_bytes_for_comp);
-                offset += l_nb_bytes_for_comp as usize;
-            }
-
-            cio::opj_write_bytes_be_buf(
-                &mut l_current_data[offset..],
-                p_mcc_record.m_nb_comps | l_mask,
-                2,
-            );
-            offset += 2;
-
-            for i in 0..p_mcc_record.m_nb_comps {
-                cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], i, l_nb_bytes_for_comp);
-                offset += l_nb_bytes_for_comp as usize;
-            }
-
-            let mut l_tmcc = ((!p_mcc_record.m_is_irreversible) as u32 & 1) << 16;
-            if !p_mcc_record.m_decorrelation_array.is_null() {
-                l_tmcc |= (*p_mcc_record.m_decorrelation_array).m_index;
-            }
-            if !p_mcc_record.m_offset_array.is_null() {
-                l_tmcc |= (*p_mcc_record.m_offset_array).m_index << 8;
-            }
-
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmcc, 3);
-
-            if p_stream
-                .write_all(&l_current_data[..l_mcc_size as usize])
-                .is_err()
-            {
+        // Indices of the referenced MCT records of the current tile.
+        let (l_deco_index, l_offset_index) = {
+            let Some(l_tcp) = p_j2k
+                .m_cp
+                .tcps_storage
+                .get(p_j2k.m_current_tile_number as usize)
+            else {
                 return false;
+            };
+            let lookup = |idx: Option<u32>| -> Result<Option<u32>, ()> {
+                match idx {
+                    None => Ok(None),
+                    Some(i) => l_tcp
+                        .m_mct_records_storage
+                        .get(i as usize)
+                        .map(|record| Some(record.m_index))
+                        .ok_or(()),
+                }
+            };
+            match (
+                lookup(p_mcc_record.m_decorrelation_array),
+                lookup(p_mcc_record.m_offset_array),
+            ) {
+                (Ok(d), Ok(o)) => (d, o),
+                _ => return false,
             }
+        };
 
-            true
+        let Some(l_mcc_size) = p_mcc_record
+            .m_nb_comps
+            .checked_mul(2 * l_nb_bytes_for_comp)
+            .and_then(|v| v.checked_add(19))
+        else {
+            return false;
+        };
+        if l_mcc_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
+            p_j2k
+                .m_specific_param
+                .m_encoder
+                .m_header_tile_data_storage
+                .resize(l_mcc_size as usize, 0);
+            p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mcc_size;
         }
+
+        let l_current_data =
+            &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage[..l_mcc_size as usize];
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCC, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mcc_size - 2, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], p_mcc_record.m_index, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 1, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], 0x1, 1);
+        offset += 1;
+        cio::opj_write_bytes_be_buf(
+            &mut l_current_data[offset..],
+            p_mcc_record.m_nb_comps | l_mask,
+            2,
+        );
+        offset += 2;
+
+        for i in 0..p_mcc_record.m_nb_comps {
+            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], i, l_nb_bytes_for_comp);
+            offset += l_nb_bytes_for_comp as usize;
+        }
+
+        cio::opj_write_bytes_be_buf(
+            &mut l_current_data[offset..],
+            p_mcc_record.m_nb_comps | l_mask,
+            2,
+        );
+        offset += 2;
+
+        for i in 0..p_mcc_record.m_nb_comps {
+            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], i, l_nb_bytes_for_comp);
+            offset += l_nb_bytes_for_comp as usize;
+        }
+
+        let mut l_tmcc = ((!p_mcc_record.m_is_irreversible) as u32 & 1) << 16;
+        if let Some(index) = l_deco_index {
+            l_tmcc |= index;
+        }
+        if let Some(index) = l_offset_index {
+            l_tmcc |= index << 8;
+        }
+
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_tmcc, 3);
+
+        p_stream.write_all(&l_current_data[..]).is_ok()
     }
 }
 
@@ -4174,252 +4113,210 @@ pub fn opj_j2k_read_mcc(
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let mut p_header_size = p_header_data.len() as u32;
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref_mut()
-                .unwrap() as *mut opj_tcp
-        };
+    let mut p_header_size = p_header_data.len() as u32;
+    let Some(l_tcp) = opj_j2k_decoding_tcp(
+        &mut p_j2k.m_cp,
+        &mut p_j2k.m_specific_param.m_decoder,
+        p_j2k.m_current_tile_number,
+    ) else {
+        return 0;
+    };
 
-        if p_header_size < 2 {
+    if p_header_size < 2 {
+        p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
+        return 0;
+    }
+
+    let mut offset = 0usize;
+    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+    offset += 2;
+    if l_tmp != 0 {
+        p_manager.emit(
+            event::EventKind::Warning,
+            "Cannot take in charge multiple data spanning",
+        );
+        return 1;
+    }
+
+    if p_header_size < 7 {
+        p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
+        return 0;
+    }
+
+    let mut l_indix = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    offset += 1;
+
+    let l_nb = l_tcp.m_nb_mcc_records as usize;
+    let (l_record_idx, l_new_mcc) = match l_tcp
+        .m_mcc_records_storage
+        .iter()
+        .take(l_nb)
+        .position(|record| record.m_index == l_indix)
+    {
+        Some(idx) => (idx, false),
+        None => {
+            if l_tcp.m_nb_mcc_records == l_tcp.m_nb_max_mcc_records {
+                l_tcp.m_nb_max_mcc_records = l_tcp
+                    .m_nb_max_mcc_records
+                    .saturating_add(OPJ_J2K_MCC_DEFAULT_NB_RECORDS);
+            }
+            let l_needed = (l_nb + 1).max(l_tcp.m_nb_max_mcc_records as usize);
+            if l_tcp.m_mcc_records_storage.len() < l_needed {
+                l_tcp
+                    .m_mcc_records_storage
+                    .resize(l_needed, opj_simple_mcc_decorrelation_data::default());
+            }
+            (l_nb, true)
+        }
+    };
+    let l_nb_mct_records = l_tcp.m_nb_mct_records as usize;
+    let l_mct_records = &l_tcp.m_mct_records_storage;
+    let l_mcc_record = &mut l_tcp.m_mcc_records_storage[l_record_idx];
+    l_mcc_record.m_index = l_indix;
+
+    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+    offset += 2;
+    if l_tmp != 0 {
+        p_manager.emit(
+            event::EventKind::Warning,
+            "Cannot take in charge multiple data spanning",
+        );
+        return 1;
+    }
+
+    let l_nb_collections = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+    offset += 2;
+
+    if l_nb_collections > 1 {
+        p_manager.emit(
+            event::EventKind::Warning,
+            "Cannot take in charge multiple collections",
+        );
+        return 1;
+    }
+
+    p_header_size -= 7;
+
+    for _ in 0..l_nb_collections {
+        if p_header_size < 3 {
             p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
             return 0;
         }
 
-        let mut offset = 0usize;
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-        if l_tmp != 0 {
-            p_manager.emit(
-                event::EventKind::Warning,
-                "Cannot take in charge multiple data spanning",
-            );
-            return 1;
-        }
-
-        if p_header_size < 7 {
-            p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-            return 0;
-        }
-
-        let mut l_indix = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
 
-        let mut l_mcc_record = (*l_tcp).m_mcc_records;
-        let mut i = 0u32;
-        while i < (*l_tcp).m_nb_mcc_records {
-            if (*l_mcc_record).m_index == l_indix {
-                break;
-            }
-            l_mcc_record = l_mcc_record.add(1);
-            i = i.wrapping_add(1);
-        }
-
-        let mut l_new_mcc = 0;
-        if i == (*l_tcp).m_nb_mcc_records {
-            if (*l_tcp).m_nb_mcc_records == (*l_tcp).m_nb_max_mcc_records {
-                (*l_tcp).m_nb_max_mcc_records = (*l_tcp).m_nb_max_mcc_records.wrapping_add(10);
-                (*l_tcp).m_mcc_records_storage.resize(
-                    (*l_tcp).m_nb_max_mcc_records as usize,
-                    opj_simple_mcc_decorrelation_data::default(),
-                );
-                let new_mcc_records = (*l_tcp).m_mcc_records_storage.as_mut_ptr();
-                (*l_tcp).m_mcc_records = new_mcc_records;
-            }
-            l_mcc_record = (*l_tcp)
-                .m_mcc_records
-                .add((*l_tcp).m_nb_mcc_records as usize);
-            l_new_mcc = 1;
-        }
-        (*l_mcc_record).m_index = l_indix;
-
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-        if l_tmp != 0 {
+        if l_tmp != 1 {
             p_manager.emit(
                 event::EventKind::Warning,
-                "Cannot take in charge multiple data spanning",
+                "Cannot take in charge collections other than array decorrelation",
             );
             return 1;
         }
 
-        let l_nb_collections = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        let mut l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
         offset += 2;
+        p_header_size -= 3;
 
-        if l_nb_collections > 1 {
-            p_manager.emit(
-                event::EventKind::Warning,
-                "Cannot take in charge multiple collections",
-            );
-            return 1;
-        }
+        let mut l_nb_bytes_by_comp = 1 + (l_nb_comps >> 15);
+        l_mcc_record.m_nb_comps = l_nb_comps & 0x7fff;
 
-        p_header_size = p_header_size.wrapping_sub(7);
-
-        i = 0;
-        while i < l_nb_collections {
-            if p_header_size < 3 {
-                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-                return 0;
-            }
-
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-
-            if l_tmp != 1 {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    "Cannot take in charge collections other than array decorrelation",
-                );
-                return 1;
-            }
-
-            let mut l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-            offset += 2;
-            p_header_size = p_header_size.wrapping_sub(3);
-
-            let mut l_nb_bytes_by_comp = 1u32.wrapping_add(l_nb_comps >> 15);
-            (*l_mcc_record).m_nb_comps = l_nb_comps & 0x7fff;
-
-            if p_header_size
-                < l_nb_bytes_by_comp
-                    .wrapping_mul((*l_mcc_record).m_nb_comps)
-                    .wrapping_add(2)
-            {
-                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-                return 0;
-            }
-
-            p_header_size = p_header_size.wrapping_sub(
-                l_nb_bytes_by_comp
-                    .wrapping_mul((*l_mcc_record).m_nb_comps)
-                    .wrapping_add(2),
-            );
-
-            let mut j = 0u32;
-            while j < (*l_mcc_record).m_nb_comps {
-                let l_tmp =
-                    cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
-                offset += l_nb_bytes_by_comp as usize;
-                if l_tmp != j {
-                    p_manager.emit(
-                        event::EventKind::Warning,
-                        "Cannot take in charge collections with indix shuffle",
-                    );
-                    return 1;
-                }
-                j = j.wrapping_add(1);
-            }
-
-            l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-            offset += 2;
-
-            l_nb_bytes_by_comp = 1u32.wrapping_add(l_nb_comps >> 15);
-            l_nb_comps &= 0x7fff;
-
-            if l_nb_comps != (*l_mcc_record).m_nb_comps {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    "Cannot take in charge collections without same number of indixes",
-                );
-                return 1;
-            }
-
-            if p_header_size
-                < l_nb_bytes_by_comp
-                    .wrapping_mul((*l_mcc_record).m_nb_comps)
-                    .wrapping_add(3)
-            {
-                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-                return 0;
-            }
-
-            p_header_size = p_header_size.wrapping_sub(
-                l_nb_bytes_by_comp
-                    .wrapping_mul((*l_mcc_record).m_nb_comps)
-                    .wrapping_add(3),
-            );
-
-            j = 0;
-            while j < (*l_mcc_record).m_nb_comps {
-                let l_tmp =
-                    cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
-                offset += l_nb_bytes_by_comp as usize;
-                if l_tmp != j {
-                    p_manager.emit(
-                        event::EventKind::Warning,
-                        "Cannot take in charge collections with indix shuffle",
-                    );
-                    return 1;
-                }
-                j = j.wrapping_add(1);
-            }
-
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 3);
-            offset += 3;
-
-            (*l_mcc_record).m_is_irreversible = ((l_tmp >> 16) & 1) == 0;
-            (*l_mcc_record).m_decorrelation_array = core::ptr::null_mut();
-            (*l_mcc_record).m_offset_array = core::ptr::null_mut();
-
-            l_indix = l_tmp & 0xff;
-            if l_indix != 0 {
-                let mut l_mct_data = (*l_tcp).m_mct_records;
-                j = 0;
-                while j < (*l_tcp).m_nb_mct_records {
-                    if (*l_mct_data).m_index == l_indix {
-                        (*l_mcc_record).m_decorrelation_array = l_mct_data;
-                        break;
-                    }
-                    l_mct_data = l_mct_data.add(1);
-                    j = j.wrapping_add(1);
-                }
-
-                if (*l_mcc_record).m_decorrelation_array.is_null() {
-                    p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-                    return 0;
-                }
-            }
-
-            l_indix = (l_tmp >> 8) & 0xff;
-            if l_indix != 0 {
-                let mut l_mct_data = (*l_tcp).m_mct_records;
-                j = 0;
-                while j < (*l_tcp).m_nb_mct_records {
-                    if (*l_mct_data).m_index == l_indix {
-                        (*l_mcc_record).m_offset_array = l_mct_data;
-                        break;
-                    }
-                    l_mct_data = l_mct_data.add(1);
-                    j = j.wrapping_add(1);
-                }
-
-                if (*l_mcc_record).m_offset_array.is_null() {
-                    p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-                    return 0;
-                }
-            }
-
-            i = i.wrapping_add(1);
-        }
-
-        if p_header_size != 0 {
+        if p_header_size < l_nb_bytes_by_comp * l_mcc_record.m_nb_comps + 2 {
             p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
             return 0;
         }
 
-        if l_new_mcc != 0 {
-            (*l_tcp).m_nb_mcc_records = (*l_tcp).m_nb_mcc_records.wrapping_add(1);
+        p_header_size -= l_nb_bytes_by_comp * l_mcc_record.m_nb_comps + 2;
+
+        for j in 0..l_mcc_record.m_nb_comps {
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
+            offset += l_nb_bytes_by_comp as usize;
+            if l_tmp != j {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    "Cannot take in charge collections with indix shuffle",
+                );
+                return 1;
+            }
         }
 
-        1
+        l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+        offset += 2;
+
+        l_nb_bytes_by_comp = 1 + (l_nb_comps >> 15);
+        l_nb_comps &= 0x7fff;
+
+        if l_nb_comps != l_mcc_record.m_nb_comps {
+            p_manager.emit(
+                event::EventKind::Warning,
+                "Cannot take in charge collections without same number of indixes",
+            );
+            return 1;
+        }
+
+        if p_header_size < l_nb_bytes_by_comp * l_mcc_record.m_nb_comps + 3 {
+            p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
+            return 0;
+        }
+
+        p_header_size -= l_nb_bytes_by_comp * l_mcc_record.m_nb_comps + 3;
+
+        for j in 0..l_mcc_record.m_nb_comps {
+            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
+            offset += l_nb_bytes_by_comp as usize;
+            if l_tmp != j {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    "Cannot take in charge collections with indix shuffle",
+                );
+                return 1;
+            }
+        }
+
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 3);
+        offset += 3;
+
+        l_mcc_record.m_is_irreversible = ((l_tmp >> 16) & 1) == 0;
+        l_mcc_record.m_decorrelation_array = None;
+        l_mcc_record.m_offset_array = None;
+
+        let find_record = |index: u32| {
+            l_mct_records
+                .iter()
+                .take(l_nb_mct_records)
+                .position(|record| record.m_index == index)
+                .map(|pos| pos as u32)
+        };
+
+        l_indix = l_tmp & 0xff;
+        if l_indix != 0 {
+            l_mcc_record.m_decorrelation_array = find_record(l_indix);
+            if l_mcc_record.m_decorrelation_array.is_none() {
+                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
+                return 0;
+            }
+        }
+
+        l_indix = (l_tmp >> 8) & 0xff;
+        if l_indix != 0 {
+            l_mcc_record.m_offset_array = find_record(l_indix);
+            if l_mcc_record.m_offset_array.is_none() {
+                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
+                return 0;
+            }
+        }
     }
+
+    if p_header_size != 0 {
+        p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
+        return 0;
+    }
+
+    if l_new_mcc {
+        l_tcp.m_nb_mcc_records += 1;
+    }
+
+    1
 }
 
 impl opj_j2k {
@@ -4430,57 +4327,42 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
-            let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-            let l_mco_size = 5u32.wrapping_add((*l_tcp).m_nb_mcc_records);
-
-            if l_mco_size > p_j2k.m_specific_param.m_encoder.m_header_tile_data_size {
-                p_j2k
-                    .m_specific_param
-                    .m_encoder
-                    .m_header_tile_data_storage
-                    .resize(l_mco_size as usize, 0);
-                p_j2k.m_specific_param.m_encoder.m_header_tile_data_size = l_mco_size;
-            }
-
-            let l_current_data = &mut p_j2k.m_specific_param.m_encoder.m_header_tile_data_storage
-                [..l_mco_size as usize];
-            let mut offset = 0usize;
-            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCO, 2);
-            offset += 2;
-            cio::opj_write_bytes_be_buf(
-                &mut l_current_data[offset..],
-                l_mco_size.wrapping_sub(2),
-                2,
-            );
-            offset += 2;
-            cio::opj_write_bytes_be_buf(
-                &mut l_current_data[offset..],
-                (*l_tcp).m_nb_mcc_records,
-                1,
-            );
-            offset += 1;
-
-            let mut l_mcc_record = (*l_tcp).m_mcc_records;
-            for _ in 0..(*l_tcp).m_nb_mcc_records {
-                cio::opj_write_bytes_be_buf(
-                    &mut l_current_data[offset..],
-                    (*l_mcc_record).m_index,
-                    1,
-                );
-                offset += 1;
-                l_mcc_record = l_mcc_record.add(1);
-            }
-
-            if p_stream
-                .write_all(&l_current_data[..l_mco_size as usize])
-                .is_err()
-            {
-                return false;
-            }
-
-            true
+        let Some(l_tcp) = p_j2k
+            .m_cp
+            .tcps_storage
+            .get(p_j2k.m_current_tile_number as usize)
+        else {
+            return false;
+        };
+        let l_nb_mcc_records = l_tcp.m_nb_mcc_records;
+        if l_nb_mcc_records as usize > l_tcp.m_mcc_records_storage.len() {
+            return false;
         }
+        let l_mco_size = 5u32.saturating_add(l_nb_mcc_records);
+
+        let encoder = &mut p_j2k.m_specific_param.m_encoder;
+        if l_mco_size > encoder.m_header_tile_data_size {
+            encoder
+                .m_header_tile_data_storage
+                .resize(l_mco_size as usize, 0);
+            encoder.m_header_tile_data_size = l_mco_size;
+        }
+
+        let l_current_data = &mut encoder.m_header_tile_data_storage[..l_mco_size as usize];
+        let mut offset = 0usize;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], J2K_MS_MCO, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mco_size - 2, 2);
+        offset += 2;
+        cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_nb_mcc_records, 1);
+        offset += 1;
+
+        for l_mcc_record in &l_tcp.m_mcc_records_storage[..l_nb_mcc_records as usize] {
+            cio::opj_write_bytes_be_buf(&mut l_current_data[offset..], l_mcc_record.m_index, 1);
+            offset += 1;
+        }
+
+        p_stream.write_all(&l_current_data[..]).is_ok()
     }
 }
 
@@ -4490,177 +4372,146 @@ pub fn opj_j2k_read_mco(
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    unsafe {
-        let p_header_size = p_header_data.len() as u32;
-        let l_image = p_j2k.m_private_image_storage.as_deref().unwrap();
-        let l_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
-            p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize)
-        } else {
-            p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref_mut()
-                .unwrap() as *mut opj_tcp
-        };
+    let p_header_size = p_header_data.len() as u32;
+    let Some(l_image) = p_j2k.m_private_image_storage.as_deref() else {
+        return 0;
+    };
+    let Some(l_tcp) = opj_j2k_decoding_tcp(
+        &mut p_j2k.m_cp,
+        &mut p_j2k.m_specific_param.m_decoder,
+        p_j2k.m_current_tile_number,
+    ) else {
+        return 0;
+    };
 
-        if p_header_size < 1 {
-            p_manager.emit(event::EventKind::Error, "Error reading MCO marker");
-            return 0;
-        }
-
-        let mut offset = 0usize;
-        let l_nb_stages = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-
-        if l_nb_stages > 1 {
-            p_manager.emit(
-                event::EventKind::Warning,
-                "Cannot take in charge multiple transformation stages.",
-            );
-            return 1;
-        }
-
-        if p_header_size != l_nb_stages.wrapping_add(1) {
-            p_manager.emit(event::EventKind::Warning, "Error reading MCO marker");
-            return 0;
-        }
-
-        let mut l_tccp = (*l_tcp).tccps;
-        for _ in 0..l_image.numcomps {
-            (*l_tccp).m_dc_level_shift = 0;
-            l_tccp = l_tccp.add(1);
-        }
-
-        (*l_tcp).m_mct_decoding_matrix_storage.clear();
-        (*l_tcp).m_mct_decoding_matrix = core::ptr::null_mut();
-
-        for _ in 0..l_nb_stages {
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-            offset += 1;
-
-            if !opj_j2k_add_mct(&mut *l_tcp, l_image, l_tmp) {
-                return 0;
-            }
-        }
-
-        1
+    if p_header_size < 1 {
+        p_manager.emit(event::EventKind::Error, "Error reading MCO marker");
+        return 0;
     }
+
+    let l_nb_stages = cio::opj_read_bytes_be_buf(&p_header_data[0..], 1);
+
+    if l_nb_stages > 1 {
+        p_manager.emit(
+            event::EventKind::Warning,
+            "Cannot take in charge multiple transformation stages.",
+        );
+        return 1;
+    }
+
+    if p_header_size != l_nb_stages + 1 {
+        p_manager.emit(event::EventKind::Warning, "Error reading MCO marker");
+        return 0;
+    }
+
+    for l_tccp in l_tcp
+        .tccps_storage
+        .iter_mut()
+        .take(l_image.numcomps as usize)
+    {
+        l_tccp.m_dc_level_shift = 0;
+    }
+
+    l_tcp.m_mct_decoding_matrix_storage = Vec::new();
+    l_tcp.m_mct_decoding_matrix = core::ptr::null_mut();
+
+    for stage in 0..l_nb_stages as usize {
+        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[1 + stage..], 1);
+        if !opj_j2k_add_mct(l_tcp, l_image, l_tmp) {
+            return 0;
+        }
+    }
+
+    1
 }
 
 /// Original C function: `opj_j2k_add_mct` (openjpeg/src/lib/openjp2/j2k.c:6484).
 pub fn opj_j2k_add_mct(p_tcp: &mut opj_tcp, p_image: &openjpeg::opj_image, p_index: u32) -> bool {
-    unsafe {
-        let mut i = 0u32;
-        let l_mcc_record = p_tcp.m_mcc_records;
-
-        while i < p_tcp.m_nb_mcc_records {
-            if (*l_mcc_record).m_index == p_index {
-                break;
-            }
-            i = i.wrapping_add(1);
-        }
-
-        if i == p_tcp.m_nb_mcc_records {
-            return true;
-        }
-
-        if (*l_mcc_record).m_nb_comps != p_image.numcomps {
-            return true;
-        }
-
-        let l_deco_array = (*l_mcc_record).m_decorrelation_array;
-        if !l_deco_array.is_null() {
-            let l_element_type = (*l_deco_array).m_element_type as usize;
-            let l_element_size = match l_element_type {
-                0 => 2u32,
-                1 => 4u32,
-                2 => 4u32,
-                3 => 8u32,
-                _ => return false,
-            };
-            let l_data_size = l_element_size
-                .wrapping_mul(p_image.numcomps)
-                .wrapping_mul(p_image.numcomps);
-            if (*l_deco_array).m_data_size != l_data_size {
-                return false;
-            }
-
-            let l_nb_elem = p_image.numcomps.wrapping_mul(p_image.numcomps);
-            let l_mct_size = l_nb_elem.wrapping_mul(core::mem::size_of::<f32>() as u32);
-            let _ = l_mct_size;
-            p_tcp
-                .m_mct_decoding_matrix_storage
-                .resize(l_nb_elem as usize, 0.0);
-            p_tcp.m_mct_decoding_matrix = p_tcp.m_mct_decoding_matrix_storage.as_mut_ptr();
-
-            let l_deco_data = core::slice::from_raw_parts(
-                (*l_deco_array).m_data as *const u8,
-                (*l_deco_array).m_data_size as usize,
-            );
-            let l_mct_decoding_matrix =
-                core::slice::from_raw_parts_mut(p_tcp.m_mct_decoding_matrix, l_nb_elem as usize);
-            match l_element_type {
-                0 => opj_j2k_read_int16_to_float(l_deco_data, l_mct_decoding_matrix),
-                1 => opj_j2k_read_int32_to_float(l_deco_data, l_mct_decoding_matrix),
-                2 => opj_j2k_read_float32_to_float(l_deco_data, l_mct_decoding_matrix),
-                3 => opj_j2k_read_float64_to_float(l_deco_data, l_mct_decoding_matrix),
-                _ => return false,
-            }
-        }
-
-        let l_offset_array = (*l_mcc_record).m_offset_array;
-        if !l_offset_array.is_null() {
-            let l_element_type = (*l_offset_array).m_element_type as usize;
-            let l_element_size = match l_element_type {
-                0 => 2u32,
-                1 => 4u32,
-                2 => 4u32,
-                3 => 8u32,
-                _ => return false,
-            };
-            let l_data_size = l_element_size.wrapping_mul(p_image.numcomps);
-            if (*l_offset_array).m_data_size != l_data_size {
-                return false;
-            }
-
-            let l_nb_elem = p_image.numcomps;
-            let mut l_offset_storage = vec![0i32; l_nb_elem as usize];
-            let l_offset_data = l_offset_storage.as_mut_ptr();
-
-            let l_offset_src_data = core::slice::from_raw_parts(
-                (*l_offset_array).m_data as *const u8,
-                (*l_offset_array).m_data_size as usize,
-            );
-            match l_element_type {
-                0 => {
-                    opj_j2k_read_int16_to_int32(l_offset_src_data, l_offset_storage.as_mut_slice())
-                }
-                1 => {
-                    opj_j2k_read_int32_to_int32(l_offset_src_data, l_offset_storage.as_mut_slice())
-                }
-                2 => opj_j2k_read_float32_to_int32(
-                    l_offset_src_data,
-                    l_offset_storage.as_mut_slice(),
-                ),
-                3 => opj_j2k_read_float64_to_int32(
-                    l_offset_src_data,
-                    l_offset_storage.as_mut_slice(),
-                ),
-                _ => return false,
-            }
-
-            let mut l_tccp = p_tcp.tccps;
-            let mut l_current_offset_data = l_offset_data;
-            for _ in 0..p_image.numcomps {
-                (*l_tccp).m_dc_level_shift = *l_current_offset_data;
-                l_current_offset_data = l_current_offset_data.add(1);
-                l_tccp = l_tccp.add(1);
-            }
-        }
-
-        true
+    // C parity: the C lookup loop never advances its record pointer, so only
+    // the first MCC record can ever match `p_index`.
+    if p_tcp.m_nb_mcc_records == 0 {
+        return true;
     }
+    let Some(&l_mcc_record) = p_tcp.m_mcc_records_storage.first() else {
+        return true;
+    };
+    if l_mcc_record.m_index != p_index {
+        return true;
+    }
+
+    if l_mcc_record.m_nb_comps != p_image.numcomps {
+        return true;
+    }
+    let numcomps = p_image.numcomps as usize;
+
+    if let Some(l_deco_idx) = l_mcc_record.m_decorrelation_array {
+        let Some(l_deco_array) = p_tcp.m_mct_records_storage.get(l_deco_idx as usize) else {
+            return false;
+        };
+        let l_element_type = l_deco_array.m_element_type as usize;
+        let l_element_size = match l_element_type {
+            0 => 2usize,
+            1 | 2 => 4usize,
+            3 => 8usize,
+            _ => return false,
+        };
+        let l_nb_elem = numcomps * numcomps;
+        if l_deco_array.m_data_size as usize != l_element_size * l_nb_elem {
+            return false;
+        }
+        let Some(l_deco_data) = l_deco_array
+            .m_data_storage
+            .get(..l_deco_array.m_data_size as usize)
+        else {
+            return false;
+        };
+
+        let mut l_matrix = vec![0f32; l_nb_elem];
+        match l_element_type {
+            0 => opj_j2k_read_int16_to_float(l_deco_data, &mut l_matrix),
+            1 => opj_j2k_read_int32_to_float(l_deco_data, &mut l_matrix),
+            2 => opj_j2k_read_float32_to_float(l_deco_data, &mut l_matrix),
+            _ => opj_j2k_read_float64_to_float(l_deco_data, &mut l_matrix),
+        }
+        p_tcp.m_mct_decoding_matrix_storage = l_matrix;
+        p_tcp.m_mct_decoding_matrix = p_tcp.m_mct_decoding_matrix_storage.as_mut_ptr();
+    }
+
+    if let Some(l_offset_idx) = l_mcc_record.m_offset_array {
+        let Some(l_offset_array) = p_tcp.m_mct_records_storage.get(l_offset_idx as usize) else {
+            return false;
+        };
+        let l_element_type = l_offset_array.m_element_type as usize;
+        let l_element_size = match l_element_type {
+            0 => 2usize,
+            1 | 2 => 4usize,
+            3 => 8usize,
+            _ => return false,
+        };
+        if l_offset_array.m_data_size as usize != l_element_size * numcomps {
+            return false;
+        }
+        let Some(l_offset_src_data) = l_offset_array
+            .m_data_storage
+            .get(..l_offset_array.m_data_size as usize)
+        else {
+            return false;
+        };
+
+        let mut l_offset_storage = vec![0i32; numcomps];
+        match l_element_type {
+            0 => opj_j2k_read_int16_to_int32(l_offset_src_data, &mut l_offset_storage),
+            1 => opj_j2k_read_int32_to_int32(l_offset_src_data, &mut l_offset_storage),
+            2 => opj_j2k_read_float32_to_int32(l_offset_src_data, &mut l_offset_storage),
+            _ => opj_j2k_read_float64_to_int32(l_offset_src_data, &mut l_offset_storage),
+        }
+
+        for (l_tccp, &offset) in p_tcp.tccps_storage.iter_mut().zip(&l_offset_storage) {
+            l_tccp.m_dc_level_shift = offset;
+        }
+    }
+
+    true
 }
 
 impl opj_j2k {
@@ -6391,126 +6242,95 @@ impl opj_j2k {
 
 /// Original C function: `opj_j2k_setup_mct_encoding` (openjpeg/src/lib/openjp2/j2k.c:8622).
 pub fn opj_j2k_setup_mct_encoding(p_tcp: &mut opj_tcp, p_image: &openjpeg::opj_image) -> bool {
-    unsafe {
-        let mut l_indix = 1u32;
-        let mut l_mct_deco_data: *mut opj_mct_data = core::ptr::null_mut();
-        let mut l_mct_offset_data: *mut opj_mct_data;
+    let mut l_indix = 1u32;
+    let mut l_mct_deco_idx: Option<u32> = None;
 
-        if p_tcp.mct != 2 {
-            return true;
-        }
+    if p_tcp.mct != 2 {
+        return true;
+    }
 
-        if !p_tcp.m_mct_decoding_matrix.is_null() {
-            if p_tcp.m_nb_mct_records == p_tcp.m_nb_max_mct_records {
-                p_tcp.m_nb_max_mct_records = p_tcp
-                    .m_nb_max_mct_records
-                    .wrapping_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
-
-                p_tcp
-                    .m_mct_records_storage
-                    .resize(p_tcp.m_nb_max_mct_records as usize, opj_mct_data::default());
-                let new_mct_records = p_tcp.m_mct_records_storage.as_mut_ptr();
-                p_tcp.m_mct_records = new_mct_records;
-            }
-
-            l_mct_deco_data = p_tcp.m_mct_records.add(p_tcp.m_nb_mct_records as usize);
-
-            (*l_mct_deco_data).m_data_storage.clear();
-            (*l_mct_deco_data).m_data = core::ptr::null_mut();
-
-            (*l_mct_deco_data).m_index = l_indix;
-            l_indix = l_indix.wrapping_add(1);
-            (*l_mct_deco_data).m_array_type = MCT_TYPE_DECORRELATION;
-            (*l_mct_deco_data).m_element_type = MCT_TYPE_FLOAT;
-            let l_nb_elem = p_image.numcomps.wrapping_mul(p_image.numcomps);
-            let l_mct_size = l_nb_elem.wrapping_mul(core::mem::size_of::<f32>() as u32);
-            (*l_mct_deco_data)
-                .m_data_storage
-                .resize(l_mct_size as usize, 0);
-            (*l_mct_deco_data).m_data = (*l_mct_deco_data).m_data_storage.as_mut_ptr();
-
-            let l_mct_decoding_matrix =
-                core::slice::from_raw_parts(p_tcp.m_mct_decoding_matrix, l_nb_elem as usize);
-            let l_mct_record_data =
-                core::slice::from_raw_parts_mut((*l_mct_deco_data).m_data, l_mct_size as usize);
-            opj_j2k_write_float_to_float(l_mct_decoding_matrix, l_mct_record_data);
-            (*l_mct_deco_data).m_data_size = l_mct_size;
-            p_tcp.m_nb_mct_records = p_tcp.m_nb_mct_records.wrapping_add(1);
-        }
-
+    // Make sure there is room for one more MCT record (C grows by
+    // OPJ_J2K_MCT_DEFAULT_NB_RECORDS when full).
+    fn reserve_mct_record(p_tcp: &mut opj_tcp) {
         if p_tcp.m_nb_mct_records == p_tcp.m_nb_max_mct_records {
             p_tcp.m_nb_max_mct_records = p_tcp
                 .m_nb_max_mct_records
-                .wrapping_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
+                .saturating_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
+        }
+        let needed =
+            (p_tcp.m_nb_mct_records as usize + 1).max(p_tcp.m_nb_max_mct_records as usize);
+        if p_tcp.m_mct_records_storage.len() < needed {
             p_tcp
                 .m_mct_records_storage
-                .resize(p_tcp.m_nb_max_mct_records as usize, opj_mct_data::default());
-            let new_mct_records = p_tcp.m_mct_records_storage.as_mut_ptr();
-            p_tcp.m_mct_records = new_mct_records;
-            l_mct_offset_data = new_mct_records.add(p_tcp.m_nb_mct_records as usize);
-
-            if !l_mct_deco_data.is_null() {
-                l_mct_deco_data = l_mct_offset_data.sub(1);
-            }
+                .resize(needed, opj_mct_data::default());
         }
-
-        l_mct_offset_data = p_tcp.m_mct_records.add(p_tcp.m_nb_mct_records as usize);
-
-        (*l_mct_offset_data).m_data_storage.clear();
-        (*l_mct_offset_data).m_data = core::ptr::null_mut();
-
-        (*l_mct_offset_data).m_index = l_indix;
-        l_indix = l_indix.wrapping_add(1);
-        (*l_mct_offset_data).m_array_type = MCT_TYPE_OFFSET;
-        (*l_mct_offset_data).m_element_type = MCT_TYPE_FLOAT;
-        let l_nb_elem = p_image.numcomps;
-        let l_mct_size = l_nb_elem.wrapping_mul(core::mem::size_of::<f32>() as u32);
-        (*l_mct_offset_data)
-            .m_data_storage
-            .resize(l_mct_size as usize, 0);
-        (*l_mct_offset_data).m_data = (*l_mct_offset_data).m_data_storage.as_mut_ptr();
-
-        let mut l_data = vec![0f32; l_nb_elem as usize];
-
-        let mut l_tccp = p_tcp.tccps;
-        let mut l_current_data = l_data.as_mut_ptr();
-        let mut i = 0;
-        while i < l_nb_elem {
-            *l_current_data = (*l_tccp).m_dc_level_shift as f32;
-            l_current_data = l_current_data.add(1);
-            l_tccp = l_tccp.add(1);
-            i += 1;
-        }
-
-        let l_mct_offset_record_data =
-            core::slice::from_raw_parts_mut((*l_mct_offset_data).m_data, l_mct_size as usize);
-        opj_j2k_write_float_to_float(l_data.as_slice(), l_mct_offset_record_data);
-        (*l_mct_offset_data).m_data_size = l_mct_size;
-        p_tcp.m_nb_mct_records = p_tcp.m_nb_mct_records.wrapping_add(1);
-
-        if p_tcp.m_nb_mcc_records == p_tcp.m_nb_max_mcc_records {
-            p_tcp.m_nb_max_mcc_records = p_tcp
-                .m_nb_max_mcc_records
-                .wrapping_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
-            p_tcp.m_mcc_records_storage.resize(
-                p_tcp.m_nb_max_mcc_records as usize,
-                opj_simple_mcc_decorrelation_data::default(),
-            );
-            let new_mcc_records = p_tcp.m_mcc_records_storage.as_mut_ptr();
-            p_tcp.m_mcc_records = new_mcc_records;
-        }
-
-        let l_mcc_data: *mut opj_simple_mcc_decorrelation_data =
-            p_tcp.m_mcc_records.add(p_tcp.m_nb_mcc_records as usize);
-        (*l_mcc_data).m_decorrelation_array = l_mct_deco_data;
-        (*l_mcc_data).m_is_irreversible = true;
-        (*l_mcc_data).m_nb_comps = p_image.numcomps;
-        (*l_mcc_data).m_index = l_indix;
-        (*l_mcc_data).m_offset_array = l_mct_offset_data;
-        p_tcp.m_nb_mcc_records = p_tcp.m_nb_mcc_records.wrapping_add(1);
-
-        true
     }
+
+    let numcomps = p_image.numcomps as usize;
+
+    if !p_tcp.m_mct_decoding_matrix.is_null() {
+        let l_nb_elem = numcomps * numcomps;
+        let Some(l_mct_decoding_matrix) = p_tcp.m_mct_decoding_matrix_storage.get(..l_nb_elem)
+        else {
+            return false;
+        };
+        let mut l_data = vec![0u8; l_nb_elem * core::mem::size_of::<f32>()];
+        opj_j2k_write_float_to_float(l_mct_decoding_matrix, &mut l_data);
+
+        reserve_mct_record(p_tcp);
+        let idx = p_tcp.m_nb_mct_records as usize;
+        let l_mct_deco_data = &mut p_tcp.m_mct_records_storage[idx];
+        l_mct_deco_data.m_index = l_indix;
+        l_indix += 1;
+        l_mct_deco_data.m_array_type = MCT_TYPE_DECORRELATION;
+        l_mct_deco_data.m_element_type = MCT_TYPE_FLOAT;
+        l_mct_deco_data.m_data_size = l_data.len() as u32;
+        l_mct_deco_data.m_data_storage = l_data;
+        l_mct_deco_data.m_data = l_mct_deco_data.m_data_storage.as_mut_ptr();
+        l_mct_deco_idx = Some(idx as u32);
+        p_tcp.m_nb_mct_records += 1;
+    }
+
+    let mut l_offsets = vec![0f32; numcomps];
+    for (dst, l_tccp) in l_offsets.iter_mut().zip(&p_tcp.tccps_storage) {
+        *dst = l_tccp.m_dc_level_shift as f32;
+    }
+    let mut l_data = vec![0u8; numcomps * core::mem::size_of::<f32>()];
+    opj_j2k_write_float_to_float(&l_offsets, &mut l_data);
+
+    reserve_mct_record(p_tcp);
+    let l_offset_idx = p_tcp.m_nb_mct_records as usize;
+    let l_mct_offset_data = &mut p_tcp.m_mct_records_storage[l_offset_idx];
+    l_mct_offset_data.m_index = l_indix;
+    l_indix += 1;
+    l_mct_offset_data.m_array_type = MCT_TYPE_OFFSET;
+    l_mct_offset_data.m_element_type = MCT_TYPE_FLOAT;
+    l_mct_offset_data.m_data_size = l_data.len() as u32;
+    l_mct_offset_data.m_data_storage = l_data;
+    l_mct_offset_data.m_data = l_mct_offset_data.m_data_storage.as_mut_ptr();
+    p_tcp.m_nb_mct_records += 1;
+
+    if p_tcp.m_nb_mcc_records == p_tcp.m_nb_max_mcc_records {
+        p_tcp.m_nb_max_mcc_records = p_tcp
+            .m_nb_max_mcc_records
+            .saturating_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
+    }
+    let needed = (p_tcp.m_nb_mcc_records as usize + 1).max(p_tcp.m_nb_max_mcc_records as usize);
+    if p_tcp.m_mcc_records_storage.len() < needed {
+        p_tcp
+            .m_mcc_records_storage
+            .resize(needed, opj_simple_mcc_decorrelation_data::default());
+    }
+
+    let l_mcc_data = &mut p_tcp.m_mcc_records_storage[p_tcp.m_nb_mcc_records as usize];
+    l_mcc_data.m_decorrelation_array = l_mct_deco_idx;
+    l_mcc_data.m_is_irreversible = true;
+    l_mcc_data.m_nb_comps = p_image.numcomps;
+    l_mcc_data.m_index = l_indix;
+    l_mcc_data.m_offset_array = Some(l_offset_idx as u32);
+    p_tcp.m_nb_mcc_records += 1;
+
+    true
 }
 
 impl opj_j2k {
@@ -6946,140 +6766,51 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
-            let _ = p_stream;
+        let _ = p_stream;
 
-            let l_image =
-                p_j2k.m_private_image_storage.as_deref_mut().unwrap() as *mut openjpeg::opj_image;
-            let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw);
-            let mut l_tcp = p_j2k.m_cp.tcps;
-            let l_default_tcp = p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref()
-                .unwrap() as *const opj_tcp as *mut opj_tcp;
-            let l_mct_size = (*l_image)
-                .numcomps
-                .wrapping_mul((*l_image).numcomps)
-                .wrapping_mul(core::mem::size_of::<f32>() as u32);
-
-            let mut i = 0;
-            while i < l_nb_tiles {
-                *l_tcp = (*l_default_tcp).clone();
-
-                (*l_tcp).cod = false;
-                (*l_tcp).ppt = false;
-                (*l_tcp).ppt_markers_count = 0;
-                (*l_tcp).ppt_markers_storage.clear();
-                (*l_tcp).ppt_marker_data_storage.clear();
-                (*l_tcp).ppt_data = core::ptr::null_mut();
-                (*l_tcp).ppt_buffer_storage.clear();
-                (*l_tcp).ppt_buffer = core::ptr::null_mut();
-                (*l_tcp).ppt_data_size = 0;
-                (*l_tcp).ppt_len = 0;
-                (*l_tcp).m_current_tile_part_number = -1;
-                (*l_tcp).m_mct_decoding_matrix_storage.clear();
-                (*l_tcp).m_mct_decoding_matrix = core::ptr::null_mut();
-                (*l_tcp).m_nb_max_mct_records = 0;
-                (*l_tcp).m_mct_records = core::ptr::null_mut();
-                (*l_tcp).m_mct_records_storage.clear();
-                (*l_tcp).m_nb_max_mcc_records = 0;
-                (*l_tcp).m_mcc_records = core::ptr::null_mut();
-                (*l_tcp).m_mcc_records_storage.clear();
-
-                if !(*l_default_tcp).m_mct_decoding_matrix.is_null() {
-                    let l_nb_mct_values = l_mct_size / core::mem::size_of::<f32>() as u32;
-                    (*l_tcp)
-                        .m_mct_decoding_matrix_storage
-                        .resize(l_nb_mct_values as usize, 0.0);
-                    (*l_tcp).m_mct_decoding_matrix =
-                        (*l_tcp).m_mct_decoding_matrix_storage.as_mut_ptr();
-                    core::ptr::copy_nonoverlapping(
-                        (*l_default_tcp).m_mct_decoding_matrix as *const u8,
-                        (*l_tcp).m_mct_decoding_matrix as *mut u8,
-                        l_mct_size as usize,
-                    );
-                }
-
-                let l_mct_records_size = (*l_default_tcp)
-                    .m_nb_max_mct_records
-                    .wrapping_mul(core::mem::size_of::<opj_mct_data>() as u32);
-                let _ = l_mct_records_size;
-                (*l_tcp).m_mct_records_storage.resize(
-                    (*l_default_tcp).m_nb_max_mct_records as usize,
-                    opj_mct_data::default(),
-                );
-                (*l_tcp).m_mct_records = (*l_tcp).m_mct_records_storage.as_mut_ptr();
-                let mut l_src_mct_rec = (*l_default_tcp).m_mct_records;
-                let mut j = 0;
-                while j < (*l_default_tcp).m_nb_max_mct_records {
-                    (&mut (*l_tcp).m_mct_records_storage)[j as usize] = (*l_src_mct_rec).clone();
-                    l_src_mct_rec = l_src_mct_rec.add(1);
-                    if j < (*l_default_tcp).m_nb_mct_records {
-                        (*l_tcp).m_nb_max_mct_records =
-                            (*l_tcp).m_nb_max_mct_records.wrapping_add(1);
-                    }
-                    j += 1;
-                }
-
-                let l_mcc_records_size = (*l_default_tcp)
-                    .m_nb_max_mcc_records
-                    .wrapping_mul(core::mem::size_of::<opj_simple_mcc_decorrelation_data>() as u32);
-                let _ = l_mcc_records_size;
-                (*l_tcp).m_mcc_records_storage.resize(
-                    (*l_default_tcp).m_nb_max_mcc_records as usize,
-                    opj_simple_mcc_decorrelation_data::default(),
-                );
-                (*l_tcp).m_mcc_records = (*l_tcp).m_mcc_records_storage.as_mut_ptr();
-                core::ptr::copy_nonoverlapping(
-                    (*l_default_tcp).m_mcc_records as *const opj_simple_mcc_decorrelation_data,
-                    (*l_tcp).m_mcc_records,
-                    (*l_default_tcp).m_nb_max_mcc_records as usize,
-                );
-                (*l_tcp).m_nb_max_mcc_records = (*l_default_tcp).m_nb_max_mcc_records;
-
-                let mut l_src_mcc_rec = (*l_default_tcp).m_mcc_records;
-                let mut l_dest_mcc_rec = (*l_tcp).m_mcc_records;
-                j = 0;
-                while j < (*l_default_tcp).m_nb_max_mcc_records {
-                    if !(*l_src_mcc_rec).m_decorrelation_array.is_null() {
-                        let l_offset = (*l_src_mcc_rec)
-                            .m_decorrelation_array
-                            .offset_from((*l_default_tcp).m_mct_records)
-                            as usize;
-                        (*l_dest_mcc_rec).m_decorrelation_array =
-                            (*l_tcp).m_mct_records.add(l_offset);
-                    }
-
-                    if !(*l_src_mcc_rec).m_offset_array.is_null() {
-                        let l_offset = (*l_src_mcc_rec)
-                            .m_offset_array
-                            .offset_from((*l_default_tcp).m_mct_records)
-                            as usize;
-                        (*l_dest_mcc_rec).m_offset_array = (*l_tcp).m_mct_records.add(l_offset);
-                    }
-
-                    l_src_mcc_rec = l_src_mcc_rec.add(1);
-                    l_dest_mcc_rec = l_dest_mcc_rec.add(1);
-                    j += 1;
-                }
-
-                l_tcp = l_tcp.add(1);
-                i += 1;
-            }
-
-            p_j2k.m_tcd_storage = Some(tcd::opj_tcd::create(true));
-
-            let thread_pool = p_j2k.m_tp.as_deref_mut();
-            p_j2k.m_tcd_storage.as_deref_mut().unwrap().init(
-                &mut *l_image,
-                &mut p_j2k.m_cp,
-                thread_pool,
-            );
-
-            true
+        let l_nb_tiles = p_j2k.m_cp.th.wrapping_mul(p_j2k.m_cp.tw) as usize;
+        let Some(l_default_tcp) = p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref()
+        else {
+            return false;
+        };
+        if p_j2k.m_cp.tcps_storage.len() < l_nb_tiles {
+            return false;
         }
+
+        for l_tcp in p_j2k.m_cp.tcps_storage[..l_nb_tiles].iter_mut() {
+            // Clone copies the tile-component parameters, the MCT decoding
+            // matrix and the MCT/MCC records (MCC records reference MCT records
+            // by index, so they stay valid in the copy).
+            *l_tcp = l_default_tcp.clone();
+
+            l_tcp.cod = false;
+            l_tcp.ppt = false;
+            l_tcp.ppt_markers_count = 0;
+            l_tcp.ppt_markers_storage.clear();
+            l_tcp.ppt_marker_data_storage.clear();
+            l_tcp.ppt_data = core::ptr::null_mut();
+            l_tcp.ppt_buffer_storage.clear();
+            l_tcp.ppt_buffer = core::ptr::null_mut();
+            l_tcp.ppt_data_size = 0;
+            l_tcp.ppt_len = 0;
+            l_tcp.m_current_tile_part_number = -1;
+            // C parity: opj_j2k_copy_default_tcp_and_create_tcd() leaves
+            // m_nb_max_mct_records equal to the number of *used* records.
+            l_tcp.m_nb_max_mct_records = l_default_tcp
+                .m_nb_mct_records
+                .min(l_default_tcp.m_nb_max_mct_records);
+            l_tcp.m_nb_max_mcc_records = l_default_tcp.m_nb_max_mcc_records;
+        }
+
+        let mut l_tcd = tcd::opj_tcd::create(true);
+        let Some(l_image) = p_j2k.m_private_image_storage.as_deref_mut() else {
+            return false;
+        };
+        let thread_pool = p_j2k.m_tp.as_deref_mut();
+        l_tcd.init(l_image, &mut p_j2k.m_cp, thread_pool);
+        p_j2k.m_tcd_storage = Some(l_tcd);
+
+        true
     }
 }
 
