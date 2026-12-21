@@ -354,6 +354,12 @@ impl Image {
             .y0
             .checked_add(self.height)
             .ok_or(Error::InvalidImage)?;
+        // The tile coder works on `i32` reference-grid coordinates (as in C,
+        // `opj_tcd_init_tile` rejects anything larger), so such an image can
+        // never be encoded; fail before any encoder state is built.
+        if x1 > i32::MAX as u32 || y1 > i32::MAX as u32 {
+            return Err(Error::InvalidImage);
+        }
         for c in &self.components {
             if c.dx == 0 || c.dx > 255 || c.dy == 0 || c.dy > 255 {
                 return Err(Error::InvalidImage);
@@ -984,6 +990,10 @@ impl Default for EncodeOptions {
 }
 
 /// A safe JPEG 2000 encoder.
+///
+/// The image area `x0..x0+width`, `y0..y0+height` must lie within
+/// `0..=i32::MAX` on the reference grid ([`Error::InvalidImage`] otherwise).
+/// The codestream's single tile starts at the image origin.
 pub struct Encoder;
 
 impl Encoder {
@@ -1025,6 +1035,13 @@ impl Encoder {
         params.tcp_numlayers = options.rates.len() as i32;
         params.tcp_rates[..options.rates.len()].copy_from_slice(&options.rates);
         params.cp_disto_alloc = true;
+        // Start the (single) tile at the image origin. With the default tile
+        // origin (0, 0) the tile spans `0..x1`, and the encoder sizes its
+        // output buffer from that full span: a 16x16 image at x0 = 2^30
+        // would allocate gigabytes. Identical output for x0 == y0 == 0.
+        // Both fit `i32` (checked in `validate_for_encode`).
+        params.cp_tx0 = image.x0 as i32;
+        params.cp_ty0 = image.y0 as i32;
         params.irreversible = options.irreversible;
         params.tcp_mct = i8::from(options.use_mct);
         params.numresolution = options.num_resolutions.unwrap_or_else(|| {

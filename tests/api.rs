@@ -702,3 +702,32 @@ fn packed_decode_rejects_huge_channel_counts() {
         );
     }
 }
+
+#[test]
+fn encode_with_large_image_offset() {
+    // A small image far from the reference-grid origin must encode without
+    // sizing buffers from the empty area before it, and round-trip.
+    let mut image = make_image(16, 8, 1, 8);
+    image.x0 = 1 << 30;
+    image.y0 = (1 << 30) + 3;
+    for format in [Format::J2k, Format::Jp2] {
+        let bytes = Encoder::encode(
+            &image,
+            &EncodeOptions {
+                format,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let decoded = Decoder::new(format).unwrap().decode_slice(&bytes).unwrap();
+        assert_eq!((decoded.x0, decoded.y0), (image.x0, image.y0));
+        assert_eq!(decoded.components[0].data, image.components[0].data);
+    }
+    // Beyond i32 coordinates the tile coder cannot work at all.
+    let mut image = make_image(16, 8, 1, 8);
+    image.x0 = i32::MAX as u32 - 4;
+    assert_eq!(
+        Encoder::encode(&image, &EncodeOptions::default()),
+        Err(Error::InvalidImage)
+    );
+}
