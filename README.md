@@ -132,7 +132,7 @@ Deliberate differences:
 - **Malformed or hostile input** returns an error instead of reproducing upstream crashes, heap
   overflows, out-of-bounds reads, infinite loops or header-driven multi-gigabyte allocations. Where
   upstream merely warns and continues (e.g. a corrupt code-block is zeroed), that tolerance is kept.
-- **HTJ2K region decoding** (`Decoder::decode_region*`) returns the decoded samples; upstream returns
+- **HTJ2K region decoding** (`Decoder::region`) returns the decoded samples; upstream returns
   a flat (all mid-grey) region for HT code-blocks.
 - **MQ encoder output buffer**: tiny code-blocks with many terminated passes (e.g. `TERMALL`) no longer
   overflow the code-block buffer (upstream issue #1283); the buffer grows instead.
