@@ -1449,6 +1449,9 @@ impl opj_jp2 {
             return false;
         }
 
+        // A repeated setup must not keep CDEF / ICC data from an earlier one.
+        jp2.color = opj_jp2_color::default();
+
         let Some(j2k) = jp2.j2k.as_mut() else {
             return false;
         };
@@ -1608,6 +1611,14 @@ impl opj_jp2 {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let jp2 = self;
+        let Some(j2k) = jp2.j2k.as_deref_mut() else {
+            return false;
+        };
+        // Reject before queueing the jp2c box writer (j2k re-checks).
+        if !j2k.encoder_phase_is(&[j2k::EncoderPhase::Encoded, j2k::EncoderPhase::TilesWritten]) {
+            p_manager.emit(event::EventKind::Error, "opj_end_compress() called out of order");
+            return false;
+        }
         jp2.setup_end_header_writing();
         let j2k = jp2.j2k.as_mut().unwrap().as_mut();
         if !j2k.end_compress(cio, p_manager) {
@@ -1848,6 +1859,18 @@ impl opj_jp2 {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let jp2 = self;
+        // Check the sequence before any JP2 box is written (the J2K codec
+        // re-checks and records the phase).
+        let Some(j2k) = jp2.j2k.as_deref() else {
+            return false;
+        };
+        if !j2k.encoder_phase_is(&[j2k::EncoderPhase::Setup]) {
+            p_manager.emit(
+                event::EventKind::Error,
+                "opj_start_compress() called out of order",
+            );
+            return false;
+        }
         jp2.setup_encoding_validation();
         let mut validation_list = jp2
             .m_validation_list
@@ -2602,6 +2625,27 @@ mod hardening_tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn repeated_setup_encoder_drops_stale_color() {
+        let mut jp2 = opj_jp2::create(false).unwrap();
+        let mut params = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut params);
+        params.numresolution = 1;
+        let mut img = image_1comp(8, 8, vec![0; 64]);
+        img.icc_profile_storage = vec![1; 16];
+        img.icc_profile_len = 16;
+        let mut mgr = event::NoopEventReporter;
+        assert!(jp2.setup_encoder(&mut params, &img, &mut mgr));
+        assert_eq!(jp2.color.icc_profile_len, 16);
+        jp2.color.jp2_cdef = Some(Box::default());
+
+        let img = image_1comp(8, 8, vec![0; 64]);
+        assert!(jp2.setup_encoder(&mut params, &img, &mut mgr));
+        assert_eq!(jp2.color.icc_profile_len, 0);
+        assert!(jp2.color.icc_profile_storage.is_empty());
+        assert!(jp2.color.jp2_cdef.is_none());
     }
 
     fn palette(cmap: Vec<opj_jp2_cmap_comp>, entries: Vec<u32>) -> opj_jp2_color {

@@ -627,6 +627,58 @@ pub struct opj_j2k_enc {
     /// tile grid and per-component arrays were sized from it). `None` until
     /// `setup_encoder` succeeds.
     pub m_setup_geometry: Option<EncoderImageGeometry>,
+    /// Where the codec is in the compression sequence (defense in depth:
+    /// out-of-order calls are rejected instead of running on stale state).
+    pub m_phase: EncoderPhase,
+}
+
+/// Compression sequence state: `setup_encoder` -> `start_compress` ->
+/// `encode` (or one or more `write_tile`) -> `end_compress`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EncoderPhase {
+    /// No successful `setup_encoder` yet.
+    #[default]
+    Idle,
+    /// `setup_encoder` succeeded.
+    Setup,
+    /// `start_compress` succeeded (main header written).
+    Started,
+    /// At least one `write_tile` succeeded.
+    TilesWritten,
+    /// `encode` succeeded.
+    Encoded,
+    /// `end_compress` succeeded.
+    Ended,
+    /// A step failed; only a new `setup_encoder` can recover.
+    Failed,
+}
+
+impl opj_j2k {
+    /// Checks that the encoder is in one of `allowed` phases; reports an error
+    /// naming `step` otherwise. On success the phase is set to `Failed` until
+    /// the caller records the outcome of the step.
+    pub(crate) fn enter_encoder_phase(
+        &mut self,
+        allowed: &[EncoderPhase],
+        step: &str,
+        p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
+        let phase = self.m_specific_param.m_encoder.m_phase;
+        if !allowed.contains(&phase) {
+            p_manager.emit(
+                event::EventKind::Error,
+                &format!("{step} called out of order (encoder state: {phase:?})"),
+            );
+            return false;
+        }
+        self.m_specific_param.m_encoder.m_phase = EncoderPhase::Failed;
+        true
+    }
+
+    /// Whether the encoder is in one of `allowed` phases (no state change).
+    pub(crate) fn encoder_phase_is(&self, allowed: &[EncoderPhase]) -> bool {
+        allowed.contains(&self.m_specific_param.m_encoder.m_phase)
+    }
 }
 
 /// Image geometry the encoder parameters were derived from (see
@@ -5578,6 +5630,7 @@ impl opj_j2k {
         // Forget any earlier successful setup: a failure below may leave the
         // coding parameters half-written, and start_compress must then refuse.
         p_j2k.m_specific_param.m_encoder.m_setup_geometry = None;
+        p_j2k.m_specific_param.m_encoder.m_phase = EncoderPhase::Idle;
         {
             if parameters.numresolution <= 0 || parameters.numresolution > OPJ_J2K_MAXRLVLS as i32 {
                 p_manager.emit(event::EventKind::Error, "Invalid number of resolutions");
@@ -6288,6 +6341,7 @@ impl opj_j2k {
             }
 
             p_j2k.m_specific_param.m_encoder.m_setup_geometry = EncoderImageGeometry::of(image);
+            p_j2k.m_specific_param.m_encoder.m_phase = EncoderPhase::Setup;
             true
         }
     }
@@ -10184,6 +10238,21 @@ impl opj_j2k {
         p_stream: &mut dyn cio::CodecStream,
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
+        if !self.enter_encoder_phase(&[EncoderPhase::Started], "opj_encode()", p_manager) {
+            return false;
+        }
+        let ok = self.encode_impl(p_stream, p_manager);
+        if ok {
+            self.m_specific_param.m_encoder.m_phase = EncoderPhase::Encoded;
+        }
+        ok
+    }
+
+    fn encode_impl(
+        &mut self,
+        p_stream: &mut dyn cio::CodecStream,
+        p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
         let p_j2k = self;
         {
             let mut l_max_tile_size = 0usize;
@@ -10268,6 +10337,21 @@ impl opj_j2k {
         p_stream: &mut dyn cio::CodecStream,
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
+        if !self.enter_encoder_phase(&[EncoderPhase::Encoded, EncoderPhase::TilesWritten], "opj_end_compress()", p_manager) {
+            return false;
+        }
+        let ok = self.end_compress_impl(p_stream, p_manager);
+        if ok {
+            self.m_specific_param.m_encoder.m_phase = EncoderPhase::Ended;
+        }
+        ok
+    }
+
+    fn end_compress_impl(
+        &mut self,
+        p_stream: &mut dyn cio::CodecStream,
+        p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
         let p_j2k = self;
         p_j2k.setup_end_compress();
 
@@ -10285,6 +10369,22 @@ impl opj_j2k {
 impl opj_j2k {
     /// Original C function: `opj_j2k_start_compress` (openjpeg/src/lib/openjp2/j2k.c:12777).
     pub fn start_compress(
+        &mut self,
+        p_stream: &mut dyn cio::CodecStream,
+        p_image: &mut openjpeg::opj_image,
+        p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
+        if !self.enter_encoder_phase(&[EncoderPhase::Setup], "opj_start_compress()", p_manager) {
+            return false;
+        }
+        let ok = self.start_compress_impl(p_stream, p_image, p_manager);
+        if ok {
+            self.m_specific_param.m_encoder.m_phase = EncoderPhase::Started;
+        }
+        ok
+    }
+
+    fn start_compress_impl(
         &mut self,
         p_stream: &mut dyn cio::CodecStream,
         p_image: &mut openjpeg::opj_image,
@@ -11102,6 +11202,23 @@ impl opj_j2k {
         p_stream: &mut dyn cio::CodecStream,
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
+        if !self.enter_encoder_phase(&[EncoderPhase::Started, EncoderPhase::TilesWritten], "opj_write_tile()", p_manager) {
+            return false;
+        }
+        let ok = self.write_tile_impl(p_tile_index, p_data, p_stream, p_manager);
+        if ok {
+            self.m_specific_param.m_encoder.m_phase = EncoderPhase::TilesWritten;
+        }
+        ok
+    }
+
+    fn write_tile_impl(
+        &mut self,
+        p_tile_index: u32,
+        p_data: &[u8],
+        p_stream: &mut dyn cio::CodecStream,
+        p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
         let p_j2k = self;
         {
             if !p_j2k.pre_write_tile(p_tile_index, p_stream, p_manager) {
@@ -11405,6 +11522,54 @@ mod hardening_tests {
         let mut codec = setup(&img);
         openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).unwrap();
         assert!(openjpeg::opj_encode(&mut codec, &mut s).is_err());
+    }
+
+    #[test]
+    fn encoder_phase_order_is_enforced() {
+        let reference = encode_raw(8, 8, |_| {}).unwrap();
+        let fresh = || {
+            let img = raw_gray(8, 8, 8, 1);
+            let codec = setup(&img);
+            (img, codec, std::io::Cursor::new(Vec::<u8>::new()))
+        };
+
+        // start_compress twice.
+        let (mut img, mut codec, mut s) = fresh();
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).unwrap();
+        assert!(openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).is_err());
+
+        // encode / end_compress before start_compress.
+        let (_img, mut codec, mut s) = fresh();
+        assert!(openjpeg::opj_encode(&mut codec, &mut s).is_err());
+        assert!(openjpeg::opj_end_compress(&mut codec, &mut s).is_err());
+
+        // end_compress without an encode.
+        let (mut img, mut codec, mut s) = fresh();
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).unwrap();
+        assert!(openjpeg::opj_end_compress(&mut codec, &mut s).is_err());
+
+        // A second encode is rejected without disturbing the first one; a
+        // second end_compress is rejected too.
+        let (_, mut codec, mut s) = fresh();
+        let mut img = raw_gray(8, 8, 8, 1);
+        img.comps_storage[0].data_storage = (0..64u32).map(|i| ((i * 37) % 256) as i32).collect();
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).unwrap();
+        openjpeg::opj_encode(&mut codec, &mut s).unwrap();
+        assert!(openjpeg::opj_encode(&mut codec, &mut s).is_err());
+        assert!(openjpeg::opj_write_tile(&mut codec, 0, &[0; 64], &mut s).is_err());
+        openjpeg::opj_end_compress(&mut codec, &mut s).unwrap();
+        assert!(openjpeg::opj_end_compress(&mut codec, &mut s).is_err());
+        assert_eq!(s.into_inner(), reference);
+
+        // A failed step leaves the codec unusable until a new setup.
+        let mut img = raw_gray(4, 4, 8, 1);
+        img.x1 = 16;
+        img.y1 = 16;
+        let mut codec = setup(&img);
+        let mut s = std::io::Cursor::new(Vec::<u8>::new());
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).unwrap();
+        assert!(openjpeg::opj_encode(&mut codec, &mut s).is_err());
+        assert!(openjpeg::opj_end_compress(&mut codec, &mut s).is_err());
     }
 
     #[test]
