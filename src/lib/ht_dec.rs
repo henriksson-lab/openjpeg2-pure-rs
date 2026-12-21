@@ -964,16 +964,16 @@ pub fn opj_t1_ht_decode_cblk(
         }
         if !opj_t1_allocate_buffers(
             t1,
-            ((*cblk).x1 - (*cblk).x0) as u32,
-            ((*cblk).y1 - (*cblk).y0) as u32,
+            ((*cblk).x1.wrapping_sub((*cblk).x0)) as u32,
+            ((*cblk).y1.wrapping_sub((*cblk).y0)) as u32,
         ) {
             return false;
         }
         if (*cblk).mb == 0 {
             return true;
         }
-        let width: i32 = (*cblk).x1 - (*cblk).x0;
-        let height: i32 = (*cblk).y1 - (*cblk).y0;
+        let width: i32 = (*cblk).x1.wrapping_sub((*cblk).x0);
+        let height: i32 = (*cblk).y1.wrapping_sub((*cblk).y0);
         // Empty code-block: nothing to decode. (The C cleanup pass would still
         // run its first-row loop and store into row 0 when `width > 0`, which
         // is out of bounds for a zero-height block.)
@@ -1032,7 +1032,16 @@ pub fn opj_t1_ht_decode_cblk(
             chunks[0].data
         };
         let coded_data: *mut u8 = cblkdata;
-        let decoded_data: *mut u32 = t1.data as *mut u32;
+        // For sub-tile (region) decoding the samples go straight into the
+        // code-block's own zeroed `width * height` buffer, which is what the
+        // caller reads them from (as `opj_t1_decode_cblk` does for classic
+        // code-blocks). The C code always decodes into `t1->data` here and
+        // so returns all-zero code-blocks for HT region decoding.
+        let decoded_data: *mut u32 = if (*cblk).decoded_data.is_null() {
+            t1.data as *mut u32
+        } else {
+            (*cblk).decoded_data as *mut u32
+        };
         let mut num_passes: u32 = if numsegs > 0 {
             segs[0].real_num_passes
         } else {

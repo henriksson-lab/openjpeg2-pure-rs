@@ -2158,6 +2158,17 @@ impl T1 {
         t1.data_storage[..datasize as usize].fill(0);
         t1.data = t1.data_storage.as_mut_ptr();
 
+        t1.init_flags(w, h);
+
+        t1.w = w;
+        t1.h = h;
+        true
+    }
+
+    /// Flag-plane part of `opj_t1_allocate_buffers`: (re)allocates and resets
+    /// the flags for a `w x h` code-block (`w, h <= 1024`, `w * h <= 4096`).
+    fn init_flags(&mut self, w: u32, h: u32) {
+        let t1 = self;
         let flags_stride = w + 2;
         let flags_height = h.div_ceil(4);
         let flagssize = (flags_height + 2) * flags_stride;
@@ -2187,10 +2198,6 @@ impl T1 {
             let last_data_row = flags_height * flags_stride;
             t1.flags_storage[last_data_row..last_data_row + flags_stride].fill(v);
         }
-
-        t1.w = w;
-        t1.h = h;
-        true
     }
 }
 
@@ -2273,9 +2280,17 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
         let cblk = job.cblk;
 
         if !job.whole_tile_decoding {
-            let cblk_w = ((*cblk).x1 - (*cblk).x0) as u32;
-            let cblk_h = ((*cblk).y1 - (*cblk).y0) as u32;
-            (*cblk).decoded_data_storage = vec![0; (cblk_w as usize).wrapping_mul(cblk_h as usize)];
+            let cblk_w = ((*cblk).x1.wrapping_sub((*cblk).x0)) as u32;
+            let cblk_h = ((*cblk).y1.wrapping_sub((*cblk).y0)) as u32;
+            // Only allocate for geometries the code-block decoders accept
+            // (they reject anything else, failing the job); a corrupt extent
+            // must not turn into a huge allocation.
+            let len = if cblk_w <= 1024 && cblk_h <= 1024 && cblk_w * cblk_h <= 4096 {
+                (cblk_w * cblk_h) as usize
+            } else {
+                0
+            };
+            (*cblk).decoded_data_storage = vec![0; len];
             (*cblk).decoded_data = if (*cblk).decoded_data_storage.is_empty() {
                 ptr::null_mut()
             } else {
@@ -2582,8 +2597,8 @@ pub fn opj_t1_decode_cblks(
                         }
 
                         if !tcd.whole_tile_decoding {
-                            let cblk_w = ((*cblk).x1 - (*cblk).x0) as u32;
-                            let cblk_h = ((*cblk).y1 - (*cblk).y0) as u32;
+                            let cblk_w = ((*cblk).x1.wrapping_sub((*cblk).x0)) as u32;
+                            let cblk_h = ((*cblk).y1.wrapping_sub((*cblk).y0)) as u32;
                             if !(*cblk).decoded_data.is_null() {
                                 cblkno += 1;
                                 continue;
@@ -2653,8 +2668,8 @@ impl T1 {
             t1.mqc.lut_ctxno_zc_orient = orient;
 
             if !t1.allocate_buffers_line_1451(
-                ((*cblk).x1 - (*cblk).x0) as u32,
-                ((*cblk).y1 - (*cblk).y0) as u32,
+                ((*cblk).x1.wrapping_sub((*cblk).x0)) as u32,
+                ((*cblk).y1.wrapping_sub((*cblk).y0)) as u32,
             ) {
                 return Err(T1DecodeError::CodeBlockDecodeFailed);
             }
@@ -2720,8 +2735,15 @@ impl T1 {
             // Buffer holding the code-block bytes, followed by at least
             // OPJ_COMMON_CBLK_DATA_EXTRA writable bytes (used for the MQ
             // decoder's temporary 0xFF sentinels).
-            let cblkdata: *mut u8 = if numchunks > 1 || (t1.mustuse_cblkdatabuffer && numchunks > 0)
-            {
+            //
+            // Unlike the C code, a single chunk is never decoded in place in
+            // the tile codestream buffer: the chunk pointers are derived from
+            // a shared `&[u8]` (writing the sentinels through them would be
+            // UB), and they only cover the chunk bytes themselves, not the
+            // spare bytes after the tile data. The copy is cheap compared
+            // to MQ decoding and yields identical results (the decoder never
+            // reads past the sentinels of a segment).
+            let cblkdata: *mut u8 = if numchunks > 0 {
                 let needed = (cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA) as usize;
                 if needed > t1.cblkdatabuffer.len() {
                     t1.cblkdatabuffer.resize(needed, 0);
@@ -2738,16 +2760,6 @@ impl T1 {
                     off += len;
                 }
                 t1.cblkdatabuffer.as_mut_ptr()
-            } else if numchunks == 1 {
-                // Decode in place in the tile codestream buffer. t2 ensures
-                // the chunk lies within the tile data, and j2k allocates
-                // OPJ_COMMON_CBLK_DATA_EXTRA spare bytes past the end of that
-                // buffer, so `cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA` bytes are
-                // accessible. This path is only taken single-threaded
-                // (`mustuse_cblkdatabuffer` is set when several workers run),
-                // so the temporary sentinel writes into the following bytes
-                // cannot race with another job.
-                chunks[0].data
             } else {
                 return Ok(());
             };
@@ -2897,8 +2909,8 @@ pub fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayload, tls: &mut
         }
 
         if !t1.allocate_buffers_line_1451(
-            ((*cblk).x1 - (*cblk).x0) as u32,
-            ((*cblk).y1 - (*cblk).y0) as u32,
+            ((*cblk).x1.wrapping_sub((*cblk).x0)) as u32,
+            ((*cblk).y1.wrapping_sub((*cblk).y0)) as u32,
         ) {
             pret.store(false, Ordering::Relaxed);
             return;
@@ -3041,9 +3053,28 @@ pub fn opj_t1_encode_cblks(
         let mutex = thread::RustMutex::default();
         let mutex_handle = Some(NonNull::from(&mutex));
         let numcomps = tile.numcomps;
-        let tccps =
-            core::slice::from_raw_parts(tcp.tccps as *const j2k::opj_tccp, numcomps as usize);
+        // Bounds-checked: the raw `tcp.tccps` pointer may be stale.
+        let Some(tccps) = tcp.tccps_storage.get(..numcomps as usize) else {
+            return false;
+        };
+        if tile.comps.len() < numcomps as usize {
+            return false;
+        }
         let comps = tile.comps.as_mut_ptr();
+
+        /// Waits for all queued pool jobs when dropped, including on unwind:
+        /// the jobs hold raw pointers to `ret`, `mutex` and `tile.distotile`.
+        struct WaitOnDrop(Option<NonNull<thread::RustThreadPool>>);
+        impl Drop for WaitOnDrop {
+            fn drop(&mut self) {
+                // SAFETY: the pool is owned by the codec and outlives this call.
+                thread::opj_thread_pool_wait_completion(self.0.map(|tp| unsafe { tp.as_ref() }), 0);
+            }
+        }
+        // Declared after everything the jobs borrow, so it drops first.
+        let wait_guard = WaitOnDrop(tp);
+        // Discard a stale flag from an earlier operation.
+        let _ = thread::opj_thread_pool_take_job_panicked(tp.map(|tp| tp.as_ref()));
 
         let mut compno: u32 = 0;
         while compno < numcomps {
@@ -3105,7 +3136,10 @@ pub fn opj_t1_encode_cblks(
             compno += 1;
         }
 
-        thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+        drop(wait_guard);
+        if thread::opj_thread_pool_take_job_panicked(tp.map(|tp| tp.as_ref())) {
+            return false;
+        }
 
         pret_flag(pret_handle).load(Ordering::Relaxed)
     }
@@ -3205,103 +3239,127 @@ impl T1 {
                 return cumwmsedec;
             }
 
-            bpno = (*cblk).numbps as i32 - 1;
-            passtype = 2;
+            // There is no proven bound on the MQ / raw output size (see
+            // `mqc::Mqc`): if the code-block buffer sized by tcd turns out to
+            // be too small (C: heap overflow), grow it and encode again.
+            loop {
+                bpno = (*cblk).numbps as i32 - 1;
+                passtype = 2;
+                cumwmsedec = 0.0;
 
-            t1.mqc.resetstates();
-            t1.mqc.setstate(T1_CTXNO_UNI, 0, 46);
-            t1.mqc.setstate(T1_CTXNO_AGG, 0, 3);
-            t1.mqc.setstate(T1_CTXNO_ZC, 0, 4);
-            // Derive the MQ output buffer from `cblk.data` (which tcd sets to
-            // `data_storage.as_mut_ptr() + 1`) instead of re-borrowing
-            // `data_storage` mutably: a fresh `&mut [u8]` of the Vec would
-            // invalidate `cblk.data` (and the layer pointers derived from it)
-            // that are used after encoding.
-            let enc_buf =
-                core::slice::from_raw_parts_mut((*cblk).data.sub(1), (*cblk).data_storage.len());
-            t1.mqc.init_enc(enc_buf, 1);
-
-            passno = 0;
-            while bpno >= 0 {
-                let pass = (*cblk).passes_storage.as_mut_ptr().add(passno as usize);
-                let type_ = if bpno < (*cblk).numbps as i32 - 4
-                    && passtype < 2
-                    && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
-                {
-                    T1_TYPE_RAW
-                } else {
-                    T1_TYPE_MQ
-                };
-
-                if passno > 0
-                    && (*(*cblk).passes_storage.as_mut_ptr().add(passno as usize - 1)).term != 0
-                {
-                    if type_ == T1_TYPE_RAW {
-                        t1.mqc.bypass_init_enc();
-                    } else {
-                        t1.mqc.restart_init_enc();
-                    }
-                }
-
-                if passtype == 0 {
-                    t1.enc_sigpass(bpno, &mut nmsedec, type_, cblksty);
-                } else if passtype == 1 {
-                    t1.enc_refpass(bpno, &mut nmsedec, type_);
-                } else {
-                    t1.enc_clnpass(bpno, &mut nmsedec, cblksty);
-                    if (cblksty & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
-                        t1.mqc.segmark_enc();
-                    }
-                }
-
-                let tempwmsedec = opj_t1_getwmsedec(
-                    nmsedec,
-                    compno,
-                    level,
-                    orient,
-                    bpno,
-                    qmfbid,
-                    stepsize,
-                    numcomps,
-                    mct_norms,
-                    mct_numcomps,
+                t1.mqc.resetstates();
+                t1.mqc.setstate(T1_CTXNO_UNI, 0, 46);
+                t1.mqc.setstate(T1_CTXNO_AGG, 0, 3);
+                t1.mqc.setstate(T1_CTXNO_ZC, 0, 4);
+                // Derive the MQ output buffer from `cblk.data` (which tcd sets to
+                // `data_storage.as_mut_ptr() + 1`) instead of re-borrowing
+                // `data_storage` mutably: a fresh `&mut [u8]` of the Vec would
+                // invalidate `cblk.data` (and the layer pointers derived from it)
+                // that are used after encoding.
+                let enc_buf = core::slice::from_raw_parts_mut(
+                    (*cblk).data.sub(1),
+                    (*cblk).data_storage.len(),
                 );
-                cumwmsedec += tempwmsedec;
-                (*pass).distortiondec = cumwmsedec;
+                t1.mqc.init_enc(enc_buf, 1);
 
-                if opj_t1_enc_is_term_pass(&*cblk, cblksty, bpno, passtype) {
-                    if type_ == T1_TYPE_RAW {
-                        t1.mqc
-                            .bypass_flush_enc((cblksty & J2K_CCP_CBLKSTY_PTERM) != 0);
-                    } else if (cblksty & J2K_CCP_CBLKSTY_PTERM) != 0 {
-                        t1.mqc.erterm_enc();
+                passno = 0;
+                while bpno >= 0 {
+                    let pass = (*cblk).passes_storage.as_mut_ptr().add(passno as usize);
+                    let type_ = if bpno < (*cblk).numbps as i32 - 4
+                        && passtype < 2
+                        && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
+                    {
+                        T1_TYPE_RAW
                     } else {
-                        t1.mqc.flush();
-                    }
-                    (*pass).term = 1;
-                    (*pass).rate = t1.mqc.numbytes();
-                } else {
-                    let rate_extra_bytes = if type_ == T1_TYPE_RAW {
-                        t1.mqc
-                            .bypass_get_extra_bytes((cblksty & J2K_CCP_CBLKSTY_PTERM) != 0)
-                    } else {
-                        3
+                        T1_TYPE_MQ
                     };
-                    (*pass).term = 0;
-                    (*pass).rate = t1.mqc.numbytes().wrapping_add(rate_extra_bytes);
+
+                    if passno > 0
+                        && (*(*cblk).passes_storage.as_mut_ptr().add(passno as usize - 1)).term != 0
+                    {
+                        if type_ == T1_TYPE_RAW {
+                            t1.mqc.bypass_init_enc();
+                        } else {
+                            t1.mqc.restart_init_enc();
+                        }
+                    }
+
+                    if passtype == 0 {
+                        t1.enc_sigpass(bpno, &mut nmsedec, type_, cblksty);
+                    } else if passtype == 1 {
+                        t1.enc_refpass(bpno, &mut nmsedec, type_);
+                    } else {
+                        t1.enc_clnpass(bpno, &mut nmsedec, cblksty);
+                        if (cblksty & J2K_CCP_CBLKSTY_SEGSYM) != 0 {
+                            t1.mqc.segmark_enc();
+                        }
+                    }
+
+                    let tempwmsedec = opj_t1_getwmsedec(
+                        nmsedec,
+                        compno,
+                        level,
+                        orient,
+                        bpno,
+                        qmfbid,
+                        stepsize,
+                        numcomps,
+                        mct_norms,
+                        mct_numcomps,
+                    );
+                    cumwmsedec += tempwmsedec;
+                    (*pass).distortiondec = cumwmsedec;
+
+                    if opj_t1_enc_is_term_pass(&*cblk, cblksty, bpno, passtype) {
+                        if type_ == T1_TYPE_RAW {
+                            t1.mqc
+                                .bypass_flush_enc((cblksty & J2K_CCP_CBLKSTY_PTERM) != 0);
+                        } else if (cblksty & J2K_CCP_CBLKSTY_PTERM) != 0 {
+                            t1.mqc.erterm_enc();
+                        } else {
+                            t1.mqc.flush();
+                        }
+                        (*pass).term = 1;
+                        (*pass).rate = t1.mqc.numbytes();
+                    } else {
+                        let rate_extra_bytes = if type_ == T1_TYPE_RAW {
+                            t1.mqc
+                                .bypass_get_extra_bytes((cblksty & J2K_CCP_CBLKSTY_PTERM) != 0)
+                        } else {
+                            3
+                        };
+                        (*pass).term = 0;
+                        (*pass).rate = t1.mqc.numbytes().wrapping_add(rate_extra_bytes);
+                    }
+
+                    passtype += 1;
+                    if passtype == 3 {
+                        passtype = 0;
+                        bpno -= 1;
+                    }
+
+                    if (cblksty & J2K_CCP_CBLKSTY_RESET) != 0 {
+                        t1.mqc.reset_enc();
+                    }
+
+                    passno += 1;
                 }
 
-                passtype += 1;
-                if passtype == 3 {
-                    passtype = 0;
-                    bpno -= 1;
+                if !t1.mqc.enc_overflow {
+                    break;
                 }
-
-                if (cblksty & J2K_CCP_CBLKSTY_RESET) != 0 {
-                    t1.mqc.reset_enc();
+                // Nothing points into `data_storage` yet (layer pointers are set
+                // up by rate allocation, after encoding).
+                let new_size = (*cblk).data_size.saturating_mul(2).min(u32::MAX - 1);
+                if new_size <= (*cblk).data_size {
+                    // Cannot grow further: give up on this code-block's passes.
+                    (*cblk).totalpasses = 0;
+                    return 0.0;
                 }
-
-                passno += 1;
+                (*cblk).data_storage = vec![0; new_size as usize + 1];
+                (*cblk).data_size = new_size;
+                (*cblk).data = (*cblk).data_storage.as_mut_ptr().add(1);
+                t1.init_flags(t1.w, t1.h);
             }
 
             (*cblk).totalpasses = passno;
@@ -3324,7 +3382,7 @@ impl T1 {
             while passno < (*cblk).totalpasses {
                 let pass = (*cblk).passes_storage.as_mut_ptr().add(passno as usize);
                 debug_assert!((*pass).rate > 0);
-                if *(*cblk).data.add((*pass).rate as usize - 1) == 0xff {
+                if (*pass).rate > 0 && *(*cblk).data.add((*pass).rate as usize - 1) == 0xff {
                     (*pass).rate -= 1;
                 }
                 (*pass).len = (*pass).rate
@@ -3982,5 +4040,58 @@ mod robustness_tests {
         .is_ok());
         assert!(run(&mut t1, 8, 8, &mut data, &[8], &[(8, 9)], 0x8000_0001, 0, 0).is_ok());
         assert!(run(&mut t1, 8, 8, &mut data, &[8], &[(8, 9)], 31, 0, 0).is_err());
+    }
+}
+
+/// Encoder output-buffer overflow: small code-blocks with many terminated
+/// passes emit more bytes than tcd's `4 * w * h + 74` buffer (a heap
+/// overflow in the C code). The encoder must grow the buffer and produce the
+/// same bytes as with an ample buffer.
+#[cfg(test)]
+mod encode_buffer_tests {
+    use super::*;
+
+    fn encode(w: u32, h: u32, vals: &[i32], cblksty: u32, ample: bool) -> (Vec<u8>, Vec<u32>) {
+        let mut t1 = T1::create(true);
+        assert!(t1.allocate_buffers_line_1451(w, h));
+        for (i, &v) in vals.iter().enumerate() {
+            // SAFETY: `t1.data` holds `w * h` samples.
+            unsafe { *t1.data.add(i) = v };
+        }
+        let mut cblk = tcd::opj_tcd_cblk_enc {
+            x1: w as i32,
+            y1: h as i32,
+            ..Default::default()
+        };
+        tcd::opj_tcd_code_block_enc_allocate(&mut cblk);
+        tcd::opj_tcd_code_block_enc_allocate_data(&mut cblk);
+        if ample {
+            cblk.data_size = 4096;
+            cblk.data_storage = vec![0; 4097];
+            cblk.data = cblk.data_storage.as_mut_ptr().wrapping_add(1);
+        }
+        t1.encode_cblk(&mut cblk, 0, 0, 0, 1, 1.0, cblksty, 1, &[], 0);
+        assert_eq!(cblk.data_storage.len(), cblk.data_size as usize + 1);
+        assert_eq!(cblk.data, cblk.data_storage.as_mut_ptr().wrapping_add(1));
+        let passes = &cblk.passes_storage[..cblk.totalpasses as usize];
+        let rate = passes.last().map_or(0, |p| p.rate) as usize;
+        let rates = passes.iter().map(|p| p.rate).collect();
+        (cblk.data_storage[1..1 + rate].to_vec(), rates)
+    }
+
+    #[test]
+    fn small_codeblock_termall_does_not_overflow() {
+        for (w, h, v) in [
+            (1u32, 1u32, i32::MAX),
+            (1, 2, 0x4000_1234),
+            (2, 1, -0x3fff_ffff),
+        ] {
+            let vals = vec![v; (w * h) as usize];
+            let sty = J2K_CCP_CBLKSTY_TERMALL;
+            let small = encode(w, h, &vals, sty, false);
+            let big = encode(w, h, &vals, sty, true);
+            assert!(small.0.len() > (4 * w * h + 74) as usize);
+            assert_eq!(small, big);
+        }
     }
 }

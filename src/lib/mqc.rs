@@ -43,8 +43,15 @@ pub struct MqcState {
 /// `finish_dec`, and never calls the decoding methods outside that window.
 ///
 /// *Encoding*: `init_enc` points `bp` one byte before `start` (offset
-/// `start_offset - 1 >= 0`); the caller sizes the code-block output buffer
-/// for the worst-case number of bytes emitted (as in the C code).
+/// `start_offset - 1 >= 0`) and records `enc_limit`, the address of the last
+/// byte of the output buffer. There is no proven worst-case size for the
+/// MQ / raw output (the C code has had several heap overflows here, e.g.
+/// small code-blocks with many terminated passes), so every store checks
+/// that it targets an address below `enc_limit`. A store that does not fit
+/// is dropped and `enc_overflow` is set; the coder state stays consistent
+/// (no panics), and the caller re-encodes into a larger buffer. Since stores
+/// never reach `enc_limit`, `bp` stays `<= enc_limit` and every read of
+/// `bp[0]` / `bp[-1]` stays inside the buffer.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mqc {
     pub c: u32,
@@ -57,6 +64,12 @@ pub struct Mqc {
     pub curctx: usize,
     pub lut_ctxno_zc_orient: u32,
     pub backup: [u8; OPJ_COMMON_CBLK_DATA_EXTRA],
+    /// Encoding: address of the last byte of the output buffer (stores must
+    /// target addresses strictly below it).
+    pub enc_limit: usize,
+    /// Encoding: set when a store was dropped because the output buffer was
+    /// too small.
+    pub enc_overflow: bool,
 }
 
 static MQC_STATES: [MqcState; 94] = [
@@ -654,6 +667,14 @@ impl Mqc {
         debug_assert!(buffer[start_offset - 1] != 0xff);
         self.start = bp;
         self.end_of_byte_stream_counter = 0;
+        self.enc_limit = buffer.as_ptr() as usize + (buffer.len() - 1);
+        self.enc_overflow = false;
+    }
+
+    /// Whether a store at `bp + ahead` would reach the last buffer byte.
+    #[inline(always)]
+    fn enc_full(&self, ahead: usize) -> bool {
+        (self.bp as usize).wrapping_add(ahead) >= self.enc_limit
     }
 
     /// Original C function: `opj_mqc_flush` (openjpeg/src/lib/openjp2/mqc.c:212).
@@ -705,6 +726,12 @@ impl Mqc {
             self.ct -= 1;
             self.c += d << self.ct;
             if self.ct == 0 {
+                if self.enc_full(0) {
+                    self.enc_overflow = true;
+                    self.ct = 8;
+                    self.c = 0;
+                    return;
+                }
                 *self.bp = self.c as u8;
                 self.ct = 8;
                 if *self.bp == 0xff {
@@ -745,6 +772,10 @@ impl Mqc {
                     self.ct -= 1;
                     self.c += u32::from(bit_value) << self.ct;
                     bit_value = !bit_value;
+                }
+                if self.enc_full(0) {
+                    self.enc_overflow = true;
+                    return;
                 }
                 *self.bp = self.c as u8;
                 self.bp = self.bp.add(1);
@@ -1003,8 +1034,16 @@ impl Mqc {
     /// `mqc` must reference a live writable MQC byte buffer with any translated
     /// sentinel byte readable and enough room for cursor advancement.
     pub fn byteout(&mut self) {
+        // Every branch stores at `bp + 1`.
+        if self.enc_full(1) {
+            self.enc_overflow = true;
+            // Keep the register state sane (as after a regular byte out).
+            self.c &= 0x7ffff;
+            self.ct = 8;
+            return;
+        }
         unsafe {
-            debug_assert!(self.bp >= self.start.sub(1));
+            debug_assert!(self.bp >= self.start.wrapping_sub(1));
             if *self.bp == 0xff {
                 self.bp = self.bp.add(1);
                 *self.bp = (self.c >> 20) as u8;
@@ -1072,18 +1111,20 @@ impl Mqc {
         unsafe {
             let l_c = *self.bp.add(1) as u32;
             if *self.bp == 0xff {
+                // Wrapping like the C unsigned arithmetic: a malformed
+                // stream can carry into the top of the register.
                 if l_c > 0x8f {
-                    self.c += 0xff00;
+                    self.c = self.c.wrapping_add(0xff00);
                     self.ct = 8;
                     self.end_of_byte_stream_counter += 1;
                 } else {
                     self.bp = self.bp.add(1);
-                    self.c += l_c << 9;
+                    self.c = self.c.wrapping_add(l_c << 9);
                     self.ct = 7;
                 }
             } else {
                 self.bp = self.bp.add(1);
-                self.c += l_c << 8;
+                self.c = self.c.wrapping_add(l_c << 8);
                 self.ct = 8;
             }
         }
