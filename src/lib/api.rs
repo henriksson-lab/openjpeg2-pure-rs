@@ -1019,6 +1019,21 @@ impl Encoder {
             }
         }
         let threads = i32::try_from(options.threads).map_err(|_| Error::InvalidThreadCount)?;
+        // The colour transform needs three components with identical geometry
+        // and precision. C silently disables MCT for differing sizes and does
+        // not check precision at all, which makes a "lossless" encode lossy
+        // (the transformed luma no longer fits component 0's bit budget).
+        if options.use_mct {
+            let c = &image.components;
+            if c.len() < 3
+                || c[1..3].iter().any(|k| {
+                    (k.dx, k.dy, k.width, k.height, k.precision)
+                        != (c[0].dx, c[0].dy, c[0].width, c[0].height, c[0].precision)
+                })
+            {
+                return Err(Error::InvalidParameter);
+            }
+        }
 
         let mut opj_image = image.to_opj()?;
 
