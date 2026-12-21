@@ -1117,7 +1117,10 @@ pub fn opj_dwt_encode_and_deinterleave_h_one_row_real(
 /// (the geometry the submitter validated), no other code may access that
 /// range until this call returns, and the buffer must outlive the call (the
 /// submitter waits for completion through `DwtJobs`).
-pub(crate) unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+pub(crate) unsafe fn opj_dwt_encode_h_func(
+    payload: thread::ThreadJobPayload,
+    _tls: &mut thread::RustTls,
+) {
     let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_encode_h_fun");
     };
@@ -1144,7 +1147,10 @@ pub(crate) unsafe fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, _t
 /// (the geometry the submitter validated), no other code may access that
 /// range until this call returns, and the buffer must outlive the call (the
 /// submitter waits for completion through `DwtJobs`).
-pub(crate) unsafe fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+pub(crate) unsafe fn opj_dwt_encode_v_func(
+    payload: thread::ThreadJobPayload,
+    _tls: &mut thread::RustTls,
+) {
     let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_encode_v_fun");
     };
@@ -1766,7 +1772,10 @@ pub fn opj_dwt_max_resolution(resolutions: &[tcd::opj_tcd_resolution]) -> u32 {
 /// (the geometry the submitter validated), no other code may access that
 /// range until this call returns, and the buffer must outlive the call (the
 /// submitter waits for completion through `DwtJobs`).
-pub(crate) unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+pub(crate) unsafe fn opj_dwt_decode_h_func(
+    payload: thread::ThreadJobPayload,
+    _tls: &mut thread::RustTls,
+) {
     let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_decode_h_fun");
     };
@@ -1797,7 +1806,10 @@ pub(crate) unsafe fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, _t
 /// (the geometry the submitter validated), no other code may access that
 /// range until this call returns, and the buffer must outlive the call (the
 /// submitter waits for completion through `DwtJobs`).
-pub(crate) unsafe fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+pub(crate) unsafe fn opj_dwt_decode_v_func(
+    payload: thread::ThreadJobPayload,
+    _tls: &mut thread::RustTls,
+) {
     let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt_decode_v_fun");
     };
@@ -3092,6 +3104,14 @@ pub fn opj_v8dwt_decode_step2(
     m: u32,
     c: f32,
 ) {
+    // An empty window changes nothing inside the line. (C still runs the
+    // `m < end` tail when `start == end == m + 1`, but with `fw` advanced past
+    // the loop that never ran, so it updates V8 `w_off + 2 * m + 1`, which is
+    // always beyond the `sn + dn` line: stale scratch, or past the allocation
+    // for the widest level.)
+    if start >= end {
+        return;
+    }
     // Bounds of the V8 indices the lifting step touches (computed exactly as
     // the kernels walk them). For consistent geometry (see `check_levels`)
     // they are always inside the 1-D transform; inconsistent windows -- where
@@ -3284,7 +3304,10 @@ fn opj_dwt97_deinterleave_h_writeback(aj: &mut [f32], wavelet: &[V8], rw: usize,
 /// (the geometry the submitter validated), no other code may access that
 /// range until this call returns, and the buffer must outlive the call (the
 /// submitter waits for completion through `DwtJobs`).
-pub(crate) unsafe fn opj_dwt97_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+pub(crate) unsafe fn opj_dwt97_decode_h_func(
+    payload: thread::ThreadJobPayload,
+    _tls: &mut thread::RustTls,
+) {
     let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt97_decode_h_fun");
     };
@@ -3320,7 +3343,10 @@ pub(crate) unsafe fn opj_dwt97_decode_h_func(payload: thread::ThreadJobPayload, 
 /// (the geometry the submitter validated), no other code may access that
 /// range until this call returns, and the buffer must outlive the call (the
 /// submitter waits for completion through `DwtJobs`).
-pub(crate) unsafe fn opj_dwt97_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
+pub(crate) unsafe fn opj_dwt97_decode_v_func(
+    payload: thread::ThreadJobPayload,
+    _tls: &mut thread::RustTls,
+) {
     let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
         panic!("unexpected thread job payload for opj_dwt97_decode_v_fun");
     };
@@ -3513,7 +3539,9 @@ pub fn opj_dwt_decode_tile_97(
                 }
             }
         } else {
-            let mut num_jobs = (num_threads as u32) / 2;
+            // C: `opj_uint_max(num_threads / 2, 2)` (memory-bound; with 2 or 3
+            // threads this is still 2 jobs, not 1).
+            let mut num_jobs = ((num_threads as u32) / 2).max(2);
             if (rw / NB_ELTS_V8 as u32) < num_jobs {
                 num_jobs = rw / NB_ELTS_V8 as u32;
             }
@@ -4760,6 +4788,454 @@ mod simd_tests {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Randomized SIMD-vs-scalar differential tests with guard bands: every kernel
+/// runs on buffers that are exactly as large as its contract requires, embedded
+/// at a random offset in a larger sentinel-filled allocation, and the WHOLE
+/// allocation (guards included) is compared with the scalar reference. A kernel
+/// that reads or writes one element too far (or too early) changes either the
+/// result or a guard element, so off-by-ones are caught natively (Miri cannot
+/// run the intrinsics).
+#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
+mod simd_guard_tests {
+    use super::*;
+
+    const GUARD: usize = 13;
+    const SENT_I: i32 = 0x5EED_5EED;
+    const SENT_F: f32 = -12345.678;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) as u32
+        }
+        /// Uniform in `lo..=hi`.
+        fn range(&mut self, lo: usize, hi: usize) -> usize {
+            lo + (self.next() as usize) % (hi - lo + 1)
+        }
+        fn coef(&mut self) -> i32 {
+            (self.next() % (1 << 20)) as i32 - (1 << 19)
+        }
+        fn f(&mut self) -> f32 {
+            self.coef() as f32 / 1024.0
+        }
+        fn v8(&mut self) -> V8 {
+            let mut f = [0f32; NB_ELTS_V8];
+            for x in &mut f {
+                *x = self.f();
+            }
+            V8 { f }
+        }
+    }
+
+    fn v8_sent() -> V8 {
+        V8 {
+            f: [SENT_F; NB_ELTS_V8],
+        }
+    }
+
+    fn bits(w: &[V8]) -> Vec<u32> {
+        w.iter()
+            .flat_map(|v| v.f.iter().map(|x| x.to_bits()))
+            .collect()
+    }
+
+    fn fbits(w: &[f32]) -> Vec<u32> {
+        w.iter().map(|x| x.to_bits()).collect()
+    }
+
+    /// `pre` sentinels, `n` random values, `GUARD` sentinels.
+    fn guarded_i32(rng: &mut Rng, pre: usize, n: usize) -> Vec<i32> {
+        let mut v = vec![SENT_I; pre + n + GUARD];
+        for x in &mut v[pre..pre + n] {
+            *x = rng.coef();
+        }
+        v
+    }
+
+    /// Lengths 0..=67 plus the AVX2 (16) / AVX-512 (32) batch boundaries of
+    /// longer rows.
+    fn lens() -> impl Iterator<Item = usize> {
+        (0..=67).chain([95, 96, 97, 98, 127, 128, 129, 130])
+    }
+
+    type HKernel = unsafe fn(&mut [i32], i32, i32, &mut [i32]);
+
+    fn check_h_cas0(kernel: HKernel, name: &str) {
+        let mut rng = Rng(0x0DD_BA11 ^ name.len() as u64);
+        for len in lens().filter(|&l| l > 1) {
+            let sn = (len + 1) / 2;
+            for _ in 0..4 {
+                let (pt, pd) = (rng.range(0, 3), rng.range(0, 3));
+                let tile0 = guarded_i32(&mut rng, pd, len);
+                let tmp0 = guarded_i32(&mut rng, pt, len);
+                let (mut ta, mut tb) = (tile0.clone(), tile0);
+                let (mut ma, mut mb) = (tmp0.clone(), tmp0);
+                opj_idwt53_h_cas0_scalar(
+                    &mut ma[pt..pt + len],
+                    sn as i32,
+                    len as i32,
+                    &mut ta[pd..pd + len],
+                );
+                // SAFETY: feature checked by the caller; exact cas0 split and
+                // buffers of exactly `len` elements.
+                unsafe {
+                    kernel(
+                        &mut mb[pt..pt + len],
+                        sn as i32,
+                        len as i32,
+                        &mut tb[pd..pd + len],
+                    )
+                };
+                assert_eq!(ta, tb, "{name} tile len={len} pre={pd}");
+                assert_eq!(ma, mb, "{name} tmp len={len} pre={pt}");
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_idwt53_h_cas0_avx512() {
+        if std::is_x86_feature_detected!("avx512f") {
+            check_h_cas0(x86_simd::idwt53_h_cas0_avx512, "avx512");
+        }
+    }
+
+    #[test]
+    fn guarded_idwt53_h_cas0_avx2() {
+        if std::is_x86_feature_detected!("avx2") {
+            check_h_cas0(x86_simd::idwt53_h_cas0_avx2, "avx2");
+        }
+    }
+
+    /// The `opj_idwt53_h` dispatcher (whatever kernel it picks) against the
+    /// scalar references, for both parities and every small length.
+    #[test]
+    fn guarded_idwt53_h_dispatch() {
+        let mut rng = Rng(0xD15_9A7C);
+        for len in lens() {
+            for cas in 0..2 {
+                let sn = if cas == 0 { (len + 1) / 2 } else { len / 2 };
+                let pd = rng.range(0, 3);
+                let tile0 = guarded_i32(&mut rng, pd, len);
+                let mut ta = tile0.clone();
+                let mut tb = tile0;
+                let mut dwt = DwtLocal {
+                    mem_storage: vec![0; len],
+                    sn: sn as i32,
+                    dn: (len - sn) as i32,
+                    cas,
+                };
+                opj_idwt53_h(&mut dwt, &mut tb[pd..pd + len]);
+                let mut mem = vec![0; len];
+                let row = &mut ta[pd..pd + len];
+                if cas == 0 {
+                    if len > 1 {
+                        opj_idwt53_h_cas0_scalar(&mut mem, sn as i32, len as i32, row);
+                    }
+                } else if len == 1 {
+                    row[0] /= 2;
+                } else if len == 2 {
+                    let (e, o) = (row[sn], row[0]);
+                    row[1] = o.wrapping_sub(e.wrapping_add(1) >> 1);
+                    row[0] = e.wrapping_add(row[1]);
+                } else if len > 2 {
+                    opj_idwt53_h_cas1(&mut mem, sn as i32, len as i32, row);
+                }
+                assert_eq!(ta, tb, "dispatch len={len} cas={cas}");
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_idwt53_v_mcols_sse2() {
+        if !std::is_x86_feature_detected!("sse2") {
+            return;
+        }
+        let mut rng = Rng(0x5EE2_C015);
+        for cas in 0..2usize {
+            for len in lens().filter(|&l| l > 1 + cas) {
+                let sn = if cas == 0 { (len + 1) / 2 } else { len / 2 };
+                for _ in 0..3 {
+                    let stride = PARALLEL_COLS_53 + rng.range(0, 9);
+                    let (pd, pt) = (rng.range(0, 3), rng.range(0, 3));
+                    // Exactly `len` rows of 8 columns; everything else in the
+                    // buffer (the gaps between rows too) must stay untouched.
+                    let span = (len - 1) * stride + PARALLEL_COLS_53;
+                    let mut tile0 = guarded_i32(&mut rng, pd, span);
+                    for (i, x) in tile0[pd..pd + span].iter_mut().enumerate() {
+                        if i % stride >= PARALLEL_COLS_53 {
+                            *x = SENT_I;
+                        }
+                    }
+                    let tmp0 = guarded_i32(&mut rng, pt, PARALLEL_COLS_53 * len);
+                    let (mut ta, mut tb) = (tile0.clone(), tile0);
+                    let (mut ma, mut mb) = (tmp0.clone(), tmp0);
+                    let tmp_a = &mut ma[pt..pt + PARALLEL_COLS_53 * len];
+                    let tile_a = &mut ta[pd..pd + span];
+                    if cas == 0 {
+                        idwt53_v_cas0_mcols_scalar(tmp_a, sn as i32, len as i32, tile_a, stride);
+                    } else {
+                        idwt53_v_cas1_mcols_scalar(tmp_a, sn as i32, len as i32, tile_a, stride);
+                    }
+                    let tmp_b = &mut mb[pt..pt + PARALLEL_COLS_53 * len];
+                    let base = tb[pd..pd + span].as_mut_ptr();
+                    // SAFETY: sse2 detected; exact split, `len` rows of 8
+                    // columns at `stride` inside `tb`, scratch of `8 * len`.
+                    unsafe {
+                        if cas == 0 {
+                            x86_simd::idwt53_v_cas0_mcols_sse2(
+                                tmp_b, sn as i32, len as i32, base, stride,
+                            );
+                        } else {
+                            x86_simd::idwt53_v_cas1_mcols_sse2(
+                                tmp_b, sn as i32, len as i32, base, stride,
+                            );
+                        }
+                    }
+                    // The scratch layouts differ (per-column vs interleaved
+                    // 8-wide), so only the guards of the scratch are compared.
+                    assert!(mb[..pt]
+                        .iter()
+                        .chain(&mb[pt + PARALLEL_COLS_53 * len..])
+                        .all(|&x| x == SENT_I));
+                    assert_eq!(ta, tb, "v mcols cas={cas} len={len} stride={stride}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_v8dwt_decode_step1_sse() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        let mut rng = Rng(0x57E9_0001);
+        for n in 1..=67usize {
+            for _ in 0..6 {
+                let off = rng.range(0, 1.min(n - 1));
+                // Largest valid end: off + 2 * (end - 1) < n.
+                let max_end = (n - 1 - off) / 2 + 1;
+                let end = rng.range(0, max_end);
+                let start = rng.range(0, end);
+                let pre = rng.range(0, 2);
+                let mut w0 = vec![v8_sent(); pre + n + GUARD];
+                for v in &mut w0[pre..pre + n] {
+                    *v = rng.v8();
+                }
+                let c = rng.f();
+                let (mut a, mut b) = (w0.clone(), w0);
+                opj_v8dwt_decode_step1_scalar(
+                    &mut a[pre..pre + n],
+                    off,
+                    start as u32,
+                    end as u32,
+                    c,
+                );
+                // SAFETY: sse detected; `off + 2 * (end - 1) < n`.
+                unsafe {
+                    x86_simd::v8dwt_decode_step1_sse(
+                        &mut b[pre..pre + n],
+                        off,
+                        start as u32,
+                        end as u32,
+                        c,
+                    )
+                };
+                assert_eq!(bits(&a), bits(&b), "step1 n={n} off={off} {start}..{end}");
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_v8dwt_decode_step2_sse() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        let mut rng = Rng(0x57E9_0002);
+        // The four lifting calls of `opj_v8dwt_decode` on every 1-D geometry
+        // (len, cas), with the full window and random sub-windows, on a line of
+        // exactly `len` V8s.
+        for len in 2..=67usize {
+            for cas in 0..2usize {
+                let sn = if cas == 0 { (len + 1) / 2 } else { len / 2 };
+                let dn = len - sn;
+                let (a, b) = if cas == 0 { (0usize, 1usize) } else { (1, 0) };
+                let calls = [
+                    (b, a + 1, sn, (sn as i32).min(dn as i32 - a as i32)),
+                    (a, b + 1, dn, (dn as i32).min(sn as i32 - b as i32)),
+                ];
+                for &(l_off, w_off, nwin, m) in &calls {
+                    let m = m as u32;
+                    for trial in 0..6 {
+                        let (start, end) = if trial == 0 {
+                            (0, nwin)
+                        } else {
+                            let e = rng.range(0, nwin);
+                            (rng.range(0, e), e)
+                        };
+                        if start == end {
+                            // The dispatcher's early return: nothing in the
+                            // line may change (and it must not panic).
+                            let mut line: Vec<V8> = (0..len).map(|_| rng.v8()).collect();
+                            let before = bits(&line);
+                            let c = rng.f();
+                            opj_v8dwt_decode_step2(
+                                &mut line,
+                                l_off,
+                                w_off,
+                                start as u32,
+                                end as u32,
+                                m,
+                                c,
+                            );
+                            assert_eq!(before, bits(&line));
+                            continue;
+                        }
+                        let need = opj_v8dwt_decode_step2_extent(
+                            l_off,
+                            w_off,
+                            start as u32,
+                            end as u32,
+                            m,
+                        );
+                        // Consistent geometry never needs the skip path.
+                        assert!(
+                            matches!(need, Some(n) if n <= len),
+                            "extent len={len} cas={cas} {start}..{end} m={m}: {need:?}"
+                        );
+                        let pre = rng.range(0, 2);
+                        let mut w0 = vec![v8_sent(); pre + len + GUARD];
+                        for v in &mut w0[pre..pre + len] {
+                            *v = rng.v8();
+                        }
+                        let c = rng.f();
+                        let (mut x, mut y) = (w0.clone(), w0);
+                        opj_v8dwt_decode_step2_scalar(
+                            &mut x[pre..pre + len],
+                            l_off,
+                            w_off,
+                            start as u32,
+                            end as u32,
+                            m,
+                            c,
+                        );
+                        // SAFETY: sse detected; extent checked above.
+                        unsafe {
+                            x86_simd::v8dwt_decode_step2_sse(
+                                &mut y[pre..pre + len],
+                                l_off,
+                                w_off,
+                                start as u32,
+                                end as u32,
+                                m,
+                                c,
+                            )
+                        };
+                        assert_eq!(
+                            bits(&x),
+                            bits(&y),
+                            "step2 len={len} cas={cas} l={l_off} w={w_off} {start}..{end} m={m}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_interleave_h_pass_sse() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        let mut rng = Rng(0x1A7E_41EA);
+        for width in 1..=67usize {
+            for _ in 0..6 {
+                let x1 = rng.range(1, width);
+                let x0 = rng.range(0, x1 - 1);
+                let parity = rng.range(0, 1);
+                // `a`: exactly up to the largest index read.
+                let alen = (x1 - 1) + 7 * width + 1;
+                let pa = rng.range(0, 3);
+                let mut abuf = vec![SENT_F; pa + alen + GUARD];
+                for x in &mut abuf[pa..pa + alen] {
+                    *x = rng.f();
+                }
+                let a = &abuf[pa..pa + alen];
+                // Wavelet slots up to `parity + 2 * (x1 - 1)`.
+                let nslots = parity + 2 * (x1 - 1) + 1;
+                let pw = rng.range(0, 2);
+                let w0 = vec![v8_sent(); pw + nslots + GUARD / 2];
+                let (mut ws, mut wv) = (w0.clone(), w0);
+                for i in x0..x1 {
+                    for k in 0..NB_ELTS_V8 {
+                        ws[pw + parity + 2 * i].f[k] = a[i + k * width];
+                    }
+                }
+                // SAFETY: sse detected; reads `a[..alen]`, writes slots
+                // `parity + 2 * c`, `c < x1`, inside `wv[pw..pw + nslots]`.
+                unsafe {
+                    let bi = v8_as_f32_mut(&mut wv[pw..pw + nslots])
+                        .as_mut_ptr()
+                        .add(parity * NB_ELTS_V8);
+                    x86_simd::interleave_h_pass_sse(
+                        bi,
+                        a.as_ptr(),
+                        alen,
+                        width,
+                        x0 as u32,
+                        x1 as u32,
+                    );
+                }
+                assert_eq!(
+                    bits(&ws),
+                    bits(&wv),
+                    "interleave w={width} {x0}..{x1} p={parity}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn guarded_deinterleave_h_writeback_sse() {
+        if !std::is_x86_feature_detected!("sse") {
+            return;
+        }
+        let mut rng = Rng(0xDE1A_7E9B);
+        for rw in 0..=67usize {
+            for _ in 0..4 {
+                let w = rw.max(1) + rng.range(0, 3);
+                let wav: Vec<V8> = (0..rw).map(|_| rng.v8()).collect();
+                let span = 7 * w + rw;
+                let pa = rng.range(0, 3);
+                let mut aj0 = vec![SENT_F; pa + span + GUARD];
+                for x in &mut aj0[pa..pa + span] {
+                    *x = rng.f();
+                }
+                let (mut s, mut v) = (aj0.clone(), aj0);
+                for (k, wv) in wav.iter().enumerate() {
+                    for lane in 0..NB_ELTS_V8 {
+                        s[pa + k + lane * w] = wv.f[lane];
+                    }
+                }
+                // SAFETY: sse detected; `7 * w + rw` floats from `aj`, `rw`
+                // V8s of `wav`, disjoint allocations.
+                unsafe {
+                    x86_simd::deinterleave_h_writeback_sse(
+                        v[pa..].as_mut_ptr(),
+                        wav.as_ptr(),
+                        rw,
+                        w,
+                    )
+                };
+                assert_eq!(fbits(&s), fbits(&v), "writeback rw={rw} w={w}");
             }
         }
     }
