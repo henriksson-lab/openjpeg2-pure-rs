@@ -5510,6 +5510,62 @@ impl opj_j2k {
                 return false;
             }
 
+            // Parameter / image sanity checks the C library leaves to the caller
+            // (out-of-range values there are UB; here they would panic or wrap).
+            if parameters.tcp_numlayers < 0
+                || parameters.tcp_numlayers as usize > parameters.tcp_rates.len()
+            {
+                p_manager.emit(event::EventKind::Error, "Invalid number of layers");
+                return false;
+            }
+            if parameters.numpocs as usize > parameters.poc.len() {
+                p_manager.emit(event::EventKind::Error, "Invalid number of progression order changes");
+                return false;
+            }
+            if parameters.res_spec < 0
+                || parameters.res_spec > OPJ_J2K_MAXRLVLS as i32
+                || ((parameters.csty as u32 & J2K_CCP_CSTY_PRT) != 0 && parameters.res_spec == 0)
+            {
+                p_manager.emit(event::EventKind::Error, "Invalid number of precinct sizes");
+                return false;
+            }
+            if image.numcomps == 0 || image.comps_storage.len() < image.numcomps as usize {
+                p_manager.emit(event::EventKind::Error, "Invalid number of image components");
+                return false;
+            }
+            if image.comps_storage[..image.numcomps as usize]
+                .iter()
+                .any(|comp| comp.prec == 0 || comp.prec > 31 || comp.dx == 0 || comp.dy == 0)
+            {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Invalid image component precision or sub-sampling",
+                );
+                return false;
+            }
+            if image.x0 >= image.x1
+                || image.y0 >= image.y1
+                || parameters.cp_tx0 < 0
+                || parameters.cp_ty0 < 0
+                || parameters.cp_tx0 as u32 > image.x0
+                || parameters.cp_ty0 as u32 > image.y0
+                || (parameters.tile_size_on && (parameters.cp_tdx <= 0 || parameters.cp_tdy <= 0))
+            {
+                p_manager.emit(event::EventKind::Error, "Invalid image area or tile grid");
+                return false;
+            }
+            if !parameters.mct_data_storage.is_empty() {
+                let n = image.numcomps as usize;
+                let needed = n
+                    .checked_mul(n)
+                    .and_then(|v| v.checked_add(n))
+                    .and_then(|v| v.checked_mul(4));
+                if needed.is_none_or(|needed| parameters.mct_data_storage.len() < needed) {
+                    p_manager.emit(event::EventKind::Error, "MCT data is too short");
+                    return false;
+                }
+            }
+
             if parameters.cp_fixed_alloc {
                 if parameters.cp_matrice.is_none() {
                     p_manager.emit(
@@ -5530,6 +5586,16 @@ impl opj_j2k {
                         event::EventKind::Error,
                         "numresolution is too large for fixed allocation",
                     );
+                    return false;
+                }
+                let matrix_len =
+                    parameters.tcp_numlayers as usize * parameters.numresolution as usize * 3;
+                if parameters
+                    .cp_matrice
+                    .as_ref()
+                    .is_some_and(|matrice| matrice.len() < matrix_len)
+                {
+                    p_manager.emit(event::EventKind::Error, "cp_matrice is too short");
                     return false;
                 }
             }
@@ -5925,11 +5991,13 @@ impl opj_j2k {
                     let l_nb_mct_values = image.numcomps.wrapping_mul(image.numcomps) as usize;
                     let mut l_tmp_buf_storage = vec![0f32; l_nb_mct_values];
                     let l_tmp_buf = l_tmp_buf_storage.as_mut_ptr();
-                    let l_dc_shift = parameters
-                        .mct_data_storage
-                        .as_ptr()
-                        .add(l_mct_size as usize)
-                        as *const i32;
+                    // DC shifts follow the matrix as native-endian i32 values;
+                    // the u8 buffer is not 4-byte aligned, so decode bytewise.
+                    let l_dc_shift: Vec<i32> = parameters.mct_data_storage[l_mct_size as usize..]
+                        .chunks_exact(4)
+                        .take(image.numcomps as usize)
+                        .map(|b| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]))
+                        .collect();
                     (*tcp).mct = 2;
                     (*tcp)
                         .m_mct_coding_matrix_storage
@@ -5981,7 +6049,7 @@ impl opj_j2k {
                     i = 0;
                     while i < image.numcomps {
                         let tccp = (*tcp).tccps.add(i as usize);
-                        (*tccp).m_dc_level_shift = *l_dc_shift.add(i as usize);
+                        (*tccp).m_dc_level_shift = l_dc_shift[i as usize];
                         i += 1;
                     }
 
@@ -6065,10 +6133,14 @@ impl opj_j2k {
                             } else {
                                 let res_spec = parameters.res_spec;
                                 debug_assert!(res_spec > 0);
+                                // Shift can reach 32 (UB in C); treat as 0.
+                                let shift = (p - (res_spec - 1)) as u32;
                                 let size_prcw = parameters.prcw_init[(res_spec - 1) as usize]
-                                    >> (p - (res_spec - 1));
+                                    .checked_shr(shift)
+                                    .unwrap_or(0);
                                 let size_prch = parameters.prch_init[(res_spec - 1) as usize]
-                                    >> (p - (res_spec - 1));
+                                    .checked_shr(shift)
+                                    .unwrap_or(0);
                                 if size_prcw < 1 {
                                     *l_prcw.add(it_res as usize) = 1;
                                 } else {
