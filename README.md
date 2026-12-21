@@ -226,15 +226,18 @@ not reproduced. Deliberate differences:
   these cases.
 - **Progression order changes (POC)**: a later progression that raises the end layer writes its new
   layers, overlapping progressions don't repeat packets, per-tile POCs are taken from the tile's own
-  entries, and tile-parts are counted over each POC's own progression and ranges. Upstream writes
-  missing or duplicated packets that desynchronize decoders. A tile whose packets would still be written
-  twice is an encode error.
+  entries, and a progression that runs out before its last tile-part leaves the rest empty. Upstream
+  writes missing or duplicated packets that desynchronize decoders. A tile whose packets would still be
+  written twice is an encode error.
 - **Cinema 4K progression changes** cover all components; upstream drops packets of components after
   the third.
 - **Precinct sizes that halve to 1** above resolution 0 are signalled with exponent 1; upstream writes
   0, which no decoder accepts.
 - **ROI shifts** that put a code-block's bit-planes above 30 are an encode error; upstream writes
   streams neither decoder reads.
+- **Too few guard bits** (e.g. `GUARD_BITS=0` on noisy data), where a code-block needs more
+  bit-planes than its band signals, is an encode error; upstream writes a negative zero-bit-plane
+  count, which decodes to wrong samples.
 - **Colour transform with mixed precision**: `Encoder::mct(true)` requires the first three components
   to share geometry and precision (upstream silently produces a lossy "lossless" stream).
 - **Encoder parameter validation**: invalid images and options (e.g. precision outside 1..=24, more

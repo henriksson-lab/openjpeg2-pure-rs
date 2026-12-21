@@ -207,5 +207,5 @@ allocations. In detail:
 - Encoding fixes (OpenJPEG bugs, mostly on the internal API): tile-parts with
   spatial progressions and per-resolution precincts, POCs (missing,
   duplicated or misassigned packets), cinema 4K with more than 3 components,
-  precinct sizes halving to 1, ROI shift and precision limits.
+  precinct sizes halving to 1, ROI shift, guard-bit and precision limits.
 - `openjp2 info` reads only the header; PNM output above 16 bits is refused.

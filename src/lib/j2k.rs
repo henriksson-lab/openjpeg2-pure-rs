@@ -1396,19 +1396,16 @@ pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
         if let Some(pos) = tile_prog.iter().take(4).position(|&c| c == flag) {
             cp.m_specific_param.m_enc.m_tp_pos = pos as i32;
         }
-        // The packet iterator (opj_pi_create_encode) then walks the levels
-        // 0..=tp_pos of the POC's own progression, each over S..E. C counts
-        // with the tile's progression and E alone, which disagrees for a POC
-        // whose order differs or whose ranges do not start at 0: C then
-        // writes duplicate or missing packets. Identical otherwise.
+        // Counted as in C: the tile's progression letters up to tp_pos, each
+        // by the POC's end index. This can exceed what the POC needs; the
+        // packet iterator leaves such spare tile-parts empty.
         let tp_pos = cp.m_specific_param.m_enc.m_tp_pos.clamp(0, 3) as usize;
-        let poc_prog = opj_j2k_convert_progression_order(l_current_poc.prg).as_bytes();
-        for &prog_ch in poc_prog.iter().take(tp_pos + 1) {
+        for &prog_ch in tile_prog.iter().take(tp_pos + 1) {
             let n = match prog_ch {
-                b'C' => l_current_poc.comp_e.saturating_sub(l_current_poc.comp_s),
-                b'R' => l_current_poc.res_e.saturating_sub(l_current_poc.res_s),
-                b'P' => l_current_poc.prc_e.saturating_sub(l_current_poc.prc_s),
-                b'L' => l_current_poc.lay_e.saturating_sub(l_current_poc.lay_s),
+                b'C' => l_current_poc.comp_e,
+                b'R' => l_current_poc.res_e,
+                b'P' => l_current_poc.prc_e,
+                b'L' => l_current_poc.lay_e,
                 _ => 1,
             };
             tpnum = tpnum.saturating_mul(n);
@@ -3647,6 +3644,56 @@ impl opj_j2k {
                     p_manager,
                 )
             };
+            // Checks on the coded code-blocks, once T1 has run (first
+            // tile-part; the t2-only re-write reuses the same blocks).
+            let t1_done = matches!(encoded, Ok(_) | Err(tcd::TcdError::T2EncodeFailed));
+            if current_tile_part_number == 0 && !t2_only && t1_done {
+                let tcp = &p_j2k.m_cp.tcps_storage[current_tile_number as usize];
+                if let Some(tile) = p_tile_coder
+                    .tcd_image_storage
+                    .as_deref()
+                    .and_then(|img| img.tile_storage.as_deref())
+                {
+                    for (tilec, tccp) in tile.comps.iter().zip(&tcp.tccps_storage) {
+                        let roishift = i64::from(tccp.roishift.max(0));
+                        let mut too_deep = false;
+                        let mut too_few_guard_bits = false;
+                        let nres = tilec.numresolutions as usize;
+                        for res in tilec.resolutions_storage.iter().take(nres) {
+                            for band in res.bands.iter().take(res.numbands as usize) {
+                                for cblk in band
+                                    .precincts_storage
+                                    .iter()
+                                    .flat_map(|prc| prc.cblks_enc_storage.iter())
+                                {
+                                    // 9/7 blocks below one bit-plane hold a
+                                    // "negative" numbps.
+                                    let numbps = cblk.numbps as i32;
+                                    // ROI (max-shift): a decoder places the
+                                    // bit-planes at roishift + numbps and
+                                    // supports at most 30 (C's and ours).
+                                    too_deep |= roishift > 0 && i64::from(numbps) + roishift > 30;
+                                    // More bit-planes than the band's Mb (too
+                                    // few guard bits): the zero bit-plane count
+                                    // would be negative.
+                                    too_few_guard_bits |= numbps > band.numbps;
+                                }
+                            }
+                        }
+                        let msg = if too_deep {
+                            "ROI shift too large: bit-planes + shift exceed 30"
+                        } else if too_few_guard_bits {
+                            "Not enough guard bits: coefficients exceed the signalled bit-planes"
+                        } else {
+                            continue;
+                        };
+                        // C writes such streams (or fails on its buffer);
+                        // neither decoder reconstructs them.
+                        p_manager.emit(event::EventKind::Error, msg);
+                        return Err(J2kSodError::TileEncodeFailed);
+                    }
+                }
+            }
             let encoded_tile_bytes = match encoded {
                 Ok(bytes_written) => bytes_written,
                 Err(e) => {
@@ -3659,39 +3706,6 @@ impl opj_j2k {
                     return Err(J2kSodError::TileEncodeFailed);
                 }
             };
-            // ROI (max-shift): a decoder places a code-block's bit-planes at
-            // roishift + numbps and supports at most 30 (C's decoder and ours
-            // refuse more). C writes such streams anyway; refuse instead.
-            if current_tile_part_number == 0 && !t2_only {
-                let tcp = &p_j2k.m_cp.tcps_storage[current_tile_number as usize];
-                if let Some(tile) = p_tile_coder
-                    .tcd_image_storage
-                    .as_deref()
-                    .and_then(|img| img.tile_storage.as_deref())
-                {
-                    for (tilec, tccp) in tile.comps.iter().zip(&tcp.tccps_storage) {
-                        if tccp.roishift <= 0 {
-                            continue;
-                        }
-                        let too_deep = tilec.resolutions_storage.iter().any(|res| {
-                            res.bands.iter().any(|band| {
-                                band.precincts_storage.iter().any(|prc| {
-                                    prc.cblks_enc_storage.iter().any(|cblk| {
-                                        u64::from(cblk.numbps) + tccp.roishift as u64 > 30
-                                    })
-                                })
-                            })
-                        });
-                        if too_deep {
-                            p_manager.emit(
-                                event::EventKind::Error,
-                                "ROI shift too large: bit-planes + shift exceed 30",
-                            );
-                            return Err(J2kSodError::TileEncodeFailed);
-                        }
-                    }
-                }
-            }
             let mut data_written = encoded_tile_bytes.wrapping_add(2);
 
             if write_plt {
@@ -12810,9 +12824,10 @@ mod hardening_tests {
     }
 
     #[test]
-    fn poc_with_tile_parts_counts_the_poc_ranges() {
+    fn poc_with_tile_parts_leaves_spare_tile_parts_empty() {
         // Second POC starts at resolution 1: C counts resE (3) tile-parts for
-        // it instead of 2 and writes packets twice (buffer overflow in C).
+        // it, one more than it steps through, and writes packets twice in the
+        // spare one (buffer overflow in C).
         let data = encode_raw(32, 32, |p| {
             p.numresolution = 3;
             p.tp_on = 1;
@@ -12834,6 +12849,58 @@ mod hardening_tests {
         .unwrap();
         let expect: Vec<i32> = (0..32 * 32).map(|i| (i * 37) % 256).collect();
         assert_eq!(decode(&data).unwrap().components[0].data, expect);
+    }
+
+    #[test]
+    fn exhausted_position_split_writes_no_packet_twice() {
+        // RPCL POC split per component: its position windows end past the
+        // tile, and the spare tile-parts C counts restarted the component
+        // level and repeated the last packets.
+        let (w, h) = (35u32, 35u32);
+        let parm = openjpeg::opj_image_comptparm {
+            dx: 1,
+            dy: 1,
+            w,
+            h,
+            prec: 8,
+            ..Default::default()
+        };
+        let mut img =
+            image::opj_image_create(&[parm, parm], openjpeg::opj_color_space::Gray).unwrap();
+        img.x1 = w;
+        img.y1 = h;
+        for (c, comp) in img.comps_storage.iter_mut().enumerate() {
+            comp.data_storage = (0..w * h).map(|i| ((i * 37 + c as u32) % 256) as i32).collect();
+        }
+        let expect: Vec<Vec<i32>> =
+            img.comps_storage.iter().map(|c| c.data_storage.to_vec()).collect();
+        let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
+        let mut p = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut p);
+        p.numresolution = 5;
+        p.tp_on = 1;
+        p.tp_flag = b'C' as i8;
+        p.numpocs = 2;
+        for (poc, (r0, r1, prg)) in p.poc.iter_mut().zip([
+            (0, 1, openjpeg::opj_prog_order::Rlcp),
+            (1, 5, openjpeg::opj_prog_order::Rpcl),
+        ]) {
+            poc.tile = 1;
+            poc.resno0 = r0;
+            poc.resno1 = r1;
+            poc.compno1 = 2;
+            poc.layno1 = 1;
+            poc.prg1 = prg;
+        }
+        openjpeg::opj_setup_encoder(&mut codec, &mut p, &img).unwrap();
+        let mut stream = std::io::Cursor::new(Vec::<u8>::new());
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut stream).unwrap();
+        openjpeg::opj_encode(&mut codec, &mut stream).unwrap();
+        openjpeg::opj_end_compress(&mut codec, &mut stream).unwrap();
+        let out = decode(&stream.into_inner()).unwrap();
+        for (c, e) in out.components.iter().zip(&expect) {
+            assert_eq!(&c.data[..], &e[..]);
+        }
     }
 
     #[test]
@@ -12883,6 +12950,55 @@ mod hardening_tests {
         })
         .unwrap();
         let expect: Vec<i32> = (0..32 * 16).map(|i| (i * 37) % 256).collect();
+        assert_eq!(decode(&data).unwrap().components[0].data, expect);
+    }
+
+    #[test]
+    fn too_few_guard_bits_is_an_error() {
+        let noise = || {
+            let mut st = 2_654_435_762u32;
+            (0..256u32)
+                .map(|i| {
+                    st ^= st << 13;
+                    st ^= st >> 17;
+                    st ^= st << 5;
+                    let (x, y) = (i % 16, i / 16);
+                    ((x * x + 3 * y * y + x * y + (st & 255)) & 255) as i32
+                })
+                .collect::<Vec<i32>>()
+        };
+        // Noisy 8-bit data: the 5/3 high-pass bands need more bit-planes than
+        // Mb with zero guard bits; the zero bit-plane count would be negative
+        // (C writes a stream that does not decode to the input).
+        let encode = |guard: &str| {
+            let parm = openjpeg::opj_image_comptparm {
+                dx: 1,
+                dy: 1,
+                w: 16,
+                h: 16,
+                prec: 8,
+                ..Default::default()
+            };
+            let mut img =
+                image::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
+            img.x1 = 16;
+            img.y1 = 16;
+            img.comps_storage[0].data_storage = noise();
+            let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k)?;
+            let mut params = openjpeg::opj_cparameters::default();
+            openjpeg::opj_set_default_encoder_parameters(&mut params);
+            params.numresolution = 3;
+            openjpeg::opj_setup_encoder(&mut codec, &mut params, &img)?;
+            openjpeg::opj_encoder_set_extra_options(&mut codec, &[guard])?;
+            let mut stream = std::io::Cursor::new(Vec::<u8>::new());
+            openjpeg::opj_start_compress(&mut codec, &mut img, &mut stream)?;
+            openjpeg::opj_encode(&mut codec, &mut stream)?;
+            openjpeg::opj_end_compress(&mut codec, &mut stream)?;
+            Ok::<_, openjpeg::OpenJpegError>(stream.into_inner())
+        };
+        assert!(encode("GUARD_BITS=0").is_err());
+        let data = encode("GUARD_BITS=2").unwrap();
+        let expect = noise();
         assert_eq!(decode(&data).unwrap().components[0].data, expect);
     }
 

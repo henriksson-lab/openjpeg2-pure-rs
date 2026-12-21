@@ -1211,8 +1211,12 @@ pub fn opj_pi_check_next_level(pos: i32, tcp: &openjpeg::opj_poc, prog: &[u8]) -
                         return true;
                     }
                     _ => {
-                        if tcp.tx0_t == tcp.tx_e {
-                            if tcp.ty0_t == tcp.ty_e {
+                        // `>=` as in the stepping of opj_pi_create_encode:
+                        // grid-aligned windows can end past the tile. C tests
+                        // `==`, then wraps the lower levels of an exhausted
+                        // progression and writes their packets again.
+                        if tcp.tx0_t >= tcp.tx_e {
+                            if tcp.ty0_t >= tcp.ty_e {
                                 return opj_pi_check_next_level(i - 1, tcp, prog);
                             }
                             return true;
