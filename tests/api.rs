@@ -3,8 +3,8 @@
 //! Exercises the clean `api::{Decoder, Encoder, Format, Image}` facade.
 
 use openjp2::{
-    AlphaMode, ColorSpace, DecodeOptions, Decoder, EncodeOptions, Encoder, Format, Image,
-    ImageComponent, OutputFormat, Upsampling,
+    AlphaMode, ColorSpace, Decoder, Encoder, ExpectedImage, Format, Image, ImageComponent,
+    OutputFormat, Upsampling,
 };
 use std::num::NonZeroUsize;
 
@@ -38,13 +38,13 @@ fn facade_lossless_roundtrip_gray() {
     let image = make_image(40, 32, 1, 8);
     let orig = image.components[0].data.clone();
 
-    let bytes = Encoder::encode(&image, &EncodeOptions::default()).expect("encode via facade");
+    let bytes = Encoder::new().encode(&image).expect("encode via facade");
     assert!(!bytes.is_empty());
     assert_eq!(Format::detect(&bytes), Some(Format::J2k));
 
-    let decoded = Decoder::new(Format::J2k)
-        .expect("decoder")
-        .decode(bytes)
+    let decoded = Decoder::new()
+        .format(Format::J2k)
+        .decode(&bytes)
         .expect("decode via facade");
 
     assert_eq!(decoded.components.len(), 1);
@@ -56,18 +56,14 @@ fn facade_lossless_roundtrip_gray() {
 
 #[test]
 fn facade_lossless_roundtrip_rgb() {
-    let options = EncodeOptions {
-        use_mct: true,
-        ..Default::default()
-    };
     let image = make_image(24, 24, 3, 8);
     let orig: Vec<Vec<i32>> = image.components.iter().map(|c| c.data.clone()).collect();
 
-    let bytes = Encoder::encode(&image, &options).expect("encode via facade");
-    let decoded = Decoder::new(Format::J2k)
-        .expect("decoder")
-        .decode(bytes)
-        .expect("decode via facade");
+    let bytes = Encoder::new()
+        .mct(true)
+        .encode(&image)
+        .expect("encode via facade");
+    let decoded = Decoder::new().decode(&bytes).expect("decode via facade");
 
     assert_eq!(decoded.components.len(), 3);
     for c in 0..3 {
@@ -81,20 +77,18 @@ fn facade_lossless_roundtrip_rgb() {
 fn facade_packed_decode() {
     let image =
         Image::from_interleaved_u8(2, 1, ColorSpace::Srgb, 3, &[10, 20, 30, 40, 50, 60]).unwrap();
-    let bytes = Encoder::encode(&image, &EncodeOptions::default()).unwrap();
-    let decoded = Decoder::decode_to_u8(
-        &bytes,
-        DecodeOptions {
-            format: Format::J2k,
-            threads: 0,
-            output: OutputFormat::Interleaved8 {
+    let bytes = Encoder::new().encode(&image).unwrap();
+    let decoded = Decoder::new()
+        .format(Format::J2k)
+        .threads(0)
+        .upsampling(Upsampling::Nearest)
+        .decode_to_u8(
+            &bytes,
+            OutputFormat::Interleaved8 {
                 channels: NonZeroUsize::new(3).unwrap(),
             },
-            upsampling: Upsampling::Nearest,
-            expected: None,
-        },
-    )
-    .unwrap();
+        )
+        .unwrap();
     assert_eq!(decoded.pixels, vec![10, 20, 30, 40, 50, 60]);
 }
 
@@ -180,14 +174,7 @@ fn index_jp2() -> (Vec<i32>, Vec<u8>) {
         vec![ImageComponent::new(w, h, 8, false, idx.clone()).unwrap()],
     )
     .unwrap();
-    let bytes = Encoder::encode(
-        &image,
-        &EncodeOptions {
-            format: Format::Jp2,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let bytes = Encoder::new().format(Format::Jp2).encode(&image).unwrap();
     (idx, bytes)
 }
 
@@ -222,7 +209,7 @@ fn cdef_box(entries: &[(u16, u16, u16)]) -> Vec<u8> {
 }
 
 fn decode_jp2(data: &[u8]) -> Result<Image, Error> {
-    Decoder::new(Format::Jp2).unwrap().decode_slice(data)
+    Decoder::new().format(Format::Jp2).decode(data)
 }
 
 #[test]
@@ -282,14 +269,7 @@ fn jp2_palette_rejects_bad_component_mapping() {
 #[test]
 fn jp2_cdef_swaps_and_validates_channels() {
     let image = make_image(16, 8, 3, 8);
-    let base = Encoder::encode(
-        &image,
-        &EncodeOptions {
-            format: Format::Jp2,
-            ..Default::default()
-        },
-    )
-    .unwrap();
+    let base = Encoder::new().format(Format::Jp2).encode(&image).unwrap();
     // Channel 0 is associated with colour 3 and channel 2 with colour 1:
     // the decoder swaps component planes 0 and 2.
     let data = rewrite_jp2(
@@ -387,14 +367,15 @@ fn truncated_and_corrupted_streams_return_errors() {
         ]),
         &[],
     );
-    let j2k = Encoder::encode(&make_image(16, 16, 3, 8), &EncodeOptions::default()).unwrap();
+    let j2k = Encoder::new().encode(&make_image(16, 16, 3, 8)).unwrap();
     for data in [&base, &palette, &j2k] {
         let format = Format::detect(data).unwrap();
         // Under Miri only sample a handful of cut points / positions.
         let step = if cfg!(miri) { data.len() / 6 + 1 } else { 1 };
+        let decoder = Decoder::new().format(format);
         for cut in (0..data.len()).step_by(step) {
-            let _ = Decoder::new(format).unwrap().decode_slice(&data[..cut]);
-            let _ = Decoder::inspect(&data[..cut], format);
+            let _ = decoder.decode(&data[..cut]);
+            let _ = decoder.inspect(&data[..cut]);
         }
         // Deterministic single-byte corruption of the headers.
         let pos_step = if cfg!(miri) { 37 } else { 1 };
@@ -402,7 +383,7 @@ fn truncated_and_corrupted_streams_return_errors() {
             for v in [0x00, 0xff, 0x80] {
                 let mut d = data.to_vec();
                 d[pos] = v;
-                let _ = Decoder::new(format).unwrap().decode_slice(&d);
+                let _ = decoder.decode(&d);
             }
         }
     }
@@ -412,163 +393,98 @@ fn truncated_and_corrupted_streams_return_errors() {
 #[test]
 fn decoder_is_reusable_across_calls() {
     let (_, base) = index_jp2();
-    let mut decoder = Decoder::new(Format::Jp2).unwrap();
-    let a = decoder.decode_slice(&base).unwrap();
-    assert!(decoder.decode_slice(&base[..40]).is_err());
-    let b = decoder.decode_slice(&base).unwrap();
+    let decoder = Decoder::new().format(Format::Jp2);
+    let a = decoder.decode(&base).unwrap();
+    assert!(decoder.decode(&base[..40]).is_err());
+    let b = decoder.decode(&base).unwrap();
     assert_eq!(a, b);
+}
+
+fn is_invalid_parameter<T: std::fmt::Debug>(r: Result<T, Error>) -> bool {
+    matches!(r, Err(Error::InvalidParameter(_)))
 }
 
 #[test]
 fn invalid_decode_parameters_are_errors() {
-    let bytes = Encoder::encode(&make_image(16, 16, 1, 8), &EncodeOptions::default()).unwrap();
-    let mut d = Decoder::new(Format::J2k).unwrap();
-    assert_eq!(
-        d.decode_reduced_slice(&bytes, 33),
-        Err(Error::InvalidParameter)
-    );
-    assert!(d.decode_reduced_slice(&bytes, 31).is_err());
-    assert!(d.decode_region_slice(&bytes, 10, 10, 10, 10).is_err());
-    assert!(d.decode_region_slice(&bytes, 0, 0, 0, 4).is_err());
-    assert!(d.decode_region_slice(&bytes, u32::MAX, 0, 2, 2).is_err());
-    assert_eq!(
-        Decoder::new(Format::J2k)
-            .unwrap()
-            .with_threads(-1)
-            .decode_slice(&bytes),
-        Err(Error::InvalidThreadCount)
-    );
-    let opts = DecodeOptions {
-        format: Format::J2k,
-        threads: usize::MAX,
-        ..Default::default()
-    };
-    assert_eq!(
-        Decoder::decode_to_u8(&bytes, opts).map(|_| ()),
-        Err(Error::InvalidThreadCount)
-    );
-    let opts = DecodeOptions {
-        format: Format::J2k,
-        output: OutputFormat::Gray8 { channel: 5 },
-        ..Default::default()
-    };
-    assert_eq!(
-        Decoder::decode_to_u8(&bytes, opts).map(|_| ()),
-        Err(Error::ComponentCountMismatch)
-    );
+    let bytes = Encoder::new().encode(&make_image(16, 16, 1, 8)).unwrap();
+    let d = Decoder::new().format(Format::J2k);
+    assert!(is_invalid_parameter(d.clone().reduce(33).decode(&bytes)));
+    assert!(is_invalid_parameter(d.clone().reduce(31).decode(&bytes)));
+    assert!(is_invalid_parameter(
+        d.clone().region(10, 10, 10, 10).decode(&bytes)
+    ));
+    assert!(is_invalid_parameter(
+        d.clone().region(0, 0, 0, 4).decode(&bytes)
+    ));
+    assert!(is_invalid_parameter(
+        d.clone().region(u32::MAX, 0, 2, 2).decode(&bytes)
+    ));
+    assert!(is_invalid_parameter(
+        d.clone().threads(usize::MAX).decode(&bytes)
+    ));
+    assert!(is_invalid_parameter(
+        d.clone()
+            .threads(usize::MAX)
+            .decode_to_u8(&bytes, OutputFormat::Gray8 { channel: 0 })
+    ));
+    assert!(is_invalid_parameter(
+        d.decode_to_u8(&bytes, OutputFormat::Gray8 { channel: 5 })
+    ));
 }
 
 #[test]
 fn invalid_encode_parameters_are_errors() {
     let image = make_image(16, 16, 1, 8);
-    let enc = |opts: EncodeOptions| Encoder::encode(&image, &opts);
-    assert_eq!(
-        enc(EncodeOptions {
-            rates: vec![0.0; 101],
-            ..Default::default()
-        }),
-        Err(Error::InvalidParameter)
-    );
+    let enc = |e: Encoder| e.encode(&image);
+    assert!(is_invalid_parameter(enc(
+        Encoder::new().quality_layers(&[0.0; 101])
+    )));
     for bad in [f32::NAN, f32::INFINITY, -1.0] {
-        assert_eq!(
-            enc(EncodeOptions {
-                rates: vec![bad],
-                ..Default::default()
-            }),
-            Err(Error::InvalidParameter)
-        );
+        assert!(is_invalid_parameter(enc(
+            Encoder::new().quality_layers(&[bad])
+        )));
     }
-    for n in [0, -3, 34, i32::MAX] {
-        assert_eq!(
-            enc(EncodeOptions {
-                num_resolutions: Some(n),
-                ..Default::default()
-            }),
-            Err(Error::InvalidParameter)
-        );
+    for n in [0, 34, u32::MAX] {
+        assert!(is_invalid_parameter(enc(Encoder::new().resolutions(n))));
     }
     // Too many resolutions for a 16x16 image: rejected by the codec.
-    assert!(enc(EncodeOptions {
-        num_resolutions: Some(33),
-        ..Default::default()
-    })
-    .is_err());
-    assert_eq!(
-        enc(EncodeOptions {
-            threads: usize::MAX,
-            ..Default::default()
-        }),
-        Err(Error::InvalidThreadCount)
-    );
-    assert_eq!(
-        enc(EncodeOptions {
-            format: Format::Auto,
-            ..Default::default()
-        }),
-        Err(Error::UndetectableFormat)
-    );
+    assert!(enc(Encoder::new().resolutions(33)).is_err());
+    assert!(is_invalid_parameter(
+        enc(Encoder::new().threads(usize::MAX))
+    ));
+    assert!(is_invalid_parameter(enc(
+        Encoder::new().format(Format::Auto)
+    )));
     // Empty rates = one lossless layer; several decreasing layers work.
-    assert!(enc(EncodeOptions {
-        rates: vec![],
-        ..Default::default()
-    })
-    .is_ok());
-    assert!(enc(EncodeOptions {
-        rates: vec![20.0, 10.0, 0.0],
-        ..Default::default()
-    })
-    .is_ok());
+    assert!(enc(Encoder::new().quality_layers(&[])).is_ok());
+    assert!(enc(Encoder::new().quality_layers(&[20.0, 10.0, 0.0])).is_ok());
 }
 
 #[test]
 fn invalid_encode_images_are_errors() {
-    let opts = EncodeOptions::default();
     let base = make_image(16, 16, 1, 8);
     let with = |f: &dyn Fn(&mut Image)| {
         let mut im = base.clone();
         f(&mut im);
-        Encoder::encode(&im, &opts)
+        Encoder::new().encode(&im)
     };
-    assert_eq!(
-        with(&|im| im.components[0].precision = 0),
-        Err(Error::InvalidImage)
-    );
+    let invalid = |r: Result<Vec<u8>, Error>| matches!(r, Err(Error::InvalidImage(_)));
+    assert!(invalid(with(&|im| im.components[0].precision = 0)));
     // Above 24 bits the tier-1 coder cannot represent samples losslessly.
     for prec in [25, 32] {
-        assert_eq!(
-            with(&|im| im.components[0].precision = prec),
-            Err(Error::InvalidImage)
-        );
+        assert!(invalid(with(&|im| im.components[0].precision = prec)));
     }
-    assert_eq!(
-        with(&|im| im.components[0].dx = 0),
-        Err(Error::InvalidImage)
-    );
-    assert_eq!(
-        with(&|im| im.components[0].data[3] = 256),
-        Err(Error::InvalidImage)
-    );
-    assert_eq!(
-        with(&|im| im.components[0].data[3] = -1),
-        Err(Error::InvalidImage)
-    );
-    assert_eq!(with(&|im| im.width = 17), Err(Error::InvalidImage));
-    assert_eq!(with(&|im| im.x0 = u32::MAX), Err(Error::InvalidImage));
-    assert_eq!(
-        with(&|im| im.components[0].data.truncate(10)),
-        Err(Error::DimensionMismatch)
-    );
-    assert_eq!(
-        with(&|im| im.components.clear()),
-        Err(Error::ComponentCountMismatch)
-    );
+    assert!(invalid(with(&|im| im.components[0].dx = 0)));
+    assert!(invalid(with(&|im| im.components[0].data[3] = 256)));
+    assert!(invalid(with(&|im| im.components[0].data[3] = -1)));
+    assert!(invalid(with(&|im| im.width = 17)));
+    assert!(invalid(with(&|im| im.x0 = u32::MAX)));
+    assert!(invalid(with(&|im| im.components[0].data.truncate(10))));
+    assert!(invalid(with(&|im| im.components.clear())));
     // A sub-sampled component must have exactly the sub-sampled extent.
-    assert_eq!(
-        with(&|im| {
-            im.components[0].dx = 2;
-        }),
-        Err(Error::InvalidImage)
-    );
+    assert!(invalid(with(&|im| {
+        im.components[0].dx = 2;
+    })));
     let ok = with(&|im| {
         let c = &mut im.components[0];
         c.dx = 2;
@@ -577,14 +493,14 @@ fn invalid_encode_images_are_errors() {
     });
     assert!(ok.is_ok());
 
-    assert_eq!(
+    assert!(matches!(
         Image::from_interleaved_u8(u32::MAX, u32::MAX, ColorSpace::Srgb, 4, &[]),
-        Err(Error::SizeOverflow)
-    );
-    assert_eq!(
+        Err(Error::ResourceExhausted(_))
+    ));
+    assert!(matches!(
         Image::from_interleaved_u8(1, 1, ColorSpace::Srgb, 0, &[]),
-        Err(Error::ComponentCountMismatch)
-    );
+        Err(Error::InvalidImage(_))
+    ));
 }
 
 #[test]
@@ -616,8 +532,8 @@ fn high_precision_lossless_roundtrip() {
             vec![ImageComponent::new(w, h, prec, signed, data.clone()).unwrap()],
         )
         .unwrap();
-        let bytes = Encoder::encode(&image, &EncodeOptions::default()).unwrap();
-        let decoded = Decoder::new(Format::J2k).unwrap().decode(bytes).unwrap();
+        let bytes = Encoder::new().encode(&image).unwrap();
+        let decoded = Decoder::new().decode(&bytes).unwrap();
         assert_eq!(
             decoded.components[0].data, data,
             "prec {prec} signed {signed}"
@@ -639,44 +555,30 @@ fn packed_decode_of_palette_jp2_uses_palette_channels() {
     let rgb = OutputFormat::Interleaved8 {
         channels: std::num::NonZeroUsize::new(3).unwrap(),
     };
-    let decoded = Decoder::decode_to_u8(
-        &data,
-        DecodeOptions {
-            output: rgb,
-            expected: Some(openjp2::ExpectedImage {
-                width: Some(8),
-                height: Some(4),
-                components: Some(3),
-            }),
-            ..Default::default()
-        },
-    )
-    .expect("palette JP2 packs to RGB");
+    let decoded = Decoder::new()
+        .expect(ExpectedImage {
+            width: Some(8),
+            height: Some(4),
+            components: Some(3),
+        })
+        .decode_to_u8(&data, rgb)
+        .expect("palette JP2 packs to RGB");
     let want: Vec<u8> = idx.iter().flat_map(|&k| PALETTE[k as usize]).collect();
     assert_eq!(decoded.pixels, want);
 
     let mut buf = vec![0u8; want.len()];
-    let opts = DecodeOptions {
-        output: rgb,
-        ..Default::default()
-    };
-    Decoder::decode_into_u8(&data, &opts, &mut buf).unwrap();
+    Decoder::new().decode_into_u8(&data, rgb, &mut buf).unwrap();
     assert_eq!(buf, want);
 
     // A fourth channel does not exist after palette expansion.
-    let opts = DecodeOptions {
-        output: OutputFormat::Gray8 { channel: 3 },
-        ..Default::default()
-    };
-    assert_eq!(
-        Decoder::decode_to_u8(&data, opts).map(|_| ()),
-        Err(Error::ComponentCountMismatch)
-    );
+    assert!(is_invalid_parameter(
+        Decoder::new().decode_to_u8(&data, OutputFormat::Gray8 { channel: 3 })
+    ));
 }
 
 #[test]
 fn packed_decode_rejects_huge_channel_counts() {
-    let bytes = Encoder::encode(&make_image(4, 4, 1, 8), &EncodeOptions::default()).unwrap();
+    let bytes = Encoder::new().encode(&make_image(4, 4, 1, 8)).unwrap();
     for output in [
         OutputFormat::Interleaved8 {
             channels: std::num::NonZeroUsize::new(usize::MAX).unwrap(),
@@ -688,18 +590,13 @@ fn packed_decode_rejects_huge_channel_counts() {
             alpha: AlphaMode::FromComponent(usize::MAX),
         },
     ] {
-        let opts = DecodeOptions {
+        let d = Decoder::new();
+        assert!(is_invalid_parameter(d.decode_to_u8(&bytes, output)));
+        assert!(is_invalid_parameter(d.decode_into_u8(
+            &bytes,
             output,
-            ..Default::default()
-        };
-        assert_eq!(
-            Decoder::decode_to_u8(&bytes, opts).map(|_| ()),
-            Err(Error::ComponentCountMismatch)
-        );
-        assert_eq!(
-            Decoder::decode_into_u8(&bytes, &opts, &mut []).map(|_| ()),
-            Err(Error::ComponentCountMismatch)
-        );
+            &mut []
+        )));
     }
 }
 
@@ -707,27 +604,18 @@ fn packed_decode_rejects_huge_channel_counts() {
 fn encode_with_large_image_offset() {
     // A small image far from the reference-grid origin must encode without
     // sizing buffers from the empty area before it, and round-trip.
-    let mut image = make_image(16, 8, 1, 8);
-    image.x0 = 1 << 30;
-    image.y0 = (1 << 30) + 3;
+    let image = make_image(16, 8, 1, 8).with_origin(1 << 30, (1 << 30) + 3);
     for format in [Format::J2k, Format::Jp2] {
-        let bytes = Encoder::encode(
-            &image,
-            &EncodeOptions {
-                format,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let decoded = Decoder::new(format).unwrap().decode_slice(&bytes).unwrap();
+        let bytes = Encoder::new().format(format).encode(&image).unwrap();
+        let decoded = Decoder::new().decode(&bytes).unwrap();
         assert_eq!((decoded.x0, decoded.y0), (image.x0, image.y0));
         assert_eq!(decoded.components[0].data, image.components[0].data);
     }
     // Beyond i32 coordinates the tile coder cannot work at all.
     let mut image = make_image(16, 8, 1, 8);
     image.x0 = i32::MAX as u32 - 4;
-    assert_eq!(
-        Encoder::encode(&image, &EncodeOptions::default()),
-        Err(Error::InvalidImage)
-    );
+    assert!(matches!(
+        Encoder::new().encode(&image),
+        Err(Error::InvalidImage(_))
+    ));
 }

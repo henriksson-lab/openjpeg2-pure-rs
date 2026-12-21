@@ -6,7 +6,7 @@
 //! cargo run --release --example encode out.j2k    # also write the codestream
 //! ```
 
-use openjp2::{ColorSpace, Decoder, EncodeOptions, Encoder, Format, Image, ImageComponent};
+use openjp2::{ColorSpace, Decoder, Encoder, Image, ImageComponent};
 
 fn make_gradient(w: u32, h: u32, ncomp: u32, prec: u8) -> Image {
     let max = (1u32 << prec) - 1;
@@ -44,11 +44,9 @@ fn main() {
     let image = make_gradient(w, h, ncomp, prec);
     let original: Vec<Vec<i32>> = image.components.iter().map(|c| c.data.clone()).collect();
 
-    let options = EncodeOptions {
-        use_mct: true,
-        ..EncodeOptions::default()
-    };
-    let codestream: Vec<u8> = Encoder::encode(&image, &options).expect("encode");
+    // Lossless (reversible 5/3 wavelet) with the reversible colour transform.
+    // See the `Encoder` docs for lossy, layered, tiled and JP2 output.
+    let codestream: Vec<u8> = Encoder::new().mct(true).encode(&image).expect("encode");
     println!(
         "encoded {w}x{h} {ncomp}-component image -> {} bytes",
         codestream.len()
@@ -59,11 +57,7 @@ fn main() {
         println!("wrote codestream to {path}");
     }
 
-    let format = Format::detect(&codestream).unwrap_or(Format::J2k);
-    let decoded = Decoder::new(format)
-        .expect("create decoder")
-        .decode(codestream)
-        .expect("decode");
+    let decoded = Decoder::new().decode(&codestream).expect("decode");
     assert_eq!(decoded.components.len(), ncomp as usize);
 
     let mismatches: usize = (0..ncomp as usize)

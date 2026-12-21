@@ -2,7 +2,7 @@
 // Parallel-array index loops (orig vs decoded) read clearest as range loops here.
 #![allow(clippy::needless_range_loop)]
 
-use openjp2::{ColorSpace, Decoder, EncodeOptions, Encoder, Format, Image, ImageComponent};
+use openjp2::{ColorSpace, Decoder, Encoder, Format, Image, ImageComponent};
 
 fn pattern(x: u32, y: u32, c: u32, prec: u32) -> i32 {
     let m = 1u32 << prec;
@@ -34,25 +34,23 @@ fn originals(image: &Image) -> Vec<Vec<i32>> {
 }
 
 fn encode(image: &Image, irreversible: bool, use_mct: bool) -> Vec<u8> {
-    let options = EncodeOptions {
-        irreversible,
-        use_mct,
-        ..EncodeOptions::default()
-    };
-    Encoder::encode(image, &options).expect("encode")
+    Encoder::new()
+        .irreversible(irreversible)
+        .mct(use_mct)
+        .encode(image)
+        .expect("encode")
 }
 
 fn encode_rate(image: &Image, rates: &[f32]) -> Vec<u8> {
-    let options = EncodeOptions {
-        irreversible: true,
-        rates: rates.to_vec(),
-        ..EncodeOptions::default()
-    };
-    Encoder::encode(image, &options).expect("encode")
+    Encoder::new()
+        .irreversible(true)
+        .quality_layers(rates)
+        .encode(image)
+        .expect("encode")
 }
 
 fn decode(bytes: Vec<u8>) -> Image {
-    Decoder::new(Format::J2k).unwrap().decode(bytes).unwrap()
+    Decoder::new().format(Format::J2k).decode(&bytes).unwrap()
 }
 
 fn roundtrip_lossless(w: u32, h: u32, ncomp: u32, prec: u32, use_mct: bool) {

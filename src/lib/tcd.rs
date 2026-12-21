@@ -3735,9 +3735,9 @@ mod hardening_tests {
         openjpeg::opj_encode(&mut codec, &mut stream).expect("tile-part encode");
         openjpeg::opj_end_compress(&mut codec, &mut stream).unwrap();
         let data = stream.into_inner();
-        let decoded = crate::Decoder::new(crate::Format::J2k)
-            .unwrap()
-            .decode_slice(&data)
+        let decoded = crate::Decoder::new()
+            .format(crate::Format::J2k)
+            .decode(&data)
             .expect("decode tile-part stream");
         assert_eq!(decoded.components[0].data, expected);
     }

@@ -1,3 +1,23 @@
+//! Pure Rust JPEG 2000 / HTJ2K decoder and encoder, translated from OpenJPEG.
+//!
+//! The public API is small: a [`Decoder`] and an [`Encoder`] builder working
+//! on in-memory byte slices, the component-plane [`Image`] they exchange, the
+//! header summary [`ImageInfo`], packed 8-bit output via
+//! [`Decoder::decode_to_u8`], and one [`Error`] type. Every function returns
+//! an error instead of panicking on malformed input.
+//!
+//! ```
+//! use openjp2::{ColorSpace, Decoder, Encoder, Image};
+//!
+//! # fn main() -> Result<(), openjp2::Error> {
+//! let pixels = vec![128u8; 16 * 16];
+//! let image = Image::from_interleaved_u8(16, 16, ColorSpace::Greyscale, 1, &pixels)?;
+//! let codestream = Encoder::new().encode(&image)?;
+//! let decoded = Decoder::new().threads(2).decode(&codestream)?;
+//! assert_eq!(decoded.components, image.components);
+//! # Ok(())
+//! # }
+//! ```
 #![deny(unsafe_op_in_unsafe_fn)]
 #![allow(
     dead_code,
@@ -33,12 +53,14 @@
 
 #[path = "lib/api.rs"]
 mod api;
+#[path = "lib/error.rs"]
+mod error;
 
 pub use api::convert;
 pub use api::{
-    AlphaMode, ColorSpace, ComponentInfo, DecodeOptions, DecodedImage, DecodedImageInfo, Decoder,
-    EncodeOptions, Encoder, Error, ExpectedImage, Format, Image, ImageComponent, ImageInfo,
-    OutputFormat, Upsampling,
+    AlphaMode, ChannelType, ColorSpace, ComponentInfo, DecodedImage, DecodedImageInfo, Decoder,
+    Encoder, Error, ExpectedImage, Format, Image, ImageComponent, ImageInfo, OutputFormat,
+    Progression, Result, TileGrid, Upsampling,
 };
 
 #[cfg(feature = "internal-benches")]

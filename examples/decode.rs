@@ -42,23 +42,38 @@ fn main() {
         eprintln!("note: unrecognized signature, assuming a raw J2K codestream");
         Format::J2k
     });
+    let decoder = Decoder::new().format(format);
 
-    // Decode. Add `.with_threads(n)` before `.decode(...)` to decode in parallel.
-    let image = Decoder::new(format)
-        .expect("create decoder")
-        .decode(bytes)
-        .expect("decode");
+    // Header-only properties.
+    let info = decoder.inspect(&bytes).expect("read header");
+    println!(
+        "{} resolution level(s), {} quality layer(s), {}x{} tile(s){}",
+        info.num_resolutions,
+        info.num_layers,
+        info.tiles.columns,
+        info.tiles.rows,
+        if info.icc_profile.is_some() {
+            ", ICC profile"
+        } else {
+            ""
+        }
+    );
+
+    // Decode. Chain e.g. `.threads(4)`, `.reduce(1)` or `.region(x, y, w, h)`
+    // onto the decoder for parallel, reduced-resolution or partial decoding.
+    let image = decoder.decode(&bytes).expect("decode");
 
     let (w, h, n) = (image.width, image.height, image.components.len());
     println!("decoded {w}x{h}, {n} component(s) [{format:?}]");
     for c in 0..n {
         let comp = &image.components[c];
         println!(
-            "  component {c}: {}x{}, {}-bit, {}",
+            "  component {c}: {}x{}, {}-bit, {}, {:?}",
             comp.width,
             comp.height,
             comp.precision,
-            if comp.signed { "signed" } else { "unsigned" }
+            if comp.signed { "signed" } else { "unsigned" },
+            comp.channel_type
         );
     }
 

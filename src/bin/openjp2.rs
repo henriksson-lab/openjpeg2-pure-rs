@@ -130,7 +130,7 @@ fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn decode(input_path: &Path, output_path: Option<&Path>, threads: i32) -> Result<(), String> {
+fn decode(input_path: &Path, output_path: Option<&Path>, threads: usize) -> Result<(), String> {
     let data = fs::read(input_path)
         .map_err(|err| format!("failed to read {}: {err}", input_path.display()))?;
     let format = detect_format(input_path, &data)?;
@@ -140,10 +140,10 @@ fn decode(input_path: &Path, output_path: Option<&Path>, threads: i32) -> Result
         CodecFormat::J2k => openjp2::Format::J2k,
         CodecFormat::Jp2 => openjp2::Format::Jp2,
     };
-    let image = openjp2::Decoder::new(api_format)
-        .map_err(|err| err.to_string())?
-        .with_threads(threads)
-        .decode(data)
+    let image = openjp2::Decoder::new()
+        .format(api_format)
+        .threads(threads)
+        .decode(&data)
         .map_err(|err| format!("decode failed: {err}"))?;
 
     if let Some(output_path) = output_path {
@@ -169,7 +169,7 @@ fn usage() -> ! {
     std::process::exit(2);
 }
 
-fn parse_threads(args: &[String]) -> Result<i32, String> {
+fn parse_threads(args: &[String]) -> Result<usize, String> {
     let mut threads = 0;
     let mut i = 0;
     while i < args.len() {

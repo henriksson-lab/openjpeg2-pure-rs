@@ -11167,7 +11167,7 @@ mod hardening_tests {
     //! Small regression tests for malformed-input and bad-parameter handling.
     //! Inputs are tiny so the module also runs quickly under Miri.
     use super::*;
-    use crate::{ColorSpace, Decoder, EncodeOptions, Encoder, Format, Image, ImageComponent};
+    use crate::{ColorSpace, Decoder, Encoder, Format, Image, ImageComponent};
 
     fn gray_image(w: u32, h: u32) -> Image {
         let data = (0..w * h).map(|i| ((i * 37) % 256) as i32).collect();
@@ -11176,15 +11176,14 @@ mod hardening_tests {
     }
 
     fn small_codestream() -> Vec<u8> {
-        let options = EncodeOptions {
-            num_resolutions: Some(2),
-            ..EncodeOptions::default()
-        };
-        Encoder::encode(&gray_image(8, 8), &options).unwrap()
+        Encoder::new()
+            .resolutions(2)
+            .encode(&gray_image(8, 8))
+            .unwrap()
     }
 
-    fn decode(data: &[u8]) -> Result<Image, openjpeg::OpenJpegError> {
-        Decoder::new(Format::J2k).unwrap().decode_slice(data)
+    fn decode(data: &[u8]) -> Result<Image, crate::Error> {
+        Decoder::new().format(Format::J2k).decode(data)
     }
 
     /// Byte offset of the first occurrence of a 2-byte marker.
