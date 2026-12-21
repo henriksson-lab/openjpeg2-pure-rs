@@ -5057,7 +5057,8 @@ pub fn opj_j2k_set_cinema_parameters(
     let Some(first_comp) = comps.first() else {
         return;
     };
-    parameters.tcp_rates[0] = opj_j2k_profile_rate(image.numcomps, first_comp, parameters.max_cs_size);
+    parameters.tcp_rates[0] =
+        opj_j2k_profile_rate(image.numcomps, first_comp, parameters.max_cs_size);
 }
 
 /// Rate implied by a codestream size limit, as C computes it for the cinema
