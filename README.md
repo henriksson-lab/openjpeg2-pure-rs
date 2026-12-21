@@ -151,6 +151,29 @@ Deliberate differences:
   are clamped instead of reading out of bounds.
 - **Encoder parameter validation**: invalid images and options (e.g. precision outside 1..=24, more than
   100 rates, out-of-range resolution counts) return an error up front.
+- **Colour transform with mixed precision**: `Encoder::mct(true)` requires the first three components to
+  share geometry and precision (upstream silently produces a lossy "lossless" stream).
+- **JP2 headers for mixed signed/unsigned components**: a per-component bit-depth (`bpcc`) box is
+  written whenever signedness differs; upstream only checks the bit depth and labels every component
+  unsigned.
+- **Signed palette entries** (`pclr`) are sign-extended; upstream copies the raw bits (e.g. `0xFF`
+  decodes as 255 instead of -1).
+- **Tiled encoding with an image origin that is not a multiple of a component's sub-sampling** works;
+  upstream computes the component row width one too small and reads out of bounds.
+- **Tile-parts with LRCP/RLCP progression** iterate only the precincts each resolution has; upstream
+  either fails the encode or writes stray packets that make the tile undecodable, so output differs
+  in those cases.
+- **1-pixel-wide tiles at odd positions** are encoded correctly; upstream's encoder gets them wrong, so
+  output differs there.
+- **Codestream limits**: more than 255 (or zero) tile-parts per tile is an encode error (upstream writes
+  wrapped `TPsot`/`TNsot`), and a SIZ marker with more than 2^22 tiles × components is rejected
+  (upstream would allocate gigabytes of tile parameters).
+- **Internal encoder call order** is enforced (start → encode → end); upstream's behaviour on misuse is
+  undefined. Not reachable through the public API.
+- **Floating-point reference**: irreversible (9/7, ICT) arithmetic follows OpenJPEG's Release build,
+  which is compiled with `-ffast-math` and evaluates some expressions in a different order than the C
+  source. A C build without `-ffast-math` can differ from both in the last bit, and hence in rate
+  allocation choices.
 
 ## Benchmarks
 
