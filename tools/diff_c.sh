@@ -9,7 +9,8 @@
 #
 # Usage:
 #   tools/diff_c.sh run [OUT_DIR] [SEED] [SECONDS]   # campaign; findings in OUT_DIR/finding_*
-#   tools/diff_c.sh conf FILE...                     # decode existing files only
+#   tools/diff_c.sh conf FILE...                     # decode existing files only (HTJ2K region
+#                                                    # decodes differ by design: C returns flat grey)
 #   tools/diff_c.sh build                            # just build the helpers
 #   tools/diff_c.sh mini SPEC SAMPLES KIND           # minimize (KIND: encfail|cfail|encbytes|rselfdec)
 #
@@ -52,6 +53,8 @@ edition = "2021"
 [lib]
 name = "openjp2"
 path = "src/lib.rs"
+[features]
+internal-benches = []
 TOML
   cat > "$WORK/rdump/Cargo.toml" <<TOML
 [package]
