@@ -1,13 +1,14 @@
-//! Encode an arbitrary small image with arbitrary EncodeOptions, then decode
+//! Encode an arbitrary small image with arbitrary Encoder settings, then decode
 //! the result. For the "plain lossless" subset (reversible, single rate 0,
 //! no subsampling, origin 0, in-range samples) the round-trip must be exact.
 use arbitrary::Unstructured;
-use openjp2::{ColorSpace, EncodeOptions, Encoder, Format, Image, ImageComponent};
+use openjp2::{ColorSpace, Encoder, Format, Image, ImageComponent};
 
 #[derive(Debug)]
 struct Case {
     image: Image,
-    opts: EncodeOptions,
+    encoder: Encoder,
+    format: Format,
     plain_lossless: bool,
 }
 
@@ -92,17 +93,15 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
             };
             data.push(v as i32);
         }
-        comps.push(ImageComponent {
-            width: cw,
-            height: ch,
-            dx,
-            dy,
-            precision: prec,
-            signed,
-            data,
-        });
+        let Ok(comp) = ImageComponent::new(cw, ch, prec, signed, data) else {
+            return Err(arbitrary::Error::IncorrectFormat);
+        };
+        comps.push(comp.with_subsampling(dx, dy));
     }
-    let image = Image { width, height, x0, y0, color_space, components: comps };
+    let Ok(image) = Image::new(width, height, color_space, comps) else {
+        return Err(arbitrary::Error::IncorrectFormat);
+    };
+    let image = image.with_origin(x0, y0);
 
     let format = *u.choose(&[Format::J2k, Format::J2k, Format::Jp2, Format::Auto])?;
     let threads = if u.ratio(1, 4)? { 4 } else { 0 };
@@ -128,18 +127,26 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
     } else {
         None
     };
-    let opts = EncodeOptions { format, threads, irreversible, use_mct, rates, num_resolutions };
-    Ok(Case { image, opts, plain_lossless: plain && format != Format::Auto })
+    let mut encoder = Encoder::new()
+        .format(format)
+        .threads(threads)
+        .irreversible(irreversible)
+        .mct(use_mct)
+        .quality_layers(&rates);
+    if let Some(n) = num_resolutions {
+        // Negative values wrap to huge counts, which must be rejected too.
+        encoder = encoder.resolutions(n as u32);
+    }
+    Ok(Case { image, encoder, format, plain_lossless: plain && format != Format::Auto })
 }
 
 pub fn run(bytes: &[u8]) {
     let mut u = Unstructured::new(bytes);
     let Ok(case) = gen(&mut u) else { return };
-    let Ok(encoded) = Encoder::encode(&case.image, &case.opts) else {
+    let Ok(encoded) = case.encoder.encode(&case.image) else {
         return;
     };
-    let fmt = case.opts.format;
-    let dec = openjp2::Decoder::new(fmt).and_then(|mut d| d.decode_slice(&encoded));
+    let dec = openjp2::Decoder::new().format(case.format).decode(&encoded);
     if !case.plain_lossless {
         return;
     }
@@ -173,7 +180,7 @@ pub fn describe(bytes: &[u8]) -> String {
                 .collect();
             format!(
                 "image {}x{} @({},{}) {:?}\n  comps: {:#?}\n  opts: {:?}\n  plain_lossless: {}",
-                c.image.width, c.image.height, c.image.x0, c.image.y0, c.image.color_space, comps, c.opts, c.plain_lossless
+                c.image.width, c.image.height, c.image.x0, c.image.y0, c.image.color_space, comps, c.encoder, c.plain_lossless
             )
         }
         Err(e) => format!("gen error {e:?}"),

@@ -1,6 +1,6 @@
 //! Generate small seed codestreams with the crate's own encoder.
 //! Usage: cargo run --release -- <outdir>
-use openjp2::{ColorSpace, EncodeOptions, Encoder, Format, Image, ImageComponent};
+use openjp2::{ColorSpace, Encoder, Format, Image, ImageComponent};
 
 fn main() {
     let out = std::env::args().nth(1).expect("outdir");
@@ -26,20 +26,19 @@ fn main() {
                                         let data = (0..cw * ch)
                                             .map(|i| ((i as i64 * 37 + c as i64 * 11) % (max + 1) - off) as i32)
                                             .collect();
-                                        ImageComponent { width: cw, height: ch, dx, dy, precision: prec, signed, data }
+                                        ImageComponent::new(cw, ch, prec, signed, data)
+                                            .unwrap()
+                                            .with_subsampling(dx, dy)
                                     })
                                     .collect();
                                 let cs = if ncomp == 1 { ColorSpace::Greyscale } else { ColorSpace::Srgb };
-                                let img = Image { width: w, height: h, x0: 0, y0: 0, color_space: cs, components: comps };
-                                let opts = EncodeOptions {
-                                    format: fmt,
-                                    threads: 0,
-                                    irreversible: irr,
-                                    use_mct: ncomp >= 3 && !sub,
-                                    rates: rates.clone(),
-                                    num_resolutions: None,
-                                };
-                                if let Ok(bytes) = Encoder::encode(&img, &opts) {
+                                let img = Image::new(w, h, cs, comps).unwrap();
+                                let encoder = Encoder::new()
+                                    .format(fmt)
+                                    .irreversible(irr)
+                                    .mct(ncomp >= 3 && !sub)
+                                    .quality_layers(rates);
+                                if let Ok(bytes) = encoder.encode(&img) {
                                     let ext = if fmt == Format::Jp2 { "jp2" } else { "j2k" };
                                     std::fs::write(format!("{out}/gen_{n:04}.{ext}"), bytes).unwrap();
                                 }
