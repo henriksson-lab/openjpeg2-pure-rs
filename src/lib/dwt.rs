@@ -4874,7 +4874,7 @@ mod simd_guard_tests {
     fn check_h_cas0(kernel: HKernel, name: &str) {
         let mut rng = Rng(0x0DD_BA11 ^ name.len() as u64);
         for len in lens().filter(|&l| l > 1) {
-            let sn = (len + 1) / 2;
+            let sn = len.div_ceil(2);
             for _ in 0..4 {
                 let (pt, pd) = (rng.range(0, 3), rng.range(0, 3));
                 let tile0 = guarded_i32(&mut rng, pd, len);
@@ -4924,7 +4924,7 @@ mod simd_guard_tests {
         let mut rng = Rng(0xD15_9A7C);
         for len in lens() {
             for cas in 0..2 {
-                let sn = if cas == 0 { (len + 1) / 2 } else { len / 2 };
+                let sn = if cas == 0 { len.div_ceil(2) } else { len / 2 };
                 let pd = rng.range(0, 3);
                 let tile0 = guarded_i32(&mut rng, pd, len);
                 let mut ta = tile0.clone();
@@ -4964,7 +4964,7 @@ mod simd_guard_tests {
         let mut rng = Rng(0x5EE2_C015);
         for cas in 0..2usize {
             for len in lens().filter(|&l| l > 1 + cas) {
-                let sn = if cas == 0 { (len + 1) / 2 } else { len / 2 };
+                let sn = if cas == 0 { len.div_ceil(2) } else { len / 2 };
                 for _ in 0..3 {
                     let stride = PARALLEL_COLS_53 + rng.range(0, 9);
                     let (pd, pt) = (rng.range(0, 3), rng.range(0, 3));
@@ -5074,7 +5074,7 @@ mod simd_guard_tests {
         // exactly `len` V8s.
         for len in 2..=67usize {
             for cas in 0..2usize {
-                let sn = if cas == 0 { (len + 1) / 2 } else { len / 2 };
+                let sn = if cas == 0 { len.div_ceil(2) } else { len / 2 };
                 let dn = len - sn;
                 let (a, b) = if cas == 0 { (0usize, 1usize) } else { (1, 0) };
                 let calls = [
