@@ -19,7 +19,10 @@ Pure Rust translation of OpenJPEG `libopenjp2` for JPEG 2000 / HTJ2K.
 
 Most users should probably first see if the existing original code works for them, unless they have
 reason otherwise. The original source may have newer features and it has had more love in terms of
-fixing bugs. In fact, we aim to replicate (logical) bugs if they are present, for the sake of reproducibility!
+fixing bugs. For valid input we aim for byte-exact output with the original, for the sake of reproducibility.
+For this crate, upstream is thinly maintained, so we treat it as the reference only for sensible
+scenarios: malformed input gets a clean error rather than replicating crashes, and clear upstream bugs
+are fixed and listed under [Known differences from OpenJPEG](#known-differences-from-openjpeg).
 (but then we might have added a few more bugs in the process)
 
 There are however cases when you might prefer this Rust version. We generally agree with
@@ -66,8 +69,8 @@ But:
 * **If you are the author of the original code and wish to move to Rust, you can obtain ownership of
   this repository and crate**. Until then, our commitment is to offer an as-faithful-as-possible
   translation of a snapshot of your code. If we find serious bugs, we will report them to you.
-  Otherwise we will just replicate them, to ensure comparability across studies that claim to use
-  package XYZ v.666. Think of this like a fancy Ubuntu .deb-package of your software - that is how we
+  Logical bugs that affect valid input are otherwise replicated, to ensure comparability across studies
+  that claim to use package XYZ v.666 (for this crate, see the exceptions listed below). Think of this like a fancy Ubuntu .deb-package of your software - that is how we
   treat it
 
 This blurb might be out of date. Go to
@@ -170,6 +173,31 @@ bash tools/parity_check.sh
 ```
 
 The decoder is byte-exact against the C reference on the checked fixture set, except for a known +/-1 rounding difference on some 9/7 lossy images caused by floating-point operation ordering.
+
+## Known differences from OpenJPEG
+
+Output on valid, conformant codestreams is intended to be byte-exact with OpenJPEG (see Validation).
+Deliberate differences:
+
+- **Malformed or hostile input** returns an error instead of reproducing upstream crashes, heap
+  overflows, out-of-bounds reads, infinite loops or header-driven multi-gigabyte allocations. Where
+  upstream merely warns and continues (e.g. a corrupt code-block is zeroed), that tolerance is kept.
+- **HTJ2K region decoding** (`Decoder::decode_region*`) returns the decoded samples; upstream returns
+  a flat (all mid-grey) region for HT code-blocks.
+- **MQ encoder output buffer**: tiny code-blocks with many terminated passes (e.g. `TERMALL`) no longer
+  overflow the code-block buffer (upstream issue #1283); the buffer grows instead.
+- **Custom multi-component transforms** (MCT/MCC markers) require every affected component to hold
+  enough samples; upstream checks only the first three and can overflow the heap.
+- **Matrix inversion** for custom MCT treats a zero or NaN final pivot as singular instead of producing
+  an inf/NaN matrix.
+- **Precinct indices** outside the precinct grid in RPCL/PCRL/CPRL progressions are skipped instead of
+  being accessed out of bounds.
+- **Packet headers** with a zero pass count, or more than 8192 segments in one code-block, are rejected
+  (upstream loops forever allocating segments).
+- **User-supplied fixed-quality layer matrices** (`cp_matrice`) that decrease from one layer to the next
+  are clamped instead of reading out of bounds.
+- **Encoder parameter validation**: invalid images and options (e.g. precision outside 1..=24, more than
+  100 rates, out-of-range resolution counts) return an error up front.
 
 ## Benchmarks
 
