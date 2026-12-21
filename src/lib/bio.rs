@@ -127,7 +127,9 @@ impl<'a> Bio<'a> {
             let chunk = remaining.min(self.ct);
             let shift = remaining - chunk;
             let mask = (1u32 << chunk) - 1;
-            let bits = (v >> shift) & mask;
+            // `n` is at most 32 for every caller; `checked_shr` keeps an
+            // out-of-contract `n > 32` from panicking (bits above 32 are 0).
+            let bits = v.checked_shr(shift).unwrap_or(0) & mask;
             self.ct -= chunk;
             self.buf |= bits << self.ct;
             remaining -= chunk;

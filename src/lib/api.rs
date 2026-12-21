@@ -99,6 +99,36 @@ impl Format {
 /// ergonomic use alongside [`Decoder`] / [`Encoder`].
 pub use openjpeg::OpenJpegError as Error;
 
+/// Image width/height (`x1 - x0`, `y1 - y0`) of a codec image, rejecting an
+/// inverted area instead of underflowing.
+fn image_dims(image: &opj_image) -> Result<(u32, u32), Error> {
+    match (
+        image.x1.checked_sub(image.x0),
+        image.y1.checked_sub(image.y0),
+    ) {
+        (Some(w), Some(h)) => Ok((w, h)),
+        _ => Err(Error::DimensionMismatch),
+    }
+}
+
+/// `width * height * channels` as a byte count, or `SizeOverflow`.
+fn packed_len(width: u32, height: u32, channels: usize) -> Result<usize, Error> {
+    (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(channels))
+        .ok_or(Error::SizeOverflow)
+}
+
+/// Maximum number of components allowed by the JPEG 2000 SIZ marker.
+const MAX_COMPONENTS: usize = 16384;
+/// Highest component precision accepted by the encoder facade. The tier-1
+/// coder keeps samples in 32-bit integers with 6 fractional bits plus the
+/// wavelet gain, so above 24 bits the encode silently loses data (and can
+/// overflow `i32` in the DWT), exactly as in the C reference.
+const MAX_ENCODE_PRECISION: u8 = 24;
+/// Maximum number of quality layers (`opj_cparameters::tcp_rates` capacity).
+const MAX_LAYERS: usize = 100;
+
 // ---------------------------------------------------------------------------
 // High-level packed-u8 decode API (see DECODE_API_PLAN.md).
 //
@@ -166,10 +196,11 @@ pub struct ImageInfo {
 }
 
 impl ImageInfo {
-    fn from_image(image: &opj_image) -> Self {
-        ImageInfo {
-            width: image.x1 - image.x0,
-            height: image.y1 - image.y0,
+    fn from_image(image: &opj_image) -> Result<Self, Error> {
+        let (width, height) = image_dims(image)?;
+        Ok(ImageInfo {
+            width,
+            height,
             x0: image.x0,
             y0: image.y0,
             numcomps: image.numcomps as u16,
@@ -186,7 +217,7 @@ impl ImageInfo {
                     signed: c.sgnd != 0,
                 })
                 .collect(),
-        }
+        })
     }
 }
 
@@ -210,7 +241,7 @@ impl ImageComponent {
         signed: bool,
         data: Vec<i32>,
     ) -> Result<Self, Error> {
-        if data.len() != width as usize * height as usize {
+        if data.len() != packed_len(width, height, 1)? {
             return Err(Error::DimensionMismatch);
         }
         Ok(ImageComponent {
@@ -263,7 +294,10 @@ impl Image {
         channels: usize,
         pixels: &[u8],
     ) -> Result<Self, Error> {
-        if channels == 0 || pixels.len() != width as usize * height as usize * channels {
+        if channels == 0 || channels > MAX_COMPONENTS {
+            return Err(Error::ComponentCountMismatch);
+        }
+        if pixels.len() != packed_len(width, height, channels)? {
             return Err(Error::DimensionMismatch);
         }
         let mut components = Vec::with_capacity(channels);
@@ -278,8 +312,8 @@ impl Image {
     }
 
     fn from_opj(image: opj_image) -> Self {
-        let width = image.x1 - image.x0;
-        let height = image.y1 - image.y0;
+        let width = image.x1.saturating_sub(image.x0);
+        let height = image.y1.saturating_sub(image.y0);
         let components = image
             .comps_storage
             .into_iter()
@@ -304,7 +338,56 @@ impl Image {
         }
     }
 
+    /// Check that the image is something the encoder can consume safely:
+    /// the tile/codeblock machinery indexes component planes using geometry
+    /// derived from the image grid, so every component's `width`/`height`
+    /// must be exactly the sub-sampled extent of the image area, and every
+    /// sample must fit the declared precision.
+    fn validate_for_encode(&self) -> Result<(), Error> {
+        if self.components.is_empty() || self.components.len() > MAX_COMPONENTS {
+            return Err(Error::ComponentCountMismatch);
+        }
+        if self.width == 0 || self.height == 0 {
+            return Err(Error::InvalidImage);
+        }
+        let x1 = self.x0.checked_add(self.width).ok_or(Error::InvalidImage)?;
+        let y1 = self
+            .y0
+            .checked_add(self.height)
+            .ok_or(Error::InvalidImage)?;
+        for c in &self.components {
+            if c.dx == 0 || c.dx > 255 || c.dy == 0 || c.dy > 255 {
+                return Err(Error::InvalidImage);
+            }
+            if c.precision == 0 || c.precision > MAX_ENCODE_PRECISION {
+                return Err(Error::InvalidImage);
+            }
+            let expect_w = x1.div_ceil(c.dx) - self.x0.div_ceil(c.dx);
+            let expect_h = y1.div_ceil(c.dy) - self.y0.div_ceil(c.dy);
+            if c.width != expect_w || c.height != expect_h {
+                return Err(Error::InvalidImage);
+            }
+            if c.data.len() != packed_len(c.width, c.height, 1)? {
+                return Err(Error::DimensionMismatch);
+            }
+            let prec = u32::from(c.precision);
+            let (lo, hi) = if c.signed {
+                (-(1i64 << (prec - 1)), (1i64 << (prec - 1)) - 1)
+            } else {
+                (0, (1i64 << prec) - 1)
+            };
+            if c.data
+                .iter()
+                .any(|&v| i64::from(v) < lo || i64::from(v) > hi)
+            {
+                return Err(Error::InvalidImage);
+            }
+        }
+        Ok(())
+    }
+
     fn to_opj(&self) -> Result<Box<opj_image>, Error> {
+        self.validate_for_encode()?;
         let parms: Vec<openjpeg::opj_image_comptparm> = self
             .components
             .iter()
@@ -332,12 +415,10 @@ impl Image {
             image_mod::opj_image_create(&parms, clrspc).map_err(|_| Error::DimensionMismatch)?;
         image.x0 = self.x0;
         image.y0 = self.y0;
+        // Overflow-checked in `validate_for_encode`.
         image.x1 = self.x0 + self.width;
         image.y1 = self.y0 + self.height;
         for (dst, src) in image.comps_storage.iter_mut().zip(&self.components) {
-            if src.data.len() != src.width as usize * src.height as usize {
-                return Err(Error::DimensionMismatch);
-            }
             dst.data_storage = src.data.clone();
         }
         Ok(image)
@@ -454,7 +535,7 @@ pub struct DecodedImageInfo {
 /// println!("{}x{}, {} comps", image.width, image.height, image.components.len());
 /// ```
 pub struct Decoder {
-    codec: Box<opj_codec_private>,
+    format: openjpeg::CodecFormat,
     num_threads: i32,
 }
 
@@ -469,14 +550,25 @@ impl Decoder {
             Format::J2k => openjpeg::CodecFormat::J2k,
             Format::Jp2 => openjpeg::CodecFormat::Jp2,
         };
+        // Fail early if the codec cannot be built at all.
+        openjpeg::opj_create_decompress(codec_format)?;
         Ok(Decoder {
-            codec: openjpeg::opj_create_decompress(codec_format)?,
+            format: codec_format,
             num_threads: 0,
         })
     }
 
+    /// A fresh codec for one decode call. The underlying OpenJPEG codec state
+    /// machine is single-use (JP2 box state, tile bookkeeping, decode area,
+    /// reduce factor all persist), so reusing it across calls could mix state
+    /// from a previous, possibly malformed, codestream into the next decode.
+    fn fresh_codec(&self) -> Result<Box<opj_codec_private>, Error> {
+        openjpeg::opj_create_decompress(self.format)
+    }
+
     /// Request `n` worker threads for decoding (0 = single-threaded, the
-    /// default). Applied once decoding starts. Chainable.
+    /// default). Applied once decoding starts; a negative count makes the
+    /// decode fail with [`Error::InvalidThreadCount`]. Chainable.
     pub fn with_threads(mut self, n: i32) -> Self {
         self.num_threads = n;
         self
@@ -497,29 +589,35 @@ impl Decoder {
     /// Image bounds and origin are expressed on the reduced reference grid.
     /// The codestream must contain at least `reduce + 1` resolutions.
     pub fn decode_reduced_slice(&mut self, data: &[u8], reduce: u32) -> Result<Image, Error> {
-        let scale = 1u32.checked_shl(reduce).ok_or(Error::DimensionMismatch)?;
+        // JPEG 2000 allows at most 33 resolution levels (reduce <= 32).
+        if reduce > 32 {
+            return Err(Error::InvalidParameter);
+        }
+        let scale = 1u64 << reduce;
+        let mut codec = self.fresh_codec()?;
         let mut parameters = openjpeg::opj_dparameters::default();
         openjpeg::opj_set_default_decoder_parameters(&mut parameters);
         parameters.cp_reduce = reduce;
-        openjpeg::opj_setup_decoder(&mut self.codec, &parameters)?;
+        openjpeg::opj_setup_decoder(&mut codec, &parameters)?;
         if self.num_threads != 0 {
-            openjpeg::opj_codec_set_threads(&mut self.codec, self.num_threads)?;
+            openjpeg::opj_codec_set_threads(&mut codec, self.num_threads)?;
         }
 
         let mut stream = ReadOnlyCursor::new(data);
         let mut image =
-            openjpeg::opj_read_header(&mut stream, &mut self.codec)?.ok_or(Error::NoImage)?;
+            openjpeg::opj_read_header(&mut stream, &mut codec)?.ok_or(Error::NoImage)?;
         if reduce != 0 {
             // Recompute component bounds from both endpoints. Rounding just
             // the span adds a spurious row or column for shifted origins.
-            openjpeg::opj_set_decode_area(&mut self.codec, &mut image, 0, 0, 0, 0)?;
+            openjpeg::opj_set_decode_area(&mut codec, &mut image, 0, 0, 0, 0)?;
         }
-        openjpeg::opj_decode(&mut self.codec, &mut stream, &mut image)?;
-        openjpeg::opj_end_decompress(&mut self.codec, &mut stream)?;
-        image.x0 = image.x0.div_ceil(scale);
-        image.y0 = image.y0.div_ceil(scale);
-        image.x1 = image.x1.div_ceil(scale);
-        image.y1 = image.y1.div_ceil(scale);
+        openjpeg::opj_decode(&mut codec, &mut stream, &mut image)?;
+        openjpeg::opj_end_decompress(&mut codec, &mut stream)?;
+        let reduce_coord = |v: u32| u64::from(v).div_ceil(scale) as u32;
+        image.x0 = reduce_coord(image.x0);
+        image.y0 = reduce_coord(image.y0);
+        image.x1 = reduce_coord(image.x1);
+        image.y1 = reduce_coord(image.y1);
         Ok(Image::from_opj(*image))
     }
 
@@ -567,31 +665,32 @@ impl Decoder {
             return Err(Error::DimensionMismatch);
         }
 
+        let mut codec = self.fresh_codec()?;
         let mut parameters = openjpeg::opj_dparameters::default();
         openjpeg::opj_set_default_decoder_parameters(&mut parameters);
-        openjpeg::opj_setup_decoder(&mut self.codec, &parameters)?;
+        openjpeg::opj_setup_decoder(&mut codec, &parameters)?;
         if self.num_threads != 0 {
-            openjpeg::opj_codec_set_threads(&mut self.codec, self.num_threads)?;
+            openjpeg::opj_codec_set_threads(&mut codec, self.num_threads)?;
         }
 
         let mut stream = ReadOnlyCursor::new(data);
         let mut image =
-            openjpeg::opj_read_header(&mut stream, &mut self.codec)?.ok_or(Error::NoImage)?;
+            openjpeg::opj_read_header(&mut stream, &mut codec)?.ok_or(Error::NoImage)?;
         let image_end_x = image.x1;
         let image_end_y = image.y1;
         if x < image.x0 || y < image.y0 || end_x > image_end_x || end_y > image_end_y {
             return Err(Error::DimensionMismatch);
         }
         openjpeg::opj_set_decode_area(
-            &mut self.codec,
+            &mut codec,
             &mut image,
             x.try_into().map_err(|_| Error::DimensionMismatch)?,
             y.try_into().map_err(|_| Error::DimensionMismatch)?,
             end_x.try_into().map_err(|_| Error::DimensionMismatch)?,
             end_y.try_into().map_err(|_| Error::DimensionMismatch)?,
         )?;
-        openjpeg::opj_decode(&mut self.codec, &mut stream, &mut image)?;
-        openjpeg::opj_end_decompress(&mut self.codec, &mut stream)?;
+        openjpeg::opj_decode(&mut codec, &mut stream, &mut image)?;
+        openjpeg::opj_end_decompress(&mut codec, &mut stream)?;
         Ok(Image::from_opj(*image))
     }
 
@@ -601,7 +700,7 @@ impl Decoder {
     /// without decoding pixel data.
     pub fn inspect(data: &[u8], format: Format) -> Result<ImageInfo, Error> {
         let (_codec, _stream, image) = Self::open(data, format, 0)?;
-        Ok(ImageInfo::from_image(&image))
+        ImageInfo::from_image(&image)
     }
 
     /// Decode, upsample, and pack into a freshly-allocated buffer.
@@ -610,10 +709,8 @@ impl Decoder {
         validate_expected(&image, options.expected.as_ref())?;
         validate_packing(&image, &options.output)?;
 
-        let width = image.x1 - image.x0;
-        let height = image.y1 - image.y0;
-        let channels = options.output.channels();
-        let len = width as usize * height as usize * channels;
+        let (width, height) = image_dims(&image)?;
+        let len = packed_len(width, height, options.output.channels())?;
 
         openjpeg::opj_decode(&mut codec, &mut stream, &mut image)?;
         openjpeg::opj_end_decompress(&mut codec, &mut stream)?;
@@ -641,10 +738,8 @@ impl Decoder {
         validate_expected(&image, options.expected.as_ref())?;
         validate_packing(&image, &options.output)?;
 
-        let width = image.x1 - image.x0;
-        let height = image.y1 - image.y0;
-        let channels = options.output.channels();
-        let len = width as usize * height as usize * channels;
+        let (width, height) = image_dims(&image)?;
+        let len = packed_len(width, height, options.output.channels())?;
         if out.len() != len {
             return Err(Error::OutputBufferSize);
         }
@@ -685,7 +780,8 @@ impl Decoder {
         openjpeg::opj_set_default_decoder_parameters(&mut parameters);
         openjpeg::opj_setup_decoder(&mut codec, &parameters)?;
         if threads > 0 {
-            openjpeg::opj_codec_set_threads(&mut codec, threads as i32)?;
+            let threads = i32::try_from(threads).map_err(|_| Error::InvalidThreadCount)?;
+            openjpeg::opj_codec_set_threads(&mut codec, threads)?;
         }
 
         let mut stream = std::io::Cursor::new(data.to_vec());
@@ -697,8 +793,7 @@ impl Decoder {
 /// Check decoded geometry against the caller's expectations (if any).
 fn validate_expected(image: &opj_image, expected: Option<&ExpectedImage>) -> Result<(), Error> {
     let Some(e) = expected else { return Ok(()) };
-    let w = image.x1 - image.x0;
-    let h = image.y1 - image.y0;
+    let (w, h) = image_dims(image)?;
     if e.width.is_some_and(|ew| ew != w)
         || e.height.is_some_and(|eh| eh != h)
         || e.components
@@ -726,8 +821,7 @@ fn source_components(output: &OutputFormat) -> impl Iterator<Item = usize> {
 /// that evenly divides the image (so nearest-neighbour packing is in-bounds and
 /// well-defined). Runs before the decode so failures are cheap.
 fn validate_packing(image: &opj_image, output: &OutputFormat) -> Result<(), Error> {
-    let width = image.x1 - image.x0;
-    let height = image.y1 - image.y0;
+    let (width, height) = image_dims(image)?;
     for idx in source_components(output) {
         let comp = image
             .comps_storage
@@ -785,8 +879,11 @@ fn pack_channel(
 
 /// Pack a decoded image into `out` per `output`. No colour conversion.
 fn pack(image: &opj_image, output: &OutputFormat, out: &mut [u8]) -> Result<(), Error> {
-    let width = (image.x1 - image.x0) as usize;
-    let height = (image.y1 - image.y0) as usize;
+    let (width, height) = image_dims(image)?;
+    if out.len() != packed_len(width, height, output.channels())? {
+        return Err(Error::OutputBufferSize);
+    }
+    let (width, height) = (width as usize, height as usize);
     let comps = &image.comps_storage;
     match output {
         OutputFormat::Gray8 { channel } => {
@@ -830,11 +927,18 @@ fn pack(image: &opj_image, output: &OutputFormat, out: &mut [u8]) -> Result<(), 
 /// JPEG 2000 encode options for the clean public API.
 #[derive(Clone, Debug)]
 pub struct EncodeOptions {
+    /// Output container (`Auto` is rejected).
     pub format: Format,
+    /// Worker threads (0 = single-threaded; must fit in `i32`).
     pub threads: usize,
     pub irreversible: bool,
     pub use_mct: bool,
+    /// One compression ratio per quality layer (at most 100 layers; each
+    /// finite and `>= 0`, 0 = lossless). Empty means a single lossless layer.
     pub rates: Vec<f32>,
+    /// Number of resolution levels, `1..=33`; must also satisfy
+    /// `2^(n-1) <= min(width, height)` or encoding fails. `None` picks a
+    /// default from the image size.
     pub num_resolutions: Option<i32>,
 }
 
@@ -861,22 +965,37 @@ impl Encoder {
             Format::J2k => openjpeg::CodecFormat::J2k,
             Format::Jp2 => openjpeg::CodecFormat::Jp2,
         };
+        // Layer rates: one entry per quality layer (at most 100, the
+        // capacity of `tcp_rates`), each a finite, non-negative compression
+        // ratio (0 = lossless for that layer). An empty list means one
+        // lossless layer.
+        if options.rates.len() > MAX_LAYERS
+            || options.rates.iter().any(|r| !r.is_finite() || *r < 0.0)
+        {
+            return Err(Error::InvalidParameter);
+        }
+        if let Some(n) = options.num_resolutions {
+            // 1..=33 resolutions (32 decomposition levels) per the standard.
+            if !(1..=33).contains(&n) {
+                return Err(Error::InvalidParameter);
+            }
+        }
+        let threads = i32::try_from(options.threads).map_err(|_| Error::InvalidThreadCount)?;
+
+        let mut opj_image = image.to_opj()?;
+
         let mut codec = openjpeg::opj_create_compress(codec_format)?;
-        if options.threads != 0 {
-            openjpeg::opj_codec_set_threads(&mut codec, options.threads as i32)?;
+        if threads != 0 {
+            openjpeg::opj_codec_set_threads(&mut codec, threads)?;
         }
 
         let mut params = openjpeg::opj_cparameters::default();
         openjpeg::opj_set_default_encoder_parameters(&mut params);
-        params.tcp_numlayers = options.rates.len() as i32;
-        for (i, &rate) in options
-            .rates
-            .iter()
-            .take(params.tcp_rates.len())
-            .enumerate()
-        {
-            params.tcp_rates[i] = rate;
+        if params.tcp_rates.len() < options.rates.len() {
+            return Err(Error::InvalidParameter);
         }
+        params.tcp_numlayers = options.rates.len() as i32;
+        params.tcp_rates[..options.rates.len()].copy_from_slice(&options.rates);
         params.cp_disto_alloc = true;
         params.irreversible = options.irreversible;
         params.tcp_mct = i8::from(options.use_mct);
@@ -885,7 +1004,6 @@ impl Encoder {
             (min_dim.ilog2() as i32 + 1).clamp(1, 6)
         });
 
-        let mut opj_image = image.to_opj()?;
         openjpeg::opj_setup_encoder(&mut codec, &mut params, &opj_image)?;
 
         let mut stream = std::io::Cursor::new(Vec::<u8>::new());

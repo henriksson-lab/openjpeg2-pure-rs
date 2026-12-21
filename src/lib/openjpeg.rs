@@ -101,7 +101,11 @@ where
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 /// Error cases returned by the safe OpenJPEG-style wrapper functions.
+///
+/// Marked `#[non_exhaustive]`: new failure cases may be added in minor
+/// releases, so downstream `match`es need a wildcard arm.
 pub enum OpenJpegError {
     CompressionFailed,
     DecodeAreaFailed,
@@ -144,6 +148,18 @@ pub enum OpenJpegError {
     /// A component's sub-sampled dimensions do not evenly divide the image
     /// dimensions, so nearest-neighbour packing is not well-defined (facade).
     UnsupportedSubsampling,
+    /// A caller-supplied parameter is out of range (e.g. encode options such
+    /// as the number of quality layers or rates, a thread count that does not
+    /// fit the codec, or an invalid decode region) (facade).
+    InvalidParameter,
+    /// A caller-supplied image is internally inconsistent: component geometry
+    /// that does not match the image grid, unsupported precision or
+    /// sub-sampling, too many components, or sample values outside the
+    /// declared precision (facade, encode path).
+    InvalidImage,
+    /// A buffer size derived from the image geometry overflows `usize`
+    /// (facade).
+    SizeOverflow,
 }
 
 impl core::fmt::Display for OpenJpegError {

@@ -157,10 +157,7 @@ macro_rules! jp2_procedure {
                 stream: &mut dyn cio::CodecStream,
                 events: &mut dyn event::EventReporter,
             ) -> Result<(), function_list::ProcedureError> {
-                // Some wrapped procedures are safe fns, others still `unsafe fn`;
-                // the block covers both, so unused_unsafe is expected for the safe ones.
-                #[allow(unused_unsafe)]
-                let ok = unsafe { codec.$method(stream, events) };
+                let ok = codec.$method(stream, events);
                 if ok {
                     Ok(())
                 } else {
@@ -180,10 +177,7 @@ macro_rules! jp2_procedure {
                 stream: &mut dyn cio::CodecStream,
                 events: &mut dyn event::EventReporter,
             ) -> Result<(), function_list::ProcedureError> {
-                // Some wrapped procedures are safe fns, others still `unsafe fn`;
-                // the block covers both, so unused_unsafe is expected for the safe ones.
-                #[allow(unused_unsafe)]
-                let ok = unsafe { $function(codec, stream, events) };
+                let ok = $function(codec, stream, events);
                 if ok {
                     Ok(())
                 } else {
@@ -285,6 +279,20 @@ pub fn opj_jp2_read_boxhdr(
     Some(BoxHeaderRead { box_, bytes_read })
 }
 
+/// Skips `n` bytes forward, like C `opj_stream_skip` on a read stream: a skip
+/// past end-of-stream positions the stream at its end and fails. (Plain
+/// `Seek` happily positions past the end, which would let a bogus box length
+/// go unnoticed.)
+fn opj_jp2_skip(stream: &mut dyn cio::CodecStream, n: u32) -> bool {
+    match stream.remaining() {
+        Ok(left) if left >= u64::from(n) => stream.seek(SeekFrom::Current(i64::from(n))).is_ok(),
+        _ => {
+            let _ = stream.seek(SeekFrom::End(0));
+            false
+        }
+    }
+}
+
 /// Original C function: `opj_jp2_read_ihdr` (openjpeg/src/lib/openjp2/jp2.c:561).
 pub fn opj_jp2_read_ihdr(
     jp2: &mut opj_jp2,
@@ -349,6 +357,7 @@ pub fn opj_jp2_read_ihdr(
     jp2.ipr = cio::opj_read_bytes_be_buf(&p_image_header_data[offset..], 1);
 
     if let Some(j2k) = jp2.j2k.as_mut() {
+        j2k.m_cp.allow_different_bit_depth_sign = jp2.bpc == 255;
         j2k.ihdr_w = jp2.w;
         j2k.ihdr_h = jp2.h;
     }
@@ -385,7 +394,10 @@ pub fn opj_jp2_write_ihdr(jp2: &opj_jp2) -> Vec<u8> {
 
 /// Original C function: `opj_jp2_write_bpcc` (openjpeg/src/lib/openjp2/jp2.c:688).
 pub fn opj_jp2_write_bpcc(jp2: &opj_jp2) -> Vec<u8> {
-    assert!(jp2.comps_storage.len() >= jp2.numcomps as usize);
+    // An empty buffer is reported as an error by `write_jp2h`.
+    if jp2.comps_storage.len() < jp2.numcomps as usize {
+        return Vec::new();
+    }
 
     let l_bpcc_size = 8 + jp2.numcomps;
     let mut l_bpcc_data = vec![0u8; l_bpcc_size as usize];
@@ -425,13 +437,13 @@ pub fn opj_jp2_read_bpcc(
         );
     }
 
-    if p_bpc_header_size != jp2.numcomps {
+    if p_bpc_header_size != jp2.numcomps || jp2.comps_storage.len() != jp2.numcomps as usize {
         p_manager.emit(event::EventKind::Error, "Bad BPCC header box (bad size)");
         return false;
     }
 
-    for i in 0..jp2.numcomps as usize {
-        jp2.comps_storage[i].bpcc = cio::opj_read_bytes_be_buf(&p_bpc_header_data[i..], 1);
+    for (comp, &bpcc) in jp2.comps_storage.iter_mut().zip(p_bpc_header_data.iter()) {
+        comp.bpcc = u32::from(bpcc);
     }
 
     true
@@ -439,9 +451,13 @@ pub fn opj_jp2_read_bpcc(
 
 /// Original C function: `opj_jp2_write_cdef` (openjpeg/src/lib/openjp2/jp2.c:762).
 pub fn opj_jp2_write_cdef(jp2: &opj_jp2) -> Vec<u8> {
-    let cdef = jp2.color.jp2_cdef.as_ref().unwrap();
-    assert!(cdef.n > 0);
-    assert!(cdef.info_storage.len() >= cdef.n as usize);
+    // An empty buffer is reported as an error by `write_jp2h`.
+    let Some(cdef) = jp2.color.jp2_cdef.as_ref() else {
+        return Vec::new();
+    };
+    if cdef.n == 0 || cdef.info_storage.len() < cdef.n as usize {
+        return Vec::new();
+    }
 
     let mut l_cdef_size = 10u32;
     l_cdef_size += 6 * cdef.n as u32;
@@ -473,17 +489,17 @@ pub fn opj_jp2_write_cdef(jp2: &opj_jp2) -> Vec<u8> {
 
 /// Original C function: `opj_jp2_write_colr` (openjpeg/src/lib/openjp2/jp2.c:813).
 pub fn opj_jp2_write_colr(jp2: &opj_jp2) -> Vec<u8> {
-    assert!(jp2.meth == 1 || jp2.meth == 2);
-
-    let l_colr_size = 11u32
-        + match jp2.meth {
-            1 => 4,
-            2 => {
-                assert!(jp2.color.icc_profile_storage.len() >= jp2.color.icc_profile_len as usize);
-                jp2.color.icc_profile_len
+    // An empty buffer is reported as an error by `write_jp2h`.
+    let l_colr_size = match jp2.meth {
+        1 => 11u32 + 4,
+        2 if jp2.color.icc_profile_storage.len() >= jp2.color.icc_profile_len as usize => {
+            match 11u32.checked_add(jp2.color.icc_profile_len) {
+                Some(size) => size,
+                None => return Vec::new(),
             }
-            _ => unreachable!(),
-        };
+        }
+        _ => return Vec::new(),
+    };
 
     let mut l_colr_data = vec![0u8; l_colr_size as usize];
     let mut offset = 0usize;
@@ -524,7 +540,7 @@ pub fn opj_jp2_check_color(
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
     if let Some(cdef) = color.jp2_cdef.as_ref() {
-        let n = cdef.n;
+        let n = (cdef.n as usize).min(cdef.info_storage.len());
         let mut nr_channels = image.numcomps;
 
         if let Some(pclr) = color.jp2_pclr.as_ref() {
@@ -533,7 +549,7 @@ pub fn opj_jp2_check_color(
             }
         }
 
-        for i in 0..n as usize {
+        for i in 0..n {
             if cdef.info_storage[i].cn as u32 >= nr_channels {
                 p_manager.emit(event::EventKind::Error, "Invalid component index.");
                 return false;
@@ -548,7 +564,7 @@ pub fn opj_jp2_check_color(
         }
 
         while nr_channels > 0 {
-            let found = (0..n as usize).any(|i| cdef.info_storage[i].cn as u32 == nr_channels - 1);
+            let found = (0..n).any(|i| cdef.info_storage[i].cn as u32 == nr_channels - 1);
             if !found {
                 p_manager.emit(event::EventKind::Error, "Incomplete channel definitions.");
                 return false;
@@ -563,6 +579,10 @@ pub fn opj_jp2_check_color(
         }
         let nr_channels = pclr.nr_channels as usize;
         let mut is_sane = true;
+        if pclr.cmap_storage.len() < nr_channels {
+            p_manager.emit(event::EventKind::Error, "Insufficient data for CMAP box.");
+            return false;
+        }
 
         for i in 0..nr_channels {
             if pclr.cmap_storage[i].cmp as u32 >= image.numcomps {
@@ -632,107 +652,116 @@ pub fn opj_jp2_check_color(
 }
 
 /// Original C function: `opj_jp2_apply_pclr` (openjpeg/src/lib/openjp2/jp2.c:1036).
+///
+/// Re-validates every palette/component index it uses (the C code relies on
+/// `opj_jp2_check_color` having run, with `assert`s as the only backstop), so
+/// a malformed PCLR/CMAP combination yields an error instead of an
+/// out-of-bounds access.
 pub fn opj_jp2_apply_pclr(
     image: &mut openjpeg::opj_image,
     color: &mut opj_jp2_color,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
-    unsafe {
-        let image = image as *mut openjpeg::opj_image;
-        let pclr = color.jp2_pclr.as_ref().unwrap();
-        let channel_size = &pclr.channel_size_storage;
-        let channel_sign = &pclr.channel_sign_storage;
-        let entries = &pclr.entries_storage;
-        let cmap = &pclr.cmap_storage;
-        let nr_channels = pclr.nr_channels as u16;
+    let Some(pclr) = color.jp2_pclr.as_ref() else {
+        return false;
+    };
+    let channel_size = &pclr.channel_size_storage;
+    let channel_sign = &pclr.channel_sign_storage;
+    let entries = &pclr.entries_storage;
+    let cmap = &pclr.cmap_storage;
+    let nr_channels = pclr.nr_channels as usize;
+    let nr_entries = pclr.nr_entries as usize;
+    let numcomps = (image.numcomps as usize).min(image.comps_storage.len());
 
-        let mut i = 0u16;
-        while i < nr_channels {
-            let cmp = cmap[i as usize].cmp;
-            if (&(*image).comps_storage)[cmp as usize]
-                .data_storage
-                .is_empty()
-            {
+    if nr_channels == 0
+        || nr_entries == 0
+        || cmap.len() < nr_channels
+        || channel_size.len() < nr_channels
+        || channel_sign.len() < nr_channels
+        || entries.len() < nr_entries * nr_channels
+    {
+        p_manager.emit(
+            event::EventKind::Error,
+            "Inconsistent palette in opj_jp2_apply_pclr().",
+        );
+        return false;
+    }
+
+    for (i, map) in cmap[..nr_channels].iter().enumerate() {
+        let cmp = map.cmp as usize;
+        let pcol = map.pcol as usize;
+        let valid_mapping = match map.mtyp {
+            0 => pcol == 0,
+            1 => pcol == i,
+            _ => false,
+        };
+        if cmp >= numcomps || !valid_mapping {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid component mapping in opj_jp2_apply_pclr().",
+            );
+            return false;
+        }
+        // Prevent null pointer access (C) / short-buffer reads (here).
+        let comp = &image.comps_storage[cmp];
+        let samples = (comp.w as usize).checked_mul(comp.h as usize);
+        match samples {
+            Some(samples)
+                if !comp.data_storage.is_empty() && comp.data_storage.len() >= samples => {}
+            _ => {
                 p_manager.emit(
                     event::EventKind::Error,
                     "image component data is NULL in opj_jp2_apply_pclr().",
                 );
                 return false;
             }
-            i += 1;
         }
-
-        let old_components = (&(*image).comps_storage)[..(*image).numcomps as usize].to_vec();
-        let mut new_components = vec![openjpeg::opj_image_comp::default(); nr_channels as usize];
-
-        i = 0;
-        while i < nr_channels {
-            let pcol = cmap[i as usize].pcol as u16;
-            let cmp = cmap[i as usize].cmp;
-            let dst_index = if cmap[i as usize].mtyp == 0 { i } else { pcol };
-            if cmap[i as usize].mtyp == 0 {
-                new_components[i as usize] = old_components[cmp as usize].clone();
-            } else {
-                new_components[dst_index as usize] = old_components[cmp as usize].clone();
-            }
-
-            let comp = &mut new_components[dst_index as usize];
-            let samples = old_components[cmp as usize]
-                .w
-                .checked_mul(old_components[cmp as usize].h)
-                .map(|value| value as usize);
-            let Some(samples) = samples else {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "Memory allocation failure in opj_jp2_apply_pclr().",
-                );
-                return false;
-            };
-            comp.data_storage = vec![0; samples];
-            comp.prec = channel_size[i as usize] as u32;
-            comp.sgnd = channel_sign[i as usize] as u32;
-            i += 1;
-        }
-
-        let top_k = pclr.nr_entries as i32 - 1;
-        i = 0;
-        while i < nr_channels {
-            let cmp = cmap[i as usize].cmp;
-            let pcol = cmap[i as usize].pcol as u16;
-            let max = new_components[i as usize].w * new_components[i as usize].h;
-
-            // The source palette-index component always has allocated data here
-            // (verified non-empty by the NULL check above), so read it directly
-            // from its owned buffer.
-            if cmap[i as usize].mtyp == 0 {
-                let mut j = 0u32;
-                while j < max {
-                    let value = old_components[cmp as usize].data_storage[j as usize];
-                    new_components[i as usize].data_storage[j as usize] = value;
-                    j += 1;
-                }
-            } else {
-                let mut j = 0u32;
-                while j < max {
-                    let mut k = old_components[cmp as usize].data_storage[j as usize];
-                    if k < 0 {
-                        k = 0;
-                    } else if k > top_k {
-                        k = top_k;
-                    }
-                    new_components[pcol as usize].data_storage[j as usize] =
-                        entries[k as usize * nr_channels as usize + pcol as usize] as i32;
-                    j += 1;
-                }
-            }
-            i += 1;
-        }
-
-        (*image).comps_storage = new_components;
-        (*image).numcomps = nr_channels as u32;
-
-        true
     }
+
+    let old_components = &image.comps_storage;
+    let mut new_components = Vec::with_capacity(nr_channels);
+    let top_k = nr_entries - 1;
+
+    // Validated above: mtyp == 0 implies pcol == 0 (direct use, output
+    // channel i), mtyp == 1 implies pcol == i, so output channel i is always
+    // built from cmap[i] and only `pcol` selects the palette column.
+    for (i, map) in cmap[..nr_channels].iter().enumerate() {
+        let src = &old_components[map.cmp as usize];
+        let max = src.w as usize * src.h as usize;
+        let src_data = &src.data_storage[..max];
+        let data: Vec<i32> = if map.mtyp == 0 {
+            src_data.to_vec()
+        } else {
+            let pcol = map.pcol as usize;
+            src_data
+                .iter()
+                .map(|&k| {
+                    let k = (k.max(0) as usize).min(top_k);
+                    entries[k * nr_channels + pcol] as i32
+                })
+                .collect()
+        };
+        new_components.push(openjpeg::opj_image_comp {
+            dx: src.dx,
+            dy: src.dy,
+            w: src.w,
+            h: src.h,
+            x0: src.x0,
+            y0: src.y0,
+            prec: u32::from(channel_size[i]),
+            bpp: src.bpp,
+            sgnd: u32::from(channel_sign[i]),
+            resno_decoded: src.resno_decoded,
+            factor: src.factor,
+            data_storage: data,
+            alpha: src.alpha,
+        });
+    }
+
+    image.comps_storage = new_components;
+    image.numcomps = nr_channels as u32;
+
+    true
 }
 
 /// Original C function: `opj_jp2_read_pclr` (openjpeg/src/lib/openjp2/jp2.c:1152).
@@ -862,14 +891,19 @@ pub fn opj_jp2_apply_cdef(
     color: &mut opj_jp2_color,
     manager: &mut dyn event::EventReporter,
 ) {
-    let cdef = color.jp2_cdef.as_mut().unwrap();
-    let n = cdef.n;
+    let Some(cdef) = color.jp2_cdef.as_mut() else {
+        return;
+    };
+    // `n` always equals `info_storage.len()` for boxes read by
+    // `opj_jp2_read_cdef`; `min` keeps the loop in bounds regardless.
+    let n = (cdef.n as usize).min(cdef.info_storage.len());
+    let numcomps = image.numcomps.min(image.comps_storage.len() as u32);
 
-    for i in 0..n as usize {
+    for i in 0..n {
         let asoc = cdef.info_storage[i].asoc;
         let cn = cdef.info_storage[i].cn;
 
-        if cn as u32 >= image.numcomps {
+        if cn as u32 >= numcomps {
             manager.emit(
                 event::EventKind::Warning,
                 "opj_jp2_apply_cdef: cn >= numcomps",
@@ -882,7 +916,7 @@ pub fn opj_jp2_apply_cdef(
         }
 
         let acn = asoc - 1;
-        if acn as u32 >= image.numcomps {
+        if acn as u32 >= numcomps {
             manager.emit(
                 event::EventKind::Warning,
                 "opj_jp2_apply_cdef: acn >= numcomps",
@@ -893,7 +927,7 @@ pub fn opj_jp2_apply_cdef(
         if cn != acn && cdef.info_storage[i].typ == 0 {
             image.comps_storage.swap(cn as usize, acn as usize);
 
-            for j in (i + 1)..n as usize {
+            for j in (i + 1)..n {
                 if cdef.info_storage[j].cn == cn {
                     cdef.info_storage[j].cn = acn;
                 } else if cdef.info_storage[j].cn == acn {
@@ -1073,17 +1107,26 @@ impl opj_jp2 {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let jp2 = self;
+        if jp2
+            .j2k
+            .as_ref()
+            .is_some_and(|j2k| j2k.m_specific_param.m_decoder.m_numcomps_to_decode != 0)
+        {
+            // Bypass all JP2 component transforms: the image only holds the
+            // caller-selected subset of components, so CMAP/CDEF component
+            // indices no longer refer to the right planes (C does the same).
+            return true;
+        }
         if !jp2.ignore_pclr_cmap_cdef {
             if !opj_jp2_check_color(p_image, &mut jp2.color, p_manager) {
                 return false;
             }
 
-            if jp2.color.jp2_pclr.is_some() {
-                if jp2.color.jp2_pclr.as_ref().unwrap().cmap_storage.is_empty() {
+            if let Some(pclr) = jp2.color.jp2_pclr.as_ref() {
+                if pclr.cmap_storage.is_empty() {
                     jp2.color.jp2_pclr.take();
                 } else {
-                    // Safety: opj_jp2_apply_pclr is still an unsafe function.
-                    let ok = { opj_jp2_apply_pclr(p_image, &mut jp2.color, p_manager) };
+                    let ok = opj_jp2_apply_pclr(p_image, &mut jp2.color, p_manager);
                     if !ok {
                         return false;
                     }
@@ -1107,7 +1150,6 @@ impl opj_jp2 {
     ) -> bool {
         let jp2 = self;
         let j2k = jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_decode is still an unsafe function.
         let ok = { j2k.decode(p_stream, p_image, p_manager) };
         if !ok {
             p_manager.emit(
@@ -1165,7 +1207,12 @@ impl opj_jp2 {
                 l_result = false;
                 break;
             }
-            l_jp2h_size += l_writers[i as usize].m_size;
+            let Some(size) = l_jp2h_size.checked_add(l_writers[i as usize].m_size) else {
+                p_manager.emit(event::EventKind::Error, "JP2 Header box too large");
+                l_result = false;
+                break;
+            };
+            l_jp2h_size = size;
             i += 1;
         }
 
@@ -1333,153 +1380,168 @@ impl opj_jp2 {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let jp2 = self;
-        unsafe {
-            if image.numcomps < 1 || image.numcomps > 16384 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "Invalid number of components specified while setting up JP2 encoder",
-                );
-                return false;
-            }
-
-            let jp2 = jp2 as *mut opj_jp2;
-            let j2k = (*jp2).j2k.as_mut().unwrap().as_mut();
-            if !j2k.setup_encoder(parameters, image, p_manager) {
-                return false;
-            }
-
-            (*jp2).brand = JP2_JP2;
-            (*jp2).minversion = 0;
-            (*jp2).numcl = 1;
-            (*jp2).cl_storage = vec![JP2_JP2];
-
-            (*jp2).numcomps = image.numcomps;
-            (*jp2)
-                .comps_storage
-                .resize((*jp2).numcomps as usize, opj_jp2_comps::default());
-
-            let comps = image.comps_storage.as_ptr();
-            (*jp2).h = image.y1 - image.y0;
-            (*jp2).w = image.x1 - image.x0;
-            let depth_0 = (*comps).prec - 1;
-            let sign = (*comps).sgnd;
-            (*jp2).bpc = depth_0 + (sign << 7);
-            let mut i = 1u32;
-            while i < image.numcomps {
-                let depth = (*comps.add(i as usize)).prec - 1;
-                if depth_0 != depth {
-                    (*jp2).bpc = 255;
-                }
-                i += 1;
-            }
-            (*jp2).c = 7;
-            (*jp2).unk_c = 0;
-            (*jp2).ipr = 0;
-
-            i = 0;
-            let jp2_comps = &mut (*jp2).comps_storage;
-            while i < image.numcomps {
-                jp2_comps[i as usize].bpcc =
-                    (*comps.add(i as usize)).prec - 1 + ((*comps.add(i as usize)).sgnd << 7);
-                i += 1;
-            }
-
-            if image.icc_profile_len != 0 {
-                (*jp2).meth = 2;
-                (*jp2).enumcs = 0;
-                (*jp2).color.icc_profile_len = image.icc_profile_len;
-                (*jp2).color.icc_profile_storage =
-                    image.icc_profile_storage[..image.icc_profile_len as usize].to_vec();
-            } else {
-                (*jp2).meth = 1;
-                if image.color_space == openjpeg::opj_color_space::Srgb {
-                    (*jp2).enumcs = 16;
-                } else if image.color_space == openjpeg::opj_color_space::Gray {
-                    (*jp2).enumcs = 17;
-                } else if image.color_space == openjpeg::opj_color_space::Sycc {
-                    (*jp2).enumcs = 18;
-                } else if image.color_space == openjpeg::opj_color_space::EycC {
-                    (*jp2).enumcs = 24;
-                } else if image.color_space == openjpeg::opj_color_space::Cmyk {
-                    (*jp2).enumcs = 12;
-                }
-            }
-
-            let mut alpha_count = 0u32;
-            let mut alpha_channel = 0u32;
-            i = 0;
-            while i < image.numcomps {
-                if (*comps.add(i as usize)).alpha != 0 {
-                    alpha_count += 1;
-                    alpha_channel = i;
-                }
-                i += 1;
-            }
-            let mut color_channels = 0u32;
-            if alpha_count == 1 {
-                match (*jp2).enumcs {
-                    16 | 18 => color_channels = 3,
-                    17 => color_channels = 1,
-                    _ => alpha_count = 0,
-                }
-                if alpha_count == 0 {
-                    p_manager.emit(
-                        event::EventKind::Warning,
-                        "Alpha channel specified but unknown enumcs. No cdef box will be created.",
-                    );
-                } else if image.numcomps < color_channels + 1 {
-                    p_manager.emit(
-                        event::EventKind::Warning,
-                        "Alpha channel specified but not enough image components for cdef.",
-                    );
-                    alpha_count = 0;
-                } else if alpha_channel < color_channels {
-                    p_manager.emit(
-                event::EventKind::Warning,
-                "Alpha channel position conflicts with color channel. No cdef box will be created.",
+        if image.numcomps < 1 || image.numcomps > 16384 {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid number of components specified while setting up JP2 encoder",
             );
-                    alpha_count = 0;
-                }
-            } else if alpha_count > 1 {
+            return false;
+        }
+        let Some(comps) = image.comps_storage.get(..image.numcomps as usize) else {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid number of components specified while setting up JP2 encoder",
+            );
+            return false;
+        };
+        // IHDR/BPCC store `prec - 1` in 7 bits; C underflows for prec == 0.
+        if comps
+            .iter()
+            .any(|c| c.prec == 0 || c.prec > 38 || c.sgnd > 1)
+        {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid component precision specified while setting up JP2 encoder",
+            );
+            return false;
+        }
+        let (Some(h), Some(w)) = (
+            image.y1.checked_sub(image.y0),
+            image.x1.checked_sub(image.x0),
+        ) else {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid image area specified while setting up JP2 encoder",
+            );
+            return false;
+        };
+        if image.icc_profile_len as usize > image.icc_profile_storage.len() {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid ICC profile length specified while setting up JP2 encoder",
+            );
+            return false;
+        }
+
+        let Some(j2k) = jp2.j2k.as_mut() else {
+            return false;
+        };
+        if !j2k.setup_encoder(parameters, image, p_manager) {
+            return false;
+        }
+
+        jp2.brand = JP2_JP2;
+        jp2.minversion = 0;
+        jp2.numcl = 1;
+        jp2.cl_storage = vec![JP2_JP2];
+
+        jp2.numcomps = image.numcomps;
+        jp2.comps_storage
+            .resize(jp2.numcomps as usize, opj_jp2_comps::default());
+
+        jp2.h = h;
+        jp2.w = w;
+        let depth_0 = comps[0].prec - 1;
+        let sign = comps[0].sgnd;
+        jp2.bpc = depth_0 + (sign << 7);
+        if comps[1..].iter().any(|c| c.prec - 1 != depth_0) {
+            jp2.bpc = 255;
+        }
+        jp2.c = 7;
+        jp2.unk_c = 0;
+        jp2.ipr = 0;
+
+        for (jp2_comp, comp) in jp2.comps_storage.iter_mut().zip(comps) {
+            jp2_comp.bpcc = comp.prec - 1 + (comp.sgnd << 7);
+        }
+
+        if image.icc_profile_len != 0 {
+            jp2.meth = 2;
+            jp2.enumcs = 0;
+            jp2.color.icc_profile_len = image.icc_profile_len;
+            jp2.color.icc_profile_storage =
+                image.icc_profile_storage[..image.icc_profile_len as usize].to_vec();
+        } else {
+            jp2.meth = 1;
+            if image.color_space == openjpeg::opj_color_space::Srgb {
+                jp2.enumcs = 16;
+            } else if image.color_space == openjpeg::opj_color_space::Gray {
+                jp2.enumcs = 17;
+            } else if image.color_space == openjpeg::opj_color_space::Sycc {
+                jp2.enumcs = 18;
+            } else if image.color_space == openjpeg::opj_color_space::EycC {
+                jp2.enumcs = 24;
+            } else if image.color_space == openjpeg::opj_color_space::Cmyk {
+                jp2.enumcs = 12;
+            }
+        }
+
+        let mut alpha_count = 0u32;
+        let mut alpha_channel = 0u32;
+        for (i, comp) in comps.iter().enumerate() {
+            if comp.alpha != 0 {
+                alpha_count += 1;
+                alpha_channel = i as u32;
+            }
+        }
+        let mut color_channels = 0u32;
+        if alpha_count == 1 {
+            match jp2.enumcs {
+                16 | 18 => color_channels = 3,
+                17 => color_channels = 1,
+                _ => alpha_count = 0,
+            }
+            if alpha_count == 0 {
                 p_manager.emit(
                     event::EventKind::Warning,
-                    "Multiple alpha channels specified. No cdef box will be created.",
+                    "Alpha channel specified but unknown enumcs. No cdef box will be created.",
                 );
+            } else if image.numcomps < color_channels + 1 {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    "Alpha channel specified but not enough image components for cdef.",
+                );
+                alpha_count = 0;
+            } else if alpha_channel < color_channels {
+                p_manager.emit(
+                    event::EventKind::Warning,
+                    "Alpha channel position conflicts with color channel. No cdef box will be created.",
+                );
+                alpha_count = 0;
             }
+        } else if alpha_count > 1 {
+            p_manager.emit(
+                event::EventKind::Warning,
+                "Multiple alpha channels specified. No cdef box will be created.",
+            );
+        }
 
-            if alpha_count == 1 {
-                let mut cdef = Box::new(opj_jp2_cdef::default());
-                cdef.info_storage
-                    .resize(image.numcomps as usize, opj_jp2_cdef_info::default());
-                cdef.n = image.numcomps as u16;
-                i = 0;
-                while i < color_channels {
-                    let info = &mut cdef.info_storage[i as usize];
-                    info.cn = i as u16;
+        if alpha_count == 1 {
+            let mut cdef = Box::new(opj_jp2_cdef::default());
+            cdef.info_storage
+                .resize(image.numcomps as usize, opj_jp2_cdef_info::default());
+            cdef.n = image.numcomps as u16;
+            for (i, (info, comp)) in cdef.info_storage.iter_mut().zip(comps).enumerate() {
+                let i = i as u32;
+                info.cn = i as u16;
+                if i < color_channels {
                     info.typ = 0;
                     info.asoc = (i + 1) as u16;
-                    i += 1;
+                } else if comp.alpha != 0 {
+                    info.typ = 1;
+                    info.asoc = 0;
+                } else {
+                    info.typ = 65535;
+                    info.asoc = 65535;
                 }
-                while i < image.numcomps {
-                    let info = &mut cdef.info_storage[i as usize];
-                    info.cn = i as u16;
-                    if (*comps.add(i as usize)).alpha != 0 {
-                        info.typ = 1;
-                        info.asoc = 0;
-                    } else {
-                        info.typ = 65535;
-                        info.asoc = 65535;
-                    }
-                    i += 1;
-                }
-                (*jp2).color.jp2_cdef = Some(cdef);
             }
-
-            (*jp2).precedence = 0;
-            (*jp2).approx = 0;
-            (*jp2).jpip_on = parameters.jpip_on;
-            true
+            jp2.color.jp2_cdef = Some(cdef);
         }
+
+        jp2.precedence = 0;
+        jp2.approx = 0;
+        jp2.jpip_on = parameters.jpip_on;
+        true
     }
 
     /// Original C function: `opj_jp2_encode` (openjpeg/src/lib/openjp2/jp2.c:2101).
@@ -1490,7 +1552,6 @@ impl opj_jp2 {
     ) -> bool {
         let jp2 = self;
         let j2k = jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_encode is still an unsafe function.
         j2k.encode(stream, p_manager)
     }
 
@@ -1657,10 +1718,7 @@ impl opj_jp2 {
                         handler = l_current_handler_misplaced;
                     } else {
                         jp2.jp2_state |= JP2_STATE_UNKNOWN;
-                        if stream
-                            .seek(SeekFrom::Current(l_current_data_size as i64))
-                            .is_err()
-                        {
+                        if !opj_jp2_skip(stream, l_current_data_size) {
                             p_manager.emit(
                                 event::EventKind::Error,
                                 "Problem with skipping JPEG2000 box, stream error",
@@ -1715,10 +1773,7 @@ impl opj_jp2 {
                     return false;
                 }
                 jp2.jp2_state |= JP2_STATE_UNKNOWN;
-                if stream
-                    .seek(SeekFrom::Current(l_current_data_size as i64))
-                    .is_err()
-                {
+                if !opj_jp2_skip(stream, l_current_data_size) {
                     if (jp2.jp2_state & JP2_STATE_CODESTREAM) != 0 {
                         p_manager.emit(
                             event::EventKind::Warning,
@@ -1748,8 +1803,10 @@ impl opj_jp2 {
         let jp2 = self;
         let mut result = Ok(());
 
+        // C evaluates `l_result = l_result && proc(...)`: once a procedure
+        // fails, the remaining ones are *not* run (but the list is emptied).
         for mut procedure in p_procedure_list.procedures.drain(..) {
-            if procedure.run(jp2, stream, p_manager).is_err() {
+            if result.is_ok() && procedure.run(jp2, stream, p_manager).is_err() {
                 result = Err(Jp2ProcedureError::ProcedureFailed);
             }
         }
@@ -1788,7 +1845,6 @@ impl opj_jp2 {
         }
 
         let j2k = jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_start_compress is still an unsafe function.
         j2k.start_compress(stream, p_image, p_manager)
     }
 }
@@ -2193,7 +2249,6 @@ impl opj_jp2 {
     ) -> Result<openjpeg::TileHeader, ()> {
         let p_jp2 = self;
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_read_tile_header is still an unsafe function.
         j2k.read_tile_header(true, p_stream, p_manager)
     }
 
@@ -2207,7 +2262,6 @@ impl opj_jp2 {
     ) -> bool {
         let p_jp2 = self;
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_write_tile is still an unsafe function.
         j2k.write_tile(p_tile_index, p_data, p_stream, p_manager)
     }
 
@@ -2221,7 +2275,6 @@ impl opj_jp2 {
     ) -> bool {
         let p_jp2 = self;
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_decode_tile is still an unsafe function.
         j2k.decode_tile(p_tile_index, p_data, p_stream, p_manager)
     }
 
@@ -2248,7 +2301,6 @@ impl opj_jp2 {
     ) -> bool {
         let p_jp2 = self;
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_set_decode_area is still an unsafe function.
         {
             j2k.set_decode_area(p_image, p_start_x, p_start_y, p_end_x, p_end_y, p_manager)
         }
@@ -2268,7 +2320,6 @@ impl opj_jp2 {
             "JP2 boxes after the codestream will not be read by this function.",
         );
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_get_tile is still an unsafe function.
         let ok = { j2k.get_tile(p_stream, p_image, p_manager, tile_index) };
         if !ok {
             p_manager.emit(
@@ -2283,8 +2334,6 @@ impl opj_jp2 {
     /// Original C function: `opj_jp2_create` (openjpeg/src/lib/openjp2/jp2.c:3155).
     pub fn create(p_is_decoder: bool) -> Option<Box<opj_jp2>> {
         let mut jp2 = Box::new(opj_jp2::default());
-
-        // Safety: the j2k create functions are still unsafe.
         jp2.j2k = if p_is_decoder {
             j2k::opj_j2k::create_decompress()
         } else {
@@ -2318,7 +2367,6 @@ pub fn jp2_get_cstr_index(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_i
 /// Original C function: `jp2_get_cstr_info` (openjpeg/src/lib/openjp2/jp2.c:3212).
 pub fn jp2_get_cstr_info(p_jp2: &mut opj_jp2) -> Box<openjpeg::opj_codestream_info_v2> {
     let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-    // Safety: j2k_get_cstr_info is still an unsafe function.
     j2k::j2k_get_cstr_info(j2k)
 }
 
@@ -2342,7 +2390,6 @@ impl opj_jp2 {
     ) -> bool {
         let p_jp2 = self;
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
-        // Safety: opj_j2k_encoder_set_extra_options is still an unsafe function.
         j2k.encoder_set_extra_options(p_options, p_manager)
     }
 }
@@ -2506,4 +2553,115 @@ pub fn write_fidx(
     let _ = cio.write_all(&l_data_header[..4]);
     let _ = cio.seek(SeekFrom::Start((lenp + len) as u64));
     len as i32
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn image_1comp(w: u32, h: u32, data: Vec<i32>) -> openjpeg::opj_image {
+        openjpeg::opj_image {
+            x1: w,
+            y1: h,
+            numcomps: 1,
+            comps_storage: vec![openjpeg::opj_image_comp {
+                w,
+                h,
+                dx: 1,
+                dy: 1,
+                prec: 8,
+                data_storage: data,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn palette(cmap: Vec<opj_jp2_cmap_comp>, entries: Vec<u32>) -> opj_jp2_color {
+        let nr_channels = cmap.len() as u8;
+        opj_jp2_color {
+            jp2_pclr: Some(Box::new(opj_jp2_pclr {
+                nr_entries: (entries.len() / nr_channels.max(1) as usize) as u16,
+                nr_channels,
+                channel_size_storage: vec![8; nr_channels as usize],
+                channel_sign_storage: vec![0; nr_channels as usize],
+                entries_storage: entries,
+                cmap_storage: cmap,
+            })),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn apply_pclr_clamps_indices_and_rejects_bad_state() {
+        let mut ev = event::NoopEventReporter;
+        let map = |cmp, mtyp, pcol| opj_jp2_cmap_comp { cmp, mtyp, pcol };
+        // Indices outside [0, nr_entries) are clamped, like C.
+        let mut image = image_1comp(4, 1, vec![-5, 0, 1, 99]);
+        let mut color = palette(vec![map(0, 1, 0), map(0, 1, 1)], vec![1, 2, 3, 4]);
+        assert!(opj_jp2_apply_pclr(&mut image, &mut color, &mut ev));
+        assert_eq!(image.numcomps, 2);
+        assert_eq!(image.comps_storage[0].data_storage, vec![1, 1, 3, 3]);
+        assert_eq!(image.comps_storage[1].data_storage, vec![2, 2, 4, 4]);
+
+        // Out-of-range component / palette column, short component data,
+        // truncated palette: all errors, no panic.
+        for (cmap, entries, data) in [
+            (vec![map(3, 1, 0)], vec![1, 2], vec![0; 4]),
+            (vec![map(0, 1, 1)], vec![1, 2], vec![0; 4]),
+            (vec![map(0, 0, 1)], vec![1, 2], vec![0; 4]),
+            (vec![map(0, 1, 0)], vec![1, 2], vec![0; 3]),
+            (vec![map(0, 1, 0), map(0, 1, 1)], vec![1], vec![0; 4]),
+        ] {
+            let mut image = image_1comp(4, 1, data);
+            let mut color = palette(cmap, entries);
+            if let Some(p) = color.jp2_pclr.as_mut() {
+                p.nr_entries = p.nr_entries.max(1);
+            }
+            assert!(!opj_jp2_apply_pclr(&mut image, &mut color, &mut ev));
+        }
+    }
+
+    #[test]
+    fn skip_and_remaining_past_end() {
+        let mut stream = Cursor::new(vec![0u8; 10]);
+        assert!(opj_jp2_skip(&mut stream, 4));
+        assert!(!opj_jp2_skip(&mut stream, 100));
+        assert_eq!(stream.position(), 10);
+        stream.set_position(50);
+        assert_eq!(cio::CodecStream::remaining(&mut stream).unwrap(), 0);
+    }
+
+    #[test]
+    fn apply_cdef_ignores_out_of_range_entries() {
+        let mut ev = event::NoopEventReporter;
+        let mut image = image_1comp(1, 1, vec![7]);
+        let mut color = opj_jp2_color {
+            jp2_cdef: Some(Box::new(opj_jp2_cdef {
+                n: 3,
+                info_storage: vec![
+                    opj_jp2_cdef_info {
+                        cn: 9,
+                        typ: 0,
+                        asoc: 1,
+                    },
+                    opj_jp2_cdef_info {
+                        cn: 0,
+                        typ: 0,
+                        asoc: 40,
+                    },
+                    opj_jp2_cdef_info {
+                        cn: 0,
+                        typ: 1,
+                        asoc: 0,
+                    },
+                ],
+            })),
+            ..Default::default()
+        };
+        opj_jp2_apply_cdef(&mut image, &mut color, &mut ev);
+        assert_eq!(image.comps_storage[0].alpha, 1);
+        assert!(color.jp2_cdef.is_none());
+    }
 }

@@ -44,6 +44,17 @@ fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
         return Err("decoded image has empty dimensions".to_string());
     }
 
+    // Decoded precision comes from the file (up to 38 from SIZ, up to 128
+    // after palette expansion); PNM samples are at most 16 bits. Reject what
+    // the shift/clamp arithmetic below cannot represent instead of panicking.
+    if comps
+        .iter()
+        .take(3)
+        .any(|c| c.precision == 0 || c.precision > 31)
+    {
+        return Err("unsupported component precision for PNM output".to_string());
+    }
+
     let mut file = fs::File::create(output)
         .map_err(|err| format!("failed to create {}: {err}", output.display()))?;
 
@@ -74,7 +85,7 @@ fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
                 let idx = y * width + x;
                 for (c, comp) in chans.iter().enumerate() {
                     let adjust = if comp.signed { 1i32 << (prec - 1) } else { 0 };
-                    let v = (data[c][idx] + adjust).clamp(0, max);
+                    let v = data[c][idx].saturating_add(adjust).clamp(0, max);
                     if two_bytes {
                         row.push((v >> 8) as u8);
                     }
@@ -105,7 +116,7 @@ fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
         for y in 0..height {
             row.clear();
             for x in 0..width {
-                let v = (gray[y * width + x] + adjust).clamp(0, max);
+                let v = gray[y * width + x].saturating_add(adjust).clamp(0, max);
                 if two_bytes {
                     row.push((v >> 8) as u8);
                 }

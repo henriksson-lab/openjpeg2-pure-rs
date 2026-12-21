@@ -17,11 +17,17 @@ use std::io::{Read, Seek, SeekFrom, Write};
 /// taking `&mut dyn cio::CodecStream`.
 pub trait CodecStream: Read + Write + Seek {
     /// Bytes from the current position to end-of-stream.
+    ///
+    /// `std::io::Seek` allows positioning *past* the end of a stream (e.g. a
+    /// `Cursor` after skipping a box whose declared length exceeds the data),
+    /// so the difference saturates at 0 instead of underflowing: a wrapped
+    /// value would make every "enough bytes left?" check pass and let a
+    /// header-declared size drive a huge allocation.
     fn remaining(&mut self) -> std::io::Result<u64> {
         let cur = self.stream_position()?;
         let end = self.seek(SeekFrom::End(0))?;
         self.seek(SeekFrom::Start(cur))?;
-        Ok(end - cur)
+        Ok(end.saturating_sub(cur))
     }
 }
 

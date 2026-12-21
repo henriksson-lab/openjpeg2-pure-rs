@@ -78,14 +78,23 @@ pub fn opj_image_comp_header_update(p_image_header: &mut openjpeg::opj_image, p_
 
     let mut i = 0usize;
     while i < p_image_header.numcomps as usize {
-        let l_img_comp = &mut p_image_header.comps_storage[i];
-        l_comp_x0 = l_x0.div_ceil(l_img_comp.dx);
-        l_comp_y0 = l_y0.div_ceil(l_img_comp.dy);
-        l_comp_x1 = l_x1.div_ceil(l_img_comp.dx);
-        l_comp_y1 = l_y1.div_ceil(l_img_comp.dy);
-        let scale = 1u64 << l_img_comp.factor;
-        l_width = u64::from(l_comp_x1 - l_comp_x0).div_ceil(scale) as u32;
-        l_height = u64::from(l_comp_y1 - l_comp_y0).div_ceil(scale) as u32;
+        let Some(l_img_comp) = p_image_header.comps_storage.get_mut(i) else {
+            break;
+        };
+        // SIZ parsing rejects dx/dy == 0; `max(1)` only keeps an inconsistent
+        // header from panicking on a division by zero.
+        let dx = l_img_comp.dx.max(1);
+        let dy = l_img_comp.dy.max(1);
+        l_comp_x0 = l_x0.div_ceil(dx);
+        l_comp_y0 = l_y0.div_ceil(dy);
+        l_comp_x1 = l_x1.div_ceil(dx);
+        l_comp_y1 = l_y1.div_ceil(dy);
+        // The reduce factor is validated against the number of resolutions
+        // (<= 33); clamp so an out-of-contract value cannot overflow the shift.
+        let scale = 1u64 << l_img_comp.factor.min(63);
+        // C computes these differences in unsigned arithmetic (wrapping).
+        l_width = u64::from(l_comp_x1.wrapping_sub(l_comp_x0)).div_ceil(scale) as u32;
+        l_height = u64::from(l_comp_y1.wrapping_sub(l_comp_y0)).div_ceil(scale) as u32;
         l_img_comp.w = l_width;
         l_img_comp.h = l_height;
         l_img_comp.x0 = l_comp_x0;
@@ -111,7 +120,9 @@ pub fn opj_copy_image_header(
     let mut compno = 0usize;
     while compno < p_image_dest.numcomps as usize {
         let dest_comp = &mut p_image_dest.comps_storage[compno];
-        let src_comp = &p_image_src.comps_storage[compno];
+        let Some(src_comp) = p_image_src.comps_storage.get(compno) else {
+            break;
+        };
         *dest_comp = openjpeg::opj_image_comp {
             dx: src_comp.dx,
             dy: src_comp.dy,
@@ -134,8 +145,10 @@ pub fn opj_copy_image_header(
     p_image_dest.icc_profile_len = p_image_src.icc_profile_len;
 
     if p_image_dest.icc_profile_len != 0 {
-        p_image_dest.icc_profile_storage =
-            p_image_src.icc_profile_storage[..p_image_dest.icc_profile_len as usize].to_vec();
+        let len =
+            (p_image_dest.icc_profile_len as usize).min(p_image_src.icc_profile_storage.len());
+        p_image_dest.icc_profile_len = len as u32;
+        p_image_dest.icc_profile_storage = p_image_src.icc_profile_storage[..len].to_vec();
     } else {
         p_image_dest.icc_profile_storage = Vec::new();
     }

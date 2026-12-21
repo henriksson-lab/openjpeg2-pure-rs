@@ -37,8 +37,8 @@ mod api;
 pub use api::convert;
 pub use api::{
     AlphaMode, ColorSpace, ComponentInfo, DecodeOptions, DecodedImage, DecodedImageInfo, Decoder,
-    EncodeOptions, Encoder, ExpectedImage, Format, Image, ImageComponent, ImageInfo, OutputFormat,
-    Upsampling,
+    EncodeOptions, Encoder, Error, ExpectedImage, Format, Image, ImageComponent, ImageInfo,
+    OutputFormat, Upsampling,
 };
 
 #[cfg(feature = "internal-benches")]
