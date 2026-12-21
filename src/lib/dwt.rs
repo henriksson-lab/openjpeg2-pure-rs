@@ -4977,7 +4977,14 @@ mod simd_guard_tests {
                             *x = SENT_I;
                         }
                     }
-                    let tmp0 = guarded_i32(&mut rng, pt, PARALLEL_COLS_53 * len);
+                    // A distinct scratch sentinel, so that copying a scratch
+                    // guard into a tile guard is visible too.
+                    let mut tmp0 = guarded_i32(&mut rng, pt, PARALLEL_COLS_53 * len);
+                    for (i, x) in tmp0.iter_mut().enumerate() {
+                        if i < pt || i >= pt + PARALLEL_COLS_53 * len {
+                            *x = !SENT_I;
+                        }
+                    }
                     let (mut ta, mut tb) = (tile0.clone(), tile0);
                     let (mut ma, mut mb) = (tmp0.clone(), tmp0);
                     let tmp_a = &mut ma[pt..pt + PARALLEL_COLS_53 * len];
@@ -5007,7 +5014,7 @@ mod simd_guard_tests {
                     assert!(mb[..pt]
                         .iter()
                         .chain(&mb[pt + PARALLEL_COLS_53 * len..])
-                        .all(|&x| x == SENT_I));
+                        .all(|&x| x == !SENT_I));
                     assert_eq!(ta, tb, "v mcols cas={cas} len={len} stride={stride}");
                 }
             }
