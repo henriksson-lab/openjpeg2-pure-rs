@@ -59,3 +59,86 @@ fn reversible_two_threads() {
 fn irreversible_two_threads() {
     roundtrip(true, 2);
 }
+
+fn grey(w: u32, h: u32) -> Image {
+    let data = (0..w * h).map(|i| ((i * 13 + i / w * 5) % 256) as i32).collect();
+    let comp = ImageComponent::new(w, h, 8, false, data).unwrap();
+    Image::new(w, h, ColorSpace::Greyscale, vec![comp]).unwrap()
+}
+
+/// 16x16 with 2 resolutions is the smallest image whose top level takes every
+/// threaded DWT path (`dwt.rs`): forward vertical needs `rw >= 16`, inverse
+/// 9/7 needs `rh >= 16` / `rw >= 16`, the 5/3 inverse and forward horizontal
+/// need `> 1`. Whole-tile decode only (region decode is single-threaded).
+fn threaded_dwt(irreversible: bool) {
+    let img = grey(16, 16);
+    let bytes = Encoder::new()
+        .irreversible(irreversible)
+        .threads(4)
+        .resolutions(2)
+        .encode(&img)
+        .unwrap();
+    // The threaded transform must match the single-threaded one exactly.
+    let single = Encoder::new()
+        .irreversible(irreversible)
+        .threads(1)
+        .resolutions(2)
+        .encode(&img)
+        .unwrap();
+    assert_eq!(bytes, single);
+    let dec = Decoder::new().format(Format::J2k);
+    let out = dec.clone().threads(4).decode(&bytes).unwrap();
+    let out1 = dec.threads(1).decode(&bytes).unwrap();
+    assert_eq!(out.components[0].data, out1.components[0].data);
+    if !irreversible {
+        assert_eq!(out.components[0].data, img.components[0].data);
+    }
+}
+
+#[test]
+fn threaded_dwt_reversible() {
+    threaded_dwt(false);
+}
+
+#[test]
+fn threaded_dwt_irreversible() {
+    threaded_dwt(true);
+}
+
+/// Several tiles (11x9 in 6x5 tiles: 2x2 grid with partial edge tiles), a
+/// region crossing all four tiles, reduced decoding and a component subset.
+#[test]
+fn multi_tile_region_reduce() {
+    let img = image(11, 9);
+    let bytes = Encoder::new()
+        .tile_size(6, 5)
+        .resolutions(2)
+        // No MCT: a component selection skips the inverse transform.
+        .mct(false)
+        .threads(2)
+        .encode(&img)
+        .unwrap();
+    let dec = Decoder::new().format(Format::J2k).threads(2);
+    let full = dec.decode(&bytes).unwrap();
+    for (a, b) in img.components.iter().zip(&full.components) {
+        assert_eq!(a.data, b.data);
+    }
+    let region = dec.clone().region(4, 3, 5, 4).decode(&bytes).unwrap();
+    let c = &region.components[1];
+    assert_eq!((c.width, c.height), (5, 4));
+    for y in 0..4 {
+        for x in 0..5 {
+            let src = &img.components[1];
+            assert_eq!(c.data[y * 5 + x], src.data[(y + 3) * 11 + x + 4]);
+        }
+    }
+    let reduced = dec.clone().reduce(1).decode(&bytes).unwrap();
+    assert_eq!((reduced.width, reduced.height), (6, 5));
+    let both = dec.clone().reduce(1).region(4, 3, 5, 4).decode(&bytes).unwrap();
+    // [ceil(4/2), ceil(9/2)) x [ceil(3/2), ceil(7/2)) on the reduced grid.
+    assert_eq!((both.width, both.height), (3, 2));
+    let subset = dec.components(&[2, 0]).decode(&bytes).unwrap();
+    assert_eq!(subset.components.len(), 2);
+    assert_eq!(subset.components[0].data, img.components[2].data);
+    assert_eq!(subset.components[1].data, img.components[0].data);
+}
