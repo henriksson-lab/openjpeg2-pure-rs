@@ -21,9 +21,15 @@ const OPJ_PROFILE_IMF_8K_R: u16 = 0x0900;
 /// Errors returned by tile coder encode/decode operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TcdError {
-    TileDataSizeMismatch { expected: usize, actual: usize },
+    TileDataSizeMismatch {
+        expected: usize,
+        actual: usize,
+    },
     DecodedTileSizeOverflow,
-    DecodedTileDataTooSmall { required: u32, actual: usize },
+    DecodedTileDataTooSmall {
+        required: u32,
+        actual: usize,
+    },
     TileDataSizeExceedsSystemLimits,
     InvalidTileWindow,
     MctEncodeFailed,
@@ -527,7 +533,11 @@ impl opj_tcd {
                 (*self.tcp).numlayers,
                 // Bounds-checked view of the fixed-allocation matrix
                 // (`m_matrice` caches `m_matrice_storage`'s pointer).
-                (*self.cp).m_specific_param.m_enc.m_matrice_storage.as_slice(),
+                (*self.cp)
+                    .m_specific_param
+                    .m_enc
+                    .m_matrice_storage
+                    .as_slice(),
                 image
                     .comps_storage
                     .iter()
@@ -580,12 +590,7 @@ impl opj_tcd {
                 .enumerate()
             {
                 let nb_precincts = res.pw as usize * res.ph as usize;
-                for (bandno, band) in res
-                    .bands
-                    .iter_mut()
-                    .take(res.numbands as usize)
-                    .enumerate()
-                {
+                for (bandno, band) in res.bands.iter_mut().take(res.numbands as usize).enumerate() {
                     if opj_tcd_is_band_empty(band) {
                         continue;
                     }
@@ -652,11 +657,9 @@ impl opj_tcd {
 
                             let (Some(pass), Some(prev)) = (
                                 cblk.passes_storage.get((n - 1) as usize).copied(),
-                                prev_passes
-                                    .checked_sub(1)
-                                    .map_or(Some(None), |p| {
-                                        cblk.passes_storage.get(p as usize).map(|p| Some(*p))
-                                    }),
+                                prev_passes.checked_sub(1).map_or(Some(None), |p| {
+                                    cblk.passes_storage.get(p as usize).map(|p| Some(*p))
+                                }),
                             ) else {
                                 continue;
                             };
@@ -1011,7 +1014,7 @@ impl opj_tcd {
             (*(*self.tcd_image).tiles).comps =
                 vec![opj_tcd_tilecomp::default(); p_image.numcomps as usize];
             (*(*self.tcd_image).tiles).numcomps = p_image.numcomps;
-            self.tp_pos = 0;
+            self.tp_pos = p_cp.m_specific_param.m_enc.m_tp_pos;
             self.thread_pool = p_tp.map(NonNull::from);
         }
     }
@@ -1739,7 +1742,10 @@ impl opj_tcd {
             .tile_storage
             .as_ref()
             .unwrap();
-        let image_components = &image.comps_storage[..image.numcomps as usize];
+        let image_components = image
+            .comps_storage
+            .get(..image.numcomps as usize)
+            .ok_or(TcdError::InvalidComponent)?;
 
         for (l_img_comp, l_tile_comp) in image_components.iter().zip(tile.comps.iter()) {
             let mut l_size_comp = l_img_comp.prec >> 3;
@@ -2107,7 +2113,10 @@ impl opj_tcd {
             .tile_storage
             .as_ref()
             .unwrap();
-        let image_components = &image.comps_storage[..image.numcomps as usize];
+        let image_components = image
+            .comps_storage
+            .get(..image.numcomps as usize)
+            .ok_or(TcdError::InvalidComponent)?;
         let whole = self.whole_tile_decoding;
         let mut dest_offset = 0usize;
 
@@ -2146,9 +2155,9 @@ impl opj_tcd {
                 return Err(TcdError::InconsistentTileData);
             }
             if nb_samples
-                    .checked_mul(bytes_per_sample)
-                    .and_then(|n| n.checked_add(dest_offset))
-                    .is_none_or(|end| end > p_dest.len())
+                .checked_mul(bytes_per_sample)
+                .and_then(|n| n.checked_add(dest_offset))
+                .is_none_or(|end| end > p_dest.len())
             {
                 return Err(TcdError::DecodedTileDataTooSmall {
                     required: l_data_size,
@@ -2231,10 +2240,7 @@ impl opj_tcd {
             fn drop(&mut self) {
                 // SAFETY: `thread_pool` is a live view of the pool owned by
                 // the codec, which outlives the tcd decode call.
-                thread::opj_thread_pool_wait_completion(
-                    self.0.map(|tp| unsafe { tp.as_ref() }),
-                    0,
-                );
+                thread::opj_thread_pool_wait_completion(self.0.map(|tp| unsafe { tp.as_ref() }), 0);
             }
         }
 
@@ -2260,9 +2266,8 @@ impl opj_tcd {
             // Declared after everything the jobs borrow, so it drops first.
             let wait_guard = WaitOnDrop(self.thread_pool);
             // Discard a stale flag from an earlier operation.
-            let _ = thread::opj_thread_pool_take_job_panicked(
-                self.thread_pool.map(|tp| tp.as_ref()),
-            );
+            let _ =
+                thread::opj_thread_pool_take_job_panicked(self.thread_pool.map(|tp| tp.as_ref()));
 
             if (*self.tcp).num_layers_to_decode == (*self.tcp).numlayers
                 && tccp_params
@@ -2698,7 +2703,10 @@ impl opj_tcd {
             .tile_storage
             .as_ref()
             .unwrap();
-        let image_components = &image.comps_storage[..image.numcomps as usize];
+        let Some(image_components) = image.comps_storage.get(..image.numcomps as usize) else {
+            // Can never match a caller buffer, so copy_tile_data rejects it.
+            return usize::MAX;
+        };
 
         for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter()) {
             let mut l_size_comp = l_img_comp.prec >> 3;
@@ -3013,7 +3021,10 @@ impl opj_tcd {
 
             let image = &*self.image;
             let tile = &mut *(*self.tcd_image).tiles;
-            let image_components = &image.comps_storage[..image.numcomps as usize];
+            let image_components = image
+                .comps_storage
+                .get(..image.numcomps as usize)
+                .ok_or(TcdError::InvalidComponent)?;
             let mut src_offset = 0usize;
 
             for (l_img_comp, l_tilec) in image_components.iter().zip(tile.comps.iter_mut()) {
@@ -3500,9 +3511,18 @@ mod hardening_tests {
     #[test]
     fn output_geometry_validates_indices() {
         let t = tilec_with_res(&[(0, 0, 4, 3), (0, 0, 8, 6)], 2);
-        assert_eq!(tilecomp_output_geometry(&t, 0, true), Some((4, 3, 4, false)));
-        assert_eq!(tilecomp_output_geometry(&t, 1, true), Some((8, 6, 0, false)));
-        assert_eq!(tilecomp_output_geometry(&t, 0, false), Some((2, 1, 0, true)));
+        assert_eq!(
+            tilecomp_output_geometry(&t, 0, true),
+            Some((4, 3, 4, false))
+        );
+        assert_eq!(
+            tilecomp_output_geometry(&t, 1, true),
+            Some((8, 6, 0, false))
+        );
+        assert_eq!(
+            tilecomp_output_geometry(&t, 0, false),
+            Some((2, 1, 0, true))
+        );
         // resno_decoded out of range / minimum_num_resolutions == 0.
         assert_eq!(tilecomp_output_geometry(&t, 2, true), None);
         let t0 = tilec_with_res(&[(0, 0, 4, 3)], 0);
@@ -3656,6 +3676,54 @@ mod hardening_tests {
         assert_eq!(cblk.layers_storage[0].len, 40);
         assert_eq!(cblk.layers_storage[1].numpasses, 0);
         assert_eq!(cblk.numpassesinlayers, 4);
+    }
+
+    /// `opj_tcd_init` must take `tp_pos` from the encoder parameters (C:
+    /// `p_cp->m_specific_param.m_enc.m_tp_pos`). With 0, tile-part splitting on
+    /// a flag that is not the first progression letter (LRCP + 'R') produced
+    /// duplicated tile-parts and the encode failed.
+    #[test]
+    fn tile_parts_split_on_non_leading_progression_letter() {
+        use super::super::image;
+        let (w, h) = (16u32, 16u32);
+        let parm = openjpeg::opj_image_comptparm {
+            dx: 1,
+            dy: 1,
+            w,
+            h,
+            x0: 0,
+            y0: 0,
+            prec: 8,
+            bpp: 8,
+            sgnd: 0,
+        };
+        let mut img = image::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
+        img.x1 = w;
+        img.y1 = h;
+        let expected: Vec<i32> = (0..w * h).map(|i| ((i * 37) % 256) as i32).collect();
+        img.comps_storage[0].data_storage = expected.clone();
+        let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
+        let mut params = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut params);
+        params.numresolution = 3;
+        params.prog_order = openjpeg::opj_prog_order::Lrcp;
+        params.tcp_numlayers = 2;
+        params.tcp_rates[0] = 4.0;
+        params.tcp_rates[1] = 0.0;
+        params.cp_disto_alloc = true;
+        params.tp_on = 1;
+        params.tp_flag = b'R' as i8;
+        openjpeg::opj_setup_encoder(&mut codec, &mut params, &img).unwrap();
+        let mut stream = std::io::Cursor::new(Vec::<u8>::new());
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut stream).unwrap();
+        openjpeg::opj_encode(&mut codec, &mut stream).expect("tile-part encode");
+        openjpeg::opj_end_compress(&mut codec, &mut stream).unwrap();
+        let data = stream.into_inner();
+        let decoded = crate::Decoder::new(crate::Format::J2k)
+            .unwrap()
+            .decode_slice(&data)
+            .expect("decode tile-part stream");
+        assert_eq!(decoded.components[0].data, expected);
     }
 
     #[test]
