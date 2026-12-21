@@ -260,16 +260,41 @@ pub fn run(bytes: &[u8]) {
         assert_eq!(dec.icc_profile, img.icc_profile, "ICC round trip");
     }
 
-    if !case.reversible {
-        return;
+    if case.reversible {
+        reversible_checks(&case, &encoded, &info, &dec, u.take_rest());
     }
-    let mut v = Unstructured::new(u.take_rest());
+    // Documented: "Each tile (or the image) must be at least 2^(n-1) samples
+    // wide and high" for resolutions(n). Checked last so it masks nothing.
+    if let Some(n) = case.resolutions {
+        let (tw, th) = case.tile.unwrap_or((u32::MAX, u32::MAX));
+        let min = img.width.min(img.height).min(tw).min(th) as u64;
+        assert!(min >= 1u64 << (n - 1), "resolutions({n}) accepted for image {}x{} tile {:?}", img.width, img.height, case.tile);
+    }
+}
+
+fn reversible_checks(case: &Case, encoded: &[u8], info: &openjp2::ImageInfo, dec: &Image, rest: &[u8]) {
+    let img = &case.image;
+    let encoded = encoded.to_vec();
+    let full_area = (img.x0, img.y0, img.x0 + img.width, img.y0 + img.height);
+    let mut v = Unstructured::new(rest);
     let pick = |v: &mut Unstructured, n: u32| -> u32 { v.int_in_range(0..=n.saturating_sub(1)).unwrap_or(0) };
     let r = pick(&mut v, info.num_resolutions.min(4));
     let full_r = if r == 0 {
         dec.clone()
     } else {
-        Decoder::new().reduce(r).decode(&encoded).expect("reduce decode of fresh stream failed")
+        match Decoder::new().reduce(r).decode(&encoded) {
+            Ok(d) => d,
+            Err(e) => {
+                let empty = img.components.iter().any(|c| {
+                    check::comp_extent(full_area.0, full_area.2, c.dx, r) == 0
+                        || check::comp_extent(full_area.1, full_area.3, c.dy, r) == 0
+                });
+                if empty {
+                    panic!("reduce {r} < num_resolutions {} rejected (a component is empty at that level): {e:?}", info.num_resolutions);
+                }
+                panic!("reduce decode of fresh stream failed (reduce {r}): {e:?}");
+            }
+        }
     };
     if r != 0 {
         check::image_geometry(&full_r, full_area, r);
