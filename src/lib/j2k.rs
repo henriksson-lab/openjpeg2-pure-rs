@@ -632,6 +632,39 @@ pub struct opj_j2k_enc {
     pub m_plt: bool,
     pub m_reserved_bytes_for_plt: u32,
     pub m_nb_comps: u32,
+    /// Geometry of the image given to a successful `setup_encoder`; the image
+    /// later passed to `start_compress` must match it (the coding parameters,
+    /// tile grid and per-component arrays were sized from it). `None` until
+    /// `setup_encoder` succeeds.
+    pub m_setup_geometry: Option<EncoderImageGeometry>,
+}
+
+/// Image geometry the encoder parameters were derived from (see
+/// [`opj_j2k_enc::m_setup_geometry`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EncoderImageGeometry {
+    pub x0: u32,
+    pub y0: u32,
+    pub x1: u32,
+    pub y1: u32,
+    /// Per component: (dx, dy, prec, sgnd).
+    pub comps: Vec<(u32, u32, u32, u32)>,
+}
+
+impl EncoderImageGeometry {
+    fn of(image: &openjpeg::opj_image) -> Option<Self> {
+        let comps = image.comps_storage.get(..image.numcomps as usize)?;
+        Some(Self {
+            x0: image.x0,
+            y0: image.y0,
+            x1: image.x1,
+            y1: image.y1,
+            comps: comps
+                .iter()
+                .map(|c| (c.dx, c.dy, c.prec, c.sgnd))
+                .collect(),
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -662,6 +695,35 @@ pub struct opj_j2k {
     pub ihdr_w: u32,
     pub ihdr_h: u32,
     pub dump_state: u32,
+}
+
+/// Re-point the tile coder's raw `cp` / `image` / `thread_pool` views at the
+/// codec's current `m_cp`, private image and thread pool.
+///
+/// Those views are raw pointers into the owning `opj_j2k` (`m_cp` inline, the
+/// image and pool inside Boxes). Every later `&mut opj_j2k` reborrow (each
+/// `&mut self` method call) or `&mut` reborrow of the Boxes invalidates them
+/// under Stacked/Tree Borrows, so they are refreshed immediately before each
+/// tcd entry call, with no use of the codec in between. Call it as
+/// `opj_j2k_refresh_tcd_views(tcd, &raw mut p_j2k.m_cp,
+/// &mut p_j2k.m_private_image_storage, &mut p_j2k.m_tp)`: `&raw mut` and
+/// `&raw mut **box` derive the pointers without an intermediate `&mut` to the
+/// pointee that would itself be retagged.
+fn opj_j2k_refresh_tcd_views(
+    tcd: &mut tcd::opj_tcd,
+    cp: *mut opj_cp,
+    image: &mut Option<Box<openjpeg::opj_image>>,
+    thread_pool: &mut Option<Box<thread::RustThreadPool>>,
+) {
+    tcd.cp = cp;
+    tcd.image = match image {
+        Some(image) => &raw mut **image,
+        None => core::ptr::null_mut(),
+    };
+    tcd.thread_pool = match thread_pool {
+        Some(pool) => core::ptr::NonNull::new(&raw mut **pool),
+        None => None,
+    };
 }
 
 /// Geometry and byte layout for extracting one decoded tile component.
@@ -1103,10 +1165,10 @@ pub fn opj_j2k_get_num_tp(cp: &mut opj_cp, pino: u32, tileno: u32) -> u32 {
         while i < prog.len().min(4) {
             let prog_ch = prog[i];
             match prog_ch {
-                b'C' => tpnum = tpnum.wrapping_mul(comp_e),
-                b'R' => tpnum = tpnum.wrapping_mul(res_e),
-                b'P' => tpnum = tpnum.wrapping_mul(prc_e),
-                b'L' => tpnum = tpnum.wrapping_mul(lay_e),
+                b'C' => tpnum = tpnum.saturating_mul(comp_e),
+                b'R' => tpnum = tpnum.saturating_mul(res_e),
+                b'P' => tpnum = tpnum.saturating_mul(prc_e),
+                b'L' => tpnum = tpnum.saturating_mul(lay_e),
                 _ => {}
             }
             if cp.m_specific_param.m_enc.m_tp_flag == prog_ch {
@@ -1132,18 +1194,28 @@ pub fn opj_j2k_calculate_tp(
 
     *p_nb_tiles = 0;
 
+    if cp.tcps_storage.len() < l_nb_tiles as usize {
+        return false;
+    }
     for tileno in 0..l_nb_tiles {
-        let mut cur_totnum_tp = 0u32;
+        let mut cur_totnum_tp = 0u64;
 
         pi::opj_pi_update_encoding_parameters(image, cp, tileno);
 
         let numpocs = cp.tcps_storage[tileno as usize].numpocs;
         for pino in 0..=numpocs {
             let tp_num = opj_j2k_get_num_tp(cp, pino, tileno);
-            *p_nb_tiles = (*p_nb_tiles).wrapping_add(tp_num);
-            cur_totnum_tp = cur_totnum_tp.wrapping_add(tp_num);
+            cur_totnum_tp += u64::from(tp_num);
         }
-        cp.tcps_storage[tileno as usize].m_nb_tile_parts = cur_totnum_tp;
+        // TNsot is one byte and TPsot counts from 0, so a tile has between 1
+        // and 255 tile-parts. C does not check: 0 (an empty POC range) makes
+        // the tile-part stride wrap, and more than 255 writes truncated
+        // TPsot/TNsot values (and overruns the per-tile scratch estimate).
+        if cur_totnum_tp == 0 || cur_totnum_tp > 255 {
+            return false;
+        }
+        *p_nb_tiles += cur_totnum_tp as u32;
+        cp.tcps_storage[tileno as usize].m_nb_tile_parts = cur_totnum_tp as u32;
     }
 
     true
@@ -2898,6 +2970,25 @@ impl opj_j2k {
             );
             return false;
         }
+        let Some(m_nb_tile_parts) = p_j2k
+            .m_cp
+            .tcps_storage
+            .get(p_j2k.m_current_tile_number as usize)
+            .map(|tcp| tcp.m_nb_tile_parts)
+        else {
+            return false;
+        };
+        // The tile-part count (TNsot) and the TLM table were sized by
+        // opj_j2k_calculate_tp. Some POC / tile-part combinations make the
+        // writer emit more parts than were counted (C then overruns its TLM
+        // buffer and writes inconsistent TPsot/TNsot); refuse instead.
+        if p_j2k.m_specific_param.m_encoder.m_current_tile_part_number >= m_nb_tile_parts {
+            p_manager.emit(
+                event::EventKind::Error,
+                "More tile-parts generated than announced; unsupported POC / tile-part combination",
+            );
+            return false;
+        }
 
         let mut offset = 0usize;
         cio::opj_write_bytes_be_buf(&mut p_data[offset..], J2K_MS_SOT, 2);
@@ -2914,8 +3005,6 @@ impl opj_j2k {
         );
         offset += 1;
 
-        let tile = p_j2k.m_current_tile_number as usize;
-        let m_nb_tile_parts = p_j2k.m_cp.tcps_storage[tile].m_nb_tile_parts;
         cio::opj_write_bytes_be_buf(&mut p_data[offset..], m_nb_tile_parts, 1);
 
         *p_data_written = 12;
@@ -3230,8 +3319,15 @@ impl opj_j2k {
             }
             l_remaining_data = l_remaining_data.wrapping_sub(reserved_bytes_for_plt);
 
+            let current_tile_number = p_j2k.m_current_tile_number;
+            opj_j2k_refresh_tcd_views(
+                p_tile_coder,
+                &raw mut p_j2k.m_cp,
+                &mut p_j2k.m_private_image_storage,
+                &mut p_j2k.m_tp,
+            );
             let encoded_tile_bytes = match p_tile_coder.encode_tile(
-                p_j2k.m_current_tile_number,
+                current_tile_number,
                 &mut p_data[2..2 + l_remaining_data as usize],
                 None,
                 marker_info.as_deref_mut(),
@@ -5478,6 +5574,9 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
+        // Forget any earlier successful setup: a failure below may leave the
+        // coding parameters half-written, and start_compress must then refuse.
+        p_j2k.m_specific_param.m_encoder.m_setup_geometry = None;
         unsafe {
             if parameters.numresolution <= 0 || parameters.numresolution > OPJ_J2K_MAXRLVLS as i32 {
                 p_manager.emit(event::EventKind::Error, "Invalid number of resolutions");
@@ -5883,6 +5982,9 @@ impl opj_j2k {
                 cp.m_specific_param.m_enc.m_tp_on = true;
             }
 
+            // Start from fresh tile parameters (C callocs them) so nothing from
+            // an earlier setup_encoder call on this codec carries over.
+            cp.tcps_storage.clear();
             cp.tcps_storage
                 .resize(cp.tw.wrapping_mul(cp.th) as usize, opj_tcp::default());
             cp.tcps = cp.tcps_storage.as_mut_ptr();
@@ -6039,14 +6141,16 @@ impl opj_j2k {
                         .mct_norms_storage
                         .resize(image.numcomps as usize, 0.0);
                     (*tcp).mct_norms = (*tcp).mct_norms_storage.as_mut_ptr();
-                    mct::opj_calculate_norms(
-                        core::slice::from_raw_parts_mut((*tcp).mct_norms, image.numcomps as usize),
-                        image.numcomps,
-                        core::slice::from_raw_parts(
-                            (*tcp).m_mct_decoding_matrix,
-                            image.numcomps as usize * image.numcomps as usize,
-                        ),
-                    );
+                    // Use the owning Vecs directly: the raw `m_mct_decoding_matrix`
+                    // view was taken before the inversion wrote through the Vec.
+                    {
+                        let l_tcp = &mut *tcp;
+                        mct::opj_calculate_norms(
+                            &mut l_tcp.mct_norms_storage,
+                            image.numcomps,
+                            &l_tcp.m_mct_decoding_matrix_storage,
+                        );
+                    }
 
                     i = 0;
                     while i < image.numcomps {
@@ -6179,6 +6283,7 @@ impl opj_j2k {
                 parameters.mct_data_storage.clear();
             }
 
+            p_j2k.m_specific_param.m_encoder.m_setup_geometry = EncoderImageGeometry::of(image);
             true
         }
     }
@@ -7460,10 +7565,17 @@ impl opj_j2k {
             return Err(());
         }
 
+        let current_tile_number = p_j2k.m_current_tile_number;
         let Some(l_tcd) = p_j2k.m_tcd_storage.as_deref_mut() else {
             return Err(());
         };
-        if !l_tcd.init_decode_tile(p_j2k.m_current_tile_number, p_manager) {
+        opj_j2k_refresh_tcd_views(
+            l_tcd,
+            &raw mut p_j2k.m_cp,
+            &mut p_j2k.m_private_image_storage,
+            &mut p_j2k.m_tp,
+        );
+        if !l_tcd.init_decode_tile(current_tile_number, p_manager) {
             p_manager.emit(event::EventKind::Error, "Cannot decode tile, memory error");
             return Err(());
         }
@@ -7539,29 +7651,41 @@ impl opj_j2k {
             p_j2k.release_tile_data(p_tile_index);
             return false;
         }
+        if l_tcp.m_data_storage.len() < l_tcp.m_data_size as usize {
+            p_j2k.release_tile_data(p_tile_index);
+            return false;
+        }
 
-        let Some(l_image_for_bounds) = p_j2k
+        let Some((bounds_x0, bounds_y0, bounds_x1, bounds_y1)) = p_j2k
             .m_output_image_storage
             .as_deref()
             .or(p_j2k.m_private_image_storage.as_deref())
+            .map(|image| (image.x0, image.y0, image.x1, image.y1))
         else {
             return false;
         };
         let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
-        let Some(l_src) = l_tcp.m_data_storage.get(..l_tcp.m_data_size as usize) else {
-            p_j2k.release_tile_data(p_tile_index);
-            return false;
-        };
         let Some(l_tcd) = p_j2k.m_tcd_storage.as_deref_mut() else {
             return false;
         };
+        opj_j2k_refresh_tcd_views(
+            l_tcd,
+            &raw mut p_j2k.m_cp,
+            &mut p_j2k.m_private_image_storage,
+            &mut p_j2k.m_tp,
+        );
+        // Shared borrow of the compressed tile data (a separate heap buffer;
+        // the tcd does not touch `m_data_storage`). Taken after the refresh:
+        // reads through `p_j2k` do not invalidate the raw `cp` view.
+        let l_tcp = &p_j2k.m_cp.tcps_storage[p_tile_index as usize];
+        let l_src = &l_tcp.m_data_storage[..l_tcp.m_data_size as usize];
 
         if l_tcd
             .decode_tile(
-                l_image_for_bounds.x0,
-                l_image_for_bounds.y0,
-                l_image_for_bounds.x1,
-                l_image_for_bounds.y1,
+                bounds_x0,
+                bounds_y0,
+                bounds_x1,
+                bounds_y1,
                 numcomps_to_decode,
                 &p_j2k
                     .m_specific_param
@@ -9325,9 +9449,9 @@ impl opj_j2k {
             ) else {
                 return false;
             };
-            // SAFETY: `l_tcd.image` points at the codec's private image (distinct
-            // from the output image), which outlives the tcd.
-            let Some(l_tcd_image) = (unsafe { l_tcd.image.as_ref() }) else {
+            // The tcd's image is the codec's private image; read it directly
+            // rather than through the (possibly stale) raw `l_tcd.image` view.
+            let Some(l_tcd_image) = p_j2k.m_private_image_storage.as_deref() else {
                 return false;
             };
             let Some(l_tile) = l_tcd
@@ -9456,6 +9580,12 @@ impl opj_j2k {
             ) else {
                 return false;
             };
+            opj_j2k_refresh_tcd_views(
+                l_tcd,
+                &raw mut p_j2k.m_cp,
+                &mut p_j2k.m_private_image_storage,
+                &mut p_j2k.m_tp,
+            );
             if !opj_j2k_update_image_data(l_tcd, l_output_image) {
                 return false;
             }
@@ -9625,6 +9755,12 @@ impl opj_j2k {
             ) else {
                 return false;
             };
+            opj_j2k_refresh_tcd_views(
+                l_tcd,
+                &raw mut p_j2k.m_cp,
+                &mut p_j2k.m_private_image_storage,
+                &mut p_j2k.m_tp,
+            );
             if !opj_j2k_update_image_data(l_tcd, l_output_image) {
                 return false;
             }
@@ -9949,7 +10085,7 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
+        {
             if p_options.is_empty() {
                 return true;
             }
@@ -10006,12 +10142,11 @@ impl opj_j2k {
                         return false;
                     }
 
-                    let cp = &mut p_j2k.m_cp as *mut opj_cp;
-                    for tileno in 0..((*cp).tw * (*cp).th) {
-                        let tcp = (*cp).tcps.add(tileno as usize);
-                        for i in 0..p_j2k.m_specific_param.m_encoder.m_nb_comps {
-                            let tccp = (*tcp).tccps.add(i as usize);
-                            (*tccp).numgbits = numgbits as u32;
+                    let nb_tiles = (p_j2k.m_cp.tw as usize).saturating_mul(p_j2k.m_cp.th as usize);
+                    let nb_comps = p_j2k.m_specific_param.m_encoder.m_nb_comps as usize;
+                    for tcp in p_j2k.m_cp.tcps_storage.iter_mut().take(nb_tiles) {
+                        for tccp in tcp.tccps_storage.iter_mut().take(nb_comps) {
+                            tccp.numgbits = numgbits as u32;
                         }
                     }
                 } else {
@@ -10033,7 +10168,7 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
+        {
             let mut l_max_tile_size = 0usize;
             let mut l_current_data_storage = Vec::<u8>::new();
             let mut l_reuse_data = 0;
@@ -10050,37 +10185,17 @@ impl opj_j2k {
                 }
 
                 {
-                    let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
-                    let mut j = 0;
-                    while j < (*p_tcd.image).numcomps {
-                        let l_tilec = (*(*p_tcd.tcd_image).tiles)
-                            .comps
-                            .as_mut_ptr()
-                            .add(j as usize);
-                        if l_reuse_data != 0 {
-                            let l_img_comp = &mut (&mut (*p_tcd.image).comps_storage)[j as usize];
-                            // The tile component reuses the image component's owned
-                            // sample buffer in place (tcd keeps a raw `data` ptr into it),
-                            // so it must hold the full w x h component.
-                            if (l_img_comp.data_storage.len() as u64)
-                                < u64::from(l_img_comp.w) * u64::from(l_img_comp.h)
-                            {
-                                p_manager.emit(
-                                    event::EventKind::Error,
-                                    "Image component data is smaller than its dimensions.",
-                                );
-                                return false;
-                            }
-                            (*l_tilec).data = l_img_comp.data_storage.as_mut_ptr();
-                            (*l_tilec).owns_data = false;
-                        } else if !tcd::opj_alloc_tile_component_data(&mut *l_tilec) {
-                            p_manager.emit(
-                                event::EventKind::Error,
-                                "Error allocating tile component data.",
-                            );
-                            return false;
-                        }
-                        j += 1;
+                    let Some(p_tcd) = p_j2k.m_tcd_storage.as_deref_mut() else {
+                        return false;
+                    };
+                    opj_j2k_refresh_tcd_views(
+                        p_tcd,
+                        &raw mut p_j2k.m_cp,
+                        &mut p_j2k.m_private_image_storage,
+                        &mut p_j2k.m_tp,
+                    );
+                    if !opj_j2k_prepare_tile_component_data(p_tcd, l_reuse_data != 0, p_manager) {
+                        return false;
                     }
 
                     let l_current_tile_size = p_tcd.get_encoder_input_buffer_size();
@@ -10159,6 +10274,24 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
+        // The coding parameters (tile grid, per-tile/per-component arrays,
+        // step sizes) were derived from the image given to setup_encoder; an
+        // image with different geometry would index past them.
+        let Some(setup_geometry) = p_j2k.m_specific_param.m_encoder.m_setup_geometry.as_ref()
+        else {
+            p_manager.emit(
+                event::EventKind::Error,
+                "opj_setup_encoder() must succeed before opj_start_compress()",
+            );
+            return false;
+        };
+        if EncoderImageGeometry::of(p_image).as_ref() != Some(setup_geometry) {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Image passed to opj_start_compress() does not match the one given to opj_setup_encoder()",
+            );
+            return false;
+        }
         unsafe {
             let p_image = p_image as *mut openjpeg::opj_image;
 
@@ -10227,7 +10360,7 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
+        {
             let _ = p_stream;
 
             if p_tile_index != p_j2k.m_current_tile_number {
@@ -10241,20 +10374,99 @@ impl opj_j2k {
             p_manager.emit(event::EventKind::Info, "tile number");
 
             p_j2k.m_specific_param.m_encoder.m_current_tile_part_number = 0;
-            let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
-            p_tcd.cur_totnum_tp = (*p_j2k.m_cp.tcps.add(p_tile_index as usize)).m_nb_tile_parts;
+            let Some(l_nb_tile_parts) = p_j2k
+                .m_cp
+                .tcps_storage
+                .get(p_tile_index as usize)
+                .map(|tcp| tcp.m_nb_tile_parts)
+            else {
+                p_manager.emit(event::EventKind::Error, "Tile index out of range.");
+                return false;
+            };
             p_j2k
                 .m_specific_param
                 .m_encoder
                 .m_current_poc_tile_part_number = 0;
+            let current_tile_number = p_j2k.m_current_tile_number;
+            let Some(p_tcd) = p_j2k.m_tcd_storage.as_deref_mut() else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "opj_start_compress() must succeed before writing tiles",
+                );
+                return false;
+            };
+            p_tcd.cur_totnum_tp = l_nb_tile_parts;
+            opj_j2k_refresh_tcd_views(
+                p_tcd,
+                &raw mut p_j2k.m_cp,
+                &mut p_j2k.m_private_image_storage,
+                &mut p_j2k.m_tp,
+            );
 
-            if !p_tcd.init_encode_tile(p_j2k.m_current_tile_number, p_manager) {
+            if !p_tcd.init_encode_tile(current_tile_number, p_manager) {
                 return false;
             }
 
             true
         }
     }
+}
+
+/// Give every component of the current encoder tile its sample buffer: either
+/// the image component's own buffer (`reuse`, single-tile images, as in C) or
+/// a freshly allocated one.
+fn opj_j2k_prepare_tile_component_data(
+    p_tcd: &mut tcd::opj_tcd,
+    reuse: bool,
+    p_manager: &mut dyn event::EventReporter,
+) -> bool {
+    // SAFETY: `p_tcd.image` is set by `opj_tcd::init` to the encoder's private
+    // image (a separate Box owned by the codec), which outlives the tcd and is
+    // not otherwise borrowed while this function runs.
+    let Some(l_image) = (unsafe { p_tcd.image.as_mut() }) else {
+        return false;
+    };
+    let Some(l_tile) = p_tcd
+        .tcd_image_storage
+        .as_deref_mut()
+        .and_then(|tcd_image| tcd_image.tile_storage.as_deref_mut())
+    else {
+        return false;
+    };
+    let numcomps = l_image.numcomps as usize;
+    if l_image.comps_storage.len() < numcomps || l_tile.comps.len() < numcomps {
+        return false;
+    }
+    for (l_img_comp, l_tilec) in l_image.comps_storage[..numcomps]
+        .iter_mut()
+        .zip(&mut l_tile.comps[..numcomps])
+    {
+        if reuse {
+            // The tile component works in place on the image component's
+            // buffer through its raw `data` pointer, using the tile component
+            // geometry, so the buffer must cover that whole area (and the
+            // image component's declared w x h).
+            let tile_area = (i64::from(l_tilec.x1) - i64::from(l_tilec.x0)).max(0) as u64
+                * (i64::from(l_tilec.y1) - i64::from(l_tilec.y0)).max(0) as u64;
+            let comp_area = u64::from(l_img_comp.w) * u64::from(l_img_comp.h);
+            if (l_img_comp.data_storage.len() as u64) < tile_area.max(comp_area) {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Image component data is smaller than its dimensions.",
+                );
+                return false;
+            }
+            l_tilec.data = l_img_comp.data_storage.as_mut_ptr();
+            l_tilec.owns_data = false;
+        } else if !tcd::opj_alloc_tile_component_data(l_tilec) {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Error allocating tile component data.",
+            );
+            return false;
+        }
+    }
+    true
 }
 
 /// Original C function: `opj_get_tile_dimensions` (openjpeg/src/lib/openjp2/j2k.c:12856).
@@ -10551,7 +10763,7 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> Result<u32, J2kTilePartError> {
         let p_j2k = self;
-        unsafe {
+        {
             let mut l_nb_bytes_written = 0u32;
             let mut data_offset = 0usize;
 
@@ -10577,8 +10789,14 @@ impl opj_j2k {
             if !(u32::from(p_j2k.m_cp.rsiz) >= u32::from(OPJ_PROFILE_CINEMA_2K)
                 && u32::from(p_j2k.m_cp.rsiz) <= u32::from(OPJ_PROFILE_CINEMA_S4K))
             {
-                let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
-                if (*l_tcp).poc {
+                let Some(l_tcp) = p_j2k
+                    .m_cp
+                    .tcps_storage
+                    .get(p_j2k.m_current_tile_number as usize)
+                else {
+                    return Err(J2kTilePartError::SotWriteFailed);
+                };
+                if l_tcp.poc {
                     l_current_nb_bytes_written =
                         p_j2k.write_poc_in_memory(&mut p_data[data_offset..]);
                     l_nb_bytes_written =
@@ -10622,8 +10840,15 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> Result<u32, J2kTilePartError> {
         let p_j2k = self;
-        unsafe {
-            let l_tcp = p_j2k.m_cp.tcps.add(p_j2k.m_current_tile_number as usize);
+        {
+            let Some(l_numpocs) = p_j2k
+                .m_cp
+                .tcps_storage
+                .get(p_j2k.m_current_tile_number as usize)
+                .map(|tcp| tcp.numpocs)
+            else {
+                return Err(J2kTilePartError::SotWriteFailed);
+            };
             let mut l_nb_bytes_written = 0u32;
             let mut data_offset = 0usize;
 
@@ -10691,7 +10916,7 @@ impl opj_j2k {
             }
 
             let mut pino = 1u32;
-            while pino <= (*l_tcp).numpocs {
+            while pino <= l_numpocs {
                 p_j2k.m_tcd_storage.as_deref_mut().unwrap().cur_pino = pino;
 
                 tot_num_tp = opj_j2k_get_num_tp(&mut p_j2k.m_cp, pino, p_j2k.m_current_tile_number);
@@ -10815,13 +11040,22 @@ impl opj_j2k {
     ) -> bool {
         let p_j2k = self;
         let _ = p_stream;
-        let _ = p_manager;
 
-        opj_j2k_calculate_tp(
+        let Some(image) = p_j2k.m_private_image_storage.as_deref() else {
+            return false;
+        };
+        if !opj_j2k_calculate_tp(
             &mut p_j2k.m_cp,
             &mut p_j2k.m_specific_param.m_encoder.m_total_tile_parts,
-            p_j2k.m_private_image_storage.as_deref().unwrap(),
-        )
+            image,
+        ) {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid number of tile-parts per tile (must be in [1, 255]); check POC and tile-part settings",
+            );
+            return false;
+        }
+        true
     }
 }
 
@@ -10864,7 +11098,7 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        unsafe {
+        {
             if !p_j2k.pre_write_tile(p_tile_index, p_stream, p_manager) {
                 p_manager.emit(
                     event::EventKind::Error,
@@ -10873,21 +11107,17 @@ impl opj_j2k {
                 return false;
             }
 
-            let p_tcd = p_j2k.m_tcd_storage.as_deref_mut().unwrap();
-            let mut j = 0;
-            while j < (*p_tcd.image).numcomps {
-                let l_tilec = (*(*p_tcd.tcd_image).tiles)
-                    .comps
-                    .as_mut_ptr()
-                    .add(j as usize);
-                if !tcd::opj_alloc_tile_component_data(&mut *l_tilec) {
-                    p_manager.emit(
-                        event::EventKind::Error,
-                        "Error allocating tile component data.",
-                    );
-                    return false;
-                }
-                j += 1;
+            let Some(p_tcd) = p_j2k.m_tcd_storage.as_deref_mut() else {
+                return false;
+            };
+            opj_j2k_refresh_tcd_views(
+                p_tcd,
+                &raw mut p_j2k.m_cp,
+                &mut p_j2k.m_private_image_storage,
+                &mut p_j2k.m_tp,
+            );
+            if !opj_j2k_prepare_tile_component_data(p_tcd, false, p_manager) {
+                return false;
             }
 
             if p_tcd.copy_tile_data(p_data).is_err() {
@@ -11107,6 +11337,87 @@ mod hardening_tests {
             p.tile_size_on = true;
             p.cp_tdx = 0;
             p.cp_tdy = 4;
+        })
+        .is_err());
+    }
+
+    fn raw_gray(w: u32, h: u32, prec: u32, ncomp: usize) -> Box<openjpeg::opj_image> {
+        let parm = openjpeg::opj_image_comptparm {
+            dx: 1,
+            dy: 1,
+            w,
+            h,
+            x0: 0,
+            y0: 0,
+            prec,
+            bpp: prec,
+            sgnd: 0,
+        };
+        let parms = vec![parm; ncomp];
+        let mut img = image::opj_image_create(&parms, openjpeg::opj_color_space::Gray).unwrap();
+        img.x1 = w;
+        img.y1 = h;
+        for c in &mut img.comps_storage {
+            c.data_storage = vec![1; (w * h) as usize];
+        }
+        img
+    }
+
+    fn setup(img: &openjpeg::opj_image) -> Box<openjpeg::opj_codec_private> {
+        let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
+        let mut p = openjpeg::opj_cparameters::default();
+        openjpeg::opj_set_default_encoder_parameters(&mut p);
+        p.numresolution = 2;
+        openjpeg::opj_setup_encoder(&mut codec, &mut p, img).unwrap();
+        codec
+    }
+
+    #[test]
+    fn encoder_api_misuse_is_rejected() {
+        let mut s = std::io::Cursor::new(Vec::<u8>::new());
+        // start_compress / write_tile without a successful setup_encoder.
+        let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
+        let mut img = raw_gray(8, 8, 8, 1);
+        assert!(openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).is_err());
+        assert!(openjpeg::opj_write_tile(&mut codec, 0, &[0; 64], &mut s).is_err());
+
+        // start_compress with an image other than the one given to setup.
+        let mut codec = setup(&raw_gray(8, 8, 8, 1));
+        let mut other = raw_gray(16, 16, 16, 3);
+        assert!(openjpeg::opj_start_compress(&mut codec, &mut other, &mut s).is_err());
+
+        // write_tile past the last tile.
+        let mut img = raw_gray(8, 8, 8, 1);
+        let mut codec = setup(&img);
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).unwrap();
+        openjpeg::opj_write_tile(&mut codec, 0, &[0; 64], &mut s).unwrap();
+        assert!(openjpeg::opj_write_tile(&mut codec, 1, &[0; 64], &mut s).is_err());
+
+        // Single-tile encode reuses the component buffer in place: it must
+        // cover the tile even when the component's w/h understate it.
+        let mut img = raw_gray(4, 4, 8, 1);
+        img.x1 = 16;
+        img.y1 = 16;
+        let mut codec = setup(&img);
+        openjpeg::opj_start_compress(&mut codec, &mut img, &mut s).unwrap();
+        assert!(openjpeg::opj_encode(&mut codec, &mut s).is_err());
+    }
+
+    #[test]
+    fn empty_poc_tile_part_count_is_rejected() {
+        // A POC whose component range is empty yields zero tile-parts when
+        // splitting on components.
+        assert!(encode_raw(8, 8, |p| {
+            p.numpocs = 1;
+            p.poc[0].tile = 1;
+            p.poc[0].resno1 = 2;
+            p.poc[0].compno0 = 0;
+            p.poc[0].compno1 = 0;
+            p.poc[0].layno1 = 1;
+            p.poc[0].prg1 = openjpeg::opj_prog_order::Cprl;
+            p.prog_order = openjpeg::opj_prog_order::Cprl;
+            p.tp_on = 1;
+            p.tp_flag = b'C' as i8;
         })
         .is_err());
     }
