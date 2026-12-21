@@ -1049,6 +1049,10 @@ impl T2<'_> {
                 for l_cblk in prc_dec_cblks(&mut l_prc.cblks_dec_storage, l_prc.cw, l_prc.ch)? {
                     l_cblk.numsegs = 0;
                     l_cblk.real_num_segs = 0;
+                    // Also restart the chunk list: re-decoding a cached tile
+                    // (decode area changed) re-runs t2 without init_tile and
+                    // would otherwise append duplicate chunks on every call.
+                    l_cblk.numchunks = 0;
                 }
             }
         }

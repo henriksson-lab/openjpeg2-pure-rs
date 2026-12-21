@@ -10055,7 +10055,6 @@ impl opj_j2k {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
-        p_j2k.m_cp.m_specific_param.m_dec.m_reduce = res_factor;
 
         let has_comps = p_j2k
             .m_private_image_storage
@@ -10077,20 +10076,34 @@ impl opj_j2k {
                 .unwrap();
             let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
 
-            for it_comp in 0..l_image.numcomps as usize {
-                let max_res = l_default_tcp.tccps_storage[it_comp].numresolutions;
-                if res_factor >= max_res {
-                    p_manager.emit(
+            let numcomps = l_image.numcomps as usize;
+            if l_default_tcp.tccps_storage.len() < numcomps || l_image.comps_storage.len() < numcomps
+            {
+                p_manager.emit(event::EventKind::Error, "Inconsistent component count.");
+                return false;
+            }
+            // Validate every component before committing anything, so a
+            // rejected factor leaves the codec state unchanged (C commits
+            // m_reduce and earlier components' factors before failing).
+            if l_default_tcp.tccps_storage[..numcomps]
+                .iter()
+                .any(|tccp| res_factor >= tccp.numresolutions)
+            {
+                p_manager.emit(
                     event::EventKind::Error,
                     "Resolution factor is greater than the maximum resolution in the component.",
                 );
-                    return false;
-                }
-                l_image.comps_storage[it_comp].factor = res_factor;
+                return false;
             }
+            for comp in &mut l_image.comps_storage[..numcomps] {
+                comp.factor = res_factor;
+            }
+            p_j2k.m_cp.m_specific_param.m_dec.m_reduce = res_factor;
             return true;
         }
 
+        // No header yet: like C, remember the factor but report failure.
+        p_j2k.m_cp.m_specific_param.m_dec.m_reduce = res_factor;
         false
     }
 }

@@ -2506,6 +2506,10 @@ pub fn opj_t1_decode_cblks(
     unsafe {
         // `tilec` points into tcd-owned data (see # Safety); disjoint from the
         // tcd.tcp / thread_pool sub-objects the body also touches.
+        if compno as usize >= (*(*tcd.tcd_image).tiles).comps.len() {
+            pret_flag(pret).store(false, Ordering::Relaxed);
+            return;
+        }
         let tilec: *mut tcd::opj_tcd_tilecomp = (*(*tcd.tcd_image).tiles)
             .comps
             .as_mut_ptr()
@@ -2552,7 +2556,7 @@ pub fn opj_t1_decode_cblks(
                         while cblkno < (*precinct).cw * (*precinct).ch {
                             let cblk = match (*precinct).cblks {
                                 tcd::TcdCblks::Dec(cblks) => cblks.add(cblkno as usize),
-                                _ => ptr::null_mut(),
+                                _ => { pret_atomic.store(false, Ordering::Relaxed); return; }
                             };
                             if !(*cblk).decoded_data.is_null() {
                                 (*cblk).decoded_data_storage.clear();
@@ -2568,7 +2572,7 @@ pub fn opj_t1_decode_cblks(
                     while cblkno < (*precinct).cw * (*precinct).ch {
                         let cblk = match (*precinct).cblks {
                             tcd::TcdCblks::Dec(cblks) => cblks.add(cblkno as usize),
-                            _ => ptr::null_mut(),
+                            _ => { pret_atomic.store(false, Ordering::Relaxed); return; }
                         };
                         if !tcd::opj_tcd_is_subband_area_of_interest(
                             &*tcd.tcp,
@@ -2624,11 +2628,18 @@ pub fn opj_t1_decode_cblks(
                             p_manager_mutex,
                             check_pterm,
                         });
-                        let _ = thread::opj_thread_pool_submit_job(
+                        if thread::opj_thread_pool_submit_job(
                             tp.map(|mut tp| tp.as_mut()),
                             opj_t1_clbl_decode_processor,
                             thread::ThreadJobPayload::T1Decode(job),
-                        );
+                        )
+                        .is_err()
+                        {
+                            // A dropped job would leave its code-block zeroed
+                            // while the decode reports success.
+                            pret_atomic.store(false, Ordering::Relaxed);
+                            return;
+                        }
                         if !pret_atomic.load(Ordering::Relaxed) {
                             return;
                         }
@@ -3102,7 +3113,7 @@ pub fn opj_t1_encode_cblks(
                         while cblkno < (*prc).cw * (*prc).ch {
                             let cblk = match (*prc).cblks {
                                 tcd::TcdCblks::Enc(cblks) => cblks.add(cblkno as usize),
-                                _ => ptr::null_mut(),
+                                _ => return false,
                             };
                             let job = Box::new(T1CblkEncodeProcessingJob {
                                 compno,
@@ -3115,15 +3126,21 @@ pub fn opj_t1_encode_cblks(
                                 qmfbid: tccp.qmfbid,
                                 cblksty: tccp.cblksty,
                                 mct_norms: mct_norms_ptr,
-                                mct_numcomps,
+                                // The job rebuilds a slice of this length from
+                                // the raw pointer: never exceed the real slice.
+                                mct_numcomps: mct_numcomps.min(mct_norms.len() as u32),
                                 pret: pret_handle,
                                 mutex: mutex_handle,
                             });
-                            let _ = thread::opj_thread_pool_submit_job(
+                            if thread::opj_thread_pool_submit_job(
                                 tp.map(|mut tp| tp.as_mut()),
                                 opj_t1_cblk_encode_processor,
                                 thread::ThreadJobPayload::T1Encode(job),
-                            );
+                            )
+                            .is_err()
+                            {
+                                return false;
+                            }
 
                             cblkno += 1;
                         }
