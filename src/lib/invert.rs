@@ -8,6 +8,15 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InvertError {
     SingularMatrix,
+    /// `nb_compo * nb_compo` overflows or a buffer is shorter than required.
+    InvalidSize,
+}
+
+/// Returns `nb_compo * nb_compo`, or `InvalidSize` on overflow.
+fn matrix_len(nb_compo: usize) -> Result<usize, InvertError> {
+    nb_compo
+        .checked_mul(nb_compo)
+        .ok_or(InvertError::InvalidSize)
 }
 
 /// Original C function: `opj_matrix_inversion_f` (openjpeg/src/lib/openjp2/invert.c:70).
@@ -16,9 +25,10 @@ pub fn opj_matrix_inversion_f(
     dest_matrix: &mut [f32],
     nb_compo: usize,
 ) -> Result<(), InvertError> {
-    let matrix_len = nb_compo * nb_compo;
-    debug_assert!(src_matrix.len() >= matrix_len);
-    debug_assert!(dest_matrix.len() >= matrix_len);
+    let matrix_len = matrix_len(nb_compo)?;
+    if src_matrix.len() < matrix_len || dest_matrix.len() < matrix_len {
+        return Err(InvertError::InvalidSize);
+    }
 
     let src_matrix = &mut src_matrix[..matrix_len];
     let dest_matrix = &mut dest_matrix[..matrix_len];
@@ -26,6 +36,8 @@ pub fn opj_matrix_inversion_f(
 
     opj_lup_decompose(src_matrix, &mut permutations, nb_compo)?;
 
+    // 3 * nb_compo cannot overflow: nb_compo * nb_compo did not (nb_compo >= 3)
+    // or nb_compo < 3.
     let mut double_data = vec![0.0f32; 3 * nb_compo];
     let (src_temp, remaining_data) = double_data.split_at_mut(nb_compo);
     let (dest_temp, intermediate_data) = remaining_data.split_at_mut(nb_compo);
@@ -49,9 +61,10 @@ pub fn opj_lup_decompose(
     permutations: &mut [usize],
     nb_compo: usize,
 ) -> Result<(), InvertError> {
-    let matrix_len = nb_compo * nb_compo;
-    debug_assert!(matrix.len() >= matrix_len);
-    debug_assert!(permutations.len() >= nb_compo);
+    let matrix_len = matrix_len(nb_compo)?;
+    if matrix.len() < matrix_len || permutations.len() < nb_compo {
+        return Err(InvertError::InvalidSize);
+    }
 
     let matrix = &mut matrix[..matrix_len];
     let permutations = &mut permutations[..nb_compo];
@@ -95,6 +108,15 @@ pub fn opj_lup_decompose(
             for j in (k + 1)..nb_compo {
                 matrix[i * nb_compo + j] -= factor * matrix[k * nb_compo + j];
             }
+        }
+    }
+    // The C code only checks the pivots of the first n-1 columns; a zero (or
+    // NaN) last pivot would make opj_lupSolve divide by zero and yield an
+    // inf/NaN "inverse". Treat it as singular as well.
+    if nb_compo > 0 {
+        let last = matrix[matrix_len - 1];
+        if last == 0.0 || last.is_nan() {
+            return Err(InvertError::SingularMatrix);
         }
     }
     Ok(())
@@ -183,5 +205,56 @@ pub fn opj_lup_invert(
         for (i, result) in dest_temp.iter().enumerate() {
             dest_matrix[i * nb_compo + j] = *result;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inverts_3x3() {
+        let mut m = [2.0f32, 0.0, 0.0, 0.0, 4.0, 0.0, 1.0, 0.0, 1.0];
+        let orig = m;
+        let mut inv = [0.0f32; 9];
+        opj_matrix_inversion_f(&mut m, &mut inv, 3).unwrap();
+        for i in 0..3 {
+            for j in 0..3 {
+                let v: f32 = (0..3).map(|k| orig[i * 3 + k] * inv[k * 3 + j]).sum();
+                let want = if i == j { 1.0 } else { 0.0 };
+                assert!((v - want).abs() < 1e-5, "{i},{j}: {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_singular_and_bad_sizes() {
+        let mut inv = [0.0f32; 9];
+        let mut zero_col = [1.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+        assert_eq!(
+            opj_matrix_inversion_f(&mut zero_col, &mut inv, 3),
+            Err(InvertError::SingularMatrix)
+        );
+        // Singular only in the last pivot (previously produced inf/NaN).
+        let mut last = [1.0f32, 2.0, 3.0, 2.0, 4.0, 7.0, 3.0, 6.0, 10.0];
+        assert_eq!(
+            opj_matrix_inversion_f(&mut last, &mut inv, 3),
+            Err(InvertError::SingularMatrix)
+        );
+        let mut nan = [f32::NAN];
+        assert_eq!(
+            opj_matrix_inversion_f(&mut nan, &mut inv, 1),
+            Err(InvertError::SingularMatrix)
+        );
+        let mut short = [1.0f32; 8];
+        assert_eq!(
+            opj_matrix_inversion_f(&mut short, &mut inv, 3),
+            Err(InvertError::InvalidSize)
+        );
+        assert_eq!(
+            opj_matrix_inversion_f(&mut short, &mut inv, usize::MAX),
+            Err(InvertError::InvalidSize)
+        );
+        assert_eq!(opj_matrix_inversion_f(&mut [], &mut [], 0), Ok(()));
     }
 }
