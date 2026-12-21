@@ -16,6 +16,13 @@ const PARALLEL_COLS_53: usize = 8;
 pub enum DwtError {
     BufferSizeOverflow,
     SparseArray,
+    /// The tile-component / resolution geometry violates an invariant the
+    /// transform relies on (negative or inverted bounds, a level whose low-pass
+    /// size does not match the previous resolution, a level wider than the row
+    /// stride, a sample buffer too small for the decoded resolutions, ...).
+    InvalidGeometry,
+    /// A transform job could not be queued on the worker pool.
+    ThreadPool,
 }
 
 const OPJ_DWT_ALPHA: f32 = -1.586_134_3;
@@ -58,15 +65,10 @@ const OPJ_DWT_NORMS_REAL: [[f64; 10]; 4] = [
 /// Integer 5-3 wavelet line workspace and split low/high dimensions.
 #[derive(Clone, Debug, Default)]
 pub struct DwtLocal {
-    ///
-    /// KEPT (cannot be replaced by `mem_storage`): this raw pointer does NOT
-    /// always alias its own `mem_storage`. In the non-threaded 2D 5-3 paths the
-    /// vertical pass reuses the horizontal pass's scratch via `v.mem = h.mem`
-    /// (see `opj_dwt_decode_tile`), so `v.mem`
-    /// points into a *different* `DwtLocal`'s `mem_storage` while `v.mem_storage`
-    /// is left empty. `opj_idwt53_v` reads scratch through this pointer for that
-    /// reason. Only the thread-pool jobs self-alias (`mem = mem_storage.as_mut_ptr()`).
-    pub mem: *mut i32,
+    /// Line scratch. In the non-threaded 2D paths, where C shares one buffer
+    /// between the horizontal and vertical pass (`v.mem = h.mem`), the single
+    /// allocation is moved between `h` and `v` (`core::mem::swap`) instead of
+    /// being aliased through a raw pointer.
     pub mem_storage: Vec<i32>,
     pub dn: i32,
     pub sn: i32,
@@ -76,13 +78,8 @@ pub struct DwtLocal {
 /// Floating-point 9-7 wavelet vector workspace and active window bounds.
 #[derive(Clone, Debug, Default)]
 pub struct V8DwtLocal {
-    ///
-    /// KEPT (cannot be replaced by `wavelet_storage`): same aliasing shape as
-    /// `DwtLocal::mem`. In the non-threaded 9-7 paths the vertical pass reuses
-    /// the horizontal pass's scratch via `v.wavelet = h.wavelet`, so `v.wavelet`
-    /// points into another `V8DwtLocal`'s `wavelet_storage` while
-    /// `v.wavelet_storage` is left empty. Only the thread-pool jobs self-alias.
-    pub wavelet: *mut V8,
+    /// Vector scratch. As for `DwtLocal::mem_storage`, the non-threaded paths
+    /// move one allocation between the horizontal and vertical local.
     pub wavelet_storage: Vec<V8>,
     pub dn: i32,
     pub sn: i32,
@@ -94,12 +91,18 @@ pub struct V8DwtLocal {
 }
 
 /// Fixed-width vector of 9-7 wavelet coefficients.
+///
+/// `repr(C)` so that a `[V8]` may be soundly viewed as `[f32]` / `[i32]`
+/// (`NB_ELTS_V8` consecutive 4-byte lanes per element, no padding); the partial
+/// 9/7 path stores float bits through the sparse array as `i32`, as C does.
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct V8 {
     pub f: [f32; NB_ELTS_V8],
 }
 
-pub type opj_encode_and_deinterleave_v_fnptr_type = fn(&mut [i32], &mut [i32], u32, bool, u32, u32);
+pub type opj_encode_and_deinterleave_v_fnptr_type =
+    fn(&mut StridedCols<i32>, &mut [i32], u32, bool);
 pub type opj_encode_and_deinterleave_h_one_row_fnptr_type = fn(&mut [i32], &mut [i32], u32, bool);
 
 /// Horizontal 5-3 DWT encode job executed by the thread pool.
@@ -190,6 +193,189 @@ pub struct Dwt97DecodeVJob {
     pub nb_columns: u32,
 }
 
+/// View a `V8` slice as its `f32` lanes.
+#[inline]
+fn v8_as_f32(w: &[V8]) -> &[f32] {
+    // SAFETY: `V8` is `repr(C)` around `[f32; NB_ELTS_V8]` (size 32, align 4,
+    // no padding), so `w` is exactly `w.len() * NB_ELTS_V8` initialised f32s.
+    unsafe { core::slice::from_raw_parts(w.as_ptr().cast::<f32>(), w.len() * NB_ELTS_V8) }
+}
+
+/// Mutable variant of [`v8_as_f32`].
+#[inline]
+fn v8_as_f32_mut(w: &mut [V8]) -> &mut [f32] {
+    // SAFETY: as `v8_as_f32`; the returned slice reborrows `w` exclusively.
+    unsafe { core::slice::from_raw_parts_mut(w.as_mut_ptr().cast::<f32>(), w.len() * NB_ELTS_V8) }
+}
+
+/// View a `V8` slice as its lanes' bit patterns (`i32`), as the C code does
+/// when it moves 9/7 float coefficients through the integer sparse array.
+#[inline]
+fn v8_as_i32(w: &[V8]) -> &[i32] {
+    // SAFETY: as `v8_as_f32`; i32 and f32 have the same size/alignment and
+    // every bit pattern is valid for both.
+    unsafe { core::slice::from_raw_parts(w.as_ptr().cast::<i32>(), w.len() * NB_ELTS_V8) }
+}
+
+/// Mutable variant of [`v8_as_i32`].
+#[inline]
+fn v8_as_i32_mut(w: &mut [V8]) -> &mut [i32] {
+    // SAFETY: as `v8_as_i32`; the returned slice reborrows `w` exclusively.
+    unsafe { core::slice::from_raw_parts_mut(w.as_mut_ptr().cast::<i32>(), w.len() * NB_ELTS_V8) }
+}
+
+/// Width/height of a resolution, rejecting negative origins and inverted
+/// bounds (the transform uses `x0 % 2` as the parity, which is only 0/1 for
+/// non-negative origins).
+fn res_dims(r: &tcd::opj_tcd_resolution) -> Result<(u32, u32), DwtError> {
+    if r.x0 < 0 || r.y0 < 0 || r.x1 < r.x0 || r.y1 < r.y0 {
+        return Err(DwtError::InvalidGeometry);
+    }
+    Ok(((r.x1 - r.x0) as u32, (r.y1 - r.y0) as u32))
+}
+
+/// Number of elements of a row-major buffer with row stride `stride` touched by
+/// a `rw` x `rh` region anchored at its start.
+fn region_extent(rw: u32, rh: u32, stride: u32) -> Result<usize, DwtError> {
+    if rw > stride {
+        return Err(DwtError::InvalidGeometry);
+    }
+    if rw == 0 || rh == 0 {
+        return Ok(0);
+    }
+    (rh as usize - 1)
+        .checked_mul(stride as usize)
+        .and_then(|v| v.checked_add(rw as usize))
+        .ok_or(DwtError::BufferSizeOverflow)
+}
+
+/// Validate the decomposition levels `resolutions` (lowest first) that a
+/// transform walks, and return the largest buffer extent they touch with row
+/// stride `stride` (pass `u32::MAX` to skip the stride check).
+///
+/// Invariants established for every level `r >= 1` (what the lifting kernels and
+/// the SIMD fast paths index by):
+/// * non-negative origin, `x1 >= x0`, `y1 >= y0`;
+/// * the low-pass count of level `r` (`sn`) equals the size of level `r - 1`,
+///   i.e. `sn == (len + 1 - cas) / 2` with `cas = origin & 1` -- the relation
+///   produced by the ceil-division in tcd. Hence `dn = len - sn` is `sn` or
+///   `sn +- 1` and never negative;
+/// * `len <= stride`.
+fn check_levels(resolutions: &[tcd::opj_tcd_resolution], stride: u32) -> Result<usize, DwtError> {
+    let Some((first, rest)) = resolutions.split_first() else {
+        return Err(DwtError::InvalidGeometry);
+    };
+    let (mut pw, mut ph) = res_dims(first)?;
+    let mut extent = region_extent(pw, ph, stride)?;
+    for r in rest {
+        let (rw, rh) = res_dims(r)?;
+        let cas_x = (r.x0 & 1) as u32;
+        let cas_y = (r.y0 & 1) as u32;
+        // rw, rh <= i32::MAX, so `+ 1` cannot overflow.
+        if pw != (rw + 1 - cas_x) / 2 || ph != (rh + 1 - cas_y) / 2 {
+            return Err(DwtError::InvalidGeometry);
+        }
+        extent = extent.max(region_extent(rw, rh, stride)?);
+        pw = rw;
+        ph = rh;
+    }
+    Ok(extent)
+}
+
+/// The decoded resolutions `0..numres` of a tile component, bounds-checked.
+fn decoded_resolutions(
+    tilec: &tcd::opj_tcd_tilecomp,
+    numres: u32,
+) -> Result<&[tcd::opj_tcd_resolution], DwtError> {
+    if numres == 0 || numres > tilec.numresolutions {
+        return Err(DwtError::InvalidGeometry);
+    }
+    tilec
+        .resolutions_storage
+        .get(..numres as usize)
+        .ok_or(DwtError::InvalidGeometry)
+}
+
+/// Length in `i32` samples of the tile-component sample buffer `tilec.data`.
+///
+/// On decode (and on encode when the tile owns its samples) `data` is the
+/// cached pointer of `data_storage`. On the encode path with `owns_data ==
+/// false` it borrows the source image component's buffer, whose length tcd does
+/// not record; that buffer is the image component (same geometry as the tile
+/// component) so its length is taken as the tile-component area.
+fn tile_data_len(tilec: &tcd::opj_tcd_tilecomp) -> Result<usize, DwtError> {
+    if tilec.data.is_null() {
+        return Err(DwtError::InvalidGeometry);
+    }
+    if core::ptr::eq(tilec.data, tilec.data_storage.as_ptr()) {
+        return Ok(tilec.data_storage.len());
+    }
+    if tilec.x1 < tilec.x0 || tilec.y1 < tilec.y0 {
+        return Err(DwtError::InvalidGeometry);
+    }
+    ((tilec.x1 - tilec.x0) as u32 as usize)
+        .checked_mul((tilec.y1 - tilec.y0) as u32 as usize)
+        .ok_or(DwtError::BufferSizeOverflow)
+}
+
+/// `rows` x `cols` block of adjacent columns inside a row-major buffer with row
+/// stride `stride`, owned by one vertical-pass worker job.
+///
+/// Column jobs own disjoint column ranges of the same rows, so a single slice
+/// spanning a job's strided extent would overlap the other jobs' columns (an
+/// aliasing `&mut` across threads). This view instead only ever materialises
+/// one row piece of `cols` elements at a time, all inside the job's columns.
+pub struct StridedCols<T> {
+    base: *mut T,
+    stride: usize,
+    rows: usize,
+    cols: usize,
+}
+
+impl<T: Copy> StridedCols<T> {
+    /// # Safety
+    /// For every `r < rows`, `base + r * stride .. + cols` must be valid for
+    /// reads and writes and not accessed by anyone else while the view lives.
+    unsafe fn new(base: *mut T, stride: usize, rows: usize, cols: usize) -> Self {
+        StridedCols {
+            base,
+            stride,
+            rows,
+            cols,
+        }
+    }
+
+    #[inline]
+    fn row(&self, r: usize) -> &[T] {
+        assert!(r < self.rows);
+        // SAFETY: in bounds and exclusively ours per the `new` contract.
+        unsafe { core::slice::from_raw_parts(self.base.add(r * self.stride), self.cols) }
+    }
+
+    #[inline]
+    fn row_mut(&mut self, r: usize) -> &mut [T] {
+        assert!(r < self.rows);
+        // SAFETY: as `row`; `&mut self` makes the returned piece unique.
+        unsafe { core::slice::from_raw_parts_mut(self.base.add(r * self.stride), self.cols) }
+    }
+
+    /// Copy the block into `dst` (row-major, row stride `cols`).
+    fn gather(&self, dst: &mut [T]) {
+        for r in 0..self.rows {
+            dst[r * self.cols..(r + 1) * self.cols].copy_from_slice(self.row(r));
+        }
+    }
+
+    /// Copy `src` (row-major, row stride `cols`) back into the block.
+    fn scatter(&mut self, src: &[T]) {
+        for r in 0..self.rows {
+            let cols = self.cols;
+            self.row_mut(r)
+                .copy_from_slice(&src[r * cols..(r + 1) * cols]);
+        }
+    }
+}
+
 /// Original C function: `opj_dwt_deinterleave_h` (openjpeg/src/lib/openjp2/dwt.c:231).
 pub fn opj_dwt_deinterleave_h(a: &[i32], b: &mut [i32], dn: i32, sn: i32, cas: i32) {
     let mut dest = 0usize;
@@ -221,15 +407,21 @@ pub fn opj_dwt_deinterleave_h(a: &[i32], b: &mut [i32], dn: i32, sn: i32, cas: i
 /// samples plus adjacent evens), so the kernels vectorise the recurrence
 /// directly; the head/tail boundary elements are handled with scalar code.
 pub fn opj_idwt53_h_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32]) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
     {
+        // The kernels index unchecked; they are in bounds for exactly the cas0
+        // split `sn == (len + 1) / 2` with `len` samples in both buffers.
+        assert!(len > 1 && sn == (len + 1) / 2);
+        assert!(tmp.len() >= len as usize && tiledp.len() >= len as usize);
         if std::is_x86_feature_detected!("avx512f") {
+            // SAFETY: avx512f detected; buffer preconditions asserted above.
             unsafe {
                 x86_simd::idwt53_h_cas0_avx512(tmp, sn, len, tiledp);
             }
             return;
         }
         if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: avx2 detected; buffer preconditions asserted above.
             unsafe {
                 x86_simd::idwt53_h_cas0_avx2(tmp, sn, len, tiledp);
             }
@@ -246,9 +438,11 @@ pub fn opj_idwt53_h_cas0_scalar(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut
     let sn = sn as usize;
     assert!(len > 1);
 
+    // Coefficient arithmetic wraps (as the C code does in practice; release
+    // builds behave identically) so corrupt codestreams cannot panic debug builds.
     let mut s1n = tiledp[0];
     let mut d1n = tiledp[sn];
-    let mut s0n = s1n - ((d1n + 1) >> 1);
+    let mut s0n = s1n.wrapping_sub(d1n.wrapping_add(1) >> 1);
     let mut i = 0;
     let mut j = 1;
     while i < len - 3 {
@@ -256,7 +450,7 @@ pub fn opj_idwt53_h_cas0_scalar(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut
         let s0c = s0n;
         s1n = tiledp[j as usize];
         d1n = tiledp[sn + j as usize];
-        s0n = s1n - ((d1c + d1n + 2) >> 2);
+        s0n = s1n.wrapping_sub(d1c.wrapping_add(d1n).wrapping_add(2) >> 2);
         tmp[i as usize] = s0c;
         tmp[(i + 1) as usize] = d1c.wrapping_add(s0c.wrapping_add(s0n) >> 1);
         i += 2;
@@ -265,10 +459,11 @@ pub fn opj_idwt53_h_cas0_scalar(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut
 
     tmp[i as usize] = s0n;
     if (len & 1) != 0 {
-        tmp[(len - 1) as usize] = tiledp[((len - 1) / 2) as usize] - ((d1n + 1) >> 1);
-        tmp[(len - 2) as usize] = d1n + ((s0n + tmp[(len - 1) as usize]) >> 1);
+        tmp[(len - 1) as usize] =
+            tiledp[((len - 1) / 2) as usize].wrapping_sub(d1n.wrapping_add(1) >> 1);
+        tmp[(len - 2) as usize] = d1n.wrapping_add(s0n.wrapping_add(tmp[(len - 1) as usize]) >> 1);
     } else {
-        tmp[(len - 1) as usize] = d1n + s0n;
+        tmp[(len - 1) as usize] = d1n.wrapping_add(s0n);
     }
     tiledp[..len as usize].copy_from_slice(&tmp[..len as usize]);
 }
@@ -280,14 +475,14 @@ pub fn opj_idwt53_h_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32])
     assert!(len > 2);
 
     let mut s1 = tiledp[sn + 1];
-    let mut dc = tiledp[0] - ((tiledp[sn] + s1 + 2) >> 2);
-    tmp[0] = tiledp[sn] + dc;
+    let mut dc = tiledp[0].wrapping_sub(tiledp[sn].wrapping_add(s1).wrapping_add(2) >> 2);
+    tmp[0] = tiledp[sn].wrapping_add(dc);
 
     let mut i = 1;
     let mut j = 1;
     while i < len - 2 - if (len & 1) == 0 { 1 } else { 0 } {
         let s2 = tiledp[sn + (j + 1) as usize];
-        let dn = tiledp[j as usize] - ((s1 + s2 + 2) >> 2);
+        let dn = tiledp[j as usize].wrapping_sub(s1.wrapping_add(s2).wrapping_add(2) >> 2);
         tmp[i as usize] = dc;
         tmp[(i + 1) as usize] = s1.wrapping_add(dn.wrapping_add(dc) >> 1);
         dc = dn;
@@ -298,11 +493,11 @@ pub fn opj_idwt53_h_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp: &mut [i32])
 
     tmp[i as usize] = dc;
     if (len & 1) == 0 {
-        let dn = tiledp[(len / 2 - 1) as usize] - ((s1 + 1) >> 1);
-        tmp[(len - 2) as usize] = s1 + ((dn + dc) >> 1);
+        let dn = tiledp[(len / 2 - 1) as usize].wrapping_sub(s1.wrapping_add(1) >> 1);
+        tmp[(len - 2) as usize] = s1.wrapping_add(dn.wrapping_add(dc) >> 1);
         tmp[(len - 1) as usize] = dn;
     } else {
-        tmp[(len - 1) as usize] = s1 + dc;
+        tmp[(len - 1) as usize] = s1.wrapping_add(dc);
     }
     tiledp[..len as usize].copy_from_slice(&tmp[..len as usize]);
 }
@@ -325,8 +520,8 @@ pub fn opj_idwt53_h(dwt: &mut DwtLocal, tiledp: &mut [i32]) {
     } else if len == 2 {
         let in_even = tiledp[sn as usize];
         let in_odd = tiledp[0];
-        dwt.mem_storage[1] = in_odd - ((in_even + 1) >> 1);
-        dwt.mem_storage[0] = in_even + dwt.mem_storage[1];
+        dwt.mem_storage[1] = in_odd.wrapping_sub(in_even.wrapping_add(1) >> 1);
+        dwt.mem_storage[0] = in_even.wrapping_add(dwt.mem_storage[1]);
         tiledp[..len as usize].copy_from_slice(&dwt.mem_storage[..len as usize]);
     } else if len > 2 {
         opj_idwt53_h_cas1(
@@ -349,10 +544,17 @@ pub fn opj_idwt53_v_cas0_mcols_simd(
     tiledp_col: &mut [i32],
     stride: usize,
 ) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
     if std::is_x86_feature_detected!("sse2") {
-        // Safety: sse2 confirmed present.
-        unsafe { x86_simd::idwt53_v_cas0_mcols_sse2(tmp, sn, len, tiledp_col, stride) };
+        assert!(len > 1 && sn == (len + 1) / 2);
+        check_mcols_bufs(tmp, len, tiledp_col, stride);
+        // SAFETY: sse2 detected; the kernel reads/writes rows `0..len` of
+        // `PARALLEL_COLS_53` columns at stride `stride` (rows `sn..len` hold the
+        // odd band for the exact cas0 split) and `PARALLEL_COLS_53 * len` of
+        // `tmp`, all asserted in bounds above.
+        unsafe {
+            x86_simd::idwt53_v_cas0_mcols_sse2(tmp, sn, len, tiledp_col.as_mut_ptr(), stride)
+        };
         return;
     }
     idwt53_v_cas0_mcols_scalar(tmp, sn, len, tiledp_col, stride);
@@ -387,13 +589,32 @@ pub fn opj_idwt53_v_cas1_mcols_simd(
     tiledp_col: &mut [i32],
     stride: usize,
 ) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
     if std::is_x86_feature_detected!("sse2") {
-        // Safety: sse2 confirmed present.
-        unsafe { x86_simd::idwt53_v_cas1_mcols_sse2(tmp, sn, len, tiledp_col, stride) };
+        assert!(len > 2 && sn == len / 2);
+        check_mcols_bufs(tmp, len, tiledp_col, stride);
+        // SAFETY: sse2 detected; as for the cas0 kernel with the exact cas1
+        // split, buffers asserted in bounds above.
+        unsafe {
+            x86_simd::idwt53_v_cas1_mcols_sse2(tmp, sn, len, tiledp_col.as_mut_ptr(), stride)
+        };
         return;
     }
     idwt53_v_cas1_mcols_scalar(tmp, sn, len, tiledp_col, stride);
+}
+
+/// Bounds the unchecked multi-column vertical kernels rely on: `len` rows of
+/// `PARALLEL_COLS_53` contiguous columns at row stride `stride`, and a
+/// `PARALLEL_COLS_53 * len` scratch.
+#[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
+#[inline]
+fn check_mcols_bufs(tmp: &[i32], len: i32, tiledp_col: &[i32], stride: usize) {
+    let len = len as usize;
+    assert!(tmp.len() >= PARALLEL_COLS_53 * len);
+    let need = (len - 1)
+        .checked_mul(stride)
+        .and_then(|v| v.checked_add(PARALLEL_COLS_53));
+    assert!(matches!(need, Some(n) if n <= tiledp_col.len()));
 }
 
 fn idwt53_v_cas1_mcols_scalar(
@@ -414,13 +635,49 @@ fn idwt53_v_cas1_mcols_scalar(
     }
 }
 
+/// Vertical inverse 5/3 of `PARALLEL_COLS_53` columns addressed by a raw base
+/// pointer, for the column worker jobs (which must not form slices spanning
+/// other jobs' columns, see `StridedCols`). Returns `false`, doing nothing,
+/// when no SIMD kernel applies (the caller then takes the generic path).
+///
+/// # Safety
+/// For every row `r < sn + dn`, `base + r * stride .. + PARALLEL_COLS_53` must
+/// be valid for reads and writes and not accessed concurrently by others.
+#[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
+unsafe fn idwt53_v_mcols_raw(dwt: &mut DwtLocal, base: *mut i32, stride: usize) -> bool {
+    let (sn, len) = (dwt.sn, dwt.sn + dwt.dn);
+    if !std::is_x86_feature_detected!("sse2") {
+        return false;
+    }
+    let Some(tmp) = dwt
+        .mem_storage
+        .get_mut(..PARALLEL_COLS_53 * len.max(0) as usize)
+    else {
+        return false;
+    };
+    if dwt.cas == 0 && len > 1 {
+        assert!(sn == (len + 1) / 2);
+        // SAFETY: sse2 detected; exact cas0 split, `tmp` sized above, tile
+        // rows per the function contract.
+        unsafe { x86_simd::idwt53_v_cas0_mcols_sse2(tmp, sn, len, base, stride) };
+        true
+    } else if dwt.cas != 0 && len > 2 {
+        assert!(sn == len / 2);
+        // SAFETY: as above for the cas1 split.
+        unsafe { x86_simd::idwt53_v_cas1_mcols_sse2(tmp, sn, len, base, stride) };
+        true
+    } else {
+        false
+    }
+}
+
 /// Original C function: `opj_idwt3_v_cas0` (openjpeg/src/lib/openjp2/dwt.c:998).
 pub fn opj_idwt3_v_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i32], stride: usize) {
     assert!(len > 1);
     let sn = sn as usize;
     let mut s1n = tiledp_col[0];
     let mut d1n = tiledp_col[sn * stride];
-    let mut s0n = s1n - ((d1n + 1) >> 1);
+    let mut s0n = s1n.wrapping_sub(d1n.wrapping_add(1) >> 1);
 
     let mut i = 0;
     let mut j = 0;
@@ -438,10 +695,11 @@ pub fn opj_idwt3_v_cas0(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i3
 
     tmp[i as usize] = s0n;
     if (len & 1) != 0 {
-        tmp[(len - 1) as usize] = tiledp_col[((len - 1) / 2) as usize * stride] - ((d1n + 1) >> 1);
-        tmp[(len - 2) as usize] = d1n + ((s0n + tmp[(len - 1) as usize]) >> 1);
+        tmp[(len - 1) as usize] =
+            tiledp_col[((len - 1) / 2) as usize * stride].wrapping_sub(d1n.wrapping_add(1) >> 1);
+        tmp[(len - 2) as usize] = d1n.wrapping_add(s0n.wrapping_add(tmp[(len - 1) as usize]) >> 1);
     } else {
-        tmp[(len - 1) as usize] = d1n + s0n;
+        tmp[(len - 1) as usize] = d1n.wrapping_add(s0n);
     }
 
     for i in 0..len as usize {
@@ -456,16 +714,18 @@ pub fn opj_idwt3_v_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i3
     assert!(len > 2);
 
     let mut s1 = tiledp_col[(sn + 1) * stride];
-    let mut dc = tiledp_col[0] - ((tiledp_col[sn * stride] + s1 + 2) >> 2);
-    tmp[0] = tiledp_col[sn * stride] + dc;
+    let mut dc =
+        tiledp_col[0].wrapping_sub(tiledp_col[sn * stride].wrapping_add(s1).wrapping_add(2) >> 2);
+    tmp[0] = tiledp_col[sn * stride].wrapping_add(dc);
 
     let mut i = 1;
     let mut j = 1;
     while i < len - 2 - if (len & 1) == 0 { 1 } else { 0 } {
         let s2 = tiledp_col[(sn + (j + 1) as usize) * stride];
-        let dn = tiledp_col[j as usize * stride] - ((s1 + s2 + 2) >> 2);
+        let dn =
+            tiledp_col[j as usize * stride].wrapping_sub(s1.wrapping_add(s2).wrapping_add(2) >> 2);
         tmp[i as usize] = dc;
-        tmp[(i + 1) as usize] = s1 + ((dn + dc) >> 1);
+        tmp[(i + 1) as usize] = s1.wrapping_add(dn.wrapping_add(dc) >> 1);
         dc = dn;
         s1 = s2;
         i += 2;
@@ -473,11 +733,11 @@ pub fn opj_idwt3_v_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i3
     }
     tmp[i as usize] = dc;
     if (len & 1) == 0 {
-        let dn = tiledp_col[(len / 2 - 1) as usize * stride] - ((s1 + 1) >> 1);
-        tmp[(len - 2) as usize] = s1 + ((dn + dc) >> 1);
+        let dn = tiledp_col[(len / 2 - 1) as usize * stride].wrapping_sub(s1.wrapping_add(1) >> 1);
+        tmp[(len - 2) as usize] = s1.wrapping_add(dn.wrapping_add(dc) >> 1);
         tmp[(len - 1) as usize] = dn;
     } else {
-        tmp[(len - 1) as usize] = s1 + dc;
+        tmp[(len - 1) as usize] = s1.wrapping_add(dc);
     }
 
     for i in 0..len as usize {
@@ -486,23 +746,18 @@ pub fn opj_idwt3_v_cas1(tmp: &mut [i32], sn: i32, len: i32, tiledp_col: &mut [i3
 }
 
 /// Original C function: `opj_idwt53_v` (openjpeg/src/lib/openjp2/dwt.c:1099).
-pub fn opj_idwt53_v(dwt: &DwtLocal, tiledp_col: &mut [i32], stride: usize, nb_cols: i32) {
+pub fn opj_idwt53_v(dwt: &mut DwtLocal, tiledp_col: &mut [i32], stride: usize, nb_cols: i32) {
     let sn = dwt.sn;
     let len = sn + dwt.dn;
     let col_span = |c: usize| c..c + (len as usize - 1) * stride + 1;
-    // `dwt.mem` is the shared DWT scratch (in the non-threaded path v.mem aliases
-    // h.mem, so it is NOT dwt.mem_storage) — access it via the raw pointer.
     if dwt.cas == 0 {
         if len > 1 && nb_cols == PARALLEL_COLS_53 as i32 {
-            // Safety: dwt.mem is the shared scratch, sized for PARALLEL_COLS_53 columns.
-            let tmp = unsafe {
-                core::slice::from_raw_parts_mut(dwt.mem, PARALLEL_COLS_53 * len as usize)
-            };
+            let tmp = &mut dwt.mem_storage[..PARALLEL_COLS_53 * len as usize];
             opj_idwt53_v_cas0_mcols_simd(tmp, sn, len, tiledp_col, stride);
             return;
         }
         if len > 1 {
-            let mem = unsafe { core::slice::from_raw_parts_mut(dwt.mem, len as usize) };
+            let mem = &mut dwt.mem_storage[..len as usize];
             for c in 0..nb_cols as usize {
                 opj_idwt3_v_cas0(mem, sn, len, &mut tiledp_col[col_span(c)], stride);
             }
@@ -515,12 +770,12 @@ pub fn opj_idwt53_v(dwt: &DwtLocal, tiledp_col: &mut [i32], stride: usize, nb_co
             return;
         }
         if len == 2 {
-            let mem = unsafe { core::slice::from_raw_parts_mut(dwt.mem, len as usize) };
+            let mem = &mut dwt.mem_storage[..len as usize];
             for c in 0..nb_cols as usize {
                 let in_even = tiledp_col[c + sn as usize * stride];
                 let in_odd = tiledp_col[c];
-                mem[1] = in_odd - ((in_even + 1) >> 1);
-                mem[0] = in_even + mem[1];
+                mem[1] = in_odd.wrapping_sub(in_even.wrapping_add(1) >> 1);
+                mem[0] = in_even.wrapping_add(mem[1]);
                 for i in 0..len as usize {
                     tiledp_col[c + i * stride] = mem[i];
                 }
@@ -528,15 +783,12 @@ pub fn opj_idwt53_v(dwt: &DwtLocal, tiledp_col: &mut [i32], stride: usize, nb_co
             return;
         }
         if len > 2 && nb_cols == PARALLEL_COLS_53 as i32 {
-            // Safety: dwt.mem is the shared scratch, sized for PARALLEL_COLS_53 columns.
-            let tmp = unsafe {
-                core::slice::from_raw_parts_mut(dwt.mem, PARALLEL_COLS_53 * len as usize)
-            };
+            let tmp = &mut dwt.mem_storage[..PARALLEL_COLS_53 * len as usize];
             opj_idwt53_v_cas1_mcols_simd(tmp, sn, len, tiledp_col, stride);
             return;
         }
         if len > 2 {
-            let mem = unsafe { core::slice::from_raw_parts_mut(dwt.mem, len as usize) };
+            let mem = &mut dwt.mem_storage[..len as usize];
             for c in 0..nb_cols as usize {
                 opj_idwt3_v_cas1(mem, sn, len, &mut tiledp_col[col_span(c)], stride);
             }
@@ -772,77 +1024,66 @@ pub fn opj_dwt_encode_and_deinterleave_h_one_row_real(
 
 /// Original C function: `opj_dwt_encode_h_func` (openjpeg/src/lib/openjp2/dwt.c:1416).
 pub fn opj_dwt_encode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
-    unsafe {
-        let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt_encode_h_fun");
-        };
-        job.h.mem = job.h.mem_storage.as_mut_ptr();
-        let (rw, w) = (job.rw, job.w);
-        let cas0 = job.h.cas == 0;
-        let f = job.p_function;
-        let mut j = job.min_j;
-        while j < job.max_j {
-            let aj = core::slice::from_raw_parts_mut(
-                job.tiledp.add(j as usize * w as usize),
-                rw as usize,
-            );
-            f(aj, &mut job.h.mem_storage, rw, cas0);
-            j += 1;
-        }
+    let thread::ThreadJobPayload::DwtEncodeH(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt_encode_h_fun");
+    };
+    let (rw, w) = (job.rw as usize, job.w as usize);
+    let cas0 = job.h.cas == 0;
+    let f = job.p_function;
+    for j in job.min_j as usize..job.max_j as usize {
+        // SAFETY: `opj_dwt_encode_procedure` validated that the sample buffer
+        // holds `rh` rows of stride `w >= rw`, and gave each job a disjoint
+        // row range `min_j..max_j`, so this row is in bounds and accessed by
+        // this job only; the submitter waits for completion before the buffer
+        // can be touched again.
+        let aj = unsafe { core::slice::from_raw_parts_mut(job.tiledp.add(j * w), rw) };
+        f(aj, &mut job.h.mem_storage, rw as u32, cas0);
     }
 }
 
 /// Original C function: `opj_dwt_encode_v_func` (openjpeg/src/lib/openjp2/dwt.c:1443).
 pub fn opj_dwt_encode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
-    unsafe {
-        let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt_encode_v_fun");
-        };
-        job.v.mem = job.v.mem_storage.as_mut_ptr();
-        let (rh, w) = (job.rh, job.w);
-        let cas0 = job.v.cas == 0;
-        let f = job.p_encode_and_deinterleave_v;
-        // Exact extent the encode touches: (height-1) rows of stride `w` plus `cols`.
-        let alen = |cols: u32| (rh as usize).saturating_sub(1) * w as usize + cols as usize;
-        let mut j = job.min_j;
-        while j + NB_ELTS_V8 as u32 - 1 < job.max_j {
-            let arr = core::slice::from_raw_parts_mut(
+    let thread::ThreadJobPayload::DwtEncodeV(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt_encode_v_fun");
+    };
+    let (rh, w) = (job.rh, job.w);
+    let cas0 = job.v.cas == 0;
+    let f = job.p_encode_and_deinterleave_v;
+    let mut j = job.min_j;
+    while j < job.max_j {
+        let cols = (NB_ELTS_V8 as u32).min(job.max_j - j);
+        // SAFETY: the buffer holds `rh` rows of stride `w` and `max_j <= rw <=
+        // w` (validated by `opj_dwt_encode_procedure`), so columns `j..j + cols`
+        // of every row are in bounds; jobs own disjoint column ranges and the
+        // submitter waits for completion before touching the buffer again.
+        let mut view = unsafe {
+            StridedCols::new(
                 job.tiledp.add(j as usize),
-                alen(NB_ELTS_V8 as u32),
-            );
-            f(arr, &mut job.v.mem_storage, rh, cas0, w, NB_ELTS_V8 as u32);
-            j += NB_ELTS_V8 as u32;
-        }
-        if j < job.max_j {
-            let cols = job.max_j - j;
-            let arr = core::slice::from_raw_parts_mut(job.tiledp.add(j as usize), alen(cols));
-            f(arr, &mut job.v.mem_storage, rh, cas0, w, cols);
-        }
+                w as usize,
+                rh as usize,
+                cols as usize,
+            )
+        };
+        f(&mut view, &mut job.v.mem_storage, rh, cas0);
+        j += cols;
     }
 }
 
 /// Original C function: `opj_dwt_fetch_cols_vertical_pass` (openjpeg/src/lib/openjp2/dwt.c:1473).
-pub fn opj_dwt_fetch_cols_vertical_pass(
-    array: &[i32],
-    tmp: &mut [i32],
-    height: u32,
-    stride_width: u32,
-    cols: u32,
-) {
-    let stride = stride_width as usize;
-    if cols == NB_ELTS_V8 as u32 {
+///
+/// Copies the `array.cols` (<= 8) columns of `height` rows into the 8-wide
+/// `tmp`, zero-padding unused lanes.
+pub fn opj_dwt_fetch_cols_vertical_pass(array: &StridedCols<i32>, tmp: &mut [i32], height: u32) {
+    let cols = array.cols;
+    if cols == NB_ELTS_V8 {
         for k in 0..height as usize {
-            tmp[NB_ELTS_V8 * k..NB_ELTS_V8 * k + NB_ELTS_V8]
-                .copy_from_slice(&array[k * stride..k * stride + NB_ELTS_V8]);
+            tmp[NB_ELTS_V8 * k..NB_ELTS_V8 * k + NB_ELTS_V8].copy_from_slice(array.row(k));
         }
     } else {
         for k in 0..height as usize {
-            for c in 0..cols as usize {
-                tmp[NB_ELTS_V8 * k + c] = array[c + k * stride];
-            }
-            for c in cols as usize..NB_ELTS_V8 {
-                tmp[NB_ELTS_V8 * k + c] = 0;
-            }
+            let t = &mut tmp[NB_ELTS_V8 * k..NB_ELTS_V8 * k + NB_ELTS_V8];
+            t[..cols].copy_from_slice(array.row(k));
+            t[cols..].fill(0);
         }
     }
 }
@@ -850,31 +1091,30 @@ pub fn opj_dwt_fetch_cols_vertical_pass(
 /// Original C function: `opj_dwt_deinterleave_v_cols` (openjpeg/src/lib/openjp2/dwt.c:1505).
 pub fn opj_dwt_deinterleave_v_cols(
     src: &[i32],
-    dst: &mut [i32],
+    dst: &mut StridedCols<i32>,
     dn: i32,
     sn: i32,
-    stride_width: u32,
     cas: i32,
-    cols: u32,
 ) {
+    let cols = dst.cols;
     let mut i = sn;
     let mut dest = 0usize;
     let mut s = cas as usize * NB_ELTS_V8;
 
     for _ in 0..2 {
-        while i != 0 {
-            if cols == NB_ELTS_V8 as u32 {
-                dst[dest..dest + NB_ELTS_V8].copy_from_slice(&src[s..s + NB_ELTS_V8]);
+        while i > 0 {
+            if cols == NB_ELTS_V8 {
+                // Fixed-size copy: a variable-length one is a `memmove` call.
+                let row: &mut [i32; NB_ELTS_V8] = dst.row_mut(dest).try_into().unwrap();
+                *row = src[s..s + NB_ELTS_V8].try_into().unwrap();
             } else {
-                for c in 0..cols as usize {
-                    dst[dest + c] = src[s + c];
-                }
+                dst.row_mut(dest).copy_from_slice(&src[s..s + cols]);
             }
-            dest += stride_width as usize;
+            dest += 1;
             s += 2 * NB_ELTS_V8;
             i -= 1;
         }
-        dest = sn as usize * stride_width as usize;
+        dest = sn as usize;
         s = (1 - cas) as usize * NB_ELTS_V8;
         i = dn;
     }
@@ -882,26 +1122,17 @@ pub fn opj_dwt_deinterleave_v_cols(
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_v` (openjpeg/src/lib/openjp2/dwt.c:1563).
 pub fn opj_dwt_encode_and_deinterleave_v(
-    array: &mut [i32],
+    array: &mut StridedCols<i32>,
     tmp: &mut [i32],
     height: u32,
     even: bool,
-    stride_width: u32,
-    cols: u32,
 ) {
     const N: usize = NB_ELTS_V8;
     let sn = (height + if even { 1 } else { 0 }) >> 1;
     let dn = height - sn;
-    let array_len = (height as usize).saturating_sub(1) * stride_width as usize + cols as usize;
     let tmp_len = height as usize * N;
 
-    opj_dwt_fetch_cols_vertical_pass(
-        &array[..array_len],
-        &mut tmp[..tmp_len],
-        height,
-        stride_width,
-        cols,
-    );
+    opj_dwt_fetch_cols_vertical_pass(array, &mut tmp[..tmp_len], height);
 
     if even {
         if height > 1 {
@@ -999,12 +1230,10 @@ pub fn opj_dwt_encode_and_deinterleave_v(
 
     opj_dwt_deinterleave_v_cols(
         &tmp[..tmp_len],
-        &mut array[..array_len],
+        array,
         dn as i32,
         sn as i32,
-        stride_width,
         if even { 0 } else { 1 },
-        cols,
     );
 }
 
@@ -1045,28 +1274,19 @@ pub fn opj_v8dwt_encode_step2(w: &mut [f32], fl: usize, mut fw: usize, end: u32,
 
 /// Original C function: `opj_dwt_encode_and_deinterleave_v_real` (openjpeg/src/lib/openjp2/dwt.c:1873).
 pub fn opj_dwt_encode_and_deinterleave_v_real(
-    array_in: &mut [i32],
+    array_in: &mut StridedCols<i32>,
     tmp_in: &mut [i32],
     height: u32,
     even: bool,
-    stride_width: u32,
-    cols: u32,
 ) {
     let sn = ((height + if even { 1 } else { 0 }) >> 1) as i32;
     let dn = (height - sn as u32) as i32;
     if height == 1 {
         return;
     }
-    let array_len = (height as usize).saturating_sub(1) * stride_width as usize + cols as usize;
     let tmp_len = height as usize * NB_ELTS_V8;
 
-    opj_dwt_fetch_cols_vertical_pass(
-        &array_in[..array_len],
-        &mut tmp_in[..tmp_len],
-        height,
-        stride_width,
-        cols,
-    );
+    opj_dwt_fetch_cols_vertical_pass(array_in, &mut tmp_in[..tmp_len], height);
 
     {
         let (a, b) = if even {
@@ -1117,12 +1337,10 @@ pub fn opj_dwt_encode_and_deinterleave_v_real(
 
     opj_dwt_deinterleave_v_cols(
         &tmp_in[..tmp_len],
-        &mut array_in[..array_len],
+        array_in,
         dn,
         sn,
-        stride_width,
         if even { 0 } else { 1 },
-        cols,
     );
 }
 
@@ -1133,158 +1351,159 @@ pub fn opj_dwt_encode_procedure(
     p_encode_and_deinterleave_v: opj_encode_and_deinterleave_v_fnptr_type,
     p_encode_and_deinterleave_h_one_row: opj_encode_and_deinterleave_h_one_row_fnptr_type,
 ) -> Result<(), DwtError> {
-    // The `&mut` param guarantees `tilec` is live and exclusively borrowed; the
-    // body below still walks it (and its raw `data` buffer) via raw pointers.
-    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
-    unsafe {
-        let w = ((*tilec).x1 - (*tilec).x0) as u32;
-        let mut l = (*tilec).numresolutions as i32 - 1;
-        let mut l_cur_res = (*tilec).resolutions_storage.as_mut_ptr().add(l as usize);
-        let mut l_last_res = l_cur_res.sub(1);
-        let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
-        let tiledp = (*tilec).data;
+    if tilec.x1 < tilec.x0 {
+        return Err(DwtError::InvalidGeometry);
+    }
+    let w = (tilec.x1 - tilec.x0) as u32;
+    let numres = tilec.numresolutions;
+    let resolutions = decoded_resolutions(tilec, numres)?;
+    if numres == 1 {
+        return Ok(());
+    }
+    let extent = check_levels(resolutions, w)?;
+    let data_len = tile_data_len(tilec)?;
+    if extent > data_len {
+        return Err(DwtError::InvalidGeometry);
+    }
+    let resolutions = resolutions.to_vec();
+    let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| unsafe { tp.as_ref() }));
+    let tiledp = tilec.data;
 
-        let resolutions = core::slice::from_raw_parts(
-            (*tilec).resolutions_storage.as_mut_ptr(),
-            (*tilec).numresolutions as usize,
-        );
-        let l_data_size = (opj_dwt_max_resolution(resolutions) as usize)
-            .checked_mul(NB_ELTS_V8)
-            .ok_or(DwtError::BufferSizeOverflow)?;
-        let mut bj_storage = vec![0; l_data_size];
+    let l_data_size = (opj_dwt_max_resolution(&resolutions) as usize)
+        .checked_mul(NB_ELTS_V8)
+        .ok_or(DwtError::BufferSizeOverflow)?;
+    let mut bj_storage = vec![0; l_data_size];
 
-        while {
-            let old = l;
-            l -= 1;
-            old != 0
-        } {
-            let rw = ((*l_cur_res).x1 - (*l_cur_res).x0) as u32;
-            let rh = ((*l_cur_res).y1 - (*l_cur_res).y0) as u32;
-            let rw1 = ((*l_last_res).x1 - (*l_last_res).x0) as u32;
-            let rh1 = ((*l_last_res).y1 - (*l_last_res).y0) as u32;
-            let cas_row = (*l_cur_res).x0 & 1;
-            let cas_col = (*l_cur_res).y0 & 1;
+    for l in (1..numres as usize).rev() {
+        let cur = &resolutions[l];
+        let last = &resolutions[l - 1];
+        let rw = (cur.x1 - cur.x0) as u32;
+        let rh = (cur.y1 - cur.y0) as u32;
+        let rw1 = (last.x1 - last.x0) as u32;
+        let rh1 = (last.y1 - last.y0) as u32;
+        let cas_row = cur.x0 & 1;
+        let cas_col = cur.y0 & 1;
 
-            let mut sn = rh1 as i32;
-            let mut dn = (rh - rh1) as i32;
-            if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
-                let alen = |cols: u32| (rh as usize).saturating_sub(1) * w as usize + cols as usize;
-                let mut j = 0;
-                while j + NB_ELTS_V8 as u32 - 1 < rw {
-                    let arr = core::slice::from_raw_parts_mut(
+        let mut sn = rh1 as i32;
+        let mut dn = (rh - rh1) as i32;
+        if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
+            let mut j = 0;
+            while j < rw {
+                let cols = (NB_ELTS_V8 as u32).min(rw - j);
+                // SAFETY: `check_levels` + the `extent <= data_len` check above
+                // guarantee the buffer covers `rh` rows of stride `w >= rw`, so
+                // columns `j..j + cols` of every row are in bounds. No job is in
+                // flight on this buffer.
+                let mut view = unsafe {
+                    StridedCols::new(
                         tiledp.add(j as usize),
-                        alen(NB_ELTS_V8 as u32),
-                    );
-                    p_encode_and_deinterleave_v(
-                        arr,
-                        &mut bj_storage,
-                        rh,
-                        cas_col == 0,
-                        w,
-                        NB_ELTS_V8 as u32,
-                    );
-                    j += NB_ELTS_V8 as u32;
-                }
-                if j < rw {
-                    let cols = rw - j;
-                    let arr = core::slice::from_raw_parts_mut(tiledp.add(j as usize), alen(cols));
-                    p_encode_and_deinterleave_v(arr, &mut bj_storage, rh, cas_col == 0, w, cols);
-                }
-            } else {
-                let mut num_jobs = num_threads as u32;
-                if rw < num_jobs {
-                    num_jobs = rw;
-                }
-                let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
-                let mut j = 0;
-                while j < num_jobs {
-                    let max_j = if j + 1 == num_jobs {
-                        rw
-                    } else {
-                        (j + 1) * step_j
-                    };
-                    let mut job = Box::new(DwtEncodeVJob {
-                        v: DwtLocal {
-                            mem: core::ptr::null_mut(),
-                            mem_storage: vec![0; l_data_size],
-                            dn,
-                            sn,
-                            cas: cas_col,
-                        },
-                        rh,
-                        w,
-                        tiledp,
-                        min_j: j * step_j,
-                        max_j,
-                        p_encode_and_deinterleave_v,
-                    });
-                    job.v.mem = job.v.mem_storage.as_mut_ptr();
-                    let _ = thread::opj_thread_pool_submit_job(
-                        tp.map(|mut tp| tp.as_mut()),
-                        opj_dwt_encode_v_func,
-                        thread::ThreadJobPayload::DwtEncodeV(job),
-                    );
-                    j += 1;
-                }
-                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+                        w as usize,
+                        rh as usize,
+                        cols as usize,
+                    )
+                };
+                p_encode_and_deinterleave_v(&mut view, &mut bj_storage, rh, cas_col == 0);
+                j += cols;
             }
-
-            sn = rw1 as i32;
-            dn = (rw - rw1) as i32;
-            if num_threads <= 1 || rh <= 1 {
-                let mut j = 0;
-                while j < rh {
-                    let aj = core::slice::from_raw_parts_mut(
-                        tiledp.add(j as usize * w as usize),
-                        rw as usize,
-                    );
-                    p_encode_and_deinterleave_h_one_row(aj, &mut bj_storage, rw, cas_row == 0);
-                    j += 1;
-                }
-            } else {
-                let mut num_jobs = num_threads as u32;
-                if rh < num_jobs {
-                    num_jobs = rh;
-                }
-                let step_j = rh / num_jobs;
-                let mut j = 0;
-                while j < num_jobs {
-                    let mut max_j = (j + 1) * step_j;
-                    if j == num_jobs - 1 {
-                        max_j = rh;
-                    }
-                    let mut job = Box::new(DwtEncodeHJob {
-                        h: DwtLocal {
-                            mem: core::ptr::null_mut(),
-                            mem_storage: vec![0; l_data_size],
-                            dn,
-                            sn,
-                            cas: cas_row,
-                        },
-                        rw,
-                        w,
-                        tiledp,
-                        min_j: j * step_j,
-                        max_j,
-                        p_function: p_encode_and_deinterleave_h_one_row,
-                    });
-                    job.h.mem = job.h.mem_storage.as_mut_ptr();
-                    let _ = thread::opj_thread_pool_submit_job(
-                        tp.map(|mut tp| tp.as_mut()),
-                        opj_dwt_encode_h_func,
-                        thread::ThreadJobPayload::DwtEncodeH(job),
-                    );
-                    j += 1;
-                }
-                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+        } else {
+            let mut num_jobs = num_threads as u32;
+            if rw < num_jobs {
+                num_jobs = rw;
             }
-
-            l_cur_res = l_last_res;
-            l_last_res = l_last_res.sub(1);
+            let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+            let mut submit_failed = false;
+            for j in 0..num_jobs {
+                let max_j = if j + 1 == num_jobs {
+                    rw
+                } else {
+                    (j + 1) * step_j
+                };
+                let job = Box::new(DwtEncodeVJob {
+                    v: DwtLocal {
+                        mem_storage: vec![0; l_data_size],
+                        dn,
+                        sn,
+                        cas: cas_col,
+                    },
+                    rh,
+                    w,
+                    tiledp,
+                    min_j: j * step_j,
+                    max_j,
+                    p_encode_and_deinterleave_v,
+                });
+                if thread::opj_thread_pool_submit_job(
+                    tp.map(|mut tp| unsafe { tp.as_mut() }),
+                    opj_dwt_encode_v_func,
+                    thread::ThreadJobPayload::DwtEncodeV(job),
+                )
+                .is_err()
+                {
+                    submit_failed = true;
+                    break;
+                }
+            }
+            // Always wait: queued jobs hold pointers into the sample buffer.
+            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            if submit_failed {
+                return Err(DwtError::ThreadPool);
+            }
         }
 
-        Ok(())
+        sn = rw1 as i32;
+        dn = (rw - rw1) as i32;
+        if num_threads <= 1 || rh <= 1 {
+            // SAFETY: as above.
+            let data = unsafe { core::slice::from_raw_parts_mut(tiledp, data_len) };
+            for j in 0..rh as usize {
+                let aj = &mut data[j * w as usize..j * w as usize + rw as usize];
+                p_encode_and_deinterleave_h_one_row(aj, &mut bj_storage, rw, cas_row == 0);
+            }
+        } else {
+            let mut num_jobs = num_threads as u32;
+            if rh < num_jobs {
+                num_jobs = rh;
+            }
+            let step_j = rh / num_jobs;
+            let mut submit_failed = false;
+            for j in 0..num_jobs {
+                let mut max_j = (j + 1) * step_j;
+                if j == num_jobs - 1 {
+                    max_j = rh;
+                }
+                let job = Box::new(DwtEncodeHJob {
+                    h: DwtLocal {
+                        mem_storage: vec![0; l_data_size],
+                        dn,
+                        sn,
+                        cas: cas_row,
+                    },
+                    rw,
+                    w,
+                    tiledp,
+                    min_j: j * step_j,
+                    max_j,
+                    p_function: p_encode_and_deinterleave_h_one_row,
+                });
+                if thread::opj_thread_pool_submit_job(
+                    tp.map(|mut tp| unsafe { tp.as_mut() }),
+                    opj_dwt_encode_h_func,
+                    thread::ThreadJobPayload::DwtEncodeH(job),
+                )
+                .is_err()
+                {
+                    submit_failed = true;
+                    break;
+                }
+            }
+            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            if submit_failed {
+                return Err(DwtError::ThreadPool);
+            }
+        }
     }
+
+    Ok(())
 }
 
 /// Original C function: `opj_dwt_encode` (openjpeg/src/lib/openjp2/dwt.c:2125).
@@ -1351,7 +1570,14 @@ pub fn opj_dwt_getnorm_real(mut level: u32, orient: u32) -> f64 {
 
 /// Original C function: `opj_dwt_calc_explicit_stepsizes` (openjpeg/src/lib/openjp2/dwt.c:2189).
 pub fn opj_dwt_calc_explicit_stepsizes(tccp: &mut j2k::opj_tccp, prec: u32) {
-    let numbands = 3 * tccp.numresolutions - 2;
+    // numresolutions == 0 would underflow (and request a ~4G-entry table).
+    let Some(numbands) = tccp
+        .numresolutions
+        .checked_mul(3)
+        .and_then(|n| n.checked_sub(2))
+    else {
+        return;
+    };
     tccp.stepsizes_storage
         .resize(numbands as usize, j2k::opj_stepsize::default());
     tccp.stepsizes = tccp.stepsizes_storage.as_mut_ptr();
@@ -1408,39 +1634,62 @@ pub fn opj_dwt_max_resolution(resolutions: &[tcd::opj_tcd_resolution]) -> u32 {
 
 /// Original C function: `opj_dwt_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:2242).
 pub fn opj_dwt_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
-    unsafe {
-        let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt_decode_h_fun");
-        };
-        job.h.mem = job.h.mem_storage.as_mut_ptr();
-        let w = job.w as usize;
-        let tiledp = core::slice::from_raw_parts_mut(job.tiledp, job.max_j as usize * w);
-        let mut j = job.min_j as usize;
-        while j < job.max_j as usize {
-            opj_idwt53_h(&mut job.h, &mut tiledp[j * w..(j + 1) * w]);
-            j += 1;
-        }
+    let thread::ThreadJobPayload::DwtDecodeH(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt_decode_h_fun");
+    };
+    let (w, rw) = (job.w as usize, job.rw as usize);
+    let (min_j, max_j) = (job.min_j as usize, job.max_j as usize);
+    if min_j >= max_j {
+        return;
+    }
+    // SAFETY: `opj_dwt_decode_tile` validated that the sample buffer holds `rh`
+    // rows of stride `w >= rw` (`(rh - 1) * w + rw` samples) and gave each job a
+    // disjoint row range `min_j..max_j` (`max_j <= rh`), so this slice is in
+    // bounds and no other job touches it; the submitter waits for completion
+    // before reusing the buffer.
+    let rows = unsafe {
+        core::slice::from_raw_parts_mut(job.tiledp.add(min_j * w), (max_j - min_j - 1) * w + rw)
+    };
+    for j in 0..max_j - min_j {
+        opj_idwt53_h(&mut job.h, &mut rows[j * w..j * w + rw]);
     }
 }
 
 /// Original C function: `opj_dwt_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:2266).
 pub fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
-    unsafe {
-        let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt_decode_v_fun");
-        };
-        job.v.mem = job.v.mem_storage.as_mut_ptr();
-        let w = job.w as usize;
-        let len = (job.v.sn + job.v.dn) as usize;
-        let tiledp = core::slice::from_raw_parts_mut(job.tiledp, len * w);
-        let mut j = job.min_j as usize;
-        while j + PARALLEL_COLS_53 <= job.max_j as usize {
-            opj_idwt53_v(&job.v, &mut tiledp[j..], w, PARALLEL_COLS_53 as i32);
-            j += PARALLEL_COLS_53;
+    let thread::ThreadJobPayload::DwtDecodeV(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt_decode_v_fun");
+    };
+    let w = job.w as usize;
+    let len = (job.v.sn + job.v.dn) as usize;
+    let (min_j, max_j) = (job.min_j as usize, job.max_j as usize);
+    if len == 0 || min_j >= max_j {
+        return;
+    }
+    // Job-local copy of one group of columns (see `StridedCols`).
+    let mut blk = vec![0i32; len * PARALLEL_COLS_53];
+    let mut j = min_j;
+    while j < max_j {
+        let nb = PARALLEL_COLS_53.min(max_j - j);
+        #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
+        if nb == PARALLEL_COLS_53 {
+            // SAFETY: as for the view below: rows `0..len` of columns
+            // `j..j + 8` are in bounds and owned by this job.
+            if unsafe { idwt53_v_mcols_raw(&mut job.v, job.tiledp.add(j), w) } {
+                j += nb;
+                continue;
+            }
         }
-        if j < job.max_j as usize {
-            opj_idwt53_v(&job.v, &mut tiledp[j..], w, (job.max_j as usize - j) as i32);
-        }
+        // SAFETY: the buffer holds `len` rows of stride `w`, and `max_j <= rw
+        // <= w` (validated by `opj_dwt_decode_tile`), so columns `j..j + nb` of
+        // every row are in bounds; jobs own disjoint column ranges and the
+        // submitter waits for completion before touching the buffer again.
+        let mut view = unsafe { StridedCols::new(job.tiledp.add(j), w, len, nb) };
+        let blk = &mut blk[..len * nb];
+        view.gather(blk);
+        opj_idwt53_v(&mut job.v, blk, nb, nb as i32);
+        view.scatter(blk);
+        j += nb;
     }
 }
 
@@ -1448,151 +1697,166 @@ pub fn opj_dwt_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut threa
 pub fn opj_dwt_decode_tile(
     tp: Option<NonNull<thread::RustThreadPool>>,
     tilec: &mut tcd::opj_tcd_tilecomp,
-    mut numres: u32,
+    numres: u32,
 ) -> Result<(), DwtError> {
-    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
-    unsafe {
-        let mut h = DwtLocal::default();
-        let mut v = DwtLocal::default();
-        let mut tr = (*tilec).resolutions_storage.as_mut_ptr();
-        let mut rw = ((*tr).x1 - (*tr).x0) as u32;
-        let mut rh = ((*tr).y1 - (*tr).y0) as u32;
-        let w = ((*(*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add((*tilec).minimum_num_resolutions as usize - 1))
-        .x1 - (*(*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add((*tilec).minimum_num_resolutions as usize - 1))
-        .x0) as u32;
+    let resolutions = decoded_resolutions(tilec, numres)?;
+    let min_res = tilec.minimum_num_resolutions as usize;
+    let stride_res = min_res
+        .checked_sub(1)
+        .and_then(|i| tilec.resolutions_storage.get(i))
+        .ok_or(DwtError::InvalidGeometry)?;
+    let w = res_dims(stride_res)?.0;
 
-        if numres == 1 || w == 0 {
-            return Ok(());
-        }
-        let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
-        let resolutions = core::slice::from_raw_parts(tr, numres as usize);
-        let h_mem_size = (opj_dwt_max_resolution(resolutions) as usize)
-            .checked_mul(PARALLEL_COLS_53)
-            .ok_or(DwtError::BufferSizeOverflow)?;
-        h.mem_storage = vec![0; h_mem_size];
-        h.mem = h.mem_storage.as_mut_ptr();
-        v.mem = h.mem;
+    if numres == 1 || w == 0 {
+        return Ok(());
+    }
+    let extent = check_levels(resolutions, w)?;
+    let data_len = tile_data_len(tilec)?;
+    if extent > data_len {
+        return Err(DwtError::InvalidGeometry);
+    }
+    let resolutions = resolutions.to_vec();
+    let tiledp = tilec.data;
+    let w_us = w as usize;
 
-        while {
-            numres -= 1;
-            numres != 0
-        } {
-            let tiledp = (*tilec).data;
-            tr = tr.add(1);
-            h.sn = rw as i32;
-            v.sn = rh as i32;
-            rw = ((*tr).x1 - (*tr).x0) as u32;
-            rh = ((*tr).y1 - (*tr).y0) as u32;
-            h.dn = (rw - h.sn as u32) as i32;
-            h.cas = (*tr).x0 % 2;
+    let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| unsafe { tp.as_ref() }));
+    let h_mem_size = (opj_dwt_max_resolution(&resolutions) as usize)
+        .checked_mul(PARALLEL_COLS_53)
+        .ok_or(DwtError::BufferSizeOverflow)?;
+    let mut h = DwtLocal {
+        mem_storage: vec![0; h_mem_size],
+        ..DwtLocal::default()
+    };
+    let mut v = DwtLocal::default();
 
-            if num_threads <= 1 || rh <= 1 {
-                let w_us = w as usize;
-                let tiledp_slice = core::slice::from_raw_parts_mut(tiledp, rh as usize * w_us);
-                let mut j = 0usize;
-                while j < rh as usize {
-                    opj_idwt53_h(&mut h, &mut tiledp_slice[j * w_us..(j + 1) * w_us]);
-                    j += 1;
-                }
-            } else {
-                let mut num_jobs = num_threads as u32;
-                if rh < num_jobs {
-                    num_jobs = rh;
-                }
-                let step_j = rh / num_jobs;
-                let mut j = 0;
-                while j < num_jobs {
-                    let mut max_j = (j + 1) * step_j;
-                    if j == num_jobs - 1 {
-                        max_j = rh;
-                    }
-                    let mut job = Box::new(DwtDecodeHJob {
-                        h: DwtLocal {
-                            mem: core::ptr::null_mut(),
-                            mem_storage: vec![0; h_mem_size],
-                            dn: h.dn,
-                            sn: h.sn,
-                            cas: h.cas,
-                        },
-                        rw,
-                        w,
-                        tiledp,
-                        min_j: j * step_j,
-                        max_j,
-                    });
-                    job.h.mem = job.h.mem_storage.as_mut_ptr();
-                    let _ = thread::opj_thread_pool_submit_job(
-                        tp.map(|mut tp| tp.as_mut()),
-                        opj_dwt_decode_h_func,
-                        thread::ThreadJobPayload::DwtDecodeH(job),
-                    );
-                    j += 1;
-                }
-                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+    let (mut rw, mut rh) = res_dims(&resolutions[0])?;
+    for tr in &resolutions[1..] {
+        h.sn = rw as i32;
+        v.sn = rh as i32;
+        rw = (tr.x1 - tr.x0) as u32;
+        rh = (tr.y1 - tr.y0) as u32;
+        h.dn = (rw - h.sn as u32) as i32;
+        h.cas = tr.x0 % 2;
+
+        if num_threads <= 1 || rh <= 1 {
+            // SAFETY: `check_levels` + `extent <= data_len` guarantee the buffer
+            // covers `rh` rows of stride `w >= rw`; no job is in flight.
+            let data = unsafe { core::slice::from_raw_parts_mut(tiledp, data_len) };
+            for j in 0..rh as usize {
+                opj_idwt53_h(&mut h, &mut data[j * w_us..j * w_us + rw as usize]);
             }
+        } else {
+            let mut num_jobs = num_threads as u32;
+            if rh < num_jobs {
+                num_jobs = rh;
+            }
+            let step_j = rh / num_jobs;
+            let mut submit_failed = false;
+            for j in 0..num_jobs {
+                let mut max_j = (j + 1) * step_j;
+                if j == num_jobs - 1 {
+                    max_j = rh;
+                }
+                let job = Box::new(DwtDecodeHJob {
+                    h: DwtLocal {
+                        mem_storage: vec![0; h_mem_size],
+                        dn: h.dn,
+                        sn: h.sn,
+                        cas: h.cas,
+                    },
+                    rw,
+                    w,
+                    tiledp,
+                    min_j: j * step_j,
+                    max_j,
+                });
+                if thread::opj_thread_pool_submit_job(
+                    tp.map(|mut tp| unsafe { tp.as_mut() }),
+                    opj_dwt_decode_h_func,
+                    thread::ThreadJobPayload::DwtDecodeH(job),
+                )
+                .is_err()
+                {
+                    submit_failed = true;
+                    break;
+                }
+            }
+            // Always wait: queued jobs hold pointers into the sample buffer.
+            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            if submit_failed {
+                return Err(DwtError::ThreadPool);
+            }
+        }
 
-            v.dn = (rh - v.sn as u32) as i32;
-            v.cas = (*tr).y0 % 2;
-            if num_threads <= 1 || rw <= 1 {
-                let w_us = w as usize;
-                let len = (v.sn + v.dn) as usize;
-                let tiledp_v = core::slice::from_raw_parts_mut(tiledp, len * w_us);
+        v.dn = (rh - v.sn as u32) as i32;
+        v.cas = tr.y0 % 2;
+        if num_threads <= 1 || rw <= 1 {
+            // C shares one scratch between both passes (`v.mem = h.mem`).
+            core::mem::swap(&mut h.mem_storage, &mut v.mem_storage);
+            let len = (v.sn + v.dn) as usize;
+            if len > 0 {
+                // SAFETY: as above (`(len - 1) * w + rw <= extent <= data_len`).
+                let data = unsafe { core::slice::from_raw_parts_mut(tiledp, data_len) };
+                let tiledp_v = &mut data[..(len - 1) * w_us + rw as usize];
                 let mut j = 0usize;
                 while j + PARALLEL_COLS_53 <= rw as usize {
-                    opj_idwt53_v(&v, &mut tiledp_v[j..], w_us, PARALLEL_COLS_53 as i32);
+                    opj_idwt53_v(&mut v, &mut tiledp_v[j..], w_us, PARALLEL_COLS_53 as i32);
                     j += PARALLEL_COLS_53;
                 }
                 if j < rw as usize {
-                    opj_idwt53_v(&v, &mut tiledp_v[j..], w_us, (rw as usize - j) as i32);
+                    opj_idwt53_v(&mut v, &mut tiledp_v[j..], w_us, (rw as usize - j) as i32);
                 }
-            } else {
-                let mut num_jobs = num_threads as u32;
-                if rw < num_jobs {
-                    num_jobs = rw;
+            }
+            core::mem::swap(&mut h.mem_storage, &mut v.mem_storage);
+        } else {
+            let mut num_jobs = num_threads as u32;
+            if rw < num_jobs {
+                num_jobs = rw;
+            }
+            let step_j = rw / num_jobs;
+            let mut submit_failed = false;
+            for j in 0..num_jobs {
+                let mut max_j = (j + 1) * step_j;
+                if j == num_jobs - 1 {
+                    max_j = rw;
                 }
-                let step_j = rw / num_jobs;
-                let mut j = 0;
-                while j < num_jobs {
-                    let mut max_j = (j + 1) * step_j;
-                    if j == num_jobs - 1 {
-                        max_j = rw;
-                    }
-                    let mut job = Box::new(DwtDecodeVJob {
-                        v: DwtLocal {
-                            mem: core::ptr::null_mut(),
-                            mem_storage: vec![0; h_mem_size],
-                            dn: v.dn,
-                            sn: v.sn,
-                            cas: v.cas,
-                        },
-                        rh,
-                        w,
-                        tiledp,
-                        min_j: j * step_j,
-                        max_j,
-                    });
-                    job.v.mem = job.v.mem_storage.as_mut_ptr();
-                    let _ = thread::opj_thread_pool_submit_job(
-                        tp.map(|mut tp| tp.as_mut()),
-                        opj_dwt_decode_v_func,
-                        thread::ThreadJobPayload::DwtDecodeV(job),
-                    );
-                    j += 1;
+                let job = Box::new(DwtDecodeVJob {
+                    v: DwtLocal {
+                        mem_storage: vec![0; h_mem_size],
+                        dn: v.dn,
+                        sn: v.sn,
+                        cas: v.cas,
+                    },
+                    rh,
+                    w,
+                    tiledp,
+                    min_j: j * step_j,
+                    max_j,
+                });
+                if thread::opj_thread_pool_submit_job(
+                    tp.map(|mut tp| unsafe { tp.as_mut() }),
+                    opj_dwt_decode_v_func,
+                    thread::ThreadJobPayload::DwtDecodeV(job),
+                )
+                .is_err()
+                {
+                    submit_failed = true;
+                    break;
                 }
-                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
+            }
+            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            if submit_failed {
+                return Err(DwtError::ThreadPool);
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 /// Original C function: `opj_dwt_interleave_partial_h` (openjpeg/src/lib/openjp2/dwt.c:2454).
+///
+/// An empty window (`x1 <= x0`) reads nothing, as the forgiving C sparse-array
+/// read does. Errors if `dest` is too small for the window.
 pub fn opj_dwt_interleave_partial_h(
     dest: &mut [i32],
     cas: i32,
@@ -1603,41 +1867,41 @@ pub fn opj_dwt_interleave_partial_h(
     win_l_x1: u32,
     win_h_x0: u32,
     win_h_x1: u32,
-) {
-    let win_l_width = win_l_x1 - win_l_x0;
-    let win_h_width = win_h_x1 - win_h_x0;
-    let win_l_len = if win_l_width == 0 {
-        0
-    } else {
-        ((win_l_width - 1) * 2 + 1) as usize
-    };
-    // dest_l / dest_h are disjoint (even/odd interleaved) sub-ranges used one
-    // after the other, so scoped &mut sub-slices suffice.
-    let l_off = cas as usize + 2 * win_l_x0 as usize;
-    let dest_l = &mut dest[l_off..l_off + win_l_len];
-    let mut ret = sa.read(win_l_x0, sa_line, win_l_x1, sa_line + 1, dest_l, 2, 0, true);
-    assert!(ret.is_ok());
-    let win_h_len = if win_h_width == 0 {
-        0
-    } else {
-        ((win_h_width - 1) * 2 + 1) as usize
-    };
-    let h_off = (1 - cas) as usize + 2 * win_h_x0 as usize;
-    let dest_h = &mut dest[h_off..h_off + win_h_len];
-    ret = sa.read(
-        sn + win_h_x0,
-        sa_line,
-        sn + win_h_x1,
-        sa_line + 1,
-        dest_h,
-        2,
-        0,
-        true,
-    );
-    assert!(ret.is_ok());
+) -> Result<(), DwtError> {
+    let cas = cas as usize;
+    if win_l_x1 > win_l_x0 {
+        let len = (win_l_x1 - win_l_x0 - 1) as usize * 2 + 1;
+        let off = cas + 2 * win_l_x0 as usize;
+        let dest_l = dest
+            .get_mut(off..off + len)
+            .ok_or(DwtError::InvalidGeometry)?;
+        sa.read(win_l_x0, sa_line, win_l_x1, sa_line + 1, dest_l, 2, 0, true)
+            .map_err(|_| DwtError::SparseArray)?;
+    }
+    if win_h_x1 > win_h_x0 {
+        let len = (win_h_x1 - win_h_x0 - 1) as usize * 2 + 1;
+        let off = (1 - cas) + 2 * win_h_x0 as usize;
+        let dest_h = dest
+            .get_mut(off..off + len)
+            .ok_or(DwtError::InvalidGeometry)?;
+        sa.read(
+            sn.saturating_add(win_h_x0),
+            sa_line,
+            sn.saturating_add(win_h_x1),
+            sa_line + 1,
+            dest_h,
+            2,
+            0,
+            true,
+        )
+        .map_err(|_| DwtError::SparseArray)?;
+    }
+    Ok(())
 }
 
 /// Original C function: `opj_dwt_interleave_partial_v` (openjpeg/src/lib/openjp2/dwt.c:2481).
+///
+/// An empty window reads nothing, as the forgiving C sparse-array read does.
 pub fn opj_dwt_interleave_partial_v(
     dest: &mut [i32],
     cas: i32,
@@ -1649,45 +1913,48 @@ pub fn opj_dwt_interleave_partial_v(
     win_l_y1: u32,
     win_h_y0: u32,
     win_h_y1: u32,
-) {
-    let win_l_height = win_l_y1 - win_l_y0;
-    let win_h_height = win_h_y1 - win_h_y0;
-    let win_l_len = if win_l_height == 0 || nb_cols == 0 {
-        0
-    } else {
-        ((win_l_height - 1) * 8 + nb_cols) as usize
-    };
-    let l_off = cas as usize * 4 + 2 * 4 * win_l_y0 as usize;
-    let dest_l = &mut dest[l_off..l_off + win_l_len];
-    let mut ret = sa.read(
-        sa_col,
-        win_l_y0,
-        sa_col + nb_cols,
-        win_l_y1,
-        dest_l,
-        1,
-        2 * 4,
-        true,
-    );
-    assert!(ret.is_ok());
-    let win_h_len = if win_h_height == 0 || nb_cols == 0 {
-        0
-    } else {
-        ((win_h_height - 1) * 8 + nb_cols) as usize
-    };
-    let h_off = (1 - cas) as usize * 4 + 2 * 4 * win_h_y0 as usize;
-    let dest_h = &mut dest[h_off..h_off + win_h_len];
-    ret = sa.read(
-        sa_col,
-        sn + win_h_y0,
-        sa_col + nb_cols,
-        sn + win_h_y1,
-        dest_h,
-        1,
-        2 * 4,
-        true,
-    );
-    assert!(ret.is_ok());
+) -> Result<(), DwtError> {
+    let cas = cas as usize;
+    if nb_cols == 0 {
+        return Ok(());
+    }
+    if win_l_y1 > win_l_y0 {
+        let len = (win_l_y1 - win_l_y0 - 1) as usize * 8 + nb_cols as usize;
+        let off = cas * 4 + 2 * 4 * win_l_y0 as usize;
+        let dest_l = dest
+            .get_mut(off..off + len)
+            .ok_or(DwtError::InvalidGeometry)?;
+        sa.read(
+            sa_col,
+            win_l_y0,
+            sa_col + nb_cols,
+            win_l_y1,
+            dest_l,
+            1,
+            2 * 4,
+            true,
+        )
+        .map_err(|_| DwtError::SparseArray)?;
+    }
+    if win_h_y1 > win_h_y0 {
+        let len = (win_h_y1 - win_h_y0 - 1) as usize * 8 + nb_cols as usize;
+        let off = (1 - cas) * 4 + 2 * 4 * win_h_y0 as usize;
+        let dest_h = dest
+            .get_mut(off..off + len)
+            .ok_or(DwtError::InvalidGeometry)?;
+        sa.read(
+            sa_col,
+            sn.saturating_add(win_h_y0),
+            sa_col + nb_cols,
+            sn.saturating_add(win_h_y1),
+            dest_h,
+            1,
+            2 * 4,
+            true,
+        )
+        .map_err(|_| DwtError::SparseArray)?;
+    }
+    Ok(())
 }
 
 /// Original C function: `opj_dwt_decode_partial_1` (openjpeg/src/lib/openjp2/dwt.c:2508).
@@ -1761,18 +2028,21 @@ pub fn opj_dwt_decode_partial_1(
             if dn > 0 || sn > 1 {
                 let mut i = win_l_x0;
                 if i < win_l_x1 {
-                    s!(i) -= (d_!(i - 1) + d_!(i) + 2) >> 2;
+                    s!(i) =
+                        s!(i).wrapping_sub(d_!(i - 1).wrapping_add(d_!(i)).wrapping_add(2) >> 2);
                     i += 1;
                     let mut i_max = win_l_x1;
                     if i_max > dn {
                         i_max = dn;
                     }
                     while i < i_max {
-                        s!(i) -= (d!(i - 1) + d!(i) + 2) >> 2;
+                        s!(i) =
+                            s!(i).wrapping_sub(d!(i - 1).wrapping_add(d!(i)).wrapping_add(2) >> 2);
                         i += 1;
                     }
                     while i < win_l_x1 {
-                        s!(i) -= (d_!(i - 1) + d_!(i) + 2) >> 2;
+                        s!(i) = s!(i)
+                            .wrapping_sub(d_!(i - 1).wrapping_add(d_!(i)).wrapping_add(2) >> 2);
                         i += 1;
                     }
                 }
@@ -1784,11 +2054,11 @@ pub fn opj_dwt_decode_partial_1(
                         i_max = sn - 1;
                     }
                     while i < i_max {
-                        d!(i) += (s!(i) + s!(i + 1)) >> 1;
+                        d!(i) = d!(i).wrapping_add(s!(i).wrapping_add(s!(i + 1)) >> 1);
                         i += 1;
                     }
                     while i < win_h_x1 {
-                        d!(i) += (s_!(i) + s_!(i + 1)) >> 1;
+                        d!(i) = d!(i).wrapping_add(s_!(i).wrapping_add(s_!(i + 1)) >> 1);
                         i += 1;
                     }
                 }
@@ -1884,7 +2154,12 @@ pub fn opj_dwt_decode_partial_1_parallel(
                 let mut i = win_l_x0;
                 if i < win_l_x1 {
                     for off in 0..4 {
-                        s_off!(i, off) -= (d__off!(i - 1, off) + d__off!(i, off) + 2) >> 2;
+                        s_off!(i, off) = s_off!(i, off).wrapping_sub(
+                            d__off!(i - 1, off)
+                                .wrapping_add(d__off!(i, off))
+                                .wrapping_add(2)
+                                >> 2,
+                        );
                     }
                     i += 1;
                     let mut i_max = win_l_x1;
@@ -1893,13 +2168,23 @@ pub fn opj_dwt_decode_partial_1_parallel(
                     }
                     while i < i_max {
                         for off in 0..4 {
-                            s_off!(i, off) -= (d_off!(i - 1, off) + d_off!(i, off) + 2) >> 2;
+                            s_off!(i, off) = s_off!(i, off).wrapping_sub(
+                                d_off!(i - 1, off)
+                                    .wrapping_add(d_off!(i, off))
+                                    .wrapping_add(2)
+                                    >> 2,
+                            );
                         }
                         i += 1;
                     }
                     while i < win_l_x1 {
                         for off in 0..4 {
-                            s_off!(i, off) -= (d__off!(i - 1, off) + d__off!(i, off) + 2) >> 2;
+                            s_off!(i, off) = s_off!(i, off).wrapping_sub(
+                                d__off!(i - 1, off)
+                                    .wrapping_add(d__off!(i, off))
+                                    .wrapping_add(2)
+                                    >> 2,
+                            );
                         }
                         i += 1;
                     }
@@ -1913,13 +2198,16 @@ pub fn opj_dwt_decode_partial_1_parallel(
                     }
                     while i < i_max {
                         for off in 0..4 {
-                            d_off!(i, off) += (s_off!(i, off) + s_off!(i + 1, off)) >> 1;
+                            d_off!(i, off) = d_off!(i, off)
+                                .wrapping_add(s_off!(i, off).wrapping_add(s_off!(i + 1, off)) >> 1);
                         }
                         i += 1;
                     }
                     while i < win_h_x1 {
                         for off in 0..4 {
-                            d_off!(i, off) += (s__off!(i, off) + s__off!(i + 1, off)) >> 1;
+                            d_off!(i, off) = d_off!(i, off).wrapping_add(
+                                s__off!(i, off).wrapping_add(s__off!(i + 1, off)) >> 1,
+                            );
                         }
                         i += 1;
                     }
@@ -1968,20 +2256,27 @@ pub fn opj_dwt_get_band_coordinates(
     tbx1: Option<&mut u32>,
     tby1: Option<&mut u32>,
 ) {
+    // Saturating / 64-bit so out-of-range level counts cannot panic (C would
+    // shift out of range); identical results for nb <= 32.
     let nb = if resno == 0 {
-        tilec.numresolutions - 1
+        tilec.numresolutions.saturating_sub(1)
     } else {
-        tilec.numresolutions - resno
+        tilec.numresolutions.saturating_sub(resno)
     };
-    let x0b = bandno & 1;
-    let y0b = bandno >> 1;
-    let coord = |tc: u32, ob: u32| -> u32 {
+    let x0b = u64::from(bandno & 1);
+    let y0b = u64::from((bandno >> 1) & 1);
+    let coord = |tc: u32, ob: u64| -> u32 {
+        let tc = u64::from(tc);
         if nb == 0 {
-            tc
-        } else if tc <= (1u32 << (nb - 1)) * ob {
+            tc as u32
+        } else if nb > 33 {
+            // tc < 2^32 <= 2^(nb-1): `tc <= 2^(nb-1) * ob` or the ceil-division
+            // by 2^nb is 1 at most; for ob = 0 it is ceil(tc / 2^nb).
+            u32::from(ob == 0 && tc > 0)
+        } else if tc <= (1u64 << (nb - 1)) * ob {
             0
         } else {
-            u64::from(tc - (1u32 << (nb - 1)) * ob).div_ceil(1u64 << nb) as u32
+            (tc - (1u64 << (nb - 1)) * ob).div_ceil(1u64 << nb) as u32
         }
     };
     if let Some(tbx0) = tbx0 {
@@ -2010,77 +2305,256 @@ pub fn opj_dwt_init_sparse_array(
     tilec: &mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Option<Box<sparse_array::SparseArrayInt32>> {
-    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
-    unsafe {
-        let tr_max = (*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add(numres as usize - 1);
-        let w = ((*tr_max).x1 - (*tr_max).x0) as u32;
-        let h = ((*tr_max).y1 - (*tr_max).y0) as u32;
-        let sa = sparse_array::SparseArrayInt32::create(w, h, w.min(64), h.min(64));
-        let Ok(mut sa) = sa else {
-            return None;
-        };
+    let resolutions = decoded_resolutions(tilec, numres).ok()?;
+    let (w, h) = res_dims(&resolutions[numres as usize - 1]).ok()?;
+    let mut sa = sparse_array::SparseArrayInt32::create(w, h, w.min(64), h.min(64)).ok()?;
 
-        let mut resno = 0;
-        while resno < numres {
-            let res = (*tilec)
-                .resolutions_storage
-                .as_mut_ptr()
-                .add(resno as usize);
-            let mut bandno = 0;
-            while bandno < (*res).numbands {
-                let band = (*res).bands.as_mut_ptr().add(bandno as usize);
-                let mut precno = 0;
-                while precno < (*res).pw * (*res).ph {
-                    let precinct = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
-                    let mut cblkno = 0;
-                    while cblkno < (*precinct).cw * (*precinct).ch {
-                        let cblk = match (*precinct).cblks {
-                            tcd::TcdCblks::Dec(cblks) => cblks.add(cblkno as usize),
-                            _ => core::ptr::null_mut(),
-                        };
-                        if !(*cblk).decoded_data.is_null() {
-                            let mut x = ((*cblk).x0 - (*band).x0) as u32;
-                            let mut y = ((*cblk).y0 - (*band).y0) as u32;
-                            let cblk_w = ((*cblk).x1 - (*cblk).x0) as u32;
-                            let cblk_h = ((*cblk).y1 - (*cblk).y0) as u32;
-                            if ((*band).bandno & 1) != 0 {
-                                let pres = (*tilec)
-                                    .resolutions_storage
-                                    .as_mut_ptr()
-                                    .add(resno as usize - 1);
-                                x += ((*pres).x1 - (*pres).x0) as u32;
-                            }
-                            if ((*band).bandno & 2) != 0 {
-                                let pres = (*tilec)
-                                    .resolutions_storage
-                                    .as_mut_ptr()
-                                    .add(resno as usize - 1);
-                                y += ((*pres).y1 - (*pres).y0) as u32;
-                            }
-                            let decoded_data = core::slice::from_raw_parts(
-                                (*cblk).decoded_data,
-                                (cblk_w * cblk_h) as usize,
-                            );
-                            if sa
-                                .write(x, y, x + cblk_w, y + cblk_h, decoded_data, 1, cblk_w, true)
-                                .is_err()
-                            {
-                                return None;
-                            }
-                        }
-                        cblkno += 1;
-                    }
-                    precno += 1;
+    for (resno, res) in resolutions.iter().enumerate() {
+        let nb_precincts = (res.pw as usize).checked_mul(res.ph as usize)?;
+        let bands = res.bands.get(..res.numbands as usize)?;
+        for band in bands {
+            // Band offsets inside the resolution: HL/HH (bit 0) start after the
+            // previous resolution's width, LH/HH (bit 1) after its height.
+            let mut off_x = 0u32;
+            let mut off_y = 0u32;
+            if (band.bandno & 3) != 0 {
+                let pres = resolutions.get(resno.checked_sub(1)?)?;
+                if (band.bandno & 1) != 0 {
+                    off_x = (pres.x1 - pres.x0) as u32;
                 }
-                bandno += 1;
+                if (band.bandno & 2) != 0 {
+                    off_y = (pres.y1 - pres.y0) as u32;
+                }
             }
-            resno += 1;
+            for precinct in band.precincts_storage.get(..nb_precincts)? {
+                let nb_cblks = (precinct.cw as usize).checked_mul(precinct.ch as usize)?;
+                if nb_cblks == 0 {
+                    continue;
+                }
+                // `cblks` is the cached pointer of `cblks_dec_storage` on decode.
+                let tcd::TcdCblks::Dec(cblks_ptr) = precinct.cblks else {
+                    return None;
+                };
+                if !core::ptr::eq(cblks_ptr, precinct.cblks_dec_storage.as_ptr()) {
+                    return None;
+                }
+                for cblk in precinct.cblks_dec_storage.get(..nb_cblks)? {
+                    if cblk.decoded_data.is_null() {
+                        continue;
+                    }
+                    if cblk.x1 < cblk.x0 || cblk.y1 < cblk.y0 {
+                        return None;
+                    }
+                    let x = (cblk.x0.wrapping_sub(band.x0) as u32).wrapping_add(off_x);
+                    let y = (cblk.y0.wrapping_sub(band.y0) as u32).wrapping_add(off_y);
+                    let cblk_w = (cblk.x1 - cblk.x0) as u32;
+                    let cblk_h = (cblk.y1 - cblk.y0) as u32;
+                    // `decoded_data` is the cached pointer of `decoded_data_storage`.
+                    if !core::ptr::eq(cblk.decoded_data, cblk.decoded_data_storage.as_ptr()) {
+                        return None;
+                    }
+                    let n = (cblk_w as usize).checked_mul(cblk_h as usize)?;
+                    let decoded_data = cblk.decoded_data_storage.get(..n)?;
+                    sa.write(
+                        x,
+                        y,
+                        x.saturating_add(cblk_w),
+                        y.saturating_add(cblk_h),
+                        decoded_data,
+                        1,
+                        cblk_w,
+                        true,
+                    )
+                    .ok()?;
+                }
+            }
         }
+    }
 
-        Some(sa)
+    Some(sa)
+}
+
+/// Copy the decoded window of the highest decoded resolution from the sparse
+/// array into `tilec.data_win` (shared tail of both partial decoders).
+fn opj_dwt_read_data_win(
+    sa: &mut sparse_array::SparseArrayInt32,
+    tilec: &mut tcd::opj_tcd_tilecomp,
+    numres: u32,
+) -> Result<(), DwtError> {
+    let tr_max = &tilec.resolutions_storage[numres as usize - 1];
+    let (x0, y0) = (tr_max.x0 as u32, tr_max.y0 as u32);
+    let (wx0, wy0, wx1, wy1) = (tr_max.win_x0, tr_max.win_y0, tr_max.win_x1, tr_max.win_y1);
+    if wx1 < wx0 || wy1 < wy0 {
+        return Err(DwtError::InvalidGeometry);
+    }
+    let win_w = wx1 - wx0;
+    let need = (win_w as usize)
+        .checked_mul((wy1 - wy0) as usize)
+        .ok_or(DwtError::BufferSizeOverflow)?;
+    if need == 0 {
+        // The C read of an empty region is a forgiving no-op.
+        return Ok(());
+    }
+    // `data_win` is the cached pointer of `data_win_storage` (tcd).
+    if !core::ptr::eq(tilec.data_win, tilec.data_win_storage.as_ptr()) {
+        return Err(DwtError::InvalidGeometry);
+    }
+    let data_win = tilec
+        .data_win_storage
+        .get_mut(..need)
+        .ok_or(DwtError::InvalidGeometry)?;
+    // Unsigned wrap-around as in C: a window outside the resolution yields an
+    // invalid region, which the forgiving read ignores.
+    sa.read(
+        wx0.wrapping_sub(x0),
+        wy0.wrapping_sub(y0),
+        wx1.wrapping_sub(x0),
+        wy1.wrapping_sub(y0),
+        data_win,
+        1,
+        win_w,
+        true,
+    )
+    .map_err(|_| DwtError::SparseArray)
+}
+
+/// Window of interest of one decomposition level, in subband coordinates,
+/// grown by the filter support, plus the matching window in the level's own
+/// (interleaved) coordinates. Shared by the 5/3 and 9/7 partial decoders.
+struct PartialWindows {
+    ll_x0: u32,
+    ll_x1: u32,
+    ll_y0: u32,
+    ll_y1: u32,
+    hl_x0: u32,
+    hl_x1: u32,
+    lh_y0: u32,
+    lh_y1: u32,
+    tr_x0: u32,
+    tr_x1: u32,
+    tr_y0: u32,
+    tr_y1: u32,
+}
+
+/// Original C: the window computation inside `opj_dwt_decode_partial_tile` /
+/// `opj_dwt_decode_partial_97` (openjpeg/src/lib/openjp2/dwt.c:2900, 3940).
+fn opj_dwt_partial_windows(
+    tilec: &tcd::opj_tcd_tilecomp,
+    resno: u32,
+    tr: &tcd::opj_tcd_resolution,
+    filter_width: u32,
+    h: (u32, u32, i32),
+    v: (u32, u32, i32),
+    rw: u32,
+    rh: u32,
+) -> PartialWindows {
+    let (h_sn, h_dn, h_cas) = h;
+    let (v_sn, v_dn, v_cas) = v;
+    let (tcx0, tcy0, tcx1, tcy1) = (tilec.win_x0, tilec.win_y0, tilec.win_x1, tilec.win_y1);
+    let (mut ll_x0, mut ll_y0, mut ll_x1, mut ll_y1) = (0, 0, 0, 0);
+    let (mut hl_x0, mut hl_x1, mut lh_y0, mut lh_y1) = (0, 0, 0, 0);
+    opj_dwt_get_band_coordinates(
+        tilec,
+        resno,
+        0,
+        tcx0,
+        tcy0,
+        tcx1,
+        tcy1,
+        Some(&mut ll_x0),
+        Some(&mut ll_y0),
+        Some(&mut ll_x1),
+        Some(&mut ll_y1),
+    );
+    opj_dwt_get_band_coordinates(
+        tilec,
+        resno,
+        1,
+        tcx0,
+        tcy0,
+        tcx1,
+        tcy1,
+        Some(&mut hl_x0),
+        None,
+        Some(&mut hl_x1),
+        None,
+    );
+    opj_dwt_get_band_coordinates(
+        tilec,
+        resno,
+        2,
+        tcx0,
+        tcy0,
+        tcx1,
+        tcy1,
+        None,
+        Some(&mut lh_y0),
+        None,
+        Some(&mut lh_y1),
+    );
+
+    // Band origins in tile-component coordinates (C casts them to unsigned).
+    let tr_ll_x0 = tr.bands[1].x0 as u32;
+    let tr_ll_y0 = tr.bands[0].y0 as u32;
+    let tr_hl_x0 = tr.bands[0].x0 as u32;
+    let tr_lh_y0 = tr.bands[1].y0 as u32;
+
+    ll_x0 = ll_x0.saturating_sub(tr_ll_x0);
+    ll_y0 = ll_y0.saturating_sub(tr_ll_y0);
+    ll_x1 = ll_x1.saturating_sub(tr_ll_x0);
+    ll_y1 = ll_y1.saturating_sub(tr_ll_y0);
+    hl_x0 = hl_x0.saturating_sub(tr_hl_x0);
+    hl_x1 = hl_x1.saturating_sub(tr_hl_x0);
+    lh_y0 = lh_y0.saturating_sub(tr_lh_y0);
+    lh_y1 = lh_y1.saturating_sub(tr_lh_y0);
+
+    opj_dwt_segment_grow(filter_width, h_sn, &mut ll_x0, &mut ll_x1);
+    opj_dwt_segment_grow(filter_width, h_dn, &mut hl_x0, &mut hl_x1);
+    opj_dwt_segment_grow(filter_width, v_sn, &mut ll_y0, &mut ll_y1);
+    opj_dwt_segment_grow(filter_width, v_dn, &mut lh_y0, &mut lh_y1);
+
+    // C: `opj_uint_min(2 * a, 2 * b + 1)` etc. in 32-bit unsigned arithmetic.
+    // The end points are clamped to the level size; an inverted window
+    // (`x0 >= x1`, only from inconsistent tcd state) makes every consumer a
+    // no-op, as in C.
+    let dbl = |x: u32| x.wrapping_mul(2);
+    let dbl1 = |x: u32| x.wrapping_mul(2).wrapping_add(1);
+    let (tr_x0, tr_x1) = if h_cas == 0 {
+        (
+            dbl(ll_x0).min(dbl1(hl_x0)),
+            dbl(ll_x1).max(dbl1(hl_x1)).min(rw),
+        )
+    } else {
+        (
+            dbl(hl_x0).min(dbl1(ll_x0)),
+            dbl(hl_x1).max(dbl1(ll_x1)).min(rw),
+        )
+    };
+    let (tr_y0, tr_y1) = if v_cas == 0 {
+        (
+            dbl(ll_y0).min(dbl1(lh_y0)),
+            dbl(ll_y1).max(dbl1(lh_y1)).min(rh),
+        )
+    } else {
+        (
+            dbl(lh_y0).min(dbl1(ll_y0)),
+            dbl(lh_y1).max(dbl1(ll_y1)).min(rh),
+        )
+    };
+
+    PartialWindows {
+        ll_x0,
+        ll_x1,
+        ll_y0,
+        ll_y1,
+        hl_x0,
+        hl_x1,
+        lh_y0,
+        lh_y1,
+        tr_x0,
+        tr_x1,
+        tr_y0,
+        tr_y1,
     }
 }
 
@@ -2089,331 +2563,198 @@ pub fn opj_dwt_decode_partial_tile(
     tilec: &mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Result<(), DwtError> {
-    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
-    unsafe {
-        let mut h = DwtLocal::default();
-        let mut v = DwtLocal::default();
-        let filter_width = 2u32;
-        let mut tr = (*tilec).resolutions_storage.as_mut_ptr();
-        let tr_max = (*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add(numres as usize - 1);
-        let mut rw = ((*tr).x1 - (*tr).x0) as u32;
-        let mut rh = ((*tr).y1 - (*tr).y0) as u32;
-        let win_tcx0 = (*tilec).win_x0;
-        let win_tcy0 = (*tilec).win_y0;
-        let win_tcx1 = (*tilec).win_x1;
-        let win_tcy1 = (*tilec).win_y1;
-
-        if (*tr_max).x0 == (*tr_max).x1 || (*tr_max).y0 == (*tr_max).y1 {
+    let filter_width = 2u32;
+    let resolutions = decoded_resolutions(tilec, numres)?;
+    {
+        let tr_max = &resolutions[numres as usize - 1];
+        if tr_max.x0 == tr_max.x1 || tr_max.y0 == tr_max.y1 {
             return Ok(());
         }
+    }
+    check_levels(resolutions, u32::MAX)?;
+    let resolutions = resolutions.to_vec();
 
-        let sa = opj_dwt_init_sparse_array(&mut *tilec, numres);
-        let Some(mut sa) = sa else {
-            return Err(DwtError::SparseArray);
-        };
+    let Some(mut sa) = opj_dwt_init_sparse_array(tilec, numres) else {
+        return Err(DwtError::SparseArray);
+    };
 
-        if numres == 1 {
-            let data_win = core::slice::from_raw_parts_mut(
-                (*tilec).data_win,
-                (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
-                    as usize,
-            );
-            sa.read(
-                (*tr_max).win_x0 - (*tr_max).x0 as u32,
-                (*tr_max).win_y0 - (*tr_max).y0 as u32,
-                (*tr_max).win_x1 - (*tr_max).x0 as u32,
-                (*tr_max).win_y1 - (*tr_max).y0 as u32,
-                data_win,
-                1,
-                (*tr_max).win_x1 - (*tr_max).win_x0,
-                true,
-            )
-            .map_err(|_| DwtError::SparseArray)?;
-            return Ok(());
-        }
+    if numres == 1 {
+        return opj_dwt_read_data_win(&mut sa, tilec, numres);
+    }
 
-        let resolutions = core::slice::from_raw_parts(tr, numres as usize);
-        let h_mem_size = (opj_dwt_max_resolution(resolutions) as usize)
-            .checked_mul(4)
-            .ok_or(DwtError::BufferSizeOverflow)?;
-        // The horizontal and vertical passes run sequentially. Both must
-        // access the same allocation, including the four-column vertical pass.
-        let mut scratch = vec![0; h_mem_size];
+    let h_mem_size = (opj_dwt_max_resolution(&resolutions) as usize)
+        .checked_mul(4)
+        .ok_or(DwtError::BufferSizeOverflow)?;
+    // C shares `h.mem` between the horizontal and the (4-column) vertical pass;
+    // they run sequentially, so one scratch serves both.
+    let mut scratch = vec![0; h_mem_size];
 
-        let mut resno = 1;
-        while resno < numres {
-            let mut win_ll_x0 = 0;
-            let mut win_ll_y0 = 0;
-            let mut win_ll_x1 = 0;
-            let mut win_ll_y1 = 0;
-            let mut win_hl_x0 = 0;
-            let mut win_hl_x1 = 0;
-            let mut win_lh_y0 = 0;
-            let mut win_lh_y1 = 0;
+    let mut h = DwtLocal::default();
+    let mut v = DwtLocal::default();
+    let (mut rw, mut rh) = res_dims(&resolutions[0])?;
+    for resno in 1..numres {
+        let tr = &resolutions[resno as usize];
+        h.sn = rw as i32;
+        v.sn = rh as i32;
+        rw = (tr.x1 - tr.x0) as u32;
+        rh = (tr.y1 - tr.y0) as u32;
+        h.dn = (rw - h.sn as u32) as i32;
+        h.cas = tr.x0 % 2;
+        v.dn = (rh - v.sn as u32) as i32;
+        v.cas = tr.y0 % 2;
 
-            tr = tr.add(1);
-            h.sn = rw as i32;
-            v.sn = rh as i32;
+        let win = opj_dwt_partial_windows(
+            tilec,
+            resno,
+            tr,
+            filter_width,
+            (h.sn as u32, h.dn as u32, h.cas),
+            (v.sn as u32, v.dn as u32, v.cas),
+            rw,
+            rh,
+        );
 
-            rw = ((*tr).x1 - (*tr).x0) as u32;
-            rh = ((*tr).y1 - (*tr).y0) as u32;
-
-            h.dn = (rw - h.sn as u32) as i32;
-            h.cas = (*tr).x0 % 2;
-            v.dn = (rh - v.sn as u32) as i32;
-            v.cas = (*tr).y0 % 2;
-
-            opj_dwt_get_band_coordinates(
-                &*tilec,
-                resno,
-                0,
-                win_tcx0,
-                win_tcy0,
-                win_tcx1,
-                win_tcy1,
-                Some(&mut win_ll_x0),
-                Some(&mut win_ll_y0),
-                Some(&mut win_ll_x1),
-                Some(&mut win_ll_y1),
-            );
-            opj_dwt_get_band_coordinates(
-                &*tilec,
-                resno,
-                1,
-                win_tcx0,
-                win_tcy0,
-                win_tcx1,
-                win_tcy1,
-                Some(&mut win_hl_x0),
-                None,
-                Some(&mut win_hl_x1),
-                None,
-            );
-            opj_dwt_get_band_coordinates(
-                &*tilec,
-                resno,
-                2,
-                win_tcx0,
-                win_tcy0,
-                win_tcx1,
-                win_tcy1,
-                None,
-                Some(&mut win_lh_y0),
-                None,
-                Some(&mut win_lh_y1),
-            );
-
-            let tr_ll_x0 = (*tr).bands[1].x0 as u32;
-            let tr_ll_y0 = (*tr).bands[0].y0 as u32;
-            let tr_hl_x0 = (*tr).bands[0].x0 as u32;
-            let tr_lh_y0 = (*tr).bands[1].y0 as u32;
-
-            win_ll_x0 = win_ll_x0.saturating_sub(tr_ll_x0);
-            win_ll_y0 = win_ll_y0.saturating_sub(tr_ll_y0);
-            win_ll_x1 = win_ll_x1.saturating_sub(tr_ll_x0);
-            win_ll_y1 = win_ll_y1.saturating_sub(tr_ll_y0);
-            win_hl_x0 = win_hl_x0.saturating_sub(tr_hl_x0);
-            win_hl_x1 = win_hl_x1.saturating_sub(tr_hl_x0);
-            win_lh_y0 = win_lh_y0.saturating_sub(tr_lh_y0);
-            win_lh_y1 = win_lh_y1.saturating_sub(tr_lh_y0);
-
-            opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
-            opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
-            opj_dwt_segment_grow(filter_width, v.sn as u32, &mut win_ll_y0, &mut win_ll_y1);
-            opj_dwt_segment_grow(filter_width, v.dn as u32, &mut win_lh_y0, &mut win_lh_y1);
-
-            let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
-                (
-                    (2 * win_ll_x0).min(2 * win_hl_x0 + 1),
-                    ((2 * win_ll_x1).max(2 * win_hl_x1 + 1)).min(rw),
-                )
-            } else {
-                (
-                    (2 * win_hl_x0).min(2 * win_ll_x0 + 1),
-                    ((2 * win_hl_x1).max(2 * win_ll_x1 + 1)).min(rw),
-                )
-            };
-            let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
-                (
-                    (2 * win_ll_y0).min(2 * win_lh_y0 + 1),
-                    ((2 * win_ll_y1).max(2 * win_lh_y1 + 1)).min(rh),
-                )
-            } else {
-                (
-                    (2 * win_lh_y0).min(2 * win_ll_y0 + 1),
-                    ((2 * win_lh_y1).max(2 * win_ll_y1 + 1)).min(rh),
-                )
-            };
-
-            let mut j = 0;
-            while j < rh {
-                if (j >= win_ll_y0 && j < win_ll_y1)
-                    || (j >= win_lh_y0 + v.sn as u32 && j < win_lh_y1 + v.sn as u32)
-                {
-                    if win_tr_x1 >= 1 && win_tr_x1 < rw {
-                        scratch[(win_tr_x1 - 1) as usize] = 0;
-                    }
-                    if win_tr_x1 < rw {
-                        scratch[win_tr_x1 as usize] = 0;
-                    }
-                    opj_dwt_interleave_partial_h(
-                        &mut scratch,
-                        h.cas,
-                        &mut sa,
-                        j,
-                        h.sn as u32,
-                        win_ll_x0,
-                        win_ll_x1,
-                        win_hl_x0,
-                        win_hl_x1,
-                    );
-                    opj_dwt_decode_partial_1(
-                        &mut scratch,
-                        h.dn,
-                        h.sn,
-                        h.cas,
-                        win_ll_x0 as i32,
-                        win_ll_x1 as i32,
-                        win_hl_x0 as i32,
-                        win_hl_x1 as i32,
-                    );
-                    let h_row = &scratch[win_tr_x0 as usize..win_tr_x1 as usize];
-                    sa.write(win_tr_x0, j, win_tr_x1, j + 1, h_row, 1, 0, true)
+        for j in 0..rh {
+            if (j >= win.ll_y0 && j < win.ll_y1)
+                || (j >= win.lh_y0.saturating_add(v.sn as u32)
+                    && j < win.lh_y1.saturating_add(v.sn as u32))
+            {
+                // Avoids signed overflow on uninitialised memory in C (see
+                // dwt.c); kept for identical results.
+                if win.tr_x1 >= 1 && win.tr_x1 < rw {
+                    scratch[(win.tr_x1 - 1) as usize] = 0;
+                }
+                if win.tr_x1 < rw {
+                    scratch[win.tr_x1 as usize] = 0;
+                }
+                opj_dwt_interleave_partial_h(
+                    &mut scratch,
+                    h.cas,
+                    &mut sa,
+                    j,
+                    h.sn as u32,
+                    win.ll_x0,
+                    win.ll_x1,
+                    win.hl_x0,
+                    win.hl_x1,
+                )?;
+                // Window ends are clamped to sn/dn (<= i32::MAX); clamping the
+                // starts to the ends keeps inverted windows a no-op, as in C.
+                opj_dwt_decode_partial_1(
+                    &mut scratch,
+                    h.dn,
+                    h.sn,
+                    h.cas,
+                    win.ll_x0.min(win.ll_x1) as i32,
+                    win.ll_x1 as i32,
+                    win.hl_x0.min(win.hl_x1) as i32,
+                    win.hl_x1 as i32,
+                );
+                if win.tr_x0 < win.tr_x1 {
+                    let h_row = &scratch[win.tr_x0 as usize..win.tr_x1 as usize];
+                    sa.write(win.tr_x0, j, win.tr_x1, j + 1, h_row, 1, 0, true)
                         .map_err(|_| DwtError::SparseArray)?;
                 }
-                j += 1;
             }
-
-            let mut i = win_tr_x0;
-            while i < win_tr_x1 {
-                let nb_cols = 4.min(win_tr_x1 - i);
-                opj_dwt_interleave_partial_v(
-                    &mut scratch,
-                    v.cas,
-                    &mut sa,
-                    i,
-                    nb_cols,
-                    v.sn as u32,
-                    win_ll_y0,
-                    win_ll_y1,
-                    win_lh_y0,
-                    win_lh_y1,
-                );
-                opj_dwt_decode_partial_1_parallel(
-                    &mut scratch,
-                    nb_cols,
-                    v.dn,
-                    v.sn,
-                    v.cas,
-                    win_ll_y0 as i32,
-                    win_ll_y1 as i32,
-                    win_lh_y0 as i32,
-                    win_lh_y1 as i32,
-                );
-                let v_cols_height = win_tr_y1 - win_tr_y0;
-                let v_cols_len = if v_cols_height == 0 || nb_cols == 0 {
-                    0
-                } else {
-                    ((v_cols_height - 1) * 4 + nb_cols) as usize
-                };
-                let start = 4 * win_tr_y0 as usize;
-                let v_cols = &scratch[start..start + v_cols_len];
-                sa.write(i, win_tr_y0, i + nb_cols, win_tr_y1, v_cols, 1, 4, true)
-                    .map_err(|_| DwtError::SparseArray)?;
-                i += nb_cols;
-            }
-
-            resno += 1;
         }
 
-        let data_win = core::slice::from_raw_parts_mut(
-            (*tilec).data_win,
-            (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
-                as usize,
-        );
-        sa.read(
-            (*tr_max).win_x0 - (*tr_max).x0 as u32,
-            (*tr_max).win_y0 - (*tr_max).y0 as u32,
-            (*tr_max).win_x1 - (*tr_max).x0 as u32,
-            (*tr_max).win_y1 - (*tr_max).y0 as u32,
-            data_win,
-            1,
-            (*tr_max).win_x1 - (*tr_max).win_x0,
-            true,
-        )
-        .map_err(|_| DwtError::SparseArray)?;
-        Ok(())
+        let mut i = win.tr_x0;
+        while i < win.tr_x1 {
+            let nb_cols = 4.min(win.tr_x1 - i);
+            opj_dwt_interleave_partial_v(
+                &mut scratch,
+                v.cas,
+                &mut sa,
+                i,
+                nb_cols,
+                v.sn as u32,
+                win.ll_y0,
+                win.ll_y1,
+                win.lh_y0,
+                win.lh_y1,
+            )?;
+            opj_dwt_decode_partial_1_parallel(
+                &mut scratch,
+                nb_cols,
+                v.dn,
+                v.sn,
+                v.cas,
+                win.ll_y0.min(win.ll_y1) as i32,
+                win.ll_y1 as i32,
+                win.lh_y0.min(win.lh_y1) as i32,
+                win.lh_y1 as i32,
+            );
+            if win.tr_y0 < win.tr_y1 {
+                let v_cols_len = ((win.tr_y1 - win.tr_y0 - 1) * 4 + nb_cols) as usize;
+                let start = 4 * win.tr_y0 as usize;
+                let v_cols = &scratch[start..start + v_cols_len];
+                sa.write(i, win.tr_y0, i + nb_cols, win.tr_y1, v_cols, 1, 4, true)
+                    .map_err(|_| DwtError::SparseArray)?;
+            }
+            i += nb_cols;
+        }
     }
+
+    opj_dwt_read_data_win(&mut sa, tilec, numres)
 }
 
 /// Original C function: `opj_v8dwt_interleave_h` (openjpeg/src/lib/openjp2/dwt.c:3090).
+///
+/// `a` starts at the first of `remaining_height` (at most 8 are read) rows of
+/// stride `width`.
 pub fn opj_v8dwt_interleave_h(dwt: &mut V8DwtLocal, a: &[f32], width: u32, remaining_height: u32) {
-    // `dwt.wavelet` is a codec-owned scratch buffer accessed via raw pointer
-    // (its length is guaranteed by construction); `a` is now a checked slice.
-    let dwt: *mut V8DwtLocal = dwt;
-    unsafe {
-        // Select each subband from the original slice. On odd widths the
-        // low-pass band has one more sample than the high-pass band.
-        let cas = (*dwt).cas as usize;
-        for (parity, a, x0, x1) in [
-            (cas, a, (*dwt).win_l_x0, (*dwt).win_l_x1),
-            (
-                1 - cas,
-                &a[(*dwt).sn as usize..],
-                (*dwt).win_h_x0,
-                (*dwt).win_h_x1,
-            ),
-        ] {
-            let bi = (*dwt).wavelet.add(parity) as *mut f32;
-            if remaining_height >= NB_ELTS_V8 as u32 {
-                // Fast path: exactly NB_ELTS_V8 (=8) rows, the common case. This
-                // is an 8x8 transpose (strided column loads -> contiguous
-                // wavelet stores). Done with SSE so the compiler keeps xmm
-                // codegen; the scalar loop gets auto-widened by LLVM into an
-                // AVX-512 gather that downclocks the core (the C reference stays
-                // at SSE). Byte-identical to the scalar transpose.
-                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-                let done = if std::is_x86_feature_detected!("sse") {
+    let cas = dwt.cas as usize;
+    let sn = dwt.sn as usize;
+    let width = width as usize;
+    let rows = (remaining_height as usize).min(NB_ELTS_V8);
+    // Select each subband from the original slice. On odd widths the
+    // low-pass band has one more sample than the high-pass band.
+    for (parity, a, x0, x1) in [
+        (cas, a, dwt.win_l_x0, dwt.win_l_x1),
+        (1 - cas, &a[sn..], dwt.win_h_x0, dwt.win_h_x1),
+    ] {
+        if x0 >= x1 {
+            continue;
+        }
+        let (x0, x1) = (x0 as usize, x1 as usize);
+        // Every column `x0..x1` of `rows` rows is read, and lands in the V8 slot
+        // `parity + 2 * i`; check the extremes once so the copies below (and the
+        // unchecked SSE transpose) stay in bounds.
+        assert!((x1 - 1) + (rows - 1) * width < a.len());
+        let wavelet = &mut dwt.wavelet_storage[..parity + 2 * (x1 - 1) + 1];
+        if rows == NB_ELTS_V8 {
+            // Fast path: exactly NB_ELTS_V8 (=8) rows, the common case. This
+            // is an 8x8 transpose (strided column loads -> contiguous
+            // wavelet stores). Done with SSE so the compiler keeps xmm
+            // codegen; the scalar loop gets auto-widened by LLVM into an
+            // AVX-512 gather that downclocks the core (the C reference stays
+            // at SSE). Byte-identical to the scalar transpose.
+            #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
+            if std::is_x86_feature_detected!("sse") {
+                // SAFETY: sse detected. The kernel reads `a[c + k * width]`
+                // (8 contiguous lanes per block, blocks within `x0..x1`) for
+                // `k < 8`, all `< a.len()` by the assert above, and writes the
+                // 8 lanes of V8 slots `parity + 2 * c`, `c < x1`, which are
+                // inside `wavelet` (sliced above). `bi` is derived from
+                // `wavelet`, `a` is a distinct shared borrow.
+                unsafe {
+                    let bi = v8_as_f32_mut(wavelet).as_mut_ptr().add(parity * NB_ELTS_V8);
                     x86_simd::interleave_h_pass_sse(
                         bi,
                         a.as_ptr(),
                         a.len(),
-                        width as usize,
-                        x0,
-                        x1,
+                        width,
+                        x0 as u32,
+                        x1 as u32,
                     );
-                    true
-                } else {
-                    false
-                };
-                #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-                let done = false;
-                if !done {
-                    let mut i = x0;
-                    while i < x1 {
-                        let mut j = i as usize;
-                        let dst = bi.add(i as usize * 2 * NB_ELTS_V8);
-                        for k in 0..NB_ELTS_V8 {
-                            *dst.add(k) = a[j];
-                            j += width as usize;
-                        }
-                        i += 1;
-                    }
                 }
-            } else {
-                let mut i = x0;
-                while i < x1 {
-                    let mut j = i as usize;
-                    let dst = bi.add(i as usize * 2 * NB_ELTS_V8);
-                    for k in 0..remaining_height as usize {
-                        *dst.add(k) = a[j];
-                        j += width as usize;
-                    }
-                    i += 1;
-                }
+                continue;
+            }
+        }
+        for i in x0..x1 {
+            let dst = &mut wavelet[parity + 2 * i].f;
+            for (k, d) in dst.iter_mut().take(rows).enumerate() {
+                *d = a[i + k * width];
             }
         }
     }
@@ -2425,95 +2766,83 @@ pub fn opj_v8dwt_interleave_partial_h(
     sa: &mut sparse_array::SparseArrayInt32,
     sa_line: u32,
     remaining_height: u32,
-) {
-    unsafe {
-        let dwt: *mut V8DwtLocal = dwt;
-        let mut i = 0;
-        while i < remaining_height {
-            let win_l_width = (*dwt).win_l_x1 - (*dwt).win_l_x0;
-            let win_h_width = (*dwt).win_h_x1 - (*dwt).win_h_x0;
-            let dest_l_len = if win_l_width == 0 {
-                0
-            } else {
-                ((win_l_width - 1) * 2 * NB_ELTS_V8 as u32 + 1) as usize
-            };
-            let dest_l = core::slice::from_raw_parts_mut(
-                ((*dwt)
-                    .wavelet
-                    .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize)
-                    as *mut i32)
-                    .add(i as usize),
-                dest_l_len,
-            );
-            let mut ret = sa.read(
-                (*dwt).win_l_x0,
+) -> Result<(), DwtError> {
+    let cas = dwt.cas as usize;
+    let sn = dwt.sn as u32;
+    let lanes = v8_as_i32_mut(&mut dwt.wavelet_storage);
+    for i in 0..remaining_height.min(NB_ELTS_V8 as u32) {
+        // C: `(OPJ_INT32*)(dwt->wavelet + cas + 2 * win_l_x0) + i`, stride
+        // `2 * NB_ELTS_V8` (every other V8, lane `i`).
+        for (parity, x0, x1, sa_x0) in [
+            (cas, dwt.win_l_x0, dwt.win_l_x1, dwt.win_l_x0),
+            (
+                1 - cas,
+                dwt.win_h_x0,
+                dwt.win_h_x1,
+                sn.saturating_add(dwt.win_h_x0),
+            ),
+        ] {
+            if x1 <= x0 {
+                // Empty window: the forgiving C read is a no-op.
+                continue;
+            }
+            let len = (x1 - x0 - 1) as usize * 2 * NB_ELTS_V8 + 1;
+            let off = (parity + 2 * x0 as usize) * NB_ELTS_V8 + i as usize;
+            let dest = lanes
+                .get_mut(off..off + len)
+                .ok_or(DwtError::InvalidGeometry)?;
+            sa.read(
+                sa_x0,
                 sa_line + i,
-                (*dwt).win_l_x1,
+                sa_x0.saturating_add(x1 - x0),
                 sa_line + i + 1,
-                dest_l,
+                dest,
                 2 * NB_ELTS_V8 as u32,
                 0,
                 true,
-            );
-            assert!(ret.is_ok());
-            let dest_h_len = if win_h_width == 0 {
-                0
-            } else {
-                ((win_h_width - 1) * 2 * NB_ELTS_V8 as u32 + 1) as usize
-            };
-            let dest_h = core::slice::from_raw_parts_mut(
-                ((*dwt)
-                    .wavelet
-                    .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize)
-                    as *mut i32)
-                    .add(i as usize),
-                dest_h_len,
-            );
-            ret = sa.read(
-                (*dwt).sn as u32 + (*dwt).win_h_x0,
-                sa_line + i,
-                (*dwt).sn as u32 + (*dwt).win_h_x1,
-                sa_line + i + 1,
-                dest_h,
-                2 * NB_ELTS_V8 as u32,
-                0,
-                true,
-            );
-            assert!(ret.is_ok());
-            i += 1;
+            )
+            .map_err(|_| DwtError::SparseArray)?;
         }
     }
+    Ok(())
 }
 
 /// Original C function: `opj_v8dwt_interleave_v` (openjpeg/src/lib/openjp2/dwt.c:3200).
+///
+/// `a` starts at the first of `nb_elts_read` (at most 8) columns of rows of
+/// stride `width`.
 pub fn opj_v8dwt_interleave_v(dwt: &mut V8DwtLocal, a: &[f32], width: u32, nb_elts_read: u32) {
-    // `dwt.wavelet` is codec-owned scratch (raw, length guaranteed by
-    // construction); `a` is a checked slice sub-sliced for each copy.
-    let dwt: *mut V8DwtLocal = dwt;
-    let nb = nb_elts_read as usize;
-    unsafe {
-        let mut bi = (*dwt).wavelet.add((*dwt).cas as usize);
-        let mut i = (*dwt).win_l_x0;
-        while i < (*dwt).win_l_x1 {
-            let base = i as usize * width as usize;
-            core::ptr::copy_nonoverlapping(
-                a[base..base + nb].as_ptr(),
-                (*bi.add(i as usize * 2)).f.as_mut_ptr(),
-                nb,
-            );
-            i += 1;
-        }
-        let a = &a[(*dwt).sn as usize * width as usize..];
-        bi = (*dwt).wavelet.add((1 - (*dwt).cas) as usize);
-        i = (*dwt).win_h_x0;
-        while i < (*dwt).win_h_x1 {
-            let base = i as usize * width as usize;
-            core::ptr::copy_nonoverlapping(
-                a[base..base + nb].as_ptr(),
-                (*bi.add(i as usize * 2)).f.as_mut_ptr(),
-                nb,
-            );
-            i += 1;
+    let nb = (nb_elts_read as usize).min(NB_ELTS_V8);
+    let width = width as usize;
+    opj_v8dwt_interleave_v_rows(dwt, nb, |r| &a[r * width..r * width + nb]);
+}
+
+/// `opj_v8dwt_interleave_v` over a row accessor: `row(r)` returns (at least)
+/// the `nb` samples of row `r` of the column group.
+#[inline]
+fn opj_v8dwt_interleave_v_rows<'a>(
+    dwt: &mut V8DwtLocal,
+    nb: usize,
+    row: impl Fn(usize) -> &'a [f32],
+) {
+    let cas = dwt.cas as usize;
+    let sn = dwt.sn as usize;
+    for (parity, first_row, x0, x1) in [
+        (cas, 0, dwt.win_l_x0, dwt.win_l_x1),
+        (1 - cas, sn, dwt.win_h_x0, dwt.win_h_x1),
+    ] {
+        if nb == NB_ELTS_V8 {
+            // Common case: fixed-size copy (a variable-length one compiles to a
+            // `memmove` call per row).
+            for i in x0 as usize..x1 as usize {
+                let src: &[f32; NB_ELTS_V8] = row(first_row + i)[..NB_ELTS_V8].try_into().unwrap();
+                dwt.wavelet_storage[parity + 2 * i].f = *src;
+            }
+        } else {
+            for i in x0 as usize..x1 as usize {
+                dwt.wavelet_storage[parity + 2 * i].f[..nb]
+                    .copy_from_slice(&row(first_row + i)[..nb]);
+            }
         }
     }
 }
@@ -2524,57 +2853,43 @@ pub fn opj_v8dwt_interleave_partial_v(
     sa: &mut sparse_array::SparseArrayInt32,
     sa_col: u32,
     nb_elts_read: u32,
-) {
-    unsafe {
-        let dwt: *mut V8DwtLocal = dwt;
-        let win_l_height = (*dwt).win_l_x1 - (*dwt).win_l_x0;
-        let win_h_height = (*dwt).win_h_x1 - (*dwt).win_h_x0;
-        let dest_l_len = if win_l_height == 0 || nb_elts_read == 0 {
-            0
-        } else {
-            ((win_l_height - 1) * 2 * NB_ELTS_V8 as u32 + nb_elts_read) as usize
-        };
-        let dest_l = core::slice::from_raw_parts_mut(
-            (*dwt)
-                .wavelet
-                .add((*dwt).cas as usize + 2 * (*dwt).win_l_x0 as usize) as *mut i32,
-            dest_l_len,
-        );
-        let mut ret = sa.read(
-            sa_col,
-            (*dwt).win_l_x0,
-            sa_col + nb_elts_read,
-            (*dwt).win_l_x1,
-            dest_l,
-            1,
-            2 * NB_ELTS_V8 as u32,
-            true,
-        );
-        assert!(ret.is_ok());
-        let dest_h_len = if win_h_height == 0 || nb_elts_read == 0 {
-            0
-        } else {
-            ((win_h_height - 1) * 2 * NB_ELTS_V8 as u32 + nb_elts_read) as usize
-        };
-        let dest_h = core::slice::from_raw_parts_mut(
-            (*dwt)
-                .wavelet
-                .add((1 - (*dwt).cas) as usize + 2 * (*dwt).win_h_x0 as usize)
-                as *mut i32,
-            dest_h_len,
-        );
-        ret = sa.read(
-            sa_col,
-            (*dwt).sn as u32 + (*dwt).win_h_x0,
-            sa_col + nb_elts_read,
-            (*dwt).sn as u32 + (*dwt).win_h_x1,
-            dest_h,
-            1,
-            2 * NB_ELTS_V8 as u32,
-            true,
-        );
-        assert!(ret.is_ok());
+) -> Result<(), DwtError> {
+    if nb_elts_read == 0 {
+        return Ok(());
     }
+    let cas = dwt.cas as usize;
+    let sn = dwt.sn as u32;
+    let lanes = v8_as_i32_mut(&mut dwt.wavelet_storage);
+    for (parity, y0, y1, sa_y0) in [
+        (cas, dwt.win_l_x0, dwt.win_l_x1, dwt.win_l_x0),
+        (
+            1 - cas,
+            dwt.win_h_x0,
+            dwt.win_h_x1,
+            sn.saturating_add(dwt.win_h_x0),
+        ),
+    ] {
+        if y1 <= y0 {
+            continue;
+        }
+        let len = (y1 - y0 - 1) as usize * 2 * NB_ELTS_V8 + nb_elts_read as usize;
+        let off = (parity + 2 * y0 as usize) * NB_ELTS_V8;
+        let dest = lanes
+            .get_mut(off..off + len)
+            .ok_or(DwtError::InvalidGeometry)?;
+        sa.read(
+            sa_col,
+            sa_y0,
+            sa_col + nb_elts_read,
+            sa_y0.saturating_add(y1 - y0),
+            dest,
+            1,
+            2 * NB_ELTS_V8 as u32,
+            true,
+        )
+        .map_err(|_| DwtError::SparseArray)?;
+    }
+    Ok(())
 }
 
 // The C SSE/NEON `opj_v8dwt_decode_step{1,2}_{sse,neon}` variants were unused
@@ -2585,9 +2900,15 @@ pub fn opj_v8dwt_interleave_partial_v(
 /// The `_sse` path (openjpeg `opj_v8dwt_decode_step1_sse`) vectorises the two
 /// `__m128` halves of each `V8`; it is bit-identical to the scalar multiply.
 pub fn opj_v8dwt_decode_step1(w: &mut [V8], off: usize, start: u32, end: u32, c: f32) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if start >= end {
+        return;
+    }
+    // Last V8 touched is `off + 2 * (end - 1)`.
+    assert!(off + 2 * (end as usize - 1) < w.len());
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
     if std::is_x86_feature_detected!("sse") {
-        // Safety: sse confirmed present.
+        // SAFETY: sse detected; every index `off + 2 * i`, `start <= i < end`,
+        // is in bounds by the assert above.
         unsafe { x86_simd::v8dwt_decode_step1_sse(w, off, start, end, c) };
         return;
     }
@@ -2618,13 +2939,61 @@ pub fn opj_v8dwt_decode_step2(
     m: u32,
     c: f32,
 ) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    // Bounds of the V8 indices the lifting step touches (computed exactly as
+    // the kernels walk them). For consistent geometry (see `check_levels`)
+    // they are always inside the 1-D transform; inconsistent windows -- where
+    // C would read/write outside the line -- skip the step instead.
+    let Some(need) = opj_v8dwt_decode_step2_extent(l_off, w_off, start, end, m) else {
+        debug_assert!(false, "opj_v8dwt_decode_step2: inconsistent window");
+        return;
+    };
+    if need > w.len() {
+        debug_assert!(false, "opj_v8dwt_decode_step2: window outside the line");
+        return;
+    }
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
     if std::is_x86_feature_detected!("sse") {
-        // Safety: sse confirmed present.
+        // SAFETY: sse detected; all indices touched are `< need <= w.len()`
+        // and `fw - 1` never underflows (checked by the extent helper).
         unsafe { x86_simd::v8dwt_decode_step2_sse(w, l_off, w_off, start, end, m, c) };
         return;
     }
     opj_v8dwt_decode_step2_scalar(w, l_off, w_off, start, end, m, c);
+}
+
+/// One past the largest V8 index touched by `opj_v8dwt_decode_step2`, or
+/// `None` if `fw - 1` would underflow or the tail precondition `m + 1 == end`
+/// does not hold.
+fn opj_v8dwt_decode_step2_extent(
+    l_off: usize,
+    w_off: usize,
+    start: u32,
+    end: u32,
+    m: u32,
+) -> Option<usize> {
+    let imax = end.min(m);
+    let (mut fl, mut fw) = (l_off, w_off);
+    if start > 0 {
+        fw = w_off + 2 * start as usize;
+        fl = fw - 2;
+    }
+    let mut need = 0usize;
+    if start < imax {
+        if fw == 0 {
+            return None;
+        }
+        let last_fw = w_off + 2 * (imax as usize - 1);
+        need = need.max(fl + 1).max(last_fw + 1);
+        fl = last_fw;
+        fw = last_fw + 2;
+    }
+    if m < end {
+        if m + 1 != end || fw == 0 {
+            return None;
+        }
+        need = need.max(fl + 1).max(fw);
+    }
+    Some(need)
 }
 
 fn opj_v8dwt_decode_step2_scalar(
@@ -2665,159 +3034,147 @@ fn opj_v8dwt_decode_step2_scalar(
 
 /// Original C function: `opj_v8dwt_decode` (openjpeg/src/lib/openjp2/dwt.c:3432).
 pub fn opj_v8dwt_decode(dwt: &mut V8DwtLocal) {
-    unsafe {
-        let dwt: *mut V8DwtLocal = dwt;
-        let two_inv_k = 1.625_732_4_f32;
-        let (dn, sn, cas) = ((*dwt).dn, (*dwt).sn, (*dwt).cas);
-        let (win_l_x0, win_l_x1) = ((*dwt).win_l_x0, (*dwt).win_l_x1);
-        let (win_h_x0, win_h_x1) = ((*dwt).win_h_x0, (*dwt).win_h_x1);
-        let (a, b): (usize, usize) = if cas == 0 {
-            if !(dn > 0 || sn > 1) {
-                return;
-            }
-            (0, 1)
-        } else {
-            if !(sn > 0 || dn > 1) {
-                return;
-            }
-            (1, 0)
-        };
+    let two_inv_k = 1.625_732_4_f32;
+    let (dn, sn, cas) = (dwt.dn, dwt.sn, dwt.cas);
+    let (win_l_x0, win_l_x1) = (dwt.win_l_x0, dwt.win_l_x1);
+    let (win_h_x0, win_h_x1) = (dwt.win_h_x0, dwt.win_h_x1);
+    let (a, b): (usize, usize) = if cas == 0 {
+        if !(dn > 0 || sn > 1) {
+            return;
+        }
+        (0, 1)
+    } else {
+        if !(sn > 0 || dn > 1) {
+            return;
+        }
+        (1, 0)
+    };
 
-        // `wavelet` may alias another local's buffer (e.g. the vertical pass reuses
-        // the horizontal buffer), so slice the pointer directly. The interleaved
-        // 1-D transform touches indices 0..(dn+sn).
-        let w = core::slice::from_raw_parts_mut((*dwt).wavelet, (dn + sn) as usize);
-        opj_v8dwt_decode_step1(w, a, win_l_x0, win_l_x1, OPJ_K);
-        opj_v8dwt_decode_step1(w, b, win_h_x0, win_h_x1, two_inv_k);
-        opj_v8dwt_decode_step2(
-            w,
-            b,
-            a + 1,
-            win_l_x0,
-            win_l_x1,
-            sn.min(dn - a as i32) as u32,
-            -OPJ_DWT_DELTA,
-        );
-        opj_v8dwt_decode_step2(
-            w,
-            a,
-            b + 1,
-            win_h_x0,
-            win_h_x1,
-            dn.min(sn - b as i32) as u32,
-            -OPJ_DWT_GAMMA,
-        );
-        opj_v8dwt_decode_step2(
-            w,
-            b,
-            a + 1,
-            win_l_x0,
-            win_l_x1,
-            sn.min(dn - a as i32) as u32,
-            -OPJ_DWT_BETA,
-        );
-        opj_v8dwt_decode_step2(
-            w,
-            a,
-            b + 1,
-            win_h_x0,
-            win_h_x1,
-            dn.min(sn - b as i32) as u32,
-            -OPJ_DWT_ALPHA,
-        );
-    }
+    // The interleaved 1-D transform touches indices 0..(dn+sn).
+    let w = &mut dwt.wavelet_storage[..(dn + sn) as usize];
+    opj_v8dwt_decode_step1(w, a, win_l_x0, win_l_x1, OPJ_K);
+    opj_v8dwt_decode_step1(w, b, win_h_x0, win_h_x1, two_inv_k);
+    opj_v8dwt_decode_step2(
+        w,
+        b,
+        a + 1,
+        win_l_x0,
+        win_l_x1,
+        sn.min(dn - a as i32) as u32,
+        -OPJ_DWT_DELTA,
+    );
+    opj_v8dwt_decode_step2(
+        w,
+        a,
+        b + 1,
+        win_h_x0,
+        win_h_x1,
+        dn.min(sn - b as i32) as u32,
+        -OPJ_DWT_GAMMA,
+    );
+    opj_v8dwt_decode_step2(
+        w,
+        b,
+        a + 1,
+        win_l_x0,
+        win_l_x1,
+        sn.min(dn - a as i32) as u32,
+        -OPJ_DWT_BETA,
+    );
+    opj_v8dwt_decode_step2(
+        w,
+        a,
+        b + 1,
+        win_h_x0,
+        win_h_x1,
+        dn.min(sn - b as i32) as u32,
+        -OPJ_DWT_ALPHA,
+    );
 }
 
 /// 9/7 horizontal deinterleave write-back: scatter the 8-wide `wavelet` scratch
-/// into 8 consecutive tile rows of stride `w` (`rw` columns each). Dispatches to
-/// an SSE transpose to keep xmm codegen; the plain scalar loop is auto-widened
-/// by LLVM into an AVX-512 scatter that downclocks the core. Byte-identical
-/// either way (pure data movement). `aj` and `wavelet` never overlap.
-///
-/// # Safety
-/// `aj` must be writable for 8 rows of stride `w` covering `rw` columns, and
-/// `wavelet` readable for `rw` `V8` elements.
+/// (`rw` elements) into 8 consecutive tile rows of stride `w` starting at
+/// `aj[0]`. Dispatches to an SSE transpose to keep xmm codegen; the plain scalar
+/// loop is auto-widened by LLVM into an AVX-512 scatter that downclocks the
+/// core. Byte-identical either way (pure data movement).
 #[inline]
-unsafe fn opj_dwt97_deinterleave_h_writeback(
-    aj: *mut f32,
-    wavelet: *const V8,
-    rw: usize,
-    w: usize,
-) {
-    unsafe {
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-        {
-            if std::is_x86_feature_detected!("sse") {
-                x86_simd::deinterleave_h_writeback_sse(aj, wavelet, rw, w);
-                return;
-            }
+fn opj_dwt97_deinterleave_h_writeback(aj: &mut [f32], wavelet: &[V8], rw: usize, w: usize) {
+    if rw == 0 {
+        return;
+    }
+    assert!(rw <= w && rw <= wavelet.len() && 7 * w + rw <= aj.len());
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
+    {
+        if std::is_x86_feature_detected!("sse") {
+            // SAFETY: sse detected; writes `aj[k + lane * w]` for `k < rw`,
+            // `lane < 8` (max `7 * w + rw - 1`) and reads `wavelet[..rw]`, both
+            // asserted in bounds above; the two slices are distinct borrows.
+            unsafe {
+                x86_simd::deinterleave_h_writeback_sse(aj.as_mut_ptr(), wavelet.as_ptr(), rw, w)
+            };
+            return;
         }
-        let mut k = 0usize;
-        while k < rw {
-            let v = &*wavelet.add(k);
-            for lane in 0..NB_ELTS_V8 {
-                *aj.add(k + lane * w) = v.f[lane];
-            }
-            k += 1;
+    }
+    for (k, v) in wavelet[..rw].iter().enumerate() {
+        for lane in 0..NB_ELTS_V8 {
+            aj[k + lane * w] = v.f[lane];
         }
     }
 }
 
 /// Original C function: `opj_dwt97_decode_h_func` (openjpeg/src/lib/openjp2/dwt.c:3530).
 pub fn opj_dwt97_decode_h_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
-    unsafe {
-        let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt97_decode_h_fun");
-        };
-        job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
-        let w = job.w;
-        assert!((job.nb_rows % NB_ELTS_V8 as u32) == 0);
-
-        let mut aj = job.aj;
-        let mut j = 0;
-        while j + NB_ELTS_V8 as u32 <= job.nb_rows {
-            let off = aj.offset_from(job.aj) as usize;
-            let a = core::slice::from_raw_parts(aj as *const f32, job.aj_len - off);
-            opj_v8dwt_interleave_h(&mut job.h, a, job.w, NB_ELTS_V8 as u32);
-            opj_v8dwt_decode(&mut job.h);
-
-            opj_dwt97_deinterleave_h_writeback(aj, job.h.wavelet, job.rw as usize, w as usize);
-
-            aj = aj.add(w as usize * NB_ELTS_V8);
-            j += NB_ELTS_V8 as u32;
-        }
+    let thread::ThreadJobPayload::Dwt97DecodeH(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt97_decode_h_fun");
+    };
+    let (w, rw) = (job.w as usize, job.rw as usize);
+    assert!((job.nb_rows % NB_ELTS_V8 as u32) == 0);
+    let nb_rows = job.nb_rows as usize;
+    if nb_rows == 0 {
+        return;
+    }
+    // SAFETY: `opj_dwt_decode_tile_97` validated that the buffer covers all
+    // `rh` rows of stride `w >= rw` and `aj_len` counts the samples from `aj` to
+    // the end of the buffer. This job owns rows `0..nb_rows` from `aj`
+    // (disjoint from every other job), and only the first
+    // `(nb_rows - 1) * w + rw` of them are touched.
+    let len = ((nb_rows - 1) * w + rw).min(job.aj_len);
+    let rows = unsafe { core::slice::from_raw_parts_mut(job.aj, len) };
+    let mut j = 0;
+    while j + NB_ELTS_V8 <= nb_rows {
+        let block = &mut rows[j * w..];
+        opj_v8dwt_interleave_h(&mut job.h, block, job.w, NB_ELTS_V8 as u32);
+        opj_v8dwt_decode(&mut job.h);
+        opj_dwt97_deinterleave_h_writeback(block, &job.h.wavelet_storage, rw, w);
+        j += NB_ELTS_V8;
     }
 }
 
 /// Original C function: `opj_dwt97_decode_v_func` (openjpeg/src/lib/openjp2/dwt.c:3579).
 pub fn opj_dwt97_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thread::RustTls) {
-    unsafe {
-        let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
-            panic!("unexpected thread job payload for opj_dwt97_decode_v_fun");
-        };
-        job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
-        assert!((job.nb_columns % NB_ELTS_V8 as u32) == 0);
-
-        let mut aj = job.aj;
-        let mut j = 0;
-        while j + NB_ELTS_V8 as u32 <= job.nb_columns {
-            let off = aj.offset_from(job.aj) as usize;
-            let a = core::slice::from_raw_parts(aj as *const f32, job.aj_len - off);
-            opj_v8dwt_interleave_v(&mut job.v, a, job.w, NB_ELTS_V8 as u32);
-            opj_v8dwt_decode(&mut job.v);
-
-            let mut k = 0;
-            while k < job.rh {
-                core::ptr::copy_nonoverlapping(
-                    job.v.wavelet.add(k as usize) as *const f32,
-                    aj.add(k as usize * job.w as usize),
-                    NB_ELTS_V8,
-                );
-                k += 1;
-            }
-            aj = aj.add(NB_ELTS_V8);
-            j += NB_ELTS_V8 as u32;
+    let thread::ThreadJobPayload::Dwt97DecodeV(mut job) = payload else {
+        panic!("unexpected thread job payload for opj_dwt97_decode_v_fun");
+    };
+    assert!((job.nb_columns % NB_ELTS_V8 as u32) == 0);
+    let (w, rh) = (job.w as usize, job.rh as usize);
+    let nb_columns = job.nb_columns as usize;
+    if nb_columns == 0 || rh == 0 {
+        return;
+    }
+    assert!((rh - 1) * w + nb_columns <= job.aj_len);
+    let mut j = 0;
+    while j + NB_ELTS_V8 <= nb_columns {
+        // SAFETY: the buffer covers `rh` rows of stride `w` from `aj` (`aj_len`
+        // asserted above) and this job's columns `0..nb_columns` lie within the
+        // level width `rw <= w` (validated by `opj_dwt_decode_tile_97`); jobs
+        // own disjoint column ranges (see `StridedCols`).
+        let mut view = unsafe { StridedCols::new(job.aj.add(j), w, rh, NB_ELTS_V8) };
+        opj_v8dwt_interleave_v_rows(&mut job.v, NB_ELTS_V8, |r| view.row(r));
+        opj_v8dwt_decode(&mut job.v);
+        for k in 0..rh {
+            view.row_mut(k).copy_from_slice(&job.v.wavelet_storage[k].f);
         }
+        j += NB_ELTS_V8;
     }
 }
 
@@ -2825,230 +3182,225 @@ pub fn opj_dwt97_decode_v_func(payload: thread::ThreadJobPayload, _tls: &mut thr
 pub fn opj_dwt_decode_tile_97(
     tp: Option<NonNull<thread::RustThreadPool>>,
     tilec: &mut tcd::opj_tcd_tilecomp,
-    mut numres: u32,
+    numres: u32,
 ) -> Result<(), DwtError> {
-    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
-    unsafe {
-        let mut h = V8DwtLocal::default();
-        let mut v = V8DwtLocal::default();
-        let mut res = (*tilec).resolutions_storage.as_mut_ptr();
-        let mut rw = ((*res).x1 - (*res).x0) as u32;
-        let mut rh = ((*res).y1 - (*res).y0) as u32;
-        let w = ((*(*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add((*tilec).minimum_num_resolutions as usize - 1))
-        .x1 - (*(*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add((*tilec).minimum_num_resolutions as usize - 1))
-        .x0) as u32;
-        let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| tp.as_ref()));
-
-        if numres == 1 {
-            return Ok(());
-        }
-
-        let resolutions = core::slice::from_raw_parts(res, numres as usize);
-        let l_data_size = opj_dwt_max_resolution(resolutions) as usize;
-        if l_data_size > usize::MAX / size_of::<V8>() {
-            return Err(DwtError::BufferSizeOverflow);
-        }
-        h.wavelet_storage = vec![V8::default(); l_data_size];
-        h.wavelet = h.wavelet_storage.as_mut_ptr();
-        v.wavelet = h.wavelet;
-
-        // The tile-component data buffer, as f32, and its exact element count.
-        // `aj` always points into it; interleave reads a sub-slice to the end
-        // via `a_slice!(aj)` (all reads were in-bounds of this buffer in C).
-        let a_base = (*tilec).data as *const f32;
-        let data_len = (*tilec).data_storage.len();
-        macro_rules! a_slice {
-            ($aj:expr) => {{
-                let off = ($aj as *const f32).offset_from(a_base) as usize;
-                core::slice::from_raw_parts($aj as *const f32, data_len - off)
-            }};
-        }
-
-        while {
-            numres -= 1;
-            numres != 0
-        } {
-            let mut aj = (*tilec).data as *mut f32;
-            let mut j;
-
-            h.sn = rw as i32;
-            v.sn = rh as i32;
-            res = res.add(1);
-
-            rw = ((*res).x1 - (*res).x0) as u32;
-            rh = ((*res).y1 - (*res).y0) as u32;
-
-            h.dn = (rw - h.sn as u32) as i32;
-            h.cas = (*res).x0 % 2;
-            h.win_l_x0 = 0;
-            h.win_l_x1 = h.sn as u32;
-            h.win_h_x0 = 0;
-            h.win_h_x1 = h.dn as u32;
-
-            if num_threads <= 1 || rh < 2 * NB_ELTS_V8 as u32 {
-                j = 0;
-                while j + (NB_ELTS_V8 as u32 - 1) < rh {
-                    opj_v8dwt_interleave_h(&mut h, a_slice!(aj), w, NB_ELTS_V8 as u32);
-                    opj_v8dwt_decode(&mut h);
-
-                    opj_dwt97_deinterleave_h_writeback(aj, h.wavelet, rw as usize, w as usize);
-
-                    aj = aj.add(w as usize * NB_ELTS_V8);
-                    j += NB_ELTS_V8 as u32;
-                }
-            } else {
-                let mut num_jobs = num_threads as u32;
-                if (rh / NB_ELTS_V8 as u32) < num_jobs {
-                    num_jobs = rh / NB_ELTS_V8 as u32;
-                }
-                let step_j = ((rh / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
-                j = 0;
-                while j < num_jobs {
-                    let nb_rows = if j + 1 == num_jobs {
-                        (rh & !(NB_ELTS_V8 as u32 - 1)) - j * step_j
-                    } else {
-                        step_j
-                    };
-                    let mut job = Box::new(Dwt97DecodeHJob {
-                        h: V8DwtLocal {
-                            wavelet: core::ptr::null_mut(),
-                            wavelet_storage: vec![V8::default(); l_data_size],
-                            dn: h.dn,
-                            sn: h.sn,
-                            cas: h.cas,
-                            win_l_x0: h.win_l_x0,
-                            win_l_x1: h.win_l_x1,
-                            win_h_x0: h.win_h_x0,
-                            win_h_x1: h.win_h_x1,
-                        },
-                        rw,
-                        w,
-                        aj,
-                        aj_len: data_len - (aj as *const f32).offset_from(a_base) as usize,
-                        nb_rows,
-                    });
-                    job.h.wavelet = job.h.wavelet_storage.as_mut_ptr();
-                    aj = aj.add(w as usize * nb_rows as usize);
-                    let _ = thread::opj_thread_pool_submit_job(
-                        tp.map(|mut tp| tp.as_mut()),
-                        opj_dwt97_decode_h_func,
-                        thread::ThreadJobPayload::Dwt97DecodeH(job),
-                    );
-                    j += 1;
-                }
-                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
-                j = rh & !(NB_ELTS_V8 as u32 - 1);
-            }
-
-            if j < rh {
-                opj_v8dwt_interleave_h(&mut h, a_slice!(aj), w, rh - j);
-                opj_v8dwt_decode(&mut h);
-                let mut k = 0;
-                while k < rw {
-                    let mut l = 0;
-                    while l < rh - j {
-                        *aj.add(k as usize + w as usize * l as usize) =
-                            (*h.wavelet.add(k as usize)).f[l as usize];
-                        l += 1;
-                    }
-                    k += 1;
-                }
-            }
-
-            v.dn = (rh - v.sn as u32) as i32;
-            v.cas = (*res).y0 % 2;
-            v.win_l_x0 = 0;
-            v.win_l_x1 = v.sn as u32;
-            v.win_h_x0 = 0;
-            v.win_h_x1 = v.dn as u32;
-
-            aj = (*tilec).data as *mut f32;
-            if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
-                j = rw;
-                while j > NB_ELTS_V8 as u32 - 1 {
-                    opj_v8dwt_interleave_v(&mut v, a_slice!(aj), w, NB_ELTS_V8 as u32);
-                    opj_v8dwt_decode(&mut v);
-
-                    let mut k = 0;
-                    while k < rh {
-                        core::ptr::copy_nonoverlapping(
-                            v.wavelet.add(k as usize) as *const f32,
-                            aj.add(k as usize * w as usize),
-                            NB_ELTS_V8,
-                        );
-                        k += 1;
-                    }
-                    aj = aj.add(NB_ELTS_V8);
-                    j -= NB_ELTS_V8 as u32;
-                }
-            } else {
-                let mut num_jobs = (num_threads as u32) / 2;
-                if (rw / NB_ELTS_V8 as u32) < num_jobs {
-                    num_jobs = rw / NB_ELTS_V8 as u32;
-                }
-                let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
-                j = 0;
-                while j < num_jobs {
-                    let nb_columns = if j + 1 == num_jobs {
-                        (rw & !(NB_ELTS_V8 as u32 - 1)) - j * step_j
-                    } else {
-                        step_j
-                    };
-                    let mut job = Box::new(Dwt97DecodeVJob {
-                        v: V8DwtLocal {
-                            wavelet: core::ptr::null_mut(),
-                            wavelet_storage: vec![V8::default(); l_data_size],
-                            dn: v.dn,
-                            sn: v.sn,
-                            cas: v.cas,
-                            win_l_x0: v.win_l_x0,
-                            win_l_x1: v.win_l_x1,
-                            win_h_x0: v.win_h_x0,
-                            win_h_x1: v.win_h_x1,
-                        },
-                        rh,
-                        w,
-                        aj,
-                        aj_len: data_len - (aj as *const f32).offset_from(a_base) as usize,
-                        nb_columns,
-                    });
-                    job.v.wavelet = job.v.wavelet_storage.as_mut_ptr();
-                    aj = aj.add(nb_columns as usize);
-                    let _ = thread::opj_thread_pool_submit_job(
-                        tp.map(|mut tp| tp.as_mut()),
-                        opj_dwt97_decode_v_func,
-                        thread::ThreadJobPayload::Dwt97DecodeV(job),
-                    );
-                    j += 1;
-                }
-                thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
-            }
-
-            if (rw & (NB_ELTS_V8 as u32 - 1)) != 0 {
-                let j = rw & (NB_ELTS_V8 as u32 - 1);
-                opj_v8dwt_interleave_v(&mut v, a_slice!(aj), w, j);
-                opj_v8dwt_decode(&mut v);
-
-                let mut k = 0;
-                while k < rh {
-                    core::ptr::copy_nonoverlapping(
-                        v.wavelet.add(k as usize) as *const f32,
-                        aj.add(k as usize * w as usize),
-                        j as usize,
-                    );
-                    k += 1;
-                }
-            }
-        }
-
-        Ok(())
+    let resolutions = decoded_resolutions(tilec, numres)?;
+    let stride_res = (tilec.minimum_num_resolutions as usize)
+        .checked_sub(1)
+        .and_then(|i| tilec.resolutions_storage.get(i))
+        .ok_or(DwtError::InvalidGeometry)?;
+    let w = res_dims(stride_res)?.0;
+    if numres == 1 {
+        return Ok(());
     }
+    let extent = check_levels(resolutions, w)?;
+    let data_len = tile_data_len(tilec)?;
+    if extent > data_len {
+        return Err(DwtError::InvalidGeometry);
+    }
+    let resolutions = resolutions.to_vec();
+    let num_threads = thread::opj_thread_pool_get_thread_count(tp.map(|tp| unsafe { tp.as_ref() }));
+    let w_us = w as usize;
+
+    let l_data_size = opj_dwt_max_resolution(&resolutions) as usize;
+    if l_data_size > usize::MAX / size_of::<V8>() {
+        return Err(DwtError::BufferSizeOverflow);
+    }
+    let mut h = V8DwtLocal {
+        wavelet_storage: vec![V8::default(); l_data_size],
+        ..V8DwtLocal::default()
+    };
+    let mut v = V8DwtLocal::default();
+
+    // The tile-component samples, as f32 (the 9/7 path stores floats there).
+    let a_base = tilec.data.cast::<f32>();
+
+    let (mut rw, mut rh) = res_dims(&resolutions[0])?;
+    for res in &resolutions[1..] {
+        h.sn = rw as i32;
+        v.sn = rh as i32;
+        rw = (res.x1 - res.x0) as u32;
+        rh = (res.y1 - res.y0) as u32;
+        let rw_us = rw as usize;
+
+        h.dn = (rw - h.sn as u32) as i32;
+        h.cas = res.x0 % 2;
+        h.win_l_x0 = 0;
+        h.win_l_x1 = h.sn as u32;
+        h.win_h_x0 = 0;
+        h.win_h_x1 = h.dn as u32;
+
+        let mut j;
+        if num_threads <= 1 || rh < 2 * NB_ELTS_V8 as u32 {
+            // SAFETY: `check_levels` + `extent <= data_len` guarantee the buffer
+            // covers `rh` rows of stride `w >= rw`; no job is in flight.
+            let data = unsafe { core::slice::from_raw_parts_mut(a_base, data_len) };
+            j = 0;
+            while j + (NB_ELTS_V8 as u32 - 1) < rh {
+                let block = &mut data[j as usize * w_us..];
+                opj_v8dwt_interleave_h(&mut h, block, w, NB_ELTS_V8 as u32);
+                opj_v8dwt_decode(&mut h);
+                opj_dwt97_deinterleave_h_writeback(block, &h.wavelet_storage, rw_us, w_us);
+                j += NB_ELTS_V8 as u32;
+            }
+        } else {
+            let mut num_jobs = num_threads as u32;
+            if (rh / NB_ELTS_V8 as u32) < num_jobs {
+                num_jobs = rh / NB_ELTS_V8 as u32;
+            }
+            let step_j = ((rh / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+            let mut submit_failed = false;
+            let mut row = 0usize;
+            for jj in 0..num_jobs {
+                let nb_rows = if jj + 1 == num_jobs {
+                    (rh & !(NB_ELTS_V8 as u32 - 1)) - jj * step_j
+                } else {
+                    step_j
+                };
+                let off = row * w_us;
+                let job = Box::new(Dwt97DecodeHJob {
+                    h: V8DwtLocal {
+                        wavelet_storage: vec![V8::default(); l_data_size],
+                        dn: h.dn,
+                        sn: h.sn,
+                        cas: h.cas,
+                        win_l_x0: h.win_l_x0,
+                        win_l_x1: h.win_l_x1,
+                        win_h_x0: h.win_h_x0,
+                        win_h_x1: h.win_h_x1,
+                    },
+                    rw,
+                    w,
+                    // SAFETY: `row < rh`, so `off < data_len`.
+                    aj: unsafe { a_base.add(off) },
+                    aj_len: data_len - off,
+                    nb_rows,
+                });
+                row += nb_rows as usize;
+                if thread::opj_thread_pool_submit_job(
+                    tp.map(|mut tp| unsafe { tp.as_mut() }),
+                    opj_dwt97_decode_h_func,
+                    thread::ThreadJobPayload::Dwt97DecodeH(job),
+                )
+                .is_err()
+                {
+                    submit_failed = true;
+                    break;
+                }
+            }
+            // Always wait: queued jobs hold pointers into the sample buffer.
+            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            if submit_failed {
+                return Err(DwtError::ThreadPool);
+            }
+            j = rh & !(NB_ELTS_V8 as u32 - 1);
+        }
+
+        if j < rh {
+            // SAFETY: as above; all jobs have completed.
+            let data = unsafe { core::slice::from_raw_parts_mut(a_base, data_len) };
+            let block = &mut data[j as usize * w_us..];
+            opj_v8dwt_interleave_h(&mut h, block, w, rh - j);
+            opj_v8dwt_decode(&mut h);
+            for k in 0..rw_us {
+                for l in 0..(rh - j) as usize {
+                    block[k + w_us * l] = h.wavelet_storage[k].f[l];
+                }
+            }
+        }
+
+        v.dn = (rh - v.sn as u32) as i32;
+        v.cas = res.y0 % 2;
+        v.win_l_x0 = 0;
+        v.win_l_x1 = v.sn as u32;
+        v.win_h_x0 = 0;
+        v.win_h_x1 = v.dn as u32;
+        let rh_us = rh as usize;
+
+        // C shares one scratch between both passes (`v.wavelet = h.wavelet`).
+        core::mem::swap(&mut h.wavelet_storage, &mut v.wavelet_storage);
+        let mut col = 0usize;
+        if num_threads <= 1 || rw < 2 * NB_ELTS_V8 as u32 {
+            if rh_us > 0 {
+                // SAFETY: as above.
+                let data = unsafe { core::slice::from_raw_parts_mut(a_base, data_len) };
+                while col + NB_ELTS_V8 <= rw_us {
+                    let cols = &mut data[col..];
+                    opj_v8dwt_interleave_v(&mut v, cols, w, NB_ELTS_V8 as u32);
+                    opj_v8dwt_decode(&mut v);
+                    for k in 0..rh_us {
+                        cols[k * w_us..k * w_us + NB_ELTS_V8]
+                            .copy_from_slice(&v.wavelet_storage[k].f);
+                    }
+                    col += NB_ELTS_V8;
+                }
+            }
+        } else {
+            let mut num_jobs = (num_threads as u32) / 2;
+            if (rw / NB_ELTS_V8 as u32) < num_jobs {
+                num_jobs = rw / NB_ELTS_V8 as u32;
+            }
+            let step_j = ((rw / num_jobs) / NB_ELTS_V8 as u32) * NB_ELTS_V8 as u32;
+            let mut submit_failed = false;
+            for jj in 0..num_jobs {
+                let nb_columns = if jj + 1 == num_jobs {
+                    (rw & !(NB_ELTS_V8 as u32 - 1)) - jj * step_j
+                } else {
+                    step_j
+                };
+                let job = Box::new(Dwt97DecodeVJob {
+                    v: V8DwtLocal {
+                        wavelet_storage: vec![V8::default(); l_data_size],
+                        dn: v.dn,
+                        sn: v.sn,
+                        cas: v.cas,
+                        win_l_x0: v.win_l_x0,
+                        win_l_x1: v.win_l_x1,
+                        win_h_x0: v.win_h_x0,
+                        win_h_x1: v.win_h_x1,
+                    },
+                    rh,
+                    w,
+                    // SAFETY: `col < rw <= data_len`.
+                    aj: unsafe { a_base.add(col) },
+                    aj_len: data_len - col,
+                    nb_columns,
+                });
+                col += nb_columns as usize;
+                if thread::opj_thread_pool_submit_job(
+                    tp.map(|mut tp| unsafe { tp.as_mut() }),
+                    opj_dwt97_decode_v_func,
+                    thread::ThreadJobPayload::Dwt97DecodeV(job),
+                )
+                .is_err()
+                {
+                    submit_failed = true;
+                    break;
+                }
+            }
+            thread::opj_thread_pool_wait_completion(tp.map(|tp| unsafe { tp.as_ref() }), 0);
+            if submit_failed {
+                return Err(DwtError::ThreadPool);
+            }
+            col = rw_us & !(NB_ELTS_V8 - 1);
+        }
+
+        if (rw_us & (NB_ELTS_V8 - 1)) != 0 && rh_us > 0 {
+            let nb = rw_us & (NB_ELTS_V8 - 1);
+            debug_assert_eq!(col, rw_us - nb);
+            // SAFETY: as above; all jobs have completed.
+            let data = unsafe { core::slice::from_raw_parts_mut(a_base, data_len) };
+            let cols = &mut data[col..];
+            opj_v8dwt_interleave_v(&mut v, cols, w, nb as u32);
+            opj_v8dwt_decode(&mut v);
+            for k in 0..rh_us {
+                cols[k * w_us..k * w_us + nb].copy_from_slice(&v.wavelet_storage[k].f[..nb]);
+            }
+        }
+        core::mem::swap(&mut h.wavelet_storage, &mut v.wavelet_storage);
+    }
+
+    Ok(())
 }
 
 /// Original C function: `opj_dwt_decode_partial_97` (openjpeg/src/lib/openjp2/dwt.c:3835).
@@ -3056,298 +3408,130 @@ pub fn opj_dwt_decode_partial_97(
     tilec: &mut tcd::opj_tcd_tilecomp,
     numres: u32,
 ) -> Result<(), DwtError> {
-    let tilec: *mut tcd::opj_tcd_tilecomp = tilec;
-    unsafe {
-        let mut h = V8DwtLocal::default();
-        let mut v = V8DwtLocal::default();
-        let filter_width = 4u32;
-        let mut tr = (*tilec).resolutions_storage.as_mut_ptr();
-        let tr_max = (*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add(numres as usize - 1);
-        let mut rw = ((*tr).x1 - (*tr).x0) as u32;
-        let mut rh = ((*tr).y1 - (*tr).y0) as u32;
-        let win_tcx0 = (*tilec).win_x0;
-        let win_tcy0 = (*tilec).win_y0;
-        let win_tcx1 = (*tilec).win_x1;
-        let win_tcy1 = (*tilec).win_y1;
-
-        if (*tr_max).x0 == (*tr_max).x1 || (*tr_max).y0 == (*tr_max).y1 {
+    // This value matches the maximum left/right extension given in tables F.2
+    // and F.3 of the standard.
+    let filter_width = 4u32;
+    const N: u32 = NB_ELTS_V8 as u32;
+    let resolutions = decoded_resolutions(tilec, numres)?;
+    {
+        let tr_max = &resolutions[numres as usize - 1];
+        if tr_max.x0 == tr_max.x1 || tr_max.y0 == tr_max.y1 {
             return Ok(());
         }
-
-        let sa = opj_dwt_init_sparse_array(&mut *tilec, numres);
-        let Some(mut sa) = sa else {
-            return Err(DwtError::SparseArray);
-        };
-
-        if numres == 1 {
-            let data_win = core::slice::from_raw_parts_mut(
-                (*tilec).data_win,
-                (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
-                    as usize,
-            );
-            sa.read(
-                (*tr_max).win_x0 - (*tr_max).x0 as u32,
-                (*tr_max).win_y0 - (*tr_max).y0 as u32,
-                (*tr_max).win_x1 - (*tr_max).x0 as u32,
-                (*tr_max).win_y1 - (*tr_max).y0 as u32,
-                data_win,
-                1,
-                (*tr_max).win_x1 - (*tr_max).win_x0,
-                true,
-            )
-            .map_err(|_| DwtError::SparseArray)?;
-            return Ok(());
-        }
-
-        let resolutions = core::slice::from_raw_parts(tr, numres as usize);
-        let l_data_size = opj_dwt_max_resolution(resolutions) as usize;
-        if l_data_size > usize::MAX / size_of::<V8>() {
-            return Err(DwtError::BufferSizeOverflow);
-        }
-        h.wavelet_storage = vec![V8::default(); l_data_size];
-        h.wavelet = h.wavelet_storage.as_mut_ptr();
-        v.wavelet = h.wavelet;
-
-        let mut resno = 1;
-        while resno < numres {
-            let mut win_ll_x0 = 0;
-            let mut win_ll_y0 = 0;
-            let mut win_ll_x1 = 0;
-            let mut win_ll_y1 = 0;
-            let mut win_hl_x0 = 0;
-            let mut win_hl_x1 = 0;
-            let mut win_lh_y0 = 0;
-            let mut win_lh_y1 = 0;
-
-            tr = tr.add(1);
-            h.sn = rw as i32;
-            v.sn = rh as i32;
-
-            rw = ((*tr).x1 - (*tr).x0) as u32;
-            rh = ((*tr).y1 - (*tr).y0) as u32;
-
-            h.dn = (rw - h.sn as u32) as i32;
-            h.cas = (*tr).x0 % 2;
-            v.dn = (rh - v.sn as u32) as i32;
-            v.cas = (*tr).y0 % 2;
-
-            opj_dwt_get_band_coordinates(
-                &*tilec,
-                resno,
-                0,
-                win_tcx0,
-                win_tcy0,
-                win_tcx1,
-                win_tcy1,
-                Some(&mut win_ll_x0),
-                Some(&mut win_ll_y0),
-                Some(&mut win_ll_x1),
-                Some(&mut win_ll_y1),
-            );
-            opj_dwt_get_band_coordinates(
-                &*tilec,
-                resno,
-                1,
-                win_tcx0,
-                win_tcy0,
-                win_tcx1,
-                win_tcy1,
-                Some(&mut win_hl_x0),
-                None,
-                Some(&mut win_hl_x1),
-                None,
-            );
-            opj_dwt_get_band_coordinates(
-                &*tilec,
-                resno,
-                2,
-                win_tcx0,
-                win_tcy0,
-                win_tcx1,
-                win_tcy1,
-                None,
-                Some(&mut win_lh_y0),
-                None,
-                Some(&mut win_lh_y1),
-            );
-
-            let tr_ll_x0 = (*tr).bands[1].x0 as u32;
-            let tr_ll_y0 = (*tr).bands[0].y0 as u32;
-            let tr_hl_x0 = (*tr).bands[0].x0 as u32;
-            let tr_lh_y0 = (*tr).bands[1].y0 as u32;
-
-            win_ll_x0 = win_ll_x0.saturating_sub(tr_ll_x0);
-            win_ll_y0 = win_ll_y0.saturating_sub(tr_ll_y0);
-            win_ll_x1 = win_ll_x1.saturating_sub(tr_ll_x0);
-            win_ll_y1 = win_ll_y1.saturating_sub(tr_ll_y0);
-            win_hl_x0 = win_hl_x0.saturating_sub(tr_hl_x0);
-            win_hl_x1 = win_hl_x1.saturating_sub(tr_hl_x0);
-            win_lh_y0 = win_lh_y0.saturating_sub(tr_lh_y0);
-            win_lh_y1 = win_lh_y1.saturating_sub(tr_lh_y0);
-
-            opj_dwt_segment_grow(filter_width, h.sn as u32, &mut win_ll_x0, &mut win_ll_x1);
-            opj_dwt_segment_grow(filter_width, h.dn as u32, &mut win_hl_x0, &mut win_hl_x1);
-            opj_dwt_segment_grow(filter_width, v.sn as u32, &mut win_ll_y0, &mut win_ll_y1);
-            opj_dwt_segment_grow(filter_width, v.dn as u32, &mut win_lh_y0, &mut win_lh_y1);
-
-            let (win_tr_x0, win_tr_x1) = if h.cas == 0 {
-                (
-                    (2 * win_ll_x0).min(2 * win_hl_x0 + 1),
-                    ((2 * win_ll_x1).max(2 * win_hl_x1 + 1)).min(rw),
-                )
-            } else {
-                (
-                    (2 * win_hl_x0).min(2 * win_ll_x0 + 1),
-                    ((2 * win_hl_x1).max(2 * win_ll_x1 + 1)).min(rw),
-                )
-            };
-            let (win_tr_y0, win_tr_y1) = if v.cas == 0 {
-                (
-                    (2 * win_ll_y0).min(2 * win_lh_y0 + 1),
-                    ((2 * win_ll_y1).max(2 * win_lh_y1 + 1)).min(rh),
-                )
-            } else {
-                (
-                    (2 * win_lh_y0).min(2 * win_ll_y0 + 1),
-                    ((2 * win_lh_y1).max(2 * win_ll_y1 + 1)).min(rh),
-                )
-            };
-
-            h.win_l_x0 = win_ll_x0;
-            h.win_l_x1 = win_ll_x1;
-            h.win_h_x0 = win_hl_x0;
-            h.win_h_x1 = win_hl_x1;
-
-            let mut j = 0;
-            while j + (NB_ELTS_V8 as u32 - 1) < rh {
-                if (j + (NB_ELTS_V8 as u32 - 1) >= win_ll_y0 && j < win_ll_y1)
-                    || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
-                        && j < win_lh_y1 + v.sn as u32)
-                {
-                    opj_v8dwt_interleave_partial_h(
-                        &mut h,
-                        &mut sa,
-                        j,
-                        (NB_ELTS_V8 as u32).min(rh - j),
-                    );
-                    opj_v8dwt_decode(&mut h);
-                    let h_wavelet_width = win_tr_x1 - win_tr_x0;
-                    let h_wavelet_height = NB_ELTS_V8 as u32;
-                    let h_wavelet_len = if h_wavelet_width == 0 || h_wavelet_height == 0 {
-                        0
-                    } else {
-                        ((h_wavelet_height - 1) + (h_wavelet_width - 1) * NB_ELTS_V8 as u32 + 1)
-                            as usize
-                    };
-                    let h_wavelet = core::slice::from_raw_parts(
-                        (*h.wavelet.add(win_tr_x0 as usize)).f.as_ptr() as *const i32,
-                        h_wavelet_len,
-                    );
-                    sa.write(
-                        win_tr_x0,
-                        j,
-                        win_tr_x1,
-                        j + NB_ELTS_V8 as u32,
-                        h_wavelet,
-                        NB_ELTS_V8 as u32,
-                        1,
-                        true,
-                    )
-                    .map_err(|_| DwtError::SparseArray)?;
-                }
-                j += NB_ELTS_V8 as u32;
-            }
-
-            if j < rh
-                && ((j + (NB_ELTS_V8 as u32 - 1) >= win_ll_y0 && j < win_ll_y1)
-                    || (j + (NB_ELTS_V8 as u32 - 1) >= win_lh_y0 + v.sn as u32
-                        && j < win_lh_y1 + v.sn as u32))
-            {
-                opj_v8dwt_interleave_partial_h(&mut h, &mut sa, j, rh - j);
-                opj_v8dwt_decode(&mut h);
-                let remaining = rh - j;
-                let h_wavelet_width = win_tr_x1 - win_tr_x0;
-                let h_wavelet_len = if h_wavelet_width == 0 || remaining == 0 {
-                    0
-                } else {
-                    ((remaining - 1) + (h_wavelet_width - 1) * NB_ELTS_V8 as u32 + 1) as usize
-                };
-                let h_wavelet = core::slice::from_raw_parts(
-                    (*h.wavelet.add(win_tr_x0 as usize)).f.as_ptr() as *const i32,
-                    h_wavelet_len,
-                );
-                sa.write(
-                    win_tr_x0,
-                    j,
-                    win_tr_x1,
-                    rh,
-                    h_wavelet,
-                    NB_ELTS_V8 as u32,
-                    1,
-                    true,
-                )
-                .map_err(|_| DwtError::SparseArray)?;
-            }
-
-            v.win_l_x0 = win_ll_y0;
-            v.win_l_x1 = win_ll_y1;
-            v.win_h_x0 = win_lh_y0;
-            v.win_h_x1 = win_lh_y1;
-
-            j = win_tr_x0;
-            while j < win_tr_x1 {
-                let nb_elts = (NB_ELTS_V8 as u32).min(win_tr_x1 - j);
-                opj_v8dwt_interleave_partial_v(&mut v, &mut sa, j, nb_elts);
-                opj_v8dwt_decode(&mut v);
-
-                let v_wavelet_height = win_tr_y1 - win_tr_y0;
-                let v_wavelet_len = if v_wavelet_height == 0 || nb_elts == 0 {
-                    0
-                } else {
-                    ((v_wavelet_height - 1) * NB_ELTS_V8 as u32 + nb_elts) as usize
-                };
-                let v_wavelet = core::slice::from_raw_parts(
-                    (*h.wavelet.add(win_tr_y0 as usize)).f.as_ptr() as *const i32,
-                    v_wavelet_len,
-                );
-                sa.write(
-                    j,
-                    win_tr_y0,
-                    j + nb_elts,
-                    win_tr_y1,
-                    v_wavelet,
-                    1,
-                    NB_ELTS_V8 as u32,
-                    true,
-                )
-                .map_err(|_| DwtError::SparseArray)?;
-                j += NB_ELTS_V8 as u32;
-            }
-
-            resno += 1;
-        }
-
-        let data_win = core::slice::from_raw_parts_mut(
-            (*tilec).data_win,
-            (((*tr_max).win_x1 - (*tr_max).win_x0) * ((*tr_max).win_y1 - (*tr_max).win_y0))
-                as usize,
-        );
-        sa.read(
-            (*tr_max).win_x0 - (*tr_max).x0 as u32,
-            (*tr_max).win_y0 - (*tr_max).y0 as u32,
-            (*tr_max).win_x1 - (*tr_max).x0 as u32,
-            (*tr_max).win_y1 - (*tr_max).y0 as u32,
-            data_win,
-            1,
-            (*tr_max).win_x1 - (*tr_max).win_x0,
-            true,
-        )
-        .map_err(|_| DwtError::SparseArray)?;
-        Ok(())
     }
+    check_levels(resolutions, u32::MAX)?;
+    let resolutions = resolutions.to_vec();
+
+    let Some(mut sa) = opj_dwt_init_sparse_array(tilec, numres) else {
+        return Err(DwtError::SparseArray);
+    };
+
+    if numres == 1 {
+        return opj_dwt_read_data_win(&mut sa, tilec, numres);
+    }
+
+    let l_data_size = opj_dwt_max_resolution(&resolutions) as usize;
+    if l_data_size > usize::MAX / size_of::<V8>() {
+        return Err(DwtError::BufferSizeOverflow);
+    }
+    let mut h = V8DwtLocal {
+        wavelet_storage: vec![V8::default(); l_data_size],
+        ..V8DwtLocal::default()
+    };
+    let mut v = V8DwtLocal::default();
+
+    let (mut rw, mut rh) = res_dims(&resolutions[0])?;
+    for resno in 1..numres {
+        let tr = &resolutions[resno as usize];
+        h.sn = rw as i32;
+        v.sn = rh as i32;
+        rw = (tr.x1 - tr.x0) as u32;
+        rh = (tr.y1 - tr.y0) as u32;
+        h.dn = (rw - h.sn as u32) as i32;
+        h.cas = tr.x0 % 2;
+        v.dn = (rh - v.sn as u32) as i32;
+        v.cas = tr.y0 % 2;
+
+        let win = opj_dwt_partial_windows(
+            tilec,
+            resno,
+            tr,
+            filter_width,
+            (h.sn as u32, h.dn as u32, h.cas),
+            (v.sn as u32, v.dn as u32, v.cas),
+            rw,
+            rh,
+        );
+
+        // Window ends are clamped to sn/dn by `opj_dwt_segment_grow`; clamping
+        // the starts to the ends keeps an inverted window (inconsistent tcd
+        // state) an empty one instead of an out-of-line lifting step.
+        h.win_l_x0 = win.ll_x0.min(win.ll_x1);
+        h.win_l_x1 = win.ll_x1;
+        h.win_h_x0 = win.hl_x0.min(win.hl_x1);
+        h.win_h_x1 = win.hl_x1;
+
+        let in_rows = |j: u32| {
+            (j + (N - 1) >= win.ll_y0 && j < win.ll_y1)
+                || (j + (N - 1) >= win.lh_y0.saturating_add(v.sn as u32)
+                    && j < win.lh_y1.saturating_add(v.sn as u32))
+        };
+        let tr_w = win.tr_x1.saturating_sub(win.tr_x0);
+
+        let mut j = 0;
+        while j + (N - 1) < rh {
+            if in_rows(j) {
+                opj_v8dwt_interleave_partial_h(&mut h, &mut sa, j, N.min(rh - j))?;
+                opj_v8dwt_decode(&mut h);
+                if tr_w > 0 {
+                    let start = win.tr_x0 as usize * NB_ELTS_V8;
+                    let len = ((N - 1) + (tr_w - 1) * N + 1) as usize;
+                    let h_wavelet = &v8_as_i32(&h.wavelet_storage)[start..start + len];
+                    sa.write(win.tr_x0, j, win.tr_x1, j + N, h_wavelet, N, 1, true)
+                        .map_err(|_| DwtError::SparseArray)?;
+                }
+            }
+            j += N;
+        }
+
+        if j < rh && in_rows(j) {
+            opj_v8dwt_interleave_partial_h(&mut h, &mut sa, j, rh - j)?;
+            opj_v8dwt_decode(&mut h);
+            let remaining = rh - j;
+            if tr_w > 0 {
+                let start = win.tr_x0 as usize * NB_ELTS_V8;
+                let len = ((remaining - 1) + (tr_w - 1) * N + 1) as usize;
+                let h_wavelet = &v8_as_i32(&h.wavelet_storage)[start..start + len];
+                sa.write(win.tr_x0, j, win.tr_x1, rh, h_wavelet, N, 1, true)
+                    .map_err(|_| DwtError::SparseArray)?;
+            }
+        }
+
+        v.win_l_x0 = win.ll_y0.min(win.ll_y1);
+        v.win_l_x1 = win.ll_y1;
+        v.win_h_x0 = win.lh_y0.min(win.lh_y1);
+        v.win_h_x1 = win.lh_y1;
+
+        // C shares one scratch between both passes (`v.wavelet = h.wavelet`).
+        core::mem::swap(&mut h.wavelet_storage, &mut v.wavelet_storage);
+        let mut j = win.tr_x0;
+        while j < win.tr_x1 {
+            let nb_elts = N.min(win.tr_x1 - j);
+            opj_v8dwt_interleave_partial_v(&mut v, &mut sa, j, nb_elts)?;
+            opj_v8dwt_decode(&mut v);
+            if win.tr_y0 < win.tr_y1 {
+                let start = win.tr_y0 as usize * NB_ELTS_V8;
+                let len = ((win.tr_y1 - win.tr_y0 - 1) * N + nb_elts) as usize;
+                let v_wavelet = &v8_as_i32(&v.wavelet_storage)[start..start + len];
+                sa.write(j, win.tr_y0, j + nb_elts, win.tr_y1, v_wavelet, 1, N, true)
+                    .map_err(|_| DwtError::SparseArray)?;
+            }
+            j += N;
+        }
+        core::mem::swap(&mut h.wavelet_storage, &mut v.wavelet_storage);
+    }
+
+    opj_dwt_read_data_win(&mut sa, tilec, numres)
 }
 
 /// Original C function: `opj_dwt_decode_real` (openjpeg/src/lib/openjp2/dwt.c:4070).
@@ -3375,7 +3559,7 @@ pub fn opj_dwt_decode_real(
 /// (no FMA), so they are bit-exact with the scalar lifting too. Raw-pointer and
 /// intrinsic ops sit in explicit `unsafe` blocks (the crate enforces
 /// `deny(unsafe_op_in_unsafe_fn)`).
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
 mod x86_simd {
     use super::{NB_ELTS_V8, PARALLEL_COLS_53, V8};
     #[cfg(target_arch = "x86")]
@@ -3400,13 +3584,12 @@ mod x86_simd {
         tmp: &mut [i32],
         sn: i32,
         len: i32,
-        tiledp_col: &mut [i32],
+        base: *mut i32,
         stride: usize,
     ) {
         assert!(len > 1);
         let sn = sn as usize;
         let len = len as usize;
-        let base = tiledp_col.as_mut_ptr();
         let tp = tmp.as_mut_ptr();
         // in_even = &tiledp_col[0]; in_odd = &tiledp_col[sn * stride]
         let odd = sn * stride;
@@ -3487,13 +3670,12 @@ mod x86_simd {
         tmp: &mut [i32],
         sn: i32,
         len: i32,
-        tiledp_col: &mut [i32],
+        base: *mut i32,
         stride: usize,
     ) {
         assert!(len > 2);
         let sn = sn as usize;
         let len = len as usize;
-        let base = tiledp_col.as_mut_ptr();
         let tp = tmp.as_mut_ptr();
         // in_even = &tiledp_col[sn * stride]; in_odd = &tiledp_col[0]
         let even = sn * stride;
@@ -4003,7 +4185,7 @@ mod x86_simd {
     }
 }
 
-#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64")))]
+#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
 mod simd_tests {
     use super::*;
 
@@ -4052,7 +4234,7 @@ mod simd_tests {
 
             idwt53_v_cas0_mcols_scalar(&mut tmp_a, sn, len, &mut a, stride);
             unsafe {
-                x86_simd::idwt53_v_cas0_mcols_sse2(&mut tmp_b, sn, len, &mut b, stride);
+                x86_simd::idwt53_v_cas0_mcols_sse2(&mut tmp_b, sn, len, b.as_mut_ptr(), stride);
             }
             assert_eq!(a, b, "cas0 len={len}");
         }
@@ -4077,7 +4259,7 @@ mod simd_tests {
 
             idwt53_v_cas1_mcols_scalar(&mut tmp_a, sn, len, &mut a, stride);
             unsafe {
-                x86_simd::idwt53_v_cas1_mcols_sse2(&mut tmp_b, sn, len, &mut b, stride);
+                x86_simd::idwt53_v_cas1_mcols_sse2(&mut tmp_b, sn, len, b.as_mut_ptr(), stride);
             }
             assert_eq!(a, b, "cas1 len={len}");
         }
@@ -4325,5 +4507,237 @@ mod simd_tests {
                 }
             }
         }
+    }
+}
+
+/// Regression tests for the hardened transform drivers. Geometries are tiny so
+/// the module also runs under Miri (which takes the scalar paths).
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+
+    fn lcg(seed: &mut u64) -> i32 {
+        *seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (*seed >> 33) as i32
+    }
+
+    /// Tile component of `w` x `h` samples at (`x0`, `y0`) with `numres`
+    /// resolutions computed by ceil-division, as tcd does.
+    fn tilec(x0: i32, y0: i32, w: i32, h: i32, numres: u32, seed: u64) -> tcd::opj_tcd_tilecomp {
+        let (x1, y1) = (x0 + w, y0 + h);
+        let mut resolutions_storage = vec![tcd::opj_tcd_resolution::default(); numres as usize];
+        for (i, res) in resolutions_storage.iter_mut().enumerate() {
+            let l = numres - 1 - i as u32;
+            let cd = |v: i32| ((i64::from(v) + (1i64 << l) - 1) >> l) as i32;
+            res.x0 = cd(x0);
+            res.y0 = cd(y0);
+            res.x1 = cd(x1);
+            res.y1 = cd(y1);
+        }
+        let mut s = seed;
+        let mut t = tcd::opj_tcd_tilecomp {
+            x0,
+            y0,
+            x1,
+            y1,
+            numresolutions: numres,
+            minimum_num_resolutions: numres,
+            data_storage: (0..(w * h) as usize)
+                .map(|_| (lcg(&mut s) % 512) - 256)
+                .collect(),
+            resolutions_storage,
+            ..Default::default()
+        };
+        t.data = t.data_storage.as_mut_ptr();
+        t
+    }
+
+    fn pool(n: usize) -> Box<thread::RustThreadPool> {
+        thread::opj_thread_pool_create(n).expect("pool")
+    }
+
+    // (x0, y0, w, h, numres): 1xN, Nx1, 1x1, odd sizes and odd offsets.
+    const GEOMS: &[(i32, i32, i32, i32, u32)] = &[
+        (0, 0, 1, 1, 1),
+        (0, 0, 1, 1, 3),
+        (1, 1, 1, 1, 2),
+        (0, 0, 1, 7, 3),
+        (1, 0, 7, 1, 3),
+        (3, 5, 2, 9, 4),
+        (1, 1, 5, 3, 3),
+        (0, 1, 9, 9, 4),
+        (7, 3, 13, 6, 5),
+        (2, 3, 17, 19, 3),
+    ];
+
+    #[test]
+    fn rev53_round_trip_edge_geometries() {
+        for &(x0, y0, w, h, nr) in GEOMS {
+            let mut t = tilec(x0, y0, w, h, nr, 7 + w as u64);
+            let orig = t.data_storage.clone();
+            opj_dwt_encode(None, &mut t).unwrap();
+            opj_dwt_decode_tile(None, &mut t, nr).unwrap();
+            assert_eq!(t.data_storage, orig, "geom {x0},{y0} {w}x{h} nr={nr}");
+        }
+    }
+
+    #[test]
+    fn rev53_threaded_matches_single() {
+        let mut tp = pool(3);
+        let tpp = Some(NonNull::from(tp.as_mut()));
+        for &(x0, y0, w, h, nr) in &[(2, 3, 17, 19, 3), (1, 0, 16, 2, 2), (0, 1, 3, 18, 2)] {
+            let mut a = tilec(x0, y0, w, h, nr, 11);
+            let mut b = a.clone();
+            b.data = b.data_storage.as_mut_ptr();
+            opj_dwt_encode(None, &mut a).unwrap();
+            opj_dwt_encode(tpp, &mut b).unwrap();
+            assert_eq!(a.data_storage, b.data_storage, "encode {w}x{h}");
+            opj_dwt_decode_tile(None, &mut a, nr).unwrap();
+            opj_dwt_decode_tile(tpp, &mut b, nr).unwrap();
+            assert_eq!(a.data_storage, b.data_storage, "decode {w}x{h}");
+        }
+    }
+
+    fn as_f32(t: &mut tcd::opj_tcd_tilecomp) {
+        for v in &mut t.data_storage {
+            *v = (*v as f32).to_bits() as i32;
+        }
+    }
+
+    #[test]
+    fn irr97_round_trip_and_threading() {
+        let mut tp = pool(4);
+        let tpp = Some(NonNull::from(tp.as_mut()));
+        for &(x0, y0, w, h, nr) in GEOMS.iter().chain(&[(1, 2, 17, 17, 2)]) {
+            let mut a = tilec(x0, y0, w, h, nr, 5);
+            let orig: Vec<f32> = a.data_storage.iter().map(|&v| v as f32).collect();
+            as_f32(&mut a);
+            opj_dwt_encode_real(None, &mut a).unwrap();
+            let mut b = a.clone();
+            b.data = b.data_storage.as_mut_ptr();
+            opj_dwt_decode_tile_97(None, &mut a, nr).unwrap();
+            opj_dwt_decode_tile_97(tpp, &mut b, nr).unwrap();
+            assert_eq!(a.data_storage, b.data_storage, "threaded 9/7 {w}x{h}");
+            // OpenJPEG's 9/7 pair is not normalised for an exact round trip
+            // (high bands come back x2, compensated by the quantiser), so only
+            // check that the transform stayed finite and in range.
+            let max = orig.iter().fold(0f32, |m, v| m.max(v.abs()));
+            for &got in &a.data_storage {
+                let got = f32::from_bits(got as u32);
+                assert!(
+                    got.is_finite() && got.abs() < 64.0 * (max + 1.0),
+                    "9/7 {w}x{h}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn inconsistent_geometry_is_an_error() {
+        // numres out of range.
+        let mut t = tilec(0, 0, 4, 4, 2, 1);
+        assert!(opj_dwt_decode_tile(None, &mut t, 0).is_err());
+        assert!(opj_dwt_decode_tile(None, &mut t, 3).is_err());
+        assert!(opj_dwt_decode_tile_97(None, &mut t, 3).is_err());
+        assert!(opj_dwt_decode_partial_tile(&mut t, 0).is_err());
+        assert!(opj_dwt_decode_partial_97(&mut t, 3).is_err());
+        // minimum_num_resolutions == 0.
+        let mut t = tilec(0, 0, 4, 4, 2, 1);
+        t.minimum_num_resolutions = 0;
+        assert!(opj_dwt_decode_tile(None, &mut t, 2).is_err());
+        // Sample buffer too small for the decoded resolution.
+        let mut t = tilec(0, 0, 4, 4, 2, 1);
+        t.data_storage.truncate(10);
+        t.data = t.data_storage.as_mut_ptr();
+        assert!(opj_dwt_decode_tile(None, &mut t, 2).is_err());
+        assert!(opj_dwt_decode_tile_97(None, &mut t, 2).is_err());
+        assert!(opj_dwt_encode(None, &mut t).is_err());
+        // Level sizes inconsistent with the previous resolution.
+        let mut t = tilec(0, 0, 8, 8, 3, 1);
+        t.resolutions_storage[1].x1 += 1;
+        assert!(opj_dwt_decode_tile(None, &mut t, 3).is_err());
+        assert!(opj_dwt_encode_real(None, &mut t).is_err());
+        // Negative origin / inverted bounds.
+        let mut t = tilec(0, 0, 8, 8, 2, 1);
+        t.resolutions_storage[0].x1 = -1;
+        assert!(opj_dwt_decode_tile(None, &mut t, 2).is_err());
+        // Level wider than the row stride.
+        let mut t = tilec(0, 0, 8, 8, 3, 1);
+        t.minimum_num_resolutions = 2;
+        assert!(opj_dwt_decode_tile(None, &mut t, 3).is_err());
+        // Encode with zero resolutions.
+        let mut t = tilec(0, 0, 4, 4, 1, 1);
+        t.numresolutions = 0;
+        assert!(opj_dwt_encode(None, &mut t).is_err());
+        // Null data.
+        let mut t = tilec(0, 0, 4, 4, 2, 1);
+        t.data = core::ptr::null_mut();
+        assert!(opj_dwt_decode_tile(None, &mut t, 2).is_err());
+    }
+
+    #[test]
+    fn partial_decode_without_codeblocks() {
+        // No code-blocks: the window decodes to zeros (exercises the window
+        // arithmetic and the empty / null `data_win` handling).
+        for &(x0, y0, w, h, nr) in GEOMS {
+            for irr in [false, true] {
+                let mut t = tilec(x0, y0, w, h, nr, 3);
+                t.win_x0 = x0 as u32;
+                t.win_y0 = y0 as u32;
+                t.win_x1 = (x0 + w) as u32;
+                t.win_y1 = (y0 + h) as u32;
+                let top = &mut t.resolutions_storage[nr as usize - 1];
+                top.win_x0 = x0 as u32;
+                top.win_y0 = y0 as u32;
+                top.win_x1 = (x0 + w) as u32;
+                top.win_y1 = (y0 + h) as u32;
+                t.data_win_storage = vec![1; (w * h) as usize];
+                t.data_win = t.data_win_storage.as_mut_ptr();
+                let r = if irr {
+                    opj_dwt_decode_partial_97(&mut t, nr)
+                } else {
+                    opj_dwt_decode_partial_tile(&mut t, nr)
+                };
+                r.unwrap();
+                assert!(t.data_win_storage.iter().all(|&v| v == 0));
+
+                // Empty window with a null data_win is fine...
+                let top = &mut t.resolutions_storage[nr as usize - 1];
+                top.win_x1 = top.win_x0;
+                t.data_win_storage.clear();
+                t.data_win = core::ptr::null_mut();
+                assert!(opj_dwt_decode_partial_tile(&mut t, nr).is_ok());
+                // ...but a non-empty one is an error, not a null dereference.
+                let top = &mut t.resolutions_storage[nr as usize - 1];
+                top.win_x1 = top.win_x0 + 1;
+                assert!(opj_dwt_decode_partial_97(&mut t, nr).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn idwt53_extreme_coefficients_do_not_panic() {
+        // Wrapping arithmetic: corrupt coefficients must not overflow-panic in
+        // debug builds (C wraps in practice).
+        let mut t = tilec(1, 1, 9, 9, 3, 1);
+        for (i, v) in t.data_storage.iter_mut().enumerate() {
+            *v = if i % 2 == 0 { i32::MAX } else { i32::MIN };
+        }
+        opj_dwt_decode_tile(None, &mut t, 3).unwrap();
+    }
+
+    #[test]
+    fn band_coordinates_large_level_counts() {
+        let t = tcd::opj_tcd_tilecomp {
+            numresolutions: 40,
+            ..Default::default()
+        };
+        let mut x = 0;
+        opj_dwt_get_band_coordinates(&t, 1, 1, 5, 0, 0, 0, Some(&mut x), None, None, None);
+        assert_eq!(x, 0);
+        opj_dwt_get_band_coordinates(&t, 1, 0, 5, 0, 0, 0, Some(&mut x), None, None, None);
+        assert_eq!(x, 1);
     }
 }
