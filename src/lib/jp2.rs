@@ -594,10 +594,10 @@ pub fn opj_jp2_check_color(
             p_manager.emit(event::EventKind::Error, "Insufficient data for CMAP box.");
             return false;
         }
-        // Each output channel is a full component plane: bound the
-        // expansion by the palette columns plus one direct-mapped channel
-        // per codestream component (C's limit is 255 channels).
-        if nr_outputs > nr_channels + image.numcomps as usize {
+        // Each output channel is a full component plane (allocated
+        // fallibly in `opj_jp2_apply_pclr`); cap the count at the
+        // codestream component limit.
+        if nr_outputs > 16384 {
             p_manager.emit(event::EventKind::Error, "Too many CMAP entries.");
             return false;
         }
@@ -932,10 +932,10 @@ pub fn opj_jp2_read_cmap(
     }
     // One entry per output channel, as many as the box holds (ISO 15444-1
     // I.5.3.5). C reads only NPC entries and so drops direct-mapped channels
-    // that follow the palette columns. More than NPC + 16384 (the component
-    // limit) cannot pass `opj_jp2_check_color`.
+    // that follow the palette columns. At most 16384 output channels (the
+    // codestream component limit) are accepted.
     let nr_entries = (p_cmap_header_size / 4) as usize;
-    if nr_entries > nr_channels as usize + 16384 {
+    if nr_entries > 16384 {
         p_manager.emit(event::EventKind::Error, "Too many CMAP entries.");
         return false;
     }
@@ -2840,6 +2840,13 @@ mod hardening_tests {
         let mut cmap = vec![0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0];
         assert!(opj_jp2_read_cmap(&mut jp2, &mut cmap, &mut ev));
         assert_eq!(jp2.color.jp2_pclr.as_ref().unwrap().cmap_storage.len(), 3);
+        // At most 16384 output channels.
+        for (n, ok) in [(16385, false), (16384, true)] {
+            let mut big = opj_jp2::default();
+            big.color.jp2_pclr = jp2.color.jp2_pclr.clone();
+            big.color.jp2_pclr.as_mut().unwrap().cmap_storage.clear();
+            assert_eq!(opj_jp2_read_cmap(&mut big, &mut vec![0u8; 4 * n], &mut ev), ok);
+        }
 
         let mut image = image_1comp(2, 1, vec![1, 0]);
         let mut second = image.comps_storage[0].clone();
