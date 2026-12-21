@@ -16,6 +16,10 @@ mod decode;
 mod encode;
 #[path = "../../fuzz_targets/logic/inspect.rs"]
 mod inspect;
+#[path = "../../fuzz_targets/logic/decode_api.rs"]
+mod decode_api;
+#[path = "../../fuzz_targets/logic/encode_api.rs"]
+mod encode_api;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -26,7 +30,11 @@ fn repro_dir() -> PathBuf {
 fn run_file(path: &Path) {
     let data = std::fs::read(path).unwrap();
     let name = path.file_name().unwrap().to_string_lossy();
-    if name.starts_with("decode-") {
+    if name.starts_with("decode_api-") {
+        decode_api::run(&data)
+    } else if name.starts_with("encode_api-") {
+        encode_api::run(&data)
+    } else if name.starts_with("decode-") {
         decode::run(&data)
     } else if name.starts_with("encode-") {
         encode::run(&data)
@@ -41,7 +49,12 @@ fn run_file(path: &Path) {
 #[test]
 fn describe() {
     if let Ok(p) = std::env::var("REPRO_DESCRIBE") {
-        println!("{}", encode::describe(&std::fs::read(p).unwrap()));
+        let data = std::fs::read(&p).unwrap();
+        if p.contains("encode_api-") {
+            println!("{}", encode_api::describe(&data));
+        } else {
+            println!("{}", encode::describe(&data));
+        }
     }
 }
 

@@ -1,10 +1,12 @@
 //! Generate small seed codestreams with the crate's own encoder.
 //! Usage: cargo run --release -- <outdir>
+mod boxes;
 use openjp2::{ColorSpace, Encoder, Format, Image, ImageComponent};
 
 fn main() {
     let out = std::env::args().nth(1).expect("outdir");
     std::fs::create_dir_all(&out).unwrap();
+    boxes::write_all(&out);
     let mut n = 0;
     for &(w, h) in &[(1u32, 1u32), (7, 5), (16, 16), (33, 17), (64, 48)] {
         for &ncomp in &[1usize, 3, 4] {
