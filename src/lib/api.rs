@@ -882,7 +882,7 @@ pub enum Upsampling {
 }
 
 /// Optional pre-decode validation of the decoded geometry (see
-/// [`Decoder::expect`]). Any field left `None` is not checked.
+/// [`Decoder::expect_image`]). Any field left `None` is not checked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExpectedImage {
     /// Expected output width (after [`Decoder::reduce`] / [`Decoder::region`]).
@@ -1054,7 +1054,7 @@ impl Decoder {
     /// Check the decoded geometry against `expected` after reading the
     /// header and before the (expensive) decode; a mismatch fails with
     /// [`Error::UnexpectedImage`]. Applies to every decode method.
-    pub fn expect(mut self, expected: ExpectedImage) -> Self {
+    pub fn expect_image(mut self, expected: ExpectedImage) -> Self {
         self.expected = Some(expected);
         self
     }

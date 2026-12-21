@@ -99,7 +99,7 @@ let rgb = OutputFormat::Interleaved8 {
 };
 let decoded = Decoder::new()
     // Optional: fail before decoding if the geometry is not what you expect.
-    .expect(ExpectedImage { width: Some(1024), height: Some(768), components: Some(3) })
+    .expect_image(ExpectedImage { width: Some(1024), height: Some(768), components: Some(3) })
     .decode_to_u8(&bytes, rgb)?;
 println!("{}x{} packed bytes", decoded.width, decoded.height);
 

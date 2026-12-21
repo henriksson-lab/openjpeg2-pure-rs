@@ -556,7 +556,7 @@ fn packed_decode_of_palette_jp2_uses_palette_channels() {
         channels: std::num::NonZeroUsize::new(3).unwrap(),
     };
     let decoded = Decoder::new()
-        .expect(ExpectedImage {
+        .expect_image(ExpectedImage {
             width: Some(8),
             height: Some(4),
             components: Some(3),

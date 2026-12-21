@@ -21,7 +21,7 @@ runs; all input is a borrowed `&[u8]`.
 | `decoder.decode_reduced_slice(&bytes, r)` | `Decoder::new().reduce(r).decode(&bytes)` |
 | `decoder.decode_region(vec, x, y, w, h)` / `decode_region_slice(&bytes, x, y, w, h)` | `Decoder::new().region(x, y, w, h).decode(&bytes)` (combinable with `.reduce(r)`) |
 | `Decoder::inspect(&bytes, format)` | `Decoder::new().format(format).inspect(&bytes)` |
-| `Decoder::decode_to_u8(&bytes, DecodeOptions { format, threads, output, upsampling, expected })` | `Decoder::new().format(format).threads(t).upsampling(u).expect(e).decode_to_u8(&bytes, output)` |
+| `Decoder::decode_to_u8(&bytes, DecodeOptions { format, threads, output, upsampling, expected })` | `Decoder::new().format(format).threads(t).upsampling(u).expect_image(e).decode_to_u8(&bytes, output)` |
 | `Decoder::decode_into_u8(&bytes, &options, &mut out)` | `Decoder::new()...decode_into_u8(&bytes, output, &mut out)` |
 | `DecodeOptions` | removed; its fields are builder setters, `output` is an argument |
 | `Encoder::encode(&image, &EncodeOptions { .. })` | `Encoder::new()...encode(&image)` |

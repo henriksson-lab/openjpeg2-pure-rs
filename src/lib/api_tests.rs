@@ -458,7 +458,7 @@ fn region_and_reduce_work_with_packed_output() {
     let packed = Decoder::new()
         .reduce(1)
         .region(8, 4, 30, 20)
-        .expect(ExpectedImage {
+        .expect_image(ExpectedImage {
             width: Some(15),
             height: Some(10),
             components: Some(3),
@@ -474,7 +474,7 @@ fn region_and_reduce_work_with_packed_output() {
     assert!(matches!(
         Decoder::new()
             .reduce(1)
-            .expect(ExpectedImage {
+            .expect_image(ExpectedImage {
                 width: Some(48),
                 ..Default::default()
             })
