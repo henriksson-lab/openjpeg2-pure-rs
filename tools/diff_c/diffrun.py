@@ -146,7 +146,11 @@ def gen(rng):
         spec.append(f"mct {1 if (same and rng.random() < 0.7) else 0}")
     else:
         spec.append("mct 0")
-    if rng.random() < 0.1: spec.append(f"roi {rng.randint(0, NC - 1)} {rng.randint(0, 12)}")
+    if rng.random() < 0.1:
+        rc = rng.randint(0, NC - 1)
+        # prec + shift beyond ~28 bits makes both encoders write streams no decoder accepts
+        top = 12 if rng.random() < 0.05 else max(0, min(12, 28 - comps[rc][2]))
+        spec.append(f"roi {rc} {rng.randint(0, top)}")
     if rng.random() < 0.2: spec.append("extra PLT=YES")
     if rng.random() < 0.2: spec.append("extra TLM=YES")
     if rng.random() < 0.1: spec.append(f"extra GUARD_BITS={rng.randint(0, 7)}")
@@ -193,7 +197,20 @@ def compare(cpath, rpath):
             diffs.append(f"comp{i} data differs at {nd}/{n} samples, first idx {first} (C={ca[first]} R={ra[first]})")
     return diffs
 
+def known_shared(spec):
+    """Shared (C and Rust identical) defects already reported: partial user POCs, and tile-parts
+    with a position-driven progression and explicit precincts (packets dropped)."""
+    keys = {l.split(" ", 1)[0] for l in spec}
+    if "poc" in keys: return "poc_partial"
+    if "tp" in keys and any(l in ("prog 2", "prog 3", "prog 4") for l in spec) and "prcw" in keys:
+        return "tp_spatial_precincts"
+    return None
+
 def finding(kind, casedir, msg, files):
+    if kind.startswith(("undecodable", "shared_lossy")):
+        k = known_shared(msg.split("\n"))
+        if k:
+            stats[k] = stats.get(k, 0) + 1; return
     stats["findings"] += 1
     fd = f"{OUT}/finding_{stats['findings']:03d}_{kind}"
     os.makedirs(fd, exist_ok=True)
