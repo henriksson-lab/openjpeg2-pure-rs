@@ -253,12 +253,70 @@ impl Default for opj_tcd_tile {
     }
 }
 
+/// Owning heap pointer used for the `*_storage` fields that also have a cached
+/// raw-pointer view (`opj_tcd::tcd_image`, `opj_tcd_image::tiles`).
+///
+/// A `Box` cannot be used there: moving a `Box` or reborrowing it mutably
+/// (`as_deref_mut()`) asserts uniqueness, which invalidates every raw pointer
+/// previously derived from it (Stacked/Tree Borrows UB on the next raw access,
+/// reported by Miri on every encode/decode). `RawOwned` owns the allocation
+/// through a plain raw pointer obtained from `Box::into_raw`; references handed
+/// out by `Deref`/`DerefMut` and the cached raw views are all derived from that
+/// same pointer, so using one after the other is sound as long as no reference
+/// is kept alive across a raw access (the existing access discipline).
+pub struct RawOwned<T> {
+    ptr: NonNull<T>,
+}
+
+impl<T> RawOwned<T> {
+    pub fn new(value: T) -> Self {
+        let raw = Box::into_raw(Box::new(value));
+        // SAFETY: `Box::into_raw` never returns null.
+        Self {
+            ptr: unsafe { NonNull::new_unchecked(raw) },
+        }
+    }
+
+    /// Raw view of the owned value, valid until `self` is dropped.
+    pub fn as_ptr(&self) -> *mut T {
+        self.ptr.as_ptr()
+    }
+}
+
+impl<T> core::ops::Deref for RawOwned<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: `ptr` came from `Box::into_raw` and is freed only in `drop`.
+        unsafe { self.ptr.as_ref() }
+    }
+}
+
+impl<T> core::ops::DerefMut for RawOwned<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: as in `deref`; `&mut self` gives exclusive access to the owner.
+        unsafe { self.ptr.as_mut() }
+    }
+}
+
+impl<T> Drop for RawOwned<T> {
+    fn drop(&mut self) {
+        // SAFETY: `ptr` came from `Box::into_raw` and is dropped exactly once.
+        drop(unsafe { Box::from_raw(self.ptr.as_ptr()) });
+    }
+}
+
+impl<T: core::fmt::Debug> core::fmt::Debug for RawOwned<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        (**self).fmt(f)
+    }
+}
+
 /// Tile coder image wrapper holding the active tile array.
 #[derive(Debug, Default)]
 pub struct opj_tcd_image {
     pub tiles: *mut opj_tcd_tile,
     /// Owned storage backing the transitional raw `tiles` view.
-    pub tile_storage: Option<Box<opj_tcd_tile>>,
+    pub tile_storage: Option<RawOwned<opj_tcd_tile>>,
 }
 
 /// Tile coder state connecting image, coding parameters, tile windows, and workers.
@@ -271,7 +329,7 @@ pub struct opj_tcd {
     pub cur_pino: u32,
     pub tcd_image: *mut opj_tcd_image,
     /// Owned storage backing the transitional raw `tcd_image` view.
-    pub tcd_image_storage: Option<Box<opj_tcd_image>>,
+    pub tcd_image_storage: Option<RawOwned<opj_tcd_image>>,
     pub image: *mut openjpeg::opj_image,
     pub cp: *mut j2k::opj_cp,
     pub tcp: *mut j2k::opj_tcp,
@@ -304,11 +362,9 @@ impl opj_tcd {
     pub fn create(p_is_decoder: bool) -> Box<opj_tcd> {
         let mut tcd = opj_tcd::default();
         tcd.m_is_decoder = p_is_decoder;
-        tcd.tcd_image_storage = Some(Box::new(opj_tcd_image::default()));
-        tcd.tcd_image = tcd
-            .tcd_image_storage
-            .as_deref_mut()
-            .map_or(ptr::null_mut(), |image| image as *mut opj_tcd_image);
+        let storage = RawOwned::new(opj_tcd_image::default());
+        tcd.tcd_image = storage.as_ptr();
+        tcd.tcd_image_storage = Some(storage);
         Box::new(tcd)
     }
 
@@ -461,146 +517,168 @@ impl opj_tcd {
 
     /// Original C function: `opj_tcd_makelayer_fixed` (openjpeg/src/lib/openjp2/tcd.c:355).
     pub fn makelayer_fixed(&mut self, layno: u32, final_: bool) {
-        unsafe {
-            let tcd_tile = (*self.tcd_image).tiles;
-            let tcd_tcp = self.tcp;
-            let cp = self.cp;
-            // Bounds-checked view of the fixed-allocation matrix (`m_matrice`
-            // caches `m_matrice_storage`'s pointer).
-            let matrice_src: &[i32] = &(*cp).m_specific_param.m_enc.m_matrice_storage;
-            // The local table below is [100 layers][33 resolutions][3 bands];
-            // j2k enforces these limits, but never index past them.
-            if (*tcd_tcp).numlayers > 100 || layno >= 100 {
+        // Copy what we need out of the borrowed cp / tcp / image views, then
+        // walk the owned tile tree with bounds-checked indexing.
+        // Safety: `self.cp`, `self.tcp` and `self.image` are live views (set by
+        // `init` / `encode_tile`) of allocations separate from the tile storage.
+        let (numlayers, matrice_src, precs) = unsafe {
+            let image = &*self.image;
+            (
+                (*self.tcp).numlayers,
+                // Bounds-checked view of the fixed-allocation matrix
+                // (`m_matrice` caches `m_matrice_storage`'s pointer).
+                (*self.cp).m_specific_param.m_enc.m_matrice_storage.as_slice(),
+                image
+                    .comps_storage
+                    .iter()
+                    .take(image.numcomps as usize)
+                    .map(|c| c.prec)
+                    .collect::<Vec<u32>>(),
+            )
+        };
+        // The local table below is [100 layers][33 resolutions][3 bands];
+        // j2k enforces these limits, but never index past them.
+        if numlayers > 100 || layno >= 100 {
+            return;
+        }
+        let layno_u = layno as usize;
+        let tile = self
+            .tcd_image_storage
+            .as_deref_mut()
+            .unwrap()
+            .tile_storage
+            .as_deref_mut()
+            .unwrap();
+
+        let numcomps = (tile.numcomps as usize).min(tile.comps.len());
+        let mut matrice = vec![[[0i32; 3]; OPJ_J2K_MAXRLVLS]; 100];
+        for compno in 0..numcomps {
+            let tilec = &mut tile.comps[compno];
+            let Some(&prec) = precs.get(compno) else {
+                return;
+            };
+            let numres = tilec.numresolutions;
+            if numres as usize > OPJ_J2K_MAXRLVLS {
                 return;
             }
 
-            let mut compno = 0;
-            while compno < (*tcd_tile).numcomps {
-                let tilec = (*tcd_tile).comps.as_mut_ptr().add(compno as usize);
-                let img_comp = (*self.image).comps_storage.as_ptr().add(compno as usize);
-                let mut matrice = [[[0i32; 3]; 33]; 100];
-                if (*tilec).numresolutions as usize > OPJ_J2K_MAXRLVLS {
-                    return;
-                }
-
-                let mut i = 0;
-                while i < (*tcd_tcp).numlayers {
-                    let mut j = 0;
-                    while j < (*tilec).numresolutions {
-                        let mut k = 0;
-                        while k < 3 {
-                            let idx = (i * (*tilec).numresolutions * 3 + j * 3 + k) as usize;
-                            matrice[i as usize][j as usize][k as usize] =
-                                ((matrice_src.get(idx).copied().unwrap_or(0) as f32)
-                                    * ((*img_comp).prec as f32 / 16.0))
-                                    as i32;
-                            k += 1;
-                        }
-                        j += 1;
+            for i in 0..numlayers {
+                for j in 0..numres {
+                    for k in 0..3u32 {
+                        let idx = (i * numres * 3 + j * 3 + k) as usize;
+                        matrice[i as usize][j as usize][k as usize] =
+                            ((matrice_src.get(idx).copied().unwrap_or(0) as f32)
+                                * ((prec as f32) / 16.0)) as i32;
                     }
-                    i += 1;
                 }
+            }
 
-                let mut resno = 0;
-                while resno < (*tilec).numresolutions {
-                    let res = (*tilec)
-                        .resolutions_storage
-                        .as_mut_ptr()
-                        .add(resno as usize);
-                    let mut bandno = 0;
-                    while bandno < (*res).numbands {
-                        let band = (*res).bands.as_mut_ptr().add(bandno as usize);
-                        if opj_tcd_is_band_empty(&*band) {
-                            bandno += 1;
+            for (resno, res) in tilec
+                .resolutions_storage
+                .iter_mut()
+                .take(numres as usize)
+                .enumerate()
+            {
+                let nb_precincts = res.pw as usize * res.ph as usize;
+                for (bandno, band) in res
+                    .bands
+                    .iter_mut()
+                    .take(res.numbands as usize)
+                    .enumerate()
+                {
+                    if opj_tcd_is_band_empty(band) {
+                        continue;
+                    }
+                    for prc in band.precincts_storage.iter_mut().take(nb_precincts) {
+                        if !matches!(prc.cblks, TcdCblks::Enc(_)) {
                             continue;
                         }
-                        let mut precno = 0;
-                        while precno < (*res).pw * (*res).ph {
-                            let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
-                            let mut cblkno = 0;
-                            while cblkno < (*prc).cw * (*prc).ch {
-                                let cblk = match (*prc).cblks {
-                                    TcdCblks::Enc(cblks) => cblks.add(cblkno as usize),
-                                    _ => ptr::null_mut(),
-                                };
-                                let layer = (*cblk).layers_storage.as_mut_ptr().add(layno as usize);
-                                let imsb = (*img_comp).prec as i32 - (*cblk).numbps as i32;
-                                let value;
+                        let nb_cblks = prc.cw as usize * prc.ch as usize;
+                        for cblk in prc.cblks_enc_storage.iter_mut().take(nb_cblks) {
+                            // Number of bit-planes equal to zero.
+                            let imsb = (prec as i32).wrapping_sub(cblk.numbps as i32);
 
-                                if layno == 0 {
-                                    let mut v =
-                                        matrice[layno as usize][resno as usize][bandno as usize];
-                                    if imsb >= v {
-                                        v = 0;
-                                    } else {
-                                        v -= imsb;
-                                    }
-                                    value = v;
+                            // Correction of the matrix of coefficient to include
+                            // the IMSB information.
+                            let value = if layno_u == 0 {
+                                let v = matrice[0][resno][bandno];
+                                if imsb >= v {
+                                    0
                                 } else {
-                                    let prev = matrice[(layno - 1) as usize][resno as usize]
-                                        [bandno as usize];
-                                    let mut v = matrice[layno as usize][resno as usize]
-                                        [bandno as usize]
-                                        - prev;
-                                    if imsb >= prev {
-                                        v -= imsb - prev;
-                                        if v < 0 {
-                                            v = 0;
-                                        }
-                                    }
-                                    value = v;
+                                    v - imsb
                                 }
-
-                                if layno == 0 {
-                                    (*cblk).numpassesinlayers = 0;
+                            } else {
+                                let prev = matrice[layno_u - 1][resno][bandno];
+                                let mut v = matrice[layno_u][resno][bandno].wrapping_sub(prev);
+                                if imsb >= prev {
+                                    v = v.wrapping_sub(imsb - prev);
                                 }
+                                // C only clamps in the branch above; a matrix that
+                                // decreases from one layer to the next gives a
+                                // negative value here, which C turns into a huge
+                                // unsigned pass count (out-of-bounds `passes`
+                                // reads). No passes is the meaningful result.
+                                v.max(0)
+                            };
 
-                                let n = if (*cblk).numpassesinlayers == 0 {
-                                    if value != 0 {
-                                        3 * value as u32 - 2 + (*cblk).numpassesinlayers
-                                    } else {
-                                        (*cblk).numpassesinlayers
-                                    }
-                                } else {
-                                    3 * value as u32 + (*cblk).numpassesinlayers
-                                };
-
-                                (*layer).numpasses = n - (*cblk).numpassesinlayers;
-                                if (*layer).numpasses == 0 {
-                                    cblkno += 1;
-                                    continue;
-                                }
-
-                                if (*cblk).numpassesinlayers == 0 {
-                                    (*layer).len = (*(*cblk)
-                                        .passes_storage
-                                        .as_mut_ptr()
-                                        .add((n - 1) as usize))
-                                    .rate;
-                                    (*layer).data = (*cblk).data;
-                                } else {
-                                    let pass =
-                                        (*cblk).passes_storage.as_mut_ptr().add((n - 1) as usize);
-                                    let prev = (*cblk)
-                                        .passes_storage
-                                        .as_mut_ptr()
-                                        .add(((*cblk).numpassesinlayers - 1) as usize);
-                                    (*layer).len = (*pass).rate - (*prev).rate;
-                                    (*layer).data = (*cblk).data.add((*prev).rate as usize);
-                                }
-
-                                if final_ {
-                                    (*cblk).numpassesinlayers = n;
-                                }
-                                cblkno += 1;
+                            if layno_u == 0 {
+                                cblk.numpassesinlayers = 0;
                             }
-                            precno += 1;
+                            let prev_passes = cblk.numpassesinlayers;
+                            let value = value as u32;
+                            let n = if prev_passes == 0 {
+                                if value != 0 {
+                                    (3 * value as u64 - 2) as u64
+                                } else {
+                                    0
+                                }
+                            } else {
+                                3 * value as u64 + prev_passes as u64
+                            };
+                            // Never include passes the code-block does not have
+                            // (C would read stale/zeroed pass records and emit
+                            // garbage lengths).
+                            let n = n.min(cblk.totalpasses as u64) as u32;
+                            let n = n.max(prev_passes);
+
+                            let numpasses = n - prev_passes;
+                            let Some(layer) = cblk.layers_storage.get_mut(layno_u) else {
+                                continue;
+                            };
+                            layer.numpasses = numpasses;
+                            if numpasses == 0 {
+                                continue;
+                            }
+
+                            let (Some(pass), Some(prev)) = (
+                                cblk.passes_storage.get((n - 1) as usize).copied(),
+                                prev_passes
+                                    .checked_sub(1)
+                                    .map_or(Some(None), |p| {
+                                        cblk.passes_storage.get(p as usize).map(|p| Some(*p))
+                                    }),
+                            ) else {
+                                continue;
+                            };
+                            let data = cblk.data;
+                            let layer = &mut cblk.layers_storage[layno_u];
+                            match prev {
+                                None => {
+                                    layer.len = pass.rate;
+                                    layer.data = data;
+                                }
+                                Some(prev) => {
+                                    layer.len = pass.rate.wrapping_sub(prev.rate);
+                                    layer.data = data.wrapping_add(prev.rate as usize);
+                                }
+                            }
+
+                            if final_ {
+                                cblk.numpassesinlayers = n;
+                            }
                         }
-                        bandno += 1;
                     }
-                    resno += 1;
                 }
-                compno += 1;
             }
         }
     }
@@ -706,7 +784,11 @@ impl opj_tcd {
                     tilec.numpix = comp_numpix;
                 }
                 tile_numpix += comp_numpix;
-                let max_sample = (1u64 << precs[compno]) as f64 - 1.0;
+                // `2^prec` (identical to C's `(1 << prec)` for every valid
+                // precision) without a shift that overflows for prec >= 64 or a
+                // panic if the image has fewer components than the tile.
+                let prec = precs.get(compno).copied().unwrap_or(0);
+                let max_sample = 2.0f64.powi(prec.min(1024) as i32) - 1.0;
                 max_se += (max_sample * max_sample) * comp_numpix as f64;
             }
             tile.numpix = tile_numpix;
@@ -718,7 +800,7 @@ impl opj_tcd {
 
         // cstr_info.tile is an externally-managed raw array (only touched when the
         // caller requested codestream info — not exercised by the gates).
-        if let Some(cstr_info) = cstr_info.as_deref_mut() {
+        if let Some(cstr_info) = cstr_info.as_deref_mut().filter(|c| !c.tile.is_null()) {
             let (numpix, distotile) = {
                 let tile = self
                     .tcd_image_storage
@@ -882,10 +964,13 @@ impl opj_tcd {
                 goodthresh = -1.0;
             }
 
-            if let Some(cstr_info) = cstr_info.as_deref_mut() {
+            if let Some(cstr_info) = cstr_info.as_deref_mut().filter(|c| !c.tile.is_null()) {
                 unsafe {
                     let tile_info = cstr_info.tile.add(tileno as usize);
-                    *(*tile_info).thresh_storage.as_mut_ptr().add(layno as usize) = goodthresh;
+                    let thresh = &mut (*tile_info).thresh_storage;
+                    if let Some(t) = thresh.get_mut(layno as usize) {
+                        *t = goodthresh;
+                    }
                 }
             }
 
@@ -919,11 +1004,9 @@ impl opj_tcd {
             self.image = p_image as *mut openjpeg::opj_image;
             self.cp = p_cp as *mut j2k::opj_cp;
 
-            (*self.tcd_image).tile_storage = Some(Box::new(opj_tcd_tile::default()));
-            (*self.tcd_image).tiles = (*self.tcd_image)
-                .tile_storage
-                .as_deref_mut()
-                .map_or(ptr::null_mut(), |tile| tile as *mut opj_tcd_tile);
+            let tile_storage = RawOwned::new(opj_tcd_tile::default());
+            (*self.tcd_image).tiles = tile_storage.as_ptr();
+            (*self.tcd_image).tile_storage = Some(tile_storage);
 
             (*(*self.tcd_image).tiles).comps =
                 vec![opj_tcd_tilecomp::default(); p_image.numcomps as usize];
@@ -3449,6 +3532,130 @@ mod hardening_tests {
             tilecomp_encode_samples(&mut t).err(),
             Some(TcdError::InconsistentTileData)
         );
+    }
+
+    /// The cached raw views (`tcd_image`, `tiles`) must stay valid when the
+    /// owning storage is reborrowed mutably or the tcd is moved (they were
+    /// invalidated under Stacked Borrows while the storage was a `Box`).
+    #[test]
+    fn raw_tile_views_survive_storage_reborrows() {
+        let mut image = openjpeg::opj_image {
+            numcomps: 1,
+            comps_storage: vec![openjpeg::opj_image_comp::default()],
+            ..Default::default()
+        };
+        let mut cp = j2k::opj_cp::default();
+        let mut tcd = opj_tcd::create(false);
+        tcd.init(&mut image, &mut cp, None);
+        let tcd = tcd; // move the box
+        let mut tcd = Box::new(*tcd); // and move the tcd itself
+        tcd.tcd_image_storage
+            .as_deref_mut()
+            .unwrap()
+            .tile_storage
+            .as_deref_mut()
+            .unwrap()
+            .x0 = 7;
+        unsafe {
+            assert_eq!((*(*tcd.tcd_image).tiles).x0, 7);
+            (*(*tcd.tcd_image).tiles).x1 = 9;
+        }
+        let tile = tcd
+            .tcd_image_storage
+            .as_deref_mut()
+            .unwrap()
+            .tile_storage
+            .as_deref_mut()
+            .unwrap();
+        assert_eq!((tile.x0, tile.x1, tile.comps.len()), (7, 9, 1));
+    }
+
+    /// A fixed-allocation matrix that decreases from one layer to the next
+    /// (public `cp_matrice`) must not produce a wrapped pass count, and a layer
+    /// never claims more passes than the code-block has.
+    #[test]
+    fn makelayer_fixed_clamps_pass_counts() {
+        let mut image = openjpeg::opj_image {
+            numcomps: 1,
+            comps_storage: vec![openjpeg::opj_image_comp {
+                prec: 8,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut cp = j2k::opj_cp {
+            tcps_storage: vec![j2k::opj_tcp::default()],
+            ..Default::default()
+        };
+        cp.tcps_storage[0].numlayers = 2;
+        // Layer 0: 16 (-> 8 bit-planes at prec 8), layer 1: 0 (decreasing).
+        cp.m_specific_param.m_enc.m_matrice_storage = vec![16, 16, 16, 0, 0, 0];
+        let mut tcd = opj_tcd::create(false);
+        tcd.init(&mut image, &mut cp, None);
+        tcd.tcp = cp.tcps_storage.as_mut_ptr();
+
+        let mut cblk = opj_tcd_cblk_enc {
+            x1: 4,
+            y1: 4,
+            numbps: 8,
+            totalpasses: 4,
+            ..Default::default()
+        };
+        opj_tcd_code_block_enc_allocate(&mut cblk);
+        opj_tcd_code_block_enc_allocate_data(&mut cblk);
+        for (i, p) in cblk.passes_storage.iter_mut().take(4).enumerate() {
+            p.rate = 10 * (i as u32 + 1);
+        }
+        let mut prc = opj_tcd_precinct {
+            x1: 4,
+            y1: 4,
+            cw: 1,
+            ch: 1,
+            cblks_enc_storage: vec![cblk],
+            ..Default::default()
+        };
+        prc.cblks = TcdCblks::Enc(prc.cblks_enc_storage.as_mut_ptr());
+        let mut res = opj_tcd_resolution {
+            x1: 4,
+            y1: 4,
+            pw: 1,
+            ph: 1,
+            numbands: 1,
+            ..Default::default()
+        };
+        res.bands[0] = opj_tcd_band {
+            x1: 4,
+            y1: 4,
+            precincts_storage: vec![prc],
+            ..Default::default()
+        };
+        {
+            let tile = tcd
+                .tcd_image_storage
+                .as_deref_mut()
+                .unwrap()
+                .tile_storage
+                .as_deref_mut()
+                .unwrap();
+            tile.comps[0].numresolutions = 1;
+            tile.comps[0].resolutions_storage = vec![res];
+        }
+
+        tcd.rateallocate_fixed();
+
+        let tile = tcd
+            .tcd_image_storage
+            .as_deref()
+            .unwrap()
+            .tile_storage
+            .as_deref()
+            .unwrap();
+        let cblk = &tile.comps[0].resolutions_storage[0].bands[0].precincts_storage[0]
+            .cblks_enc_storage[0];
+        assert_eq!(cblk.layers_storage[0].numpasses, 4);
+        assert_eq!(cblk.layers_storage[0].len, 40);
+        assert_eq!(cblk.layers_storage[1].numpasses, 0);
+        assert_eq!(cblk.numpassesinlayers, 4);
     }
 
     #[test]
