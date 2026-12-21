@@ -7751,6 +7751,20 @@ impl opj_j2k {
                 p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_TPHSOT;
             }
 
+            let decoder = &p_j2k.m_specific_param.m_decoder;
+            if !decoder.m_can_decode
+                && decoder.m_num_intersecting_tile_parts > 0
+                && decoder.m_idx_intersecting_tile_parts >= decoder.m_num_intersecting_tile_parts
+            {
+                // Every tile-part of the decode area (per TLM) has been read
+                // and a tile still waits for more (TNsot = 0). What follows
+                // in the stream are tile-parts of other tiles whose earlier
+                // parts were seeked past (C reads on and fails on their
+                // TPsot): continue as at EOC, which decodes the read tiles.
+                l_current_marker = J2K_MS_EOC;
+                break;
+            }
+
             if !p_j2k.m_specific_param.m_decoder.m_can_decode {
                 if p_stream.read_exact(&mut l_marker_buf).is_err() {
                     if p_j2k.m_current_tile_number.wrapping_add(1) == l_nb_tiles {
@@ -8329,7 +8343,7 @@ pub fn opj_j2k_update_image_data(
 #[cfg(test)]
 mod tile_part_tests {
     //! Valid codestreams with unusual tile-part layouts, rebuilt from a small
-    //! SOP/EPH-coded two-tile stream. Tiny, so they also run under Miri.
+    //! SOP/EPH-coded three-tile stream. Tiny, so they also run under Miri.
     use super::*;
     use crate::{Decoder, Format};
 
@@ -8352,12 +8366,13 @@ mod tile_part_tests {
         v
     }
 
-    /// 16x8 grey image, two 8x8 tiles, SOP + EPH, lossless.
+    /// 24x8 grey image, three 8x8 tiles of two tile-parts (one per
+    /// resolution), SOP + EPH, lossless.
     fn source() -> Vec<u8> {
         let parm = openjpeg::opj_image_comptparm {
             dx: 1,
             dy: 1,
-            w: 16,
+            w: 24,
             h: 8,
             x0: 0,
             y0: 0,
@@ -8366,9 +8381,9 @@ mod tile_part_tests {
             sgnd: 0,
         };
         let mut img = image::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
-        img.x1 = 16;
+        img.x1 = 24;
         img.y1 = 8;
-        img.comps_storage[0].data_storage = (0..128).map(|i| (i * 37 + i / 16) % 256).collect();
+        img.comps_storage[0].data_storage = (0..192).map(|i| (i * 37 + i / 24) % 256).collect();
         let mut codec = openjpeg::opj_create_compress(openjpeg::CodecFormat::J2k).unwrap();
         let mut params = openjpeg::opj_cparameters::default();
         openjpeg::opj_set_default_encoder_parameters(&mut params);
@@ -8377,6 +8392,8 @@ mod tile_part_tests {
         params.tile_size_on = true;
         params.cp_tdx = 8;
         params.cp_tdy = 8;
+        params.tp_on = 1;
+        params.tp_flag = b'R' as i8;
         openjpeg::opj_setup_encoder(&mut codec, &mut params, &img).unwrap();
         let mut stream = std::io::Cursor::new(Vec::<u8>::new());
         openjpeg::opj_start_compress(&mut codec, &mut img, &mut stream).unwrap();
@@ -8416,14 +8433,28 @@ mod tile_part_tests {
     }
 
     fn build(main: &[u8], tps: &[TilePart], last_psot_zero: bool) -> Vec<u8> {
+        build_with(main, tps, last_psot_zero, false)
+    }
+
+    /// Rebuild a codestream; `tlm` adds a TLM segment listing the tile-parts.
+    fn build_with(main: &[u8], tps: &[TilePart], last_psot_zero: bool, tlm: bool) -> Vec<u8> {
         let mut out = vec![0xff, 0x4f];
         out.extend_from_slice(main);
+        let len = |tp: &TilePart| 12 + tp.header.len() + 2 + tp.data.len();
+        if tlm {
+            // Ztlm = 0, ST = 2 (16-bit tile index), SP = 1 (32-bit length).
+            let mut body = vec![0, 0x60];
+            for tp in tps {
+                body.extend_from_slice(&tp.tile.to_be_bytes());
+                body.extend_from_slice(&(len(tp) as u32).to_be_bytes());
+            }
+            out.extend_from_slice(&segment(J2K_MS_TLM as u16, &body));
+        }
         for (i, tp) in tps.iter().enumerate() {
-            let len = 12 + tp.header.len() + 2 + tp.data.len();
             let psot = if last_psot_zero && i + 1 == tps.len() {
                 0
             } else {
-                len as u32
+                len(tp) as u32
             };
             out.extend_from_slice(&[0xff, 0x90, 0, 10]);
             out.extend_from_slice(&tp.tile.to_be_bytes());
@@ -8435,6 +8466,12 @@ mod tile_part_tests {
         }
         out.extend_from_slice(&[0xff, 0xd9]);
         out
+    }
+
+    /// Tile-parts in round-robin order: part 0 of every tile, then part 1...
+    fn interleave(mut tps: Vec<TilePart>) -> Vec<TilePart> {
+        tps.sort_by_key(|tp| (tp.part, tp.tile));
+        tps
     }
 
     /// Move every packet header (SOP .. EPH) into one PPM marker segment.
@@ -8484,7 +8521,7 @@ mod tile_part_tests {
         let (main, tps) = parse(&src);
         let psot0 = build(&main, &tps, true);
         assert_eq!(decode(&psot0, None), decode(&src, None));
-        // Tile 1 (Psot = 0) lies outside the region and is skipped.
+        // Tile 2 (last tile-part, Psot = 0) lies outside the region.
         let left = Some((1, 1, 6, 6));
         assert_eq!(decode(&psot0, left), decode(&src, left));
     }
@@ -8497,16 +8534,33 @@ mod tile_part_tests {
         let ppm = build(&ppm_main, &tps, false);
         assert_eq!(decode(&ppm, None), decode(&src, None));
         // Tile 0 is skipped: tile 1 must not decode tile 0's headers.
-        let right = Some((9, 1, 6, 6));
-        assert_eq!(decode(&ppm, right), decode(&src, right));
-        // Tiles in reverse codestream order (PPM chunks stay in that order).
-        let (_, mut rev) = parse(&src);
+        let mid = Some((9, 1, 6, 6));
+        assert_eq!(decode(&ppm, mid), decode(&src, mid));
+        // Interleaved tile-parts, tiles in reverse order.
+        let (_, rev) = parse(&src);
+        let mut rev = interleave(rev);
         rev.reverse();
+        rev.sort_by_key(|tp| tp.part);
         let ppm_main = to_ppm(&main, &mut rev);
         assert_eq!(
             decode(&build(&ppm_main, &rev, false), None),
             decode(&src, None)
         );
+    }
+
+    #[test]
+    fn unknown_tile_part_counts_with_tlm_and_region() {
+        let src = source();
+        let (main, tps) = parse(&src);
+        let mut tps = interleave(tps);
+        for tp in &mut tps {
+            tp.nparts = 0; // TNsot = 0: count not signalled
+        }
+        let data = build_with(&main, &tps, false, true);
+        // Tiles 0 and 1 (TLM used to seek to their tile-parts).
+        let area = Some((3, 2, 12, 5));
+        assert_eq!(decode(&data, area), decode(&src, area));
+        assert_eq!(decode(&data, None), decode(&src, None));
     }
 
     /// Main header with the COD / QCD segment replaced by `f(body)`.
@@ -9981,6 +10035,7 @@ impl opj_j2k {
         let p_j2k = self;
         let mut nr_tiles = 0u32;
         let mut end_pos = 0i64;
+        let mut l_draining = false;
         let l_nb_tiles = p_j2k.m_cp.tw.wrapping_mul(p_j2k.m_cp.th);
 
         let Some(l_output_image) = p_j2k.m_output_image_storage.as_deref() else {
@@ -10188,9 +10243,24 @@ impl opj_j2k {
             let decoder = &p_j2k.m_specific_param.m_decoder;
             if decoder.m_num_intersecting_tile_parts > 0
                 && decoder.m_idx_intersecting_tile_parts == decoder.m_num_intersecting_tile_parts
+                && !l_draining
             {
                 let _ = p_stream.seek(SeekFrom::Start(end_pos.wrapping_add(2) as u64));
-                break;
+                // Tiles that declare no tile-part count (TNsot = 0) are only
+                // decoded at EOC, from the data read for them. C stops here
+                // and leaves them undecoded; decode them as at EOC instead.
+                let l_pending = p_j2k
+                    .m_cp
+                    .tcps_storage
+                    .iter()
+                    .take(l_nb_tiles as usize)
+                    .any(|tcp| !tcp.m_data.is_null());
+                if !l_pending {
+                    break;
+                }
+                l_draining = true;
+                p_j2k.m_current_tile_number = 0;
+                p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_EOC;
             }
         }
 
