@@ -6,6 +6,7 @@ use super::{dwt, event, ht_dec, j2k, mqc, opj_includes, tcd, thread};
 use core::mem::size_of;
 use core::ptr;
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 // Translation scaffold for OpenJPEG core module `t1`.
 
@@ -2136,11 +2137,17 @@ pub fn opj_t1_getwmsedec(
 
 impl T1 {
     /// Original C function: `opj_t1_allocate_buffers` (openjpeg/src/lib/openjp2/t1.c:1451).
-    pub fn allocate_buffers_line_1451(&mut self, w: u32, h: u32) {
+    ///
+    /// Returns `false` (instead of the C `assert`) when the code-block
+    /// dimensions exceed the limits imposed by the standard (`w, h <= 1024`,
+    /// `w * h <= 4096`). Negative extents from a corrupt geometry wrap to huge
+    /// `u32` values and are rejected here as well.
+    #[must_use]
+    pub fn allocate_buffers_line_1451(&mut self, w: u32, h: u32) -> bool {
         let t1 = self;
-        assert!(w <= 1024);
-        assert!(h <= 1024);
-        assert!(w * h <= 4096);
+        if w > 1024 || h > 1024 || w * h > 4096 {
+            return false;
+        }
 
         let datasize = w * h;
         if datasize > t1.datasize {
@@ -2183,7 +2190,25 @@ impl T1 {
 
         t1.w = w;
         t1.h = h;
+        true
     }
+}
+
+/// Atomic view of the shared `pret` success flag of the T1 thread jobs.
+///
+/// Worker jobs clear the flag while the submitting thread (and other workers)
+/// may be reading it, so every access made while jobs can be in flight must be
+/// atomic; a plain `bool` read/write would be a data race.
+///
+/// # Safety
+///
+/// `p` must point to a live `bool` that outlives all jobs holding it (the
+/// submitter waits for job completion before the flag goes out of scope), and
+/// all concurrent accesses must go through this helper.
+unsafe fn pret_flag<'a>(p: NonNull<bool>) -> &'a AtomicBool {
+    // SAFETY: see the function contract; `bool` and `AtomicBool` have the same
+    // size and alignment.
+    unsafe { AtomicBool::from_ptr(p.as_ptr()) }
 }
 
 impl T1 {
@@ -2242,7 +2267,7 @@ pub struct T1CblkDecodeProcessingJob {
 /// Original C function: `opj_t1_clbl_decode_processor` (openjpeg/src/lib/openjp2/t1.c:1610).
 pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
     unsafe {
-        let thread::ThreadJobPayload::T1Decode(mut job) = payload else {
+        let thread::ThreadJobPayload::T1Decode(job) = payload else {
             panic!("unexpected thread job payload for opj_t1_clbl_decode_processor");
         };
         let cblk = job.cblk;
@@ -2264,17 +2289,14 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
         let resno = job.resno;
         let band = job.band;
         let tilec = job.tilec;
-        let tile_w = ((*(*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add((*tilec).minimum_num_resolutions as usize - 1))
-        .x1 - (*(*tilec)
-            .resolutions_storage
-            .as_mut_ptr()
-            .add((*tilec).minimum_num_resolutions as usize - 1))
-        .x0) as u32;
+        // Other worker jobs read the same tile-component concurrently: only
+        // take shared borrows of it (`as_ptr`, not `as_mut_ptr`).
+        let tile_res =
+            &(&(*tilec).resolutions_storage)[(*tilec).minimum_num_resolutions as usize - 1];
+        let tile_w = (tile_res.x1 - tile_res.x0) as u32;
+        let pret = pret_flag(job.pret);
 
-        if !*job.pret.as_ref() {
+        if !pret.load(Ordering::Relaxed) {
             return;
         }
 
@@ -2282,10 +2304,11 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
             let new_t1 = T1::create(false);
             if thread::opj_tls_set(tls, OPJ_TLS_KEY_T1, new_t1).is_err() {
                 let mut manager = job.p_manager;
+                let _manager_guard = thread::lock_manager(job.p_manager_mutex);
                 manager
                     .as_mut()
                     .emit(event::EventKind::Error, "Unable to set t1 handle as TLS");
-                *job.pret.as_mut() = false;
+                pret.store(false, Ordering::Relaxed);
                 return;
             }
         }
@@ -2299,7 +2322,7 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
                 (*band).bandno,
                 job.roishift as u32,
                 job.cblksty,
-                job.p_manager.as_mut(),
+                job.p_manager,
                 job.p_manager_mutex,
                 job.check_pterm,
             ) {
@@ -2319,7 +2342,7 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
             )
         };
         if decode_result.is_err() {
-            *job.pret.as_mut() = false;
+            pret.store(false, Ordering::Relaxed);
             return;
         }
 
@@ -2328,14 +2351,14 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
         if ((*band).bandno & 1) != 0 {
             let pres = (*tilec)
                 .resolutions_storage
-                .as_mut_ptr()
+                .as_ptr()
                 .add(resno as usize - 1);
             x += (*pres).x1 - (*pres).x0;
         }
         if ((*band).bandno & 2) != 0 {
             let pres = (*tilec)
                 .resolutions_storage
-                .as_mut_ptr()
+                .as_ptr()
                 .add(resno as usize - 1);
             y += (*pres).y1 - (*pres).y0;
         }
@@ -2367,7 +2390,8 @@ pub fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayload, tls: &mut
                     while i < cblk_w {
                         let p = datap.add((j * cblk_w + i) as usize);
                         let val = *p;
-                        let mut mag = val.abs();
+                        // `wrapping_abs`: i32::MIN must not panic (debug).
+                        let mut mag = val.wrapping_abs();
                         if mag >= thresh {
                             mag >>= job.roishift;
                             *p = if val < 0 { -mag } else { mag };
@@ -2477,20 +2501,23 @@ pub fn opj_t1_decode_cblks(
             NonNull<dyn event::EventReporter>,
         >(NonNull::from(p_manager));
         let pret_handle = NonNull::from(&mut *pret);
+        // Jobs already submitted may clear the flag concurrently.
+        let pret_atomic = pret_flag(pret_handle);
         let tp = tcd.thread_pool;
 
+        // Worker jobs read the resolution/band/precinct structures through raw
+        // pointers while this loop is still running; only take shared borrows
+        // here (`as_ptr`), never `&mut`, so the accesses do not alias a unique
+        // borrow. The band pointer is only ever read by the jobs.
         let mut resno = 0;
         while resno < (*tilec).minimum_num_resolutions {
-            let res = (*tilec)
-                .resolutions_storage
-                .as_mut_ptr()
-                .add(resno as usize);
+            let res = (*tilec).resolutions_storage.as_ptr().add(resno as usize);
             let mut bandno = 0;
             while bandno < (*res).numbands {
-                let band = (*res).bands.as_mut_ptr().add(bandno as usize);
+                let band = (*res).bands.as_ptr().add(bandno as usize) as *mut tcd::opj_tcd_band;
                 let mut precno = 0;
                 while precno < (*res).pw * (*res).ph {
-                    let precinct = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
+                    let precinct = (*band).precincts_storage.as_ptr().add(precno as usize);
 
                     if !tcd::opj_tcd_is_subband_area_of_interest(
                         &*tcd.tcp,
@@ -2589,7 +2616,7 @@ pub fn opj_t1_decode_cblks(
                             opj_t1_clbl_decode_processor,
                             thread::ThreadJobPayload::T1Decode(job),
                         );
-                        if !*pret {
+                        if !pret_atomic.load(Ordering::Relaxed) {
                             return;
                         }
                         cblkno += 1;
@@ -2620,18 +2647,21 @@ impl T1 {
         unsafe {
             let mut bpno_plus_one: i32;
             let mut passtype: u32;
-            let cblkdata: *mut u8;
             let mut cblkdataindex: u32 = 0;
             let mut original_t1_data: *mut i32 = ptr::null_mut();
 
             t1.mqc.lut_ctxno_zc_orient = orient;
 
-            t1.allocate_buffers_line_1451(
+            if !t1.allocate_buffers_line_1451(
                 ((*cblk).x1 - (*cblk).x0) as u32,
                 ((*cblk).y1 - (*cblk).y0) as u32,
-            );
+            ) {
+                return Err(T1DecodeError::CodeBlockDecodeFailed);
+            }
 
-            bpno_plus_one = (roishift + (*cblk).numbps) as i32;
+            // C: `(OPJ_INT32)(roishift + cblk->numbps)` with unsigned wrap.
+            // `numbps` may be "negative" (wrapped) for corrupt MSB counts.
+            bpno_plus_one = roishift.wrapping_add((*cblk).numbps) as i32;
             if bpno_plus_one >= 31 {
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
                 let mut manager = p_manager;
@@ -2653,45 +2683,74 @@ impl T1 {
                 return Ok(());
             }
 
-            if (*cblk).numchunks > 1 || (t1.mustuse_cblkdatabuffer && (*cblk).numchunks > 0) {
-                let mut cblk_len: u32 = 0;
-                let mut i = 0;
-                while i < (*cblk).numchunks {
-                    cblk_len = cblk_len
-                        .wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().add(i as usize)).len);
-                    i += 1;
-                }
+            // Bounds-checked views of the chunk/segment tables (the counts come
+            // from t2 and must never exceed the backing storage).
+            let numchunks = ((*cblk).numchunks as usize).min((*cblk).chunks_storage.len());
+            let chunks = &(&(*cblk).chunks_storage)[..numchunks];
+            let numsegs = ((*cblk).real_num_segs as usize).min((*cblk).segs_storage.len());
 
-                if cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA > t1.cblkdatabuffersize {
-                    let new_size = cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA;
-                    t1.cblkdatabuffer.resize(new_size as usize, 0);
-                    let cblkdata_storage = t1.cblkdatabuffer.as_mut_ptr();
-                    ptr::write_bytes(
-                        cblkdata_storage.add(cblk_len as usize),
-                        0,
-                        OPJ_COMMON_CBLK_DATA_EXTRA as usize,
-                    );
-                    t1.cblkdatabuffersize = new_size;
-                }
-
-                cblkdata = t1.cblkdatabuffer.as_mut_ptr();
-                cblk_len = 0;
-                i = 0;
-                while i < (*cblk).numchunks {
-                    let chunk = (*cblk).chunks_storage.as_mut_ptr().add(i as usize);
-                    ptr::copy_nonoverlapping(
-                        (*chunk).data,
-                        cblkdata.add(cblk_len as usize),
-                        (*chunk).len as usize,
-                    );
-                    cblk_len = cblk_len.wrapping_add((*chunk).len);
-                    i += 1;
-                }
-            } else if (*cblk).numchunks == 1 {
-                cblkdata = (*(*cblk).chunks_storage.as_mut_ptr()).data;
-            } else {
+            // Total code-block byte count; overflow means a corrupt stream.
+            let Some(cblk_len) = chunks
+                .iter()
+                .try_fold(0u32, |acc, chunk| acc.checked_add(chunk.len))
+                .filter(|len| len.checked_add(OPJ_COMMON_CBLK_DATA_EXTRA).is_some())
+            else {
+                // Corrupt chunk table: leave the code-block zeroed (tolerant,
+                // like the C handling of corrupted code-blocks).
+                return Ok(());
+            };
+            // The segments are decoded back to back out of the concatenated
+            // chunk data; their total length must not exceed it, otherwise the
+            // MQ decoder (and its 0xFF sentinel writes) would run past the
+            // buffer. t2 guarantees equality for well-formed streams.
+            let segs_len = (&(*cblk).segs_storage)[..numsegs]
+                .iter()
+                .try_fold(0u32, |acc, seg| acc.checked_add(seg.len));
+            if segs_len.is_none_or(|len| len > cblk_len) {
+                let _manager_guard = thread::lock_manager(p_manager_mutex);
+                let mut manager = p_manager;
+                manager.as_mut().emit(
+                    event::EventKind::Warning,
+                    "opj_t1_decode_cblk(): segment lengths exceed code-block data",
+                );
+                // Leave the code-block zeroed rather than failing the decode.
                 return Ok(());
             }
+
+            // Buffer holding the code-block bytes, followed by at least
+            // OPJ_COMMON_CBLK_DATA_EXTRA writable bytes (used for the MQ
+            // decoder's temporary 0xFF sentinels).
+            let cblkdata: *mut u8 = if numchunks > 1 || (t1.mustuse_cblkdatabuffer && numchunks > 0)
+            {
+                let needed = (cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA) as usize;
+                if needed > t1.cblkdatabuffer.len() {
+                    t1.cblkdatabuffer.resize(needed, 0);
+                    t1.cblkdatabuffersize = needed as u32;
+                }
+                let mut off = 0usize;
+                for chunk in chunks {
+                    let len = chunk.len as usize;
+                    // SAFETY: each chunk borrows `len` readable bytes of the
+                    // tile codestream buffer (set up by t2); the destination
+                    // range is in bounds since `off + len <= cblk_len`.
+                    let src = core::slice::from_raw_parts(chunk.data, len);
+                    t1.cblkdatabuffer[off..off + len].copy_from_slice(src);
+                    off += len;
+                }
+                t1.cblkdatabuffer.as_mut_ptr()
+            } else if numchunks == 1 {
+                // Decode in place in the tile codestream buffer. t2 ensures
+                // the chunk lies within the tile data, and j2k allocates
+                // OPJ_COMMON_CBLK_DATA_EXTRA spare bytes past the end of that
+                // buffer, so `cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA` bytes are
+                // accessible. This path is only taken single-threaded
+                // (`mustuse_cblkdatabuffer` is set when several workers run),
+                // so the temporary sentinel writes into the following bytes
+                // cannot race with another job.
+                chunks[0].data
+            } else {
+                return Ok(());
+            };
 
             if !(*cblk).decoded_data.is_null() {
                 original_t1_data = t1.data;
@@ -2700,9 +2759,9 @@ impl T1 {
 
             let mut pterm_has_remaining_bytes = false;
             let mut segno = 0;
-            while segno < (*cblk).real_num_segs {
-                let seg = (*cblk).segs_storage.as_mut_ptr().add(segno as usize);
-                let type_ = if bpno_plus_one <= (*cblk).numbps as i32 - 4
+            while segno < numsegs {
+                let seg = (*cblk).segs_storage.as_mut_ptr().add(segno);
+                let type_ = if bpno_plus_one <= ((*cblk).numbps as i32).wrapping_sub(4)
                     && passtype < 2
                     && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
                 {
@@ -2711,6 +2770,13 @@ impl T1 {
                     T1_TYPE_MQ
                 };
 
+                // SAFETY: `cblkdataindex + seg.len <= cblk_len` (checked above
+                // against the sum of all segment lengths), and `cblkdata` has
+                // `cblk_len + OPJ_COMMON_CBLK_DATA_EXTRA` accessible bytes. The
+                // MQ decoder stores raw pointers into this slice; they are only
+                // dereferenced until `finish_dec` below, while the slice is
+                // live, and the MQ cursor never moves past
+                // `seg.len + OPJ_COMMON_CBLK_DATA_EXTRA - 1` (see `mqc::Mqc`).
                 let segment_buffer = core::slice::from_raw_parts_mut(
                     cblkdata.add(cblkdataindex as usize),
                     ((*seg).len + OPJ_COMMON_CBLK_DATA_EXTRA) as usize,
@@ -2790,7 +2856,7 @@ impl T1 {
 /// Original C function: `opj_t1_cblk_encode_processor` (openjpeg/src/lib/openjp2/t1.c:2206).
 pub fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayload, tls: &mut thread::RustTls) {
     unsafe {
-        let thread::ThreadJobPayload::T1Encode(mut job) = payload else {
+        let thread::ThreadJobPayload::T1Encode(job) = payload else {
             panic!("unexpected thread job payload for opj_t1_cblk_encode_processor");
         };
         let cblk = job.cblk;
@@ -2801,14 +2867,15 @@ pub fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayload, tls: &mut
         let mut x = (*cblk).x0 - (*band).x0;
         let mut y = (*cblk).y0 - (*band).y0;
 
-        if !*job.pret.as_ref() {
+        let pret = pret_flag(job.pret);
+        if !pret.load(Ordering::Relaxed) {
             return;
         }
 
         if thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).is_none() {
             let new_t1 = T1::create(true);
             if thread::opj_tls_set(tls, OPJ_TLS_KEY_T1, new_t1).is_err() {
-                *job.pret.as_mut() = false;
+                pret.store(false, Ordering::Relaxed);
                 return;
             }
         }
@@ -2817,22 +2884,25 @@ pub fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayload, tls: &mut
         if ((*band).bandno & 1) != 0 {
             let pres = (*tilec)
                 .resolutions_storage
-                .as_mut_ptr()
+                .as_ptr()
                 .add(resno as usize - 1);
             x += (*pres).x1 - (*pres).x0;
         }
         if ((*band).bandno & 2) != 0 {
             let pres = (*tilec)
                 .resolutions_storage
-                .as_mut_ptr()
+                .as_ptr()
                 .add(resno as usize - 1);
             y += (*pres).y1 - (*pres).y0;
         }
 
-        t1.allocate_buffers_line_1451(
+        if !t1.allocate_buffers_line_1451(
             ((*cblk).x1 - (*cblk).x0) as u32,
             ((*cblk).y1 - (*cblk).y0) as u32,
-        );
+        ) {
+            pret.store(false, Ordering::Relaxed);
+            return;
+        }
 
         let cblk_w = t1.w;
         let cblk_h = t1.h;
@@ -2961,29 +3031,33 @@ pub fn opj_t1_encode_cblks(
     };
     unsafe {
         let mut ret = true;
+        tile.distotile = 0.0;
+        // Raw handles shared with the worker jobs are created once, up front,
+        // and `ret` / `tile.distotile` are not touched through their original
+        // places again until all jobs have completed (creating fresh `&mut`
+        // borrows of them while jobs run would alias the jobs' accesses).
         let tile_distortion = NonNull::from(&mut tile.distotile);
+        let pret_handle = NonNull::from(&mut ret);
         let mutex = thread::RustMutex::default();
         let mutex_handle = Some(NonNull::from(&mutex));
+        let numcomps = tile.numcomps;
         let tccps =
-            core::slice::from_raw_parts(tcp.tccps as *const j2k::opj_tccp, tile.numcomps as usize);
-
-        tile.distotile = 0.0;
+            core::slice::from_raw_parts(tcp.tccps as *const j2k::opj_tccp, numcomps as usize);
+        let comps = tile.comps.as_mut_ptr();
 
         let mut compno: u32 = 0;
-        while compno < tile.numcomps {
-            let tilec = tile.comps.as_mut_ptr().add(compno as usize);
+        while compno < numcomps {
+            let tilec = comps.add(compno as usize);
             let tccp = &tccps[compno as usize];
 
             let mut resno: u32 = 0;
             while resno < (*tilec).numresolutions {
-                let res = (*tilec)
-                    .resolutions_storage
-                    .as_mut_ptr()
-                    .add(resno as usize);
+                // Shared borrows only: running jobs read these structures.
+                let res = (*tilec).resolutions_storage.as_ptr().add(resno as usize);
 
                 let mut bandno: u32 = 0;
                 while bandno < (*res).numbands {
-                    let band = (*res).bands.as_mut_ptr().add(bandno as usize);
+                    let band = (*res).bands.as_ptr().add(bandno as usize) as *mut tcd::opj_tcd_band;
                     if tcd::opj_tcd_is_band_empty(&*band) {
                         bandno += 1;
                         continue;
@@ -2991,7 +3065,7 @@ pub fn opj_t1_encode_cblks(
 
                     let mut precno: u32 = 0;
                     while precno < (*res).pw * (*res).ph {
-                        let prc = (*band).precincts_storage.as_mut_ptr().add(precno as usize);
+                        let prc = (*band).precincts_storage.as_ptr().add(precno as usize);
 
                         let mut cblkno: u32 = 0;
                         while cblkno < (*prc).cw * (*prc).ch {
@@ -3003,7 +3077,7 @@ pub fn opj_t1_encode_cblks(
                                 compno,
                                 resno,
                                 cblk,
-                                tile_numcomps: tile.numcomps,
+                                tile_numcomps: numcomps,
                                 tile_distortion,
                                 band,
                                 tilec,
@@ -3011,7 +3085,7 @@ pub fn opj_t1_encode_cblks(
                                 cblksty: tccp.cblksty,
                                 mct_norms: mct_norms_ptr,
                                 mct_numcomps,
-                                pret: NonNull::from(&mut ret),
+                                pret: pret_handle,
                                 mutex: mutex_handle,
                             });
                             let _ = thread::opj_thread_pool_submit_job(
@@ -3033,7 +3107,7 @@ pub fn opj_t1_encode_cblks(
 
         thread::opj_thread_pool_wait_completion(tp.map(|tp| tp.as_ref()), 0);
 
-        ret
+        pret_flag(pret_handle).load(Ordering::Relaxed)
     }
 }
 
@@ -3138,7 +3212,14 @@ impl T1 {
             t1.mqc.setstate(T1_CTXNO_UNI, 0, 46);
             t1.mqc.setstate(T1_CTXNO_AGG, 0, 3);
             t1.mqc.setstate(T1_CTXNO_ZC, 0, 4);
-            t1.mqc.init_enc(&mut (*cblk).data_storage, 1);
+            // Derive the MQ output buffer from `cblk.data` (which tcd sets to
+            // `data_storage.as_mut_ptr() + 1`) instead of re-borrowing
+            // `data_storage` mutably: a fresh `&mut [u8]` of the Vec would
+            // invalidate `cblk.data` (and the layer pointers derived from it)
+            // that are used after encoding.
+            let enc_buf =
+                core::slice::from_raw_parts_mut((*cblk).data.sub(1), (*cblk).data_storage.len());
+            t1.mqc.init_enc(enc_buf, 1);
 
             passno = 0;
             while bpno >= 0 {
@@ -3271,7 +3352,8 @@ impl T1 {
 /// `as f32`, `_mm_mul_ps` matches `* stepsize`, and storing the `__m128` back
 /// matches `.to_bits()`; no FMA), else the scalar fallback.
 fn t1_dequant_stepsize(data: &mut [i32], stepsize: f32) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    // SIMD dispatch is skipped under Miri so the scalar path is exercised.
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
     if std::is_x86_feature_detected!("sse2") {
         // Safety: sse2 confirmed present.
         unsafe { x86_simd::t1_dequant_stepsize_sse2(data, stepsize) };
@@ -3294,7 +3376,9 @@ fn t1_dequant_stepsize_scalar(data: &mut [i32], stepsize: f32) {
 /// AVX kernels reproduce that with `x + (x >>> 31)` then arithmetic `>> 1`, so
 /// they are bit-exact. Dispatches to avx512f, then avx2, else scalar.
 fn t1_halve_row(src: &[i32], dst: &mut [i32], w: usize) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    // The SIMD kernels access `src[..w]` / `dst[..w]` through raw pointers.
+    assert!(src.len() >= w && dst.len() >= w);
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
     {
         if std::is_x86_feature_detected!("avx512f") {
             // Safety: avx512f confirmed present.
@@ -3328,7 +3412,10 @@ fn t1_halve_row_scalar(src: &[i32], dst: &mut [i32], w: usize) {
 /// AVX kernels perform the same shift then a pure lane transpose, so they are
 /// bit-exact with the scalar path. Dispatches to avx512f, then avx2, else scalar.
 fn t1_encode_transpose4(r0: &[u32], r1: &[u32], r2: &[u32], r3: &[u32], out: &mut [u32], w: usize) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    // The SIMD kernels access `r*[..w]` / `out[..4 * w]` through raw pointers.
+    assert!(r0.len() >= w && r1.len() >= w && r2.len() >= w && r3.len() >= w);
+    assert!(out.len() >= 4 * w);
+    #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
     {
         if std::is_x86_feature_detected!("avx512f") {
             // Safety: avx512f confirmed present.
@@ -3612,7 +3699,7 @@ mod x86_simd {
     }
 }
 
-#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64")))]
+#[cfg(all(test, any(target_arch = "x86", target_arch = "x86_64"), not(miri)))]
 mod dequant_simd_tests {
     use super::*;
 
@@ -3711,5 +3798,189 @@ mod dequant_simd_tests {
                 assert_eq!(expected, got, "AVX2 transpose differs from scalar w={w}");
             }
         }
+    }
+}
+
+/// Robustness tests: random / malformed code-block data and headers through
+/// the classic (MQ / raw) code-block decoder must not panic or go out of
+/// bounds. Kept small so they also run under Miri.
+#[cfg(test)]
+mod robustness_tests {
+    use super::*;
+    use crate::event::NoopEventReporter;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) as u32
+        }
+        fn below(&mut self, n: u32) -> u32 {
+            self.next() % n
+        }
+    }
+
+    /// Decodes a code-block over `data` (which must have
+    /// `OPJ_COMMON_CBLK_DATA_EXTRA` spare bytes after the chunk bytes, like
+    /// the tile buffer).
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        t1: &mut T1,
+        w: i32,
+        h: i32,
+        data: &mut [u8],
+        chunk_lens: &[u32],
+        segs: &[(u32, u32)],
+        numbps: u32,
+        roishift: u32,
+        cblksty: u32,
+    ) -> Result<(), T1DecodeError> {
+        let mut cblk = tcd::opj_tcd_cblk_dec {
+            x1: w,
+            y1: h,
+            numbps,
+            ..Default::default()
+        };
+        // One base pointer for all chunks (re-borrowing `data` per chunk would
+        // invalidate the earlier chunk pointers).
+        let base = data.as_mut_ptr();
+        let mut off = 0usize;
+        for &len in chunk_lens {
+            assert!(off + len as usize <= data.len());
+            cblk.chunks_storage.push(tcd::opj_tcd_seg_data_chunk {
+                data: base.wrapping_add(off),
+                len,
+            });
+            off += len as usize;
+        }
+        assert!(off + OPJ_COMMON_CBLK_DATA_EXTRA as usize <= data.len());
+        cblk.numchunks = chunk_lens.len() as u32;
+        for &(len, passes) in segs {
+            cblk.segs_storage.push(tcd::opj_tcd_seg {
+                len,
+                real_num_passes: passes,
+                numpasses: passes,
+                ..Default::default()
+            });
+        }
+        cblk.real_num_segs = segs.len() as u32;
+        cblk.numsegs = cblk.real_num_segs;
+        let mut rep = NoopEventReporter;
+        let rep = NonNull::from(&mut rep as &mut dyn event::EventReporter);
+        t1.decode_cblk(&mut cblk, 0, roishift, cblksty, rep, None, true)
+    }
+
+    #[test]
+    fn random_codeblocks_do_not_panic() {
+        let (iters, max_len) = if cfg!(miri) {
+            (16u32, 48u32)
+        } else {
+            (2000, 1024)
+        };
+        let dims: [(i32, i32); 6] = [(64, 64), (16, 16), (1, 1), (5, 3), (3, 9), (128, 32)];
+        let mut rng = Rng(0xdead_beef_cafe_f00d);
+        let mut t1 = T1::create(false);
+        for iter in 0..iters {
+            let (w, h) = dims[(iter as usize) % dims.len()];
+            let (w, h) = if cfg!(miri) {
+                (w.min(8), h.min(8))
+            } else {
+                (w, h)
+            };
+            let total = rng.below(max_len);
+            let mut data: Vec<u8> = (0..total + OPJ_COMMON_CBLK_DATA_EXTRA)
+                .map(|_| rng.next() as u8)
+                .collect();
+            let nchunks = 1 + rng.below(3);
+            let mut chunk_lens = Vec::new();
+            let mut rest = total;
+            for i in 0..nchunks {
+                let l = if i + 1 == nchunks {
+                    rest
+                } else {
+                    rng.below(rest + 1)
+                };
+                chunk_lens.push(l);
+                rest -= l;
+            }
+            // Segment table: usually consistent with the data, sometimes not.
+            let nsegs = rng.below(5);
+            let mut segs = Vec::new();
+            let mut rest = total;
+            for _ in 0..nsegs {
+                let l = match rng.below(8) {
+                    0 => rng.next(),
+                    _ => rng.below(rest + 1),
+                };
+                rest = rest.saturating_sub(l);
+                segs.push((l, rng.below(40)));
+            }
+            let numbps = match rng.below(6) {
+                0 => rng.next(),
+                _ => rng.below(34),
+            };
+            let roishift = if rng.below(4) == 0 { rng.below(40) } else { 0 };
+            let cblksty = rng.below(0x40);
+            t1.mustuse_cblkdatabuffer = rng.below(2) == 0;
+            let _ = run(
+                &mut t1,
+                w,
+                h,
+                &mut data,
+                &chunk_lens,
+                &segs,
+                numbps,
+                roishift,
+                cblksty,
+            );
+        }
+    }
+
+    #[test]
+    fn bad_geometry_is_rejected() {
+        let mut t1 = T1::create(false);
+        let mut data = vec![0u8; 8 + OPJ_COMMON_CBLK_DATA_EXTRA as usize];
+        for (w, h) in [(2048, 2), (2, 2048), (128, 64), (-4, 4), (4, -4)] {
+            assert!(run(&mut t1, w, h, &mut data, &[8], &[(8, 1)], 4, 0, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn segment_lengths_beyond_data_are_tolerated() {
+        let mut t1 = T1::create(false);
+        let mut data = vec![0x5au8; 8 + OPJ_COMMON_CBLK_DATA_EXTRA as usize];
+        // Segments claim more bytes than the chunks provide: the block is
+        // left zeroed instead of reading past the buffer.
+        assert!(run(
+            &mut t1,
+            8,
+            8,
+            &mut data,
+            &[8],
+            &[(6, 3), (u32::MAX, 3)],
+            6,
+            0,
+            0
+        )
+        .is_ok());
+        assert!(run(&mut t1, 8, 8, &mut data, &[8], &[(9, 1)], 6, 0, 0).is_ok());
+        // Wrapping `roishift + numbps` and huge "negative" numbps.
+        assert!(run(
+            &mut t1,
+            8,
+            8,
+            &mut data,
+            &[8],
+            &[(8, 9)],
+            u32::MAX - 2,
+            5,
+            0
+        )
+        .is_ok());
+        assert!(run(&mut t1, 8, 8, &mut data, &[8], &[(8, 9)], 0x8000_0001, 0, 0).is_ok());
+        assert!(run(&mut t1, 8, 8, &mut data, &[8], &[(8, 9)], 31, 0, 0).is_err());
     }
 }

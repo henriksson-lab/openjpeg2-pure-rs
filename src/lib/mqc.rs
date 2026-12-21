@@ -22,6 +22,29 @@ pub struct MqcState {
 }
 
 /// MQ arithmetic coder state for tier-1 code-block coding.
+///
+/// # Safety invariants (crate-internal type, used only by `t1`)
+///
+/// `bp` / `start` are raw cursors into a byte buffer owned by the caller.
+///
+/// *Decoding*: `init_dec` / `raw_init_dec` take a slice of
+/// `len + OPJ_COMMON_CBLK_DATA_EXTRA` bytes and overwrite the two bytes at
+/// `len..len + 2` with `0xFF` sentinels (restored by `finish_dec`). With
+/// those sentinels the cursor can never pass them, whatever the data:
+/// * `bytein` reads `bp[0]` and `bp[1]` and only advances `bp` when `bp[0]`
+///   is not `0xFF` or `bp[1] <= 0x8F`. At `bp == len` both bytes are `0xFF`,
+///   so `bp` stops at `len` and reads stay `<= len + 1`.
+/// * `raw_decode` reads `bp[0]` and advances unless the previous byte was
+///   `0xFF` and `bp[0] > 0x8F`; after consuming the sentinel at `len` it
+///   stops at `len + 1`, whose value is `0xFF`.
+///
+/// So all reads stay inside the slice passed to `init_dec`. The caller (`t1`)
+/// keeps that slice alive and otherwise untouched from `init_dec` until
+/// `finish_dec`, and never calls the decoding methods outside that window.
+///
+/// *Encoding*: `init_enc` points `bp` one byte before `start` (offset
+/// `start_offset - 1 >= 0`); the caller sizes the code-block output buffer
+/// for the worst-case number of bytes emitted (as in the C code).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mqc {
     pub c: u32,
@@ -921,11 +944,13 @@ impl Mqc {
     pub fn init_dec_common(&mut self, buffer: &mut [u8], len: u32) {
         let len = len as usize;
         assert!(buffer.len() >= len + OPJ_COMMON_CBLK_DATA_EXTRA);
-        let bp = buffer.as_mut_ptr();
-        self.start = bp;
         let tail = &mut buffer[len..len + OPJ_COMMON_CBLK_DATA_EXTRA];
         self.backup.copy_from_slice(tail);
         tail.fill(0xff);
+        // Take the raw cursor last: re-borrowing `buffer` mutably after it
+        // (as the sentinel write above does) would invalidate the pointer.
+        let bp = buffer.as_mut_ptr();
+        self.start = bp;
         self.bp = bp;
     }
 
@@ -934,7 +959,10 @@ impl Mqc {
         self.init_dec_common(buffer, len);
         self.curctx = 0;
         self.end_of_byte_stream_counter = 0;
-        let first_byte = if len == 0 { 0xff } else { buffer[0] };
+        // SAFETY: `bp` points at `buffer[0]`, which is in bounds (the buffer
+        // holds at least the two sentinel bytes); for `len == 0` it is the
+        // 0xFF sentinel, matching the C `len == 0 ? 0xff : *bp`.
+        let first_byte = unsafe { *self.bp };
         self.c = (first_byte as u32) << 16;
 
         self.bytein();

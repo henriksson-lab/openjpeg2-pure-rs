@@ -854,10 +854,14 @@ impl<'a> frwd_struct<'a> {
 }
 
 /// Original C function: `opj_t1_allocate_buffers` (openjpeg/src/lib/openjp2/ht_dec.c:1039).
-pub fn opj_t1_allocate_buffers(t1: &mut t1::T1, w: u32, h: u32) {
-    assert!(w <= 1024);
-    assert!(h <= 1024);
-    assert!(w * h <= 4096);
+///
+/// Returns `false` (instead of the C `assert`) for code-block dimensions
+/// outside the limits of the standard (`w, h <= 1024`, `w * h <= 4096`).
+#[must_use]
+pub fn opj_t1_allocate_buffers(t1: &mut t1::T1, w: u32, h: u32) -> bool {
+    if w > 1024 || h > 1024 || w * h > 4096 {
+        return false;
+    }
 
     let datasize = w * h;
     if datasize > t1.datasize {
@@ -877,6 +881,7 @@ pub fn opj_t1_allocate_buffers(t1: &mut t1::T1, w: u32, h: u32) {
 
     t1.w = w;
     t1.h = h;
+    true
 }
 
 /// Original C function: `opj_t1_ht_decode_cblk` (openjpeg/src/lib/openjp2/ht_dec.c:1132).
@@ -886,11 +891,28 @@ pub fn opj_t1_ht_decode_cblk(
     orient: u32,
     roishift: u32,
     cblksty: u32,
-    p_manager: &mut dyn event::EventReporter,
+    p_manager: NonNull<dyn event::EventReporter>,
     p_manager_mutex: thread::MutexHandle,
     check_pterm: bool,
 ) -> bool {
     let cblk: *mut tcd::opj_tcd_cblk_dec = cblk;
+    // SAFETY / invariants of the raw-pointer code below:
+    // * `decoded_data` (`t1.data`) holds `width * height` samples (allocated
+    //   by `opj_t1_allocate_buffers`); every store into it is to a sample
+    //   inside the code-block: the cleanup pass validates the VLC significance
+    //   pattern against `locs` (rejecting samples outside the block), and the
+    //   SPP/MRP passes only touch samples whose sigma/mbr bits are set, which
+    //   are confined to the block via `locs`, `pattern` and the `end` column
+    //   limits.
+    // * Cursor pointers (`sp`, `dp`, ...) may step a few elements past the end
+    //   of a row / the buffer without being dereferenced there, so all pointer
+    //   arithmetic uses `wrapping_offset` (no in-bounds requirement).
+    // * The sigma/mbr arrays (4 x 132 u32) and the line-state bytes after them
+    //   live in `t1.flags_storage`, sized for width <= 1024.
+    // * The C `assert(dp[..] != 0)` / `assert(dp[..] == 0)` sanity checks of
+    //   the SPP/MRP passes are compiled out in release C builds and can be
+    //   violated by malformed codestreams, so they are not translated (an
+    //   `assert!` would turn corrupt input into a panic).
     unsafe {
         let _ = orient;
         let _ = check_pterm;
@@ -933,88 +955,114 @@ pub fn opj_t1_ht_decode_cblk(
         let stripe_causal: bool = cblksty & J2K_CCP_CBLKSTY_VSC != 0;
         if roishift != 0 {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
-            p_manager.emit(
+            (*p_manager.as_ptr()).emit(
                 event::EventKind::Error,
                 "We do not support ROI in decoding HT codeblocks
 ",
             );
             return false;
         }
-        opj_t1_allocate_buffers(
+        if !opj_t1_allocate_buffers(
             t1,
             ((*cblk).x1 - (*cblk).x0) as u32,
             ((*cblk).y1 - (*cblk).y0) as u32,
-        );
+        ) {
+            return false;
+        }
         if (*cblk).mb == 0 {
             return true;
         }
-        let zero_bplanes: u32 = (*cblk).mb.wrapping_add(1).wrapping_sub((*cblk).numbps);
-        let mut cblk_len: u32 = 0;
-        let mut i: u32 = 0;
-        while i < (*cblk).numchunks {
-            cblk_len = cblk_len
-                .wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().offset(i as isize)).len);
-            i = i.wrapping_add(1);
+        let width: i32 = (*cblk).x1 - (*cblk).x0;
+        let height: i32 = (*cblk).y1 - (*cblk).y0;
+        // Empty code-block: nothing to decode. (The C cleanup pass would still
+        // run its first-row loop and store into row 0 when `width > 0`, which
+        // is out of bounds for a zero-height block.)
+        if width <= 0 || height <= 0 {
+            return true;
         }
-        let cblkdata: *mut u8;
-        if (*cblk).numchunks > 1 || t1.mustuse_cblkdatabuffer {
-            if cblk_len > t1.cblkdatabuffersize {
+        let zero_bplanes: u32 = (*cblk).mb.wrapping_add(1).wrapping_sub((*cblk).numbps);
+        // Bounds-checked views of the chunk/segment tables filled by t2.
+        let numchunks = ((*cblk).numchunks as usize).min((*cblk).chunks_storage.len());
+        let chunks = &(&(*cblk).chunks_storage)[..numchunks];
+        let numsegs = ((*cblk).numsegs as usize).min((*cblk).segs_storage.len());
+        let segs_all: &[tcd::opj_tcd_seg] = &(*cblk).segs_storage;
+        let segs = &segs_all[..numsegs];
+        if numchunks == 0 {
+            // No coded data (code-block not included, or flagged corrupted by
+            // t2). The C code only returns early here when the code-block data
+            // buffer is not mandatory (single-threaded); multi-threaded it
+            // fails the whole decode on the "Invalid codeblock length" check
+            // below. Leave the block zeroed in both cases.
+            return true;
+        }
+        // Whole code-block length; reject overflowing (corrupt) chunk tables.
+        // Kept below i32::MAX so the `as i32` casts of segment lengths below
+        // are lossless.
+        let cblk_len: u32 = match chunks
+            .iter()
+            .try_fold(0u32, |acc, chunk| acc.checked_add(chunk.len))
+        {
+            Some(len) if len <= i32::MAX as u32 => len,
+            _ => {
+                let _manager_guard = thread::lock_manager(p_manager_mutex);
+                (*p_manager.as_ptr()).emit(
+                    event::EventKind::Error,
+                    "Malformed HT codeblock. Invalid codeblock length values.\n",
+                );
+                return false;
+            }
+        };
+        let cblkdata: *mut u8 = if numchunks > 1 || t1.mustuse_cblkdatabuffer {
+            if cblk_len as usize > t1.cblkdatabuffer.len() {
                 t1.cblkdatabuffer.resize(cblk_len as usize, 0);
                 t1.cblkdatabuffersize = cblk_len;
             }
-            cblkdata = t1.cblkdatabuffer.as_mut_ptr();
-            cblk_len = 0;
-            let mut i_0: u32 = 0;
-            while i_0 < (*cblk).numchunks {
-                ptr::copy_nonoverlapping(
-                    (*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).data,
-                    cblkdata.offset(cblk_len as isize),
-                    (*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).len as usize,
-                );
-                cblk_len = cblk_len
-                    .wrapping_add((*(*cblk).chunks_storage.as_mut_ptr().offset(i_0 as isize)).len);
-                i_0 = i_0.wrapping_add(1);
+            let mut off = 0usize;
+            for chunk in chunks {
+                let len = chunk.len as usize;
+                // SAFETY: each chunk borrows `len` readable bytes of the tile
+                // codestream buffer (set up by t2); `off + len <= cblk_len`.
+                let src = core::slice::from_raw_parts(chunk.data, len);
+                t1.cblkdatabuffer[off..off + len].copy_from_slice(src);
+                off += len;
             }
-        } else if (*cblk).numchunks == 1 {
-            cblkdata = (*(*cblk).chunks_storage.as_mut_ptr().offset(0)).data;
+            t1.cblkdatabuffer.as_mut_ptr()
         } else {
-            return true;
-        }
+            // Single chunk: read it in place (only read, never written).
+            chunks[0].data
+        };
         let coded_data: *mut u8 = cblkdata;
         let decoded_data: *mut u32 = t1.data as *mut u32;
-        let mut num_passes: u32 = if (*cblk).numsegs > 0 {
-            (*(*cblk).segs_storage.as_mut_ptr().offset(0)).real_num_passes
+        let mut num_passes: u32 = if numsegs > 0 {
+            segs[0].real_num_passes
         } else {
             0
         };
-        num_passes = num_passes.wrapping_add(if (*cblk).numsegs > 1 {
-            (*(*cblk).segs_storage.as_mut_ptr().offset(1)).real_num_passes
+        num_passes = num_passes.wrapping_add(if numsegs > 1 {
+            segs[1].real_num_passes
         } else {
             0
         });
-        let lengths1: u32 = if num_passes > 0 {
-            (*(*cblk).segs_storage.as_mut_ptr().offset(0)).len
-        } else {
-            0
-        };
+        // `num_passes > 0` implies `numsegs > 0`. `num_passes > 1` with
+        // `numsegs == 1` is possible for a corrupt stream; like the C code
+        // read `segs[1]` from the allocated table, but bounds-checked.
+        let lengths1: u32 = if num_passes > 0 { segs[0].len } else { 0 };
         let lengths2: u32 = if num_passes > 1 {
-            (*(*cblk).segs_storage.as_mut_ptr().offset(1)).len
+            segs_all.get(1).map_or(0, |seg| seg.len)
         } else {
             0
         };
-        let width: i32 = (*cblk).x1 - (*cblk).x0;
-        let height: i32 = (*cblk).y1 - (*cblk).y0;
         let stride: i32 = width;
         let pflags: *mut u32 = t1.flags_storage.as_mut_ptr();
         let sigma1: *mut u32 = pflags;
-        let sigma2: *mut u32 = sigma1.offset(132);
-        let mbr1: *mut u32 = sigma2.offset(132);
-        let mbr2: *mut u32 = mbr1.offset(132);
+        let sigma2: *mut u32 = sigma1.wrapping_offset(132);
+        let mbr1: *mut u32 = sigma2.wrapping_offset(132);
+        let mbr2: *mut u32 = mbr1.wrapping_offset(132);
         let mut sip: *mut u32 = sigma1;
         let mut sip_shift: u32 = 0;
         if num_passes > 1 && lengths2 == 0 {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
-            p_manager.emit(
+            (*p_manager.as_ptr()).emit(
             event::EventKind::Warning,
             "A malformed codeblock that has more than one coding pass, but zero length for 2nd and potentially the 3rd pass in an HT codeblock.
 ",
@@ -1023,7 +1071,7 @@ pub fn opj_t1_ht_decode_cblk(
         }
         if num_passes > 3 {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
-            p_manager.emit(
+            (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
             "We do not support more than 3 coding passes in an HT codeblock; This codeblocks has %d passes.
 ",
@@ -1032,7 +1080,7 @@ pub fn opj_t1_ht_decode_cblk(
         }
         if (*cblk).mb > 30 {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
-            p_manager.emit(
+            (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
             "32 bits are not enough to decode this codeblock, since the number of bitplane, %d, is larger than 30.
 ",
@@ -1041,7 +1089,7 @@ pub fn opj_t1_ht_decode_cblk(
         }
         if zero_bplanes > (*cblk).mb {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
-            p_manager.emit(
+            (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
             "Malformed HT codeblock. Decoding this codeblock is stopped. There are %d zero bitplanes in %d bitplanes.
 ",
@@ -1052,7 +1100,7 @@ pub fn opj_t1_ht_decode_cblk(
             // means this is the first thread to reach here.
             if !ONLY_CLEANUP_PASS_IS_DECODED.swap(true, Ordering::Relaxed) {
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
-                p_manager.emit(
+                (*p_manager.as_ptr()).emit(
                 event::EventKind::Warning,
                 "Malformed HT codeblock. When the number of zero planes bitplanes is equal to the number of bitplanes, only the cleanup pass makes sense, but we have %d passes in this codeblock. Therefore, only the cleanup pass will be decoded. This message will not be displayed again.
 ",
@@ -1062,9 +1110,14 @@ pub fn opj_t1_ht_decode_cblk(
         }
         let p: u32 = (*cblk).numbps;
         let zero_bplanes_p1: u32 = zero_bplanes.wrapping_add(1);
-        if lengths1 < 2 || lengths1 > cblk_len || lengths1.wrapping_add(lengths2) > cblk_len {
+        // `checked_add`: a wrapping sum would pass this check and later yield
+        // an inverted slice range.
+        if lengths1 < 2
+            || lengths1 > cblk_len
+            || lengths1.checked_add(lengths2).is_none_or(|l| l > cblk_len)
+        {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
-            p_manager.emit(
+            (*p_manager.as_ptr()).emit(
                 event::EventKind::Error,
                 "Malformed HT codeblock. Invalid codeblock length values.
 ",
@@ -1072,11 +1125,11 @@ pub fn opj_t1_ht_decode_cblk(
             return false;
         }
         let lcup: i32 = lengths1 as i32;
-        let scup: i32 = ((*coded_data.offset((lcup - 1) as isize) as i32) << 4)
-            + (*coded_data.offset((lcup - 2) as isize) as i32 & 0xf);
+        let scup: i32 = ((*coded_data.wrapping_offset((lcup - 1) as isize) as i32) << 4)
+            + (*coded_data.wrapping_offset((lcup - 2) as isize) as i32 & 0xf);
         if scup < 2 || scup > lcup || scup > 4079 {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
-            p_manager.emit(
+            (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
             "Malformed HT codeblock. One of the following condition is not met: 2 <= Scup <= min(Lcup, 4079)
 ",
@@ -1089,7 +1142,7 @@ pub fn opj_t1_ht_decode_cblk(
             Ok(mel) => mel,
             Err(_) => {
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
-                p_manager.emit(
+                (*p_manager.as_ptr()).emit(
                     event::EventKind::Error,
                     "Malformed HT codeblock. Incorrect MEL segment sequence.
 ",
@@ -1108,9 +1161,9 @@ pub fn opj_t1_ht_decode_cblk(
         if num_passes > 2 {
             magref.init_mrp(coded_data_slice, lengths1 as i32, lengths2 as i32);
         }
-        let line_state: *mut u8 = mbr2.offset(132) as *mut u8;
+        let line_state: *mut u8 = mbr2.wrapping_offset(132) as *mut u8;
         let mut lsp: *mut u8 = line_state;
-        *lsp.offset(0) = 0;
+        *lsp.wrapping_offset(0) = 0;
         let mut run: i32 = mel.get_run();
         qinf[1] = 0;
         qinf[0] = qinf[1];
@@ -1146,7 +1199,7 @@ pub fn opj_t1_ht_decode_cblk(
                 vlc_val = vlc.advance(qinf[1] & 0x7);
             }
             *sip |= (qinf[1] & 0x30 | (qinf[1] & 0xc0) << 2) << (4u32).wrapping_add(sip_shift);
-            sip = sip.offset((if x & 0x7 != 0 { 1 } else { 0 }) as isize);
+            sip = sip.wrapping_offset((if x & 0x7 != 0 { 1 } else { 0 }) as isize);
             sip_shift ^= 0x10;
             let mut uvlc_mode = (qinf[0] & 0x8) >> 3 | (qinf[1] & 0x8) >> 2;
             if uvlc_mode == 3 {
@@ -1160,7 +1213,7 @@ pub fn opj_t1_ht_decode_cblk(
             let (consumed_bits, U_q) = decode_init_uvlc(vlc_val, uvlc_mode);
             if U_q[0] > zero_bplanes_p1 || U_q[1] > zero_bplanes_p1 {
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
-                p_manager.emit(
+                (*p_manager.as_ptr()).emit(
                 event::EventKind::Error,
                 "Malformed HT codeblock. Decoding this codeblock is stopped. U_q is larger than zero bitplanes + 1 
 ",
@@ -1175,7 +1228,7 @@ pub fn opj_t1_ht_decode_cblk(
             locs = if height > 1 { locs } else { locs & 0x55 };
             if ((qinf[0] & 0xf0) >> 4 | qinf[1] & 0xf0) & !locs != 0 {
                 let _manager_guard = thread::lock_manager(p_manager_mutex);
-                p_manager.emit(
+                (*p_manager.as_ptr()).emit(
                 event::EventKind::Error,
                 "Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
 ",
@@ -1184,72 +1237,72 @@ pub fn opj_t1_ht_decode_cblk(
             }
             if qinf[0] & 0x10 != 0 {
                 let (stored, _) = magsgn.decode_mag_sample(U_q[0], qinf[0], 0, p);
-                *sp.offset(0) = stored;
+                *sp.wrapping_offset(0) = stored;
             } else if locs & 0x1 != 0 {
-                *sp.offset(0) = 0;
+                *sp.wrapping_offset(0) = 0;
             }
             if qinf[0] & 0x20 != 0 {
                 let (stored, vn) = magsgn.decode_mag_sample(U_q[0], qinf[0], 1, p);
-                *sp.offset(stride as isize) = stored;
+                *sp.wrapping_offset(stride as isize) = stored;
                 v_n = vn;
-                let t = (*lsp.offset(0) as i32 & 0x7f) as u32;
+                let t = (*lsp.wrapping_offset(0) as i32 & 0x7f) as u32;
                 v_n = (32u32).wrapping_sub(v_n.leading_zeros());
-                *lsp.offset(0) = (0x80 | (if t > v_n { t } else { v_n })) as u8;
+                *lsp.wrapping_offset(0) = (0x80 | (if t > v_n { t } else { v_n })) as u8;
             } else if locs & 0x2 != 0 {
-                *sp.offset(stride as isize) = 0;
+                *sp.wrapping_offset(stride as isize) = 0;
             }
-            lsp = lsp.offset(1);
-            sp = sp.offset(1);
+            lsp = lsp.wrapping_offset(1);
+            sp = sp.wrapping_offset(1);
             if qinf[0] & 0x40 != 0 {
                 let (stored, _) = magsgn.decode_mag_sample(U_q[0], qinf[0], 2, p);
-                *sp.offset(0) = stored;
+                *sp.wrapping_offset(0) = stored;
             } else if locs & 0x4 != 0 {
-                *sp.offset(0) = 0;
+                *sp.wrapping_offset(0) = 0;
             }
-            *lsp.offset(0) = 0;
+            *lsp.wrapping_offset(0) = 0;
             if qinf[0] & 0x80 != 0 {
                 let (stored, vn) = magsgn.decode_mag_sample(U_q[0], qinf[0], 3, p);
-                *sp.offset(stride as isize) = stored;
+                *sp.wrapping_offset(stride as isize) = stored;
                 v_n = vn;
-                *lsp.offset(0) = (0x80 | (32u32).wrapping_sub(v_n.leading_zeros())) as u8;
+                *lsp.wrapping_offset(0) = (0x80 | (32u32).wrapping_sub(v_n.leading_zeros())) as u8;
             } else if locs & 0x8 != 0 {
-                *sp.offset(stride as isize) = 0;
+                *sp.wrapping_offset(stride as isize) = 0;
             }
-            sp = sp.offset(1);
+            sp = sp.wrapping_offset(1);
             if qinf[1] & 0x10 != 0 {
                 let (stored, _) = magsgn.decode_mag_sample(U_q[1], qinf[1], 0, p);
-                *sp.offset(0) = stored;
+                *sp.wrapping_offset(0) = stored;
             } else if locs & 0x10 != 0 {
-                *sp.offset(0) = 0;
+                *sp.wrapping_offset(0) = 0;
             }
             if qinf[1] & 0x20 != 0 {
                 let (stored, vn) = magsgn.decode_mag_sample(U_q[1], qinf[1], 1, p);
-                *sp.offset(stride as isize) = stored;
+                *sp.wrapping_offset(stride as isize) = stored;
                 v_n = vn;
-                let t_0 = (*lsp.offset(0) as i32 & 0x7f) as u32;
+                let t_0 = (*lsp.wrapping_offset(0) as i32 & 0x7f) as u32;
                 v_n = (32u32).wrapping_sub(v_n.leading_zeros());
-                *lsp.offset(0) = (0x80 | (if t_0 > v_n { t_0 } else { v_n })) as u8;
+                *lsp.wrapping_offset(0) = (0x80 | (if t_0 > v_n { t_0 } else { v_n })) as u8;
             } else if locs & 0x20 != 0 {
-                *sp.offset(stride as isize) = 0;
+                *sp.wrapping_offset(stride as isize) = 0;
             }
-            lsp = lsp.offset(1);
-            sp = sp.offset(1);
+            lsp = lsp.wrapping_offset(1);
+            sp = sp.wrapping_offset(1);
             if qinf[1] & 0x40 != 0 {
                 let (stored, _) = magsgn.decode_mag_sample(U_q[1], qinf[1], 2, p);
-                *sp.offset(0) = stored;
+                *sp.wrapping_offset(0) = stored;
             } else if locs & 0x40 != 0 {
-                *sp.offset(0) = 0;
+                *sp.wrapping_offset(0) = 0;
             }
-            *lsp.offset(0) = 0;
+            *lsp.wrapping_offset(0) = 0;
             if qinf[1] & 0x80 != 0 {
                 let (stored, vn) = magsgn.decode_mag_sample(U_q[1], qinf[1], 3, p);
-                *sp.offset(stride as isize) = stored;
+                *sp.wrapping_offset(stride as isize) = stored;
                 v_n = vn;
-                *lsp.offset(0) = (0x80 | (32u32).wrapping_sub(v_n.leading_zeros())) as u8;
+                *lsp.wrapping_offset(0) = (0x80 | (32u32).wrapping_sub(v_n.leading_zeros())) as u8;
             } else if locs & 0x80 != 0 {
-                *sp.offset(stride as isize) = 0;
+                *sp.wrapping_offset(stride as isize) = 0;
             }
-            sp = sp.offset(1);
+            sp = sp.wrapping_offset(1);
             x += 4;
         }
         let mut y: i32 = 2_i32;
@@ -1258,16 +1311,16 @@ pub fn opj_t1_ht_decode_cblk(
             sip_shift &= 0xffffffef;
             let mut sip_0: *mut u32 = if y & 0x4 != 0 { sigma2 } else { sigma1 };
             lsp = line_state;
-            let mut ls0: u8 = *lsp.offset(0);
-            *lsp.offset(0) = 0;
-            sp = decoded_data.offset((y * stride) as isize);
+            let mut ls0: u8 = *lsp.wrapping_offset(0);
+            *lsp.wrapping_offset(0) = 0;
+            sp = decoded_data.wrapping_offset((y * stride) as isize);
             c_q = 0;
             let mut x_0: i32 = 0_i32;
             while x_0 < width {
                 let mut v_n_0: u32;
                 let mut locs_0: u32;
                 c_q |= (ls0 as i32 >> 7) as u32;
-                c_q |= (*lsp.offset(1) as i32 >> 5 & 0x4) as u32;
+                c_q |= (*lsp.wrapping_offset(1) as i32 >> 5 & 0x4) as u32;
                 let mut vlc_val: u32 = vlc.fetch();
                 qinf[0] = VLC_TBL1[(c_q << 7 | vlc_val & 0x7f) as usize] as u32;
                 if c_q == 0 {
@@ -1282,8 +1335,8 @@ pub fn opj_t1_ht_decode_cblk(
                 *sip_0 |= ((qinf[0] & 0x30) >> 4 | (qinf[0] & 0xc0) >> 2) << sip_shift;
                 qinf[1] = 0;
                 if (x_0 + 2) < width {
-                    c_q |= (*lsp.offset(1) as i32 >> 7) as u32;
-                    c_q |= (*lsp.offset(2) as i32 >> 5 & 0x4) as u32;
+                    c_q |= (*lsp.wrapping_offset(1) as i32 >> 7) as u32;
+                    c_q |= (*lsp.wrapping_offset(2) as i32 >> 5 & 0x4) as u32;
                     qinf[1] = VLC_TBL1[(c_q << 7 | vlc_val & 0x7f) as usize] as u32;
                     if c_q == 0 {
                         run -= 2;
@@ -1297,42 +1350,42 @@ pub fn opj_t1_ht_decode_cblk(
                 }
                 *sip_0 |=
                     (qinf[1] & 0x30 | (qinf[1] & 0xc0) << 2) << (4u32).wrapping_add(sip_shift);
-                sip_0 = sip_0.offset((if x_0 & 0x7 != 0 { 1 } else { 0 }) as isize);
+                sip_0 = sip_0.wrapping_offset((if x_0 & 0x7 != 0 { 1 } else { 0 }) as isize);
                 sip_shift ^= 0x10;
                 let uvlc_mode_0 = (qinf[0] & 0x8) >> 3 | (qinf[1] & 0x8) >> 2;
                 let (consumed_bits_0, mut U_q_0) = decode_noninit_uvlc(vlc_val, uvlc_mode_0);
                 vlc.advance(consumed_bits_0);
                 if qinf[0] & 0xf0 & (qinf[0] & 0xf0).wrapping_sub(1) != 0 {
                     let mut E: u32 = ls0 as u32 & 0x7f;
-                    E = if E > *lsp.offset(1) as u32 & 0x7f {
+                    E = if E > *lsp.wrapping_offset(1) as u32 & 0x7f {
                         E
                     } else {
-                        *lsp.offset(1) as u32 & 0x7f
+                        *lsp.wrapping_offset(1) as u32 & 0x7f
                     };
                     U_q_0[0] = U_q_0[0].wrapping_add(if E > 2 { E.wrapping_sub(2) } else { 0 });
                 }
                 if qinf[1] & 0xf0 & (qinf[1] & 0xf0).wrapping_sub(1) != 0 {
-                    let mut E_0: u32 = *lsp.offset(1) as u32 & 0x7f;
-                    E_0 = if E_0 > *lsp.offset(2) as u32 & 0x7f {
+                    let mut E_0: u32 = *lsp.wrapping_offset(1) as u32 & 0x7f;
+                    E_0 = if E_0 > *lsp.wrapping_offset(2) as u32 & 0x7f {
                         E_0
                     } else {
-                        *lsp.offset(2) as u32 & 0x7f
+                        *lsp.wrapping_offset(2) as u32 & 0x7f
                     };
                     U_q_0[1] = U_q_0[1].wrapping_add(if E_0 > 2 { E_0.wrapping_sub(2) } else { 0 });
                 }
                 if U_q_0[0] > zero_bplanes_p1 || U_q_0[1] > zero_bplanes_p1 {
                     let _manager_guard = thread::lock_manager(p_manager_mutex);
-                    p_manager.emit(
+                    (*p_manager.as_ptr()).emit(
                     event::EventKind::Error,
                     "Malformed HT codeblock. Decoding this codeblock is stopped. U_q islarger than bitplanes + 1 
 ",
                 );
                     return false;
                 }
-                ls0 = *lsp.offset(2);
-                let fresh14 = &mut *lsp.offset(2);
+                ls0 = *lsp.wrapping_offset(2);
+                let fresh14 = &mut *lsp.wrapping_offset(2);
                 *fresh14 = 0;
-                *lsp.offset(1) = *fresh14;
+                *lsp.wrapping_offset(1) = *fresh14;
                 locs_0 = 0xff;
                 if x_0 + 4 > width {
                     locs_0 >>= (x_0 + 4 - width) << 1;
@@ -1344,7 +1397,7 @@ pub fn opj_t1_ht_decode_cblk(
                 };
                 if ((qinf[0] & 0xf0) >> 4 | qinf[1] & 0xf0) & !locs_0 != 0 {
                     let _manager_guard = thread::lock_manager(p_manager_mutex);
-                    p_manager.emit(
+                    (*p_manager.as_ptr()).emit(
                     event::EventKind::Error,
                     "Malformed HT codeblock. VLC code produces significant samples outside the codeblock area.
 ",
@@ -1353,134 +1406,138 @@ pub fn opj_t1_ht_decode_cblk(
                 }
                 if qinf[0] & 0x10 != 0 {
                     let (stored, _) = magsgn.decode_mag_sample(U_q_0[0], qinf[0], 0, p);
-                    *sp.offset(0) = stored;
+                    *sp.wrapping_offset(0) = stored;
                 } else if locs_0 & 0x1 != 0 {
-                    *sp.offset(0) = 0;
+                    *sp.wrapping_offset(0) = 0;
                 }
                 if qinf[0] & 0x20 != 0 {
                     let (stored, vn) = magsgn.decode_mag_sample(U_q_0[0], qinf[0], 1, p);
-                    *sp.offset(stride as isize) = stored;
+                    *sp.wrapping_offset(stride as isize) = stored;
                     v_n_0 = vn;
-                    let t_1 = (*lsp.offset(0) as i32 & 0x7f) as u32;
+                    let t_1 = (*lsp.wrapping_offset(0) as i32 & 0x7f) as u32;
                     v_n_0 = (32u32).wrapping_sub(v_n_0.leading_zeros());
-                    *lsp.offset(0) = (0x80 | (if t_1 > v_n_0 { t_1 } else { v_n_0 })) as u8;
+                    *lsp.wrapping_offset(0) =
+                        (0x80 | (if t_1 > v_n_0 { t_1 } else { v_n_0 })) as u8;
                 } else if locs_0 & 0x2 != 0 {
-                    *sp.offset(stride as isize) = 0;
+                    *sp.wrapping_offset(stride as isize) = 0;
                 }
-                lsp = lsp.offset(1);
-                sp = sp.offset(1);
+                lsp = lsp.wrapping_offset(1);
+                sp = sp.wrapping_offset(1);
                 if qinf[0] & 0x40 != 0 {
                     let (stored, _) = magsgn.decode_mag_sample(U_q_0[0], qinf[0], 2, p);
-                    *sp.offset(0) = stored;
+                    *sp.wrapping_offset(0) = stored;
                 } else if locs_0 & 0x4 != 0 {
-                    *sp.offset(0) = 0;
+                    *sp.wrapping_offset(0) = 0;
                 }
                 if qinf[0] & 0x80 != 0 {
                     let (stored, vn) = magsgn.decode_mag_sample(U_q_0[0], qinf[0], 3, p);
-                    *sp.offset(stride as isize) = stored;
+                    *sp.wrapping_offset(stride as isize) = stored;
                     v_n_0 = vn;
-                    *lsp.offset(0) = (0x80 | (32u32).wrapping_sub(v_n_0.leading_zeros())) as u8;
+                    *lsp.wrapping_offset(0) =
+                        (0x80 | (32u32).wrapping_sub(v_n_0.leading_zeros())) as u8;
                 } else if locs_0 & 0x8 != 0 {
-                    *sp.offset(stride as isize) = 0;
+                    *sp.wrapping_offset(stride as isize) = 0;
                 }
-                sp = sp.offset(1);
+                sp = sp.wrapping_offset(1);
                 if qinf[1] & 0x10 != 0 {
                     let (stored, _) = magsgn.decode_mag_sample(U_q_0[1], qinf[1], 0, p);
-                    *sp.offset(0) = stored;
+                    *sp.wrapping_offset(0) = stored;
                 } else if locs_0 & 0x10 != 0 {
-                    *sp.offset(0) = 0;
+                    *sp.wrapping_offset(0) = 0;
                 }
                 if qinf[1] & 0x20 != 0 {
                     let (stored, vn) = magsgn.decode_mag_sample(U_q_0[1], qinf[1], 1, p);
-                    *sp.offset(stride as isize) = stored;
+                    *sp.wrapping_offset(stride as isize) = stored;
                     v_n_0 = vn;
-                    let t_2 = (*lsp.offset(0) as i32 & 0x7f) as u32;
+                    let t_2 = (*lsp.wrapping_offset(0) as i32 & 0x7f) as u32;
                     v_n_0 = (32u32).wrapping_sub(v_n_0.leading_zeros());
-                    *lsp.offset(0) = (0x80 | (if t_2 > v_n_0 { t_2 } else { v_n_0 })) as u8;
+                    *lsp.wrapping_offset(0) =
+                        (0x80 | (if t_2 > v_n_0 { t_2 } else { v_n_0 })) as u8;
                 } else if locs_0 & 0x20 != 0 {
-                    *sp.offset(stride as isize) = 0;
+                    *sp.wrapping_offset(stride as isize) = 0;
                 }
-                lsp = lsp.offset(1);
-                sp = sp.offset(1);
+                lsp = lsp.wrapping_offset(1);
+                sp = sp.wrapping_offset(1);
                 if qinf[1] & 0x40 != 0 {
                     let (stored, _) = magsgn.decode_mag_sample(U_q_0[1], qinf[1], 2, p);
-                    *sp.offset(0) = stored;
+                    *sp.wrapping_offset(0) = stored;
                 } else if locs_0 & 0x40 != 0 {
-                    *sp.offset(0) = 0;
+                    *sp.wrapping_offset(0) = 0;
                 }
                 if qinf[1] & 0x80 != 0 {
                     let (stored, vn) = magsgn.decode_mag_sample(U_q_0[1], qinf[1], 3, p);
-                    *sp.offset(stride as isize) = stored;
+                    *sp.wrapping_offset(stride as isize) = stored;
                     v_n_0 = vn;
-                    *lsp.offset(0) = (0x80 | (32u32).wrapping_sub(v_n_0.leading_zeros())) as u8;
+                    *lsp.wrapping_offset(0) =
+                        (0x80 | (32u32).wrapping_sub(v_n_0.leading_zeros())) as u8;
                 } else if locs_0 & 0x80 != 0 {
-                    *sp.offset(stride as isize) = 0;
+                    *sp.wrapping_offset(stride as isize) = 0;
                 }
-                sp = sp.offset(1);
+                sp = sp.wrapping_offset(1);
                 x_0 += 4;
             }
             y += 2;
             if num_passes > 1 && y & 3 == 0 {
                 if num_passes > 2 {
                     let mut cur_sig: *mut u32 = if y & 0x4 != 0 { sigma1 } else { sigma2 };
-                    let dpp: *mut u32 = decoded_data.offset(((y - 4) * stride) as isize);
+                    let dpp: *mut u32 = decoded_data.wrapping_offset(((y - 4) * stride) as isize);
                     let half: u32 = (1) << p.wrapping_sub(2);
                     let mut i_1: i32 = 0_i32;
                     while i_1 < width {
                         let mut cwd: u32 = magref.fetch_mrp();
                         let fresh15 = cur_sig;
-                        cur_sig = cur_sig.offset(1);
+                        cur_sig = cur_sig.wrapping_offset(1);
                         let sig: u32 = *fresh15;
                         let mut col_mask: u32 = 0xf;
-                        let mut dp: *mut u32 = dpp.offset(i_1 as isize);
+                        let mut dp: *mut u32 = dpp.wrapping_offset(i_1 as isize);
                         if sig != 0 {
                             let mut j: i32 = 0;
                             while j < 8 {
                                 if sig & col_mask != 0 {
                                     let mut sample_mask: u32 = 0x11111111 & col_mask;
                                     if sig & sample_mask != 0 {
-                                        assert!(*dp.offset(0) != 0);
                                         let sym: u32 = cwd & 1;
-                                        let fresh16 = &mut *dp.offset(0);
+                                        let fresh16 = &mut *dp.wrapping_offset(0);
                                         *fresh16 ^= (1u32).wrapping_sub(sym) << p.wrapping_sub(1);
-                                        let fresh17 = &mut *dp.offset(0);
+                                        let fresh17 = &mut *dp.wrapping_offset(0);
                                         *fresh17 |= half;
                                         cwd >>= 1;
                                     }
                                     sample_mask = sample_mask.wrapping_add(sample_mask);
                                     if sig & sample_mask != 0 {
-                                        assert!(*dp.offset(stride as isize) != 0);
                                         let sym_0: u32 = cwd & 1;
-                                        let fresh18 = &mut *dp.offset(stride as isize);
+                                        let fresh18 = &mut *dp.wrapping_offset(stride as isize);
                                         *fresh18 ^= (1u32).wrapping_sub(sym_0) << p.wrapping_sub(1);
-                                        let fresh19 = &mut *dp.offset(stride as isize);
+                                        let fresh19 = &mut *dp.wrapping_offset(stride as isize);
                                         *fresh19 |= half;
                                         cwd >>= 1;
                                     }
                                     sample_mask = sample_mask.wrapping_add(sample_mask);
                                     if sig & sample_mask != 0 {
-                                        assert!(*dp.offset((2 * stride) as isize) != 0);
                                         let sym_1: u32 = cwd & 1;
-                                        let fresh20 = &mut *dp.offset((2 * stride) as isize);
+                                        let fresh20 =
+                                            &mut *dp.wrapping_offset((2 * stride) as isize);
                                         *fresh20 ^= (1u32).wrapping_sub(sym_1) << p.wrapping_sub(1);
-                                        let fresh21 = &mut *dp.offset((2 * stride) as isize);
+                                        let fresh21 =
+                                            &mut *dp.wrapping_offset((2 * stride) as isize);
                                         *fresh21 |= half;
                                         cwd >>= 1;
                                     }
                                     sample_mask = sample_mask.wrapping_add(sample_mask);
                                     if sig & sample_mask != 0 {
-                                        assert!(*dp.offset((3 * stride) as isize) != 0);
                                         let sym_2: u32 = cwd & 1;
-                                        let fresh22 = &mut *dp.offset((3 * stride) as isize);
+                                        let fresh22 =
+                                            &mut *dp.wrapping_offset((3 * stride) as isize);
                                         *fresh22 ^= (1u32).wrapping_sub(sym_2) << p.wrapping_sub(1);
-                                        let fresh23 = &mut *dp.offset((3 * stride) as isize);
+                                        let fresh23 =
+                                            &mut *dp.wrapping_offset((3 * stride) as isize);
                                         *fresh23 |= half;
                                         cwd >>= 1;
                                     }
                                 }
                                 col_mask <<= 4;
                                 j += 1;
-                                dp = dp.offset(1);
+                                dp = dp.wrapping_offset(1);
                             }
                         }
                         magref.advance_mrp(sig.count_ones());
@@ -1493,24 +1550,24 @@ pub fn opj_t1_ht_decode_cblk(
                     let mut prev: u32 = 0;
                     let mut i_2: i32 = 0_i32;
                     while i_2 < width {
-                        *mbr.offset(0) = *sig_0.offset(0);
-                        let fresh24 = &mut *mbr.offset(0);
+                        *mbr.wrapping_offset(0) = *sig_0.wrapping_offset(0);
+                        let fresh24 = &mut *mbr.wrapping_offset(0);
                         *fresh24 |= prev >> 28;
-                        let fresh25 = &mut *mbr.offset(0);
-                        *fresh25 |= *sig_0.offset(0) << 4;
-                        let fresh26 = &mut *mbr.offset(0);
-                        *fresh26 |= *sig_0.offset(0) >> 4;
-                        let fresh27 = &mut *mbr.offset(0);
-                        *fresh27 |= *sig_0.offset(1) << 28;
-                        prev = *sig_0.offset(0);
-                        let t_3: u32 = *mbr.offset(0);
-                        let mut z: u32 = *mbr.offset(0);
+                        let fresh25 = &mut *mbr.wrapping_offset(0);
+                        *fresh25 |= *sig_0.wrapping_offset(0) << 4;
+                        let fresh26 = &mut *mbr.wrapping_offset(0);
+                        *fresh26 |= *sig_0.wrapping_offset(0) >> 4;
+                        let fresh27 = &mut *mbr.wrapping_offset(0);
+                        *fresh27 |= *sig_0.wrapping_offset(1) << 28;
+                        prev = *sig_0.wrapping_offset(0);
+                        let t_3: u32 = *mbr.wrapping_offset(0);
+                        let mut z: u32 = *mbr.wrapping_offset(0);
                         z |= (t_3 & 0x77777777) << 1;
                         z |= (t_3 & 0xeeeeeeee) >> 1;
-                        *mbr.offset(0) = z & !*sig_0.offset(0);
+                        *mbr.wrapping_offset(0) = z & !*sig_0.wrapping_offset(0);
                         i_2 += 8;
-                        mbr = mbr.offset(1);
-                        sig_0 = sig_0.offset(1);
+                        mbr = mbr.wrapping_offset(1);
+                        sig_0 = sig_0.wrapping_offset(1);
                     }
                 }
                 if y >= 8 {
@@ -1520,22 +1577,22 @@ pub fn opj_t1_ht_decode_cblk(
                     let mut prev_0: u32 = 0;
                     let mut i_3: i32 = 0_i32;
                     while i_3 < width {
-                        let mut t_4: u32 = *nxt_sig.offset(0);
+                        let mut t_4: u32 = *nxt_sig.wrapping_offset(0);
                         t_4 |= prev_0 >> 28;
-                        t_4 |= *nxt_sig.offset(0) << 4;
-                        t_4 |= *nxt_sig.offset(0) >> 4;
-                        t_4 |= *nxt_sig.offset(1) << 28;
-                        prev_0 = *nxt_sig.offset(0);
+                        t_4 |= *nxt_sig.wrapping_offset(0) << 4;
+                        t_4 |= *nxt_sig.wrapping_offset(0) >> 4;
+                        t_4 |= *nxt_sig.wrapping_offset(1) << 28;
+                        prev_0 = *nxt_sig.wrapping_offset(0);
                         if !stripe_causal {
-                            let fresh28 = &mut *cur_mbr.offset(0);
+                            let fresh28 = &mut *cur_mbr.wrapping_offset(0);
                             *fresh28 |= (t_4 & 0x11111111) << 3;
                         }
-                        let fresh29 = &mut *cur_mbr.offset(0);
-                        *fresh29 &= !*cur_sig_0.offset(0);
+                        let fresh29 = &mut *cur_mbr.wrapping_offset(0);
+                        *fresh29 &= !*cur_sig_0.wrapping_offset(0);
                         i_3 += 8;
-                        cur_mbr = cur_mbr.offset(1);
-                        cur_sig_0 = cur_sig_0.offset(1);
-                        nxt_sig = nxt_sig.offset(1);
+                        cur_mbr = cur_mbr.wrapping_offset(1);
+                        cur_sig_0 = cur_sig_0.wrapping_offset(1);
+                        nxt_sig = nxt_sig.wrapping_offset(1);
                     }
                     cur_sig_0 = if y & 0x4 != 0 { sigma2 } else { sigma1 };
                     cur_mbr = if y & 0x4 != 0 { mbr2 } else { mbr1 };
@@ -1552,10 +1609,10 @@ pub fn opj_t1_ht_decode_cblk(
                                 let mut cwd_0: u32 = sigprop.fetch();
                                 let mut cnt: u32 = 0;
                                 let mut dp_0: *mut u32 =
-                                    decoded_data.offset(((y - 8) * stride) as isize);
-                                dp_0 = dp_0.offset((i_3 + n) as isize);
+                                    decoded_data.wrapping_offset(((y - 8) * stride) as isize);
+                                dp_0 = dp_0.wrapping_offset((i_3 + n) as isize);
                                 let mut col_mask_0: u32 = ((0xf) << (4 * n)) as u32;
-                                let inv_sig: u32 = !*cur_sig_0.offset(0);
+                                let inv_sig: u32 = !*cur_sig_0.wrapping_offset(0);
                                 let end: i32 = if n + 4 + i_3 < width {
                                     n + 4
                                 } else {
@@ -1566,7 +1623,6 @@ pub fn opj_t1_ht_decode_cblk(
                                     if col_mask_0 & mbr_0 != 0 {
                                         let mut sample_mask_0: u32 = 0x11111111 & col_mask_0;
                                         if mbr_0 & sample_mask_0 != 0 {
-                                            assert!(*dp_0.offset(0) == 0);
                                             if cwd_0 & 1 != 0 {
                                                 new_sig |= sample_mask_0;
                                                 let t_5: u32 = ((0x32) << (j_0 * 4)) as u32;
@@ -1577,7 +1633,6 @@ pub fn opj_t1_ht_decode_cblk(
                                         }
                                         sample_mask_0 = sample_mask_0.wrapping_add(sample_mask_0);
                                         if mbr_0 & sample_mask_0 != 0 {
-                                            assert!(*dp_0.offset(stride as isize) == 0);
                                             if cwd_0 & 1 != 0 {
                                                 new_sig |= sample_mask_0;
                                                 let t_6: u32 = ((0x74) << (j_0 * 4)) as u32;
@@ -1588,7 +1643,6 @@ pub fn opj_t1_ht_decode_cblk(
                                         }
                                         sample_mask_0 = sample_mask_0.wrapping_add(sample_mask_0);
                                         if mbr_0 & sample_mask_0 != 0 {
-                                            assert!(*dp_0.offset((2 * stride) as isize) == 0);
                                             if cwd_0 & 1 != 0 {
                                                 new_sig |= sample_mask_0;
                                                 let t_7: u32 = ((0xe8) << (j_0 * 4)) as u32;
@@ -1599,7 +1653,6 @@ pub fn opj_t1_ht_decode_cblk(
                                         }
                                         sample_mask_0 = sample_mask_0.wrapping_add(sample_mask_0);
                                         if mbr_0 & sample_mask_0 != 0 {
-                                            assert!(*dp_0.offset((3 * stride) as isize) == 0);
                                             if cwd_0 & 1 != 0 {
                                                 new_sig |= sample_mask_0;
                                                 let t_8: u32 = ((0xc0) << (j_0 * 4)) as u32;
@@ -1610,21 +1663,20 @@ pub fn opj_t1_ht_decode_cblk(
                                         }
                                     }
                                     j_0 += 1;
-                                    dp_0 = dp_0.offset(1);
+                                    dp_0 = dp_0.wrapping_offset(1);
                                     col_mask_0 <<= 4;
                                 }
                                 if new_sig & (0xffff) << (4 * n) != 0 {
                                     let mut dp_1: *mut u32 =
-                                        decoded_data.offset(((y - 8) * stride) as isize);
-                                    dp_1 = dp_1.offset((i_3 + n) as isize);
+                                        decoded_data.wrapping_offset(((y - 8) * stride) as isize);
+                                    dp_1 = dp_1.wrapping_offset((i_3 + n) as isize);
                                     let mut col_mask_1: u32 = ((0xf) << (4 * n)) as u32;
                                     let mut j_1: i32 = n;
                                     while j_1 < end {
                                         if col_mask_1 & new_sig != 0 {
                                             let mut sample_mask_1: u32 = 0x11111111 & col_mask_1;
                                             if new_sig & sample_mask_1 != 0 {
-                                                assert!(*dp_1.offset(0) == 0);
-                                                let fresh30 = &mut *dp_1.offset(0);
+                                                let fresh30 = &mut *dp_1.wrapping_offset(0);
                                                 *fresh30 |= (cwd_0 & 1) << 31 | val_15;
                                                 cwd_0 >>= 1;
                                                 cnt = cnt.wrapping_add(1);
@@ -1632,8 +1684,8 @@ pub fn opj_t1_ht_decode_cblk(
                                             sample_mask_1 =
                                                 sample_mask_1.wrapping_add(sample_mask_1);
                                             if new_sig & sample_mask_1 != 0 {
-                                                assert!(*dp_1.offset(stride as isize) == 0);
-                                                let fresh31 = &mut *dp_1.offset(stride as isize);
+                                                let fresh31 =
+                                                    &mut *dp_1.wrapping_offset(stride as isize);
                                                 *fresh31 |= (cwd_0 & 1) << 31 | val_15;
                                                 cwd_0 >>= 1;
                                                 cnt = cnt.wrapping_add(1);
@@ -1641,9 +1693,8 @@ pub fn opj_t1_ht_decode_cblk(
                                             sample_mask_1 =
                                                 sample_mask_1.wrapping_add(sample_mask_1);
                                             if new_sig & sample_mask_1 != 0 {
-                                                assert!(*dp_1.offset((2 * stride) as isize) == 0);
-                                                let fresh32 =
-                                                    &mut *dp_1.offset((2 * stride) as isize);
+                                                let fresh32 = &mut *dp_1
+                                                    .wrapping_offset((2 * stride) as isize);
                                                 *fresh32 |= (cwd_0 & 1) << 31 | val_15;
                                                 cwd_0 >>= 1;
                                                 cnt = cnt.wrapping_add(1);
@@ -1651,16 +1702,15 @@ pub fn opj_t1_ht_decode_cblk(
                                             sample_mask_1 =
                                                 sample_mask_1.wrapping_add(sample_mask_1);
                                             if new_sig & sample_mask_1 != 0 {
-                                                assert!(*dp_1.offset((3 * stride) as isize) == 0);
-                                                let fresh33 =
-                                                    &mut *dp_1.offset((3 * stride) as isize);
+                                                let fresh33 = &mut *dp_1
+                                                    .wrapping_offset((3 * stride) as isize);
                                                 *fresh33 |= (cwd_0 & 1) << 31 | val_15;
                                                 cwd_0 >>= 1;
                                                 cnt = cnt.wrapping_add(1);
                                             }
                                         }
                                         j_1 += 1;
-                                        dp_1 = dp_1.offset(1);
+                                        dp_1 = dp_1.wrapping_offset(1);
                                         col_mask_1 <<= 4;
                                     }
                                 }
@@ -1668,28 +1718,28 @@ pub fn opj_t1_ht_decode_cblk(
                                 if n == 4 {
                                     let mut t_9: u32 = new_sig >> 28;
                                     t_9 = t_9 | ((t_9 & 0xe) >> 1 | (t_9 & 7) << 1);
-                                    let fresh34 = &mut *cur_mbr.offset(1);
-                                    *fresh34 |= t_9 & !*cur_sig_0.offset(1);
+                                    let fresh34 = &mut *cur_mbr.wrapping_offset(1);
+                                    *fresh34 |= t_9 & !*cur_sig_0.wrapping_offset(1);
                                 }
                                 n += 4;
                             }
                         }
-                        new_sig |= *cur_sig_0.offset(0);
+                        new_sig |= *cur_sig_0.wrapping_offset(0);
                         let ux: u32 = (new_sig & 0x88888888) >> 3;
                         let tx: u32 = ux | ux << 4 | ux >> 4;
                         if i_3 > 0 {
-                            let fresh35 = &mut *nxt_mbr.offset(-1_isize);
-                            *fresh35 |= ux << 28 & !*nxt_sig.offset(-1_isize);
+                            let fresh35 = &mut *nxt_mbr.wrapping_offset(-1_isize);
+                            *fresh35 |= ux << 28 & !*nxt_sig.wrapping_offset(-1_isize);
                         }
-                        let fresh36 = &mut *nxt_mbr.offset(0);
-                        *fresh36 |= tx & !*nxt_sig.offset(0);
-                        let fresh37 = &mut *nxt_mbr.offset(1);
-                        *fresh37 |= ux >> 28 & !*nxt_sig.offset(1);
+                        let fresh36 = &mut *nxt_mbr.wrapping_offset(0);
+                        *fresh36 |= tx & !*nxt_sig.wrapping_offset(0);
+                        let fresh37 = &mut *nxt_mbr.wrapping_offset(1);
+                        *fresh37 |= ux >> 28 & !*nxt_sig.wrapping_offset(1);
                         i_3 += 8;
-                        cur_sig_0 = cur_sig_0.offset(1);
-                        cur_mbr = cur_mbr.offset(1);
-                        nxt_sig = nxt_sig.offset(1);
-                        nxt_mbr = nxt_mbr.offset(1);
+                        cur_sig_0 = cur_sig_0.wrapping_offset(1);
+                        cur_mbr = cur_mbr.wrapping_offset(1);
+                        nxt_sig = nxt_sig.wrapping_offset(1);
+                        nxt_mbr = nxt_mbr.wrapping_offset(1);
                     }
                     cur_sig_0 = if y & 0x4 != 0 { sigma2 } else { sigma1 };
                     ptr::write_bytes(
@@ -1703,64 +1753,61 @@ pub fn opj_t1_ht_decode_cblk(
         if num_passes > 1 {
             if num_passes > 2 && (height & 3 == 1 || height & 3 == 2) {
                 let mut cur_sig_1: *mut u32 = if height & 0x4 != 0 { sigma2 } else { sigma1 };
-                let dpp_0: *mut u32 = decoded_data.offset(((height & 0xfffffc) * stride) as isize);
+                let dpp_0: *mut u32 =
+                    decoded_data.wrapping_offset(((height & 0xfffffc) * stride) as isize);
                 let half_0: u32 = (1) << p.wrapping_sub(2);
                 let mut i_4: i32 = 0_i32;
                 while i_4 < width {
                     let mut cwd_1: u32 = magref.fetch_mrp();
                     let fresh38 = cur_sig_1;
-                    cur_sig_1 = cur_sig_1.offset(1);
+                    cur_sig_1 = cur_sig_1.wrapping_offset(1);
                     let sig_1: u32 = *fresh38;
                     let mut col_mask_2: u32 = 0xf;
-                    let mut dp_2: *mut u32 = dpp_0.offset(i_4 as isize);
+                    let mut dp_2: *mut u32 = dpp_0.wrapping_offset(i_4 as isize);
                     if sig_1 != 0 {
                         let mut j_2: i32 = 0;
                         while j_2 < 8 {
                             if sig_1 & col_mask_2 != 0 {
                                 let mut sample_mask_2: u32 = 0x11111111 & col_mask_2;
                                 if sig_1 & sample_mask_2 != 0 {
-                                    assert!(*dp_2.offset(0) != 0);
                                     let sym_3: u32 = cwd_1 & 1;
-                                    let fresh39 = &mut *dp_2.offset(0);
+                                    let fresh39 = &mut *dp_2.wrapping_offset(0);
                                     *fresh39 ^= (1u32).wrapping_sub(sym_3) << p.wrapping_sub(1);
-                                    let fresh40 = &mut *dp_2.offset(0);
+                                    let fresh40 = &mut *dp_2.wrapping_offset(0);
                                     *fresh40 |= half_0;
                                     cwd_1 >>= 1;
                                 }
                                 sample_mask_2 = sample_mask_2.wrapping_add(sample_mask_2);
                                 if sig_1 & sample_mask_2 != 0 {
-                                    assert!(*dp_2.offset(stride as isize) != 0);
                                     let sym_4: u32 = cwd_1 & 1;
-                                    let fresh41 = &mut *dp_2.offset(stride as isize);
+                                    let fresh41 = &mut *dp_2.wrapping_offset(stride as isize);
                                     *fresh41 ^= (1u32).wrapping_sub(sym_4) << p.wrapping_sub(1);
-                                    let fresh42 = &mut *dp_2.offset(stride as isize);
+                                    let fresh42 = &mut *dp_2.wrapping_offset(stride as isize);
                                     *fresh42 |= half_0;
                                     cwd_1 >>= 1;
                                 }
                                 sample_mask_2 = sample_mask_2.wrapping_add(sample_mask_2);
                                 if sig_1 & sample_mask_2 != 0 {
-                                    assert!(*dp_2.offset((2 * stride) as isize) != 0);
                                     let sym_5: u32 = cwd_1 & 1;
-                                    let fresh43 = &mut *dp_2.offset((2 * stride) as isize);
+                                    let fresh43 = &mut *dp_2.wrapping_offset((2 * stride) as isize);
                                     *fresh43 ^= (1u32).wrapping_sub(sym_5) << p.wrapping_sub(1);
-                                    let fresh44 = &mut *dp_2.offset((2 * stride) as isize);
+                                    let fresh44 = &mut *dp_2.wrapping_offset((2 * stride) as isize);
                                     *fresh44 |= half_0;
                                     cwd_1 >>= 1;
                                 }
                                 sample_mask_2 = sample_mask_2.wrapping_add(sample_mask_2);
                                 if sig_1 & sample_mask_2 != 0 {
-                                    assert!(*dp_2.offset((3 * stride) as isize) != 0);
                                     let sym_6: u32 = cwd_1 & 1;
-                                    let fresh45 = &mut *dp_2.offset((3 * stride) as isize);
+                                    let fresh45 = &mut *dp_2.wrapping_offset((3 * stride) as isize);
                                     *fresh45 ^= (1u32).wrapping_sub(sym_6) << p.wrapping_sub(1);
-                                    let fresh46 = &mut *dp_2.offset((3 * stride) as isize);
+                                    let fresh46 = &mut *dp_2.wrapping_offset((3 * stride) as isize);
                                     *fresh46 |= half_0;
                                     cwd_1 >>= 1;
                                 }
                             }
                             col_mask_2 <<= 4;
                             j_2 += 1;
-                            dp_2 = dp_2.offset(1);
+                            dp_2 = dp_2.wrapping_offset(1);
                         }
                     }
                     magref.advance_mrp(sig_1.count_ones());
@@ -1773,24 +1820,24 @@ pub fn opj_t1_ht_decode_cblk(
                 let mut prev_1: u32 = 0;
                 let mut i_5: i32 = 0_i32;
                 while i_5 < width {
-                    *mbr_1.offset(0) = *sig_2.offset(0);
-                    let fresh47 = &mut *mbr_1.offset(0);
+                    *mbr_1.wrapping_offset(0) = *sig_2.wrapping_offset(0);
+                    let fresh47 = &mut *mbr_1.wrapping_offset(0);
                     *fresh47 |= prev_1 >> 28;
-                    let fresh48 = &mut *mbr_1.offset(0);
-                    *fresh48 |= *sig_2.offset(0) << 4;
-                    let fresh49 = &mut *mbr_1.offset(0);
-                    *fresh49 |= *sig_2.offset(0) >> 4;
-                    let fresh50 = &mut *mbr_1.offset(0);
-                    *fresh50 |= *sig_2.offset(1) << 28;
-                    prev_1 = *sig_2.offset(0);
-                    let t_10: u32 = *mbr_1.offset(0);
-                    let mut z_0: u32 = *mbr_1.offset(0);
+                    let fresh48 = &mut *mbr_1.wrapping_offset(0);
+                    *fresh48 |= *sig_2.wrapping_offset(0) << 4;
+                    let fresh49 = &mut *mbr_1.wrapping_offset(0);
+                    *fresh49 |= *sig_2.wrapping_offset(0) >> 4;
+                    let fresh50 = &mut *mbr_1.wrapping_offset(0);
+                    *fresh50 |= *sig_2.wrapping_offset(1) << 28;
+                    prev_1 = *sig_2.wrapping_offset(0);
+                    let t_10: u32 = *mbr_1.wrapping_offset(0);
+                    let mut z_0: u32 = *mbr_1.wrapping_offset(0);
                     z_0 |= (t_10 & 0x77777777) << 1;
                     z_0 |= (t_10 & 0xeeeeeeee) >> 1;
-                    *mbr_1.offset(0) = z_0 & !*sig_2.offset(0);
+                    *mbr_1.wrapping_offset(0) = z_0 & !*sig_2.wrapping_offset(0);
                     i_5 += 8;
-                    mbr_1 = mbr_1.offset(1);
-                    sig_2 = sig_2.offset(1);
+                    mbr_1 = mbr_1.wrapping_offset(1);
+                    sig_2 = sig_2.wrapping_offset(1);
                 }
             }
             let mut st: i32 = height;
@@ -1816,22 +1863,22 @@ pub fn opj_t1_ht_decode_cblk(
                     let mut nxt_sig_0: *mut u32 = if y_0 & 0x4 != 0 { sigma1 } else { sigma2 };
                     let mut i_7: i32 = 0_i32;
                     while i_7 < width {
-                        let mut t_11: u32 = *nxt_sig_0.offset(0);
+                        let mut t_11: u32 = *nxt_sig_0.wrapping_offset(0);
                         t_11 |= prev_2 >> 28;
-                        t_11 |= *nxt_sig_0.offset(0) << 4;
-                        t_11 |= *nxt_sig_0.offset(0) >> 4;
-                        t_11 |= *nxt_sig_0.offset(1) << 28;
-                        prev_2 = *nxt_sig_0.offset(0);
+                        t_11 |= *nxt_sig_0.wrapping_offset(0) << 4;
+                        t_11 |= *nxt_sig_0.wrapping_offset(0) >> 4;
+                        t_11 |= *nxt_sig_0.wrapping_offset(1) << 28;
+                        prev_2 = *nxt_sig_0.wrapping_offset(0);
                         if !stripe_causal {
-                            let fresh51 = &mut *cur_mbr_0.offset(0);
+                            let fresh51 = &mut *cur_mbr_0.wrapping_offset(0);
                             *fresh51 |= (t_11 & 0x11111111) << 3;
                         }
-                        let fresh52 = &mut *cur_mbr_0.offset(0);
-                        *fresh52 &= !*cur_sig_2.offset(0);
+                        let fresh52 = &mut *cur_mbr_0.wrapping_offset(0);
+                        *fresh52 &= !*cur_sig_2.wrapping_offset(0);
                         i_7 += 8;
-                        cur_mbr_0 = cur_mbr_0.offset(1);
-                        cur_sig_2 = cur_sig_2.offset(1);
-                        nxt_sig_0 = nxt_sig_0.offset(1);
+                        cur_mbr_0 = cur_mbr_0.wrapping_offset(1);
+                        cur_sig_2 = cur_sig_2.wrapping_offset(1);
+                        nxt_sig_0 = nxt_sig_0.wrapping_offset(1);
                     }
                 }
                 let mut cur_sig_2: *mut u32 = if y_0 & 0x4 != 0 { sigma2 } else { sigma1 };
@@ -1848,10 +1895,11 @@ pub fn opj_t1_ht_decode_cblk(
                         while n_0 < 8 {
                             let mut cwd_2: u32 = sigprop.fetch();
                             let mut cnt_0: u32 = 0;
-                            let mut dp_3: *mut u32 = decoded_data.offset((y_0 * stride) as isize);
-                            dp_3 = dp_3.offset((i_6 + n_0) as isize);
+                            let mut dp_3: *mut u32 =
+                                decoded_data.wrapping_offset((y_0 * stride) as isize);
+                            dp_3 = dp_3.wrapping_offset((i_6 + n_0) as isize);
                             let mut col_mask_3: u32 = ((0xf) << (4 * n_0)) as u32;
-                            let inv_sig_0: u32 = !*cur_sig_2.offset(0) & pattern;
+                            let inv_sig_0: u32 = !*cur_sig_2.wrapping_offset(0) & pattern;
                             let end_0: i32 = if n_0 + 4 + i_6 < width {
                                 n_0 + 4
                             } else {
@@ -1862,7 +1910,6 @@ pub fn opj_t1_ht_decode_cblk(
                                 if col_mask_3 & mbr_2 != 0 {
                                     let mut sample_mask_3: u32 = 0x11111111 & col_mask_3;
                                     if mbr_2 & sample_mask_3 != 0 {
-                                        assert!(*dp_3.offset(0) == 0);
                                         if cwd_2 & 1 != 0 {
                                             new_sig_0 |= sample_mask_3;
                                             let t_12: u32 = ((0x32) << (j_3 * 4)) as u32;
@@ -1873,7 +1920,6 @@ pub fn opj_t1_ht_decode_cblk(
                                     }
                                     sample_mask_3 = sample_mask_3.wrapping_add(sample_mask_3);
                                     if mbr_2 & sample_mask_3 != 0 {
-                                        assert!(*dp_3.offset(stride as isize) == 0);
                                         if cwd_2 & 1 != 0 {
                                             new_sig_0 |= sample_mask_3;
                                             let t_13: u32 = ((0x74) << (j_3 * 4)) as u32;
@@ -1884,7 +1930,6 @@ pub fn opj_t1_ht_decode_cblk(
                                     }
                                     sample_mask_3 = sample_mask_3.wrapping_add(sample_mask_3);
                                     if mbr_2 & sample_mask_3 != 0 {
-                                        assert!(*dp_3.offset((2 * stride) as isize) == 0);
                                         if cwd_2 & 1 != 0 {
                                             new_sig_0 |= sample_mask_3;
                                             let t_14: u32 = ((0xe8) << (j_3 * 4)) as u32;
@@ -1895,7 +1940,6 @@ pub fn opj_t1_ht_decode_cblk(
                                     }
                                     sample_mask_3 = sample_mask_3.wrapping_add(sample_mask_3);
                                     if mbr_2 & sample_mask_3 != 0 {
-                                        assert!(*dp_3.offset((3 * stride) as isize) == 0);
                                         if cwd_2 & 1 != 0 {
                                             new_sig_0 |= sample_mask_3;
                                             let t_15: u32 = ((0xc0) << (j_3 * 4)) as u32;
@@ -1906,52 +1950,51 @@ pub fn opj_t1_ht_decode_cblk(
                                     }
                                 }
                                 j_3 += 1;
-                                dp_3 = dp_3.offset(1);
+                                dp_3 = dp_3.wrapping_offset(1);
                                 col_mask_3 <<= 4;
                             }
                             if new_sig_0 & (0xffff) << (4 * n_0) != 0 {
                                 let mut dp_4: *mut u32 =
-                                    decoded_data.offset((y_0 * stride) as isize);
-                                dp_4 = dp_4.offset((i_6 + n_0) as isize);
+                                    decoded_data.wrapping_offset((y_0 * stride) as isize);
+                                dp_4 = dp_4.wrapping_offset((i_6 + n_0) as isize);
                                 let mut col_mask_4: u32 = ((0xf) << (4 * n_0)) as u32;
                                 let mut j_4: i32 = n_0;
                                 while j_4 < end_0 {
                                     if col_mask_4 & new_sig_0 != 0 {
                                         let mut sample_mask_4: u32 = 0x11111111 & col_mask_4;
                                         if new_sig_0 & sample_mask_4 != 0 {
-                                            assert!(*dp_4.offset(0) == 0);
-                                            let fresh53 = &mut *dp_4.offset(0);
+                                            let fresh53 = &mut *dp_4.wrapping_offset(0);
                                             *fresh53 |= (cwd_2 & 1) << 31 | val_16;
                                             cwd_2 >>= 1;
                                             cnt_0 = cnt_0.wrapping_add(1);
                                         }
                                         sample_mask_4 = sample_mask_4.wrapping_add(sample_mask_4);
                                         if new_sig_0 & sample_mask_4 != 0 {
-                                            assert!(*dp_4.offset(stride as isize) == 0);
-                                            let fresh54 = &mut *dp_4.offset(stride as isize);
+                                            let fresh54 =
+                                                &mut *dp_4.wrapping_offset(stride as isize);
                                             *fresh54 |= (cwd_2 & 1) << 31 | val_16;
                                             cwd_2 >>= 1;
                                             cnt_0 = cnt_0.wrapping_add(1);
                                         }
                                         sample_mask_4 = sample_mask_4.wrapping_add(sample_mask_4);
                                         if new_sig_0 & sample_mask_4 != 0 {
-                                            assert!(*dp_4.offset((2 * stride) as isize) == 0);
-                                            let fresh55 = &mut *dp_4.offset((2 * stride) as isize);
+                                            let fresh55 =
+                                                &mut *dp_4.wrapping_offset((2 * stride) as isize);
                                             *fresh55 |= (cwd_2 & 1) << 31 | val_16;
                                             cwd_2 >>= 1;
                                             cnt_0 = cnt_0.wrapping_add(1);
                                         }
                                         sample_mask_4 = sample_mask_4.wrapping_add(sample_mask_4);
                                         if new_sig_0 & sample_mask_4 != 0 {
-                                            assert!(*dp_4.offset((3 * stride) as isize) == 0);
-                                            let fresh56 = &mut *dp_4.offset((3 * stride) as isize);
+                                            let fresh56 =
+                                                &mut *dp_4.wrapping_offset((3 * stride) as isize);
                                             *fresh56 |= (cwd_2 & 1) << 31 | val_16;
                                             cwd_2 >>= 1;
                                             cnt_0 = cnt_0.wrapping_add(1);
                                         }
                                     }
                                     j_4 += 1;
-                                    dp_4 = dp_4.offset(1);
+                                    dp_4 = dp_4.wrapping_offset(1);
                                     col_mask_4 <<= 4;
                                 }
                             }
@@ -1959,35 +2002,36 @@ pub fn opj_t1_ht_decode_cblk(
                             if n_0 == 4 {
                                 let mut t_16: u32 = new_sig_0 >> 28;
                                 t_16 = t_16 | ((t_16 & 0xe) >> 1 | (t_16 & 7) << 1);
-                                let fresh57 = &mut *cur_mbr_0.offset(1);
-                                *fresh57 |= t_16 & !*cur_sig_2.offset(1);
+                                let fresh57 = &mut *cur_mbr_0.wrapping_offset(1);
+                                *fresh57 |= t_16 & !*cur_sig_2.wrapping_offset(1);
                             }
                             n_0 += 4;
                         }
                     }
-                    new_sig_0 |= *cur_sig_2.offset(0);
+                    new_sig_0 |= *cur_sig_2.wrapping_offset(0);
                     let ux_0: u32 = (new_sig_0 & 0x88888888) >> 3;
                     let tx_0: u32 = ux_0 | ux_0 << 4 | ux_0 >> 4;
                     if i_6 > 0 {
-                        let fresh58 = &mut *nxt_mbr_0.offset(-1_isize);
-                        *fresh58 |= ux_0 << 28 & !*nxt_sig_0.offset(-1_isize);
+                        let fresh58 = &mut *nxt_mbr_0.wrapping_offset(-1_isize);
+                        *fresh58 |= ux_0 << 28 & !*nxt_sig_0.wrapping_offset(-1_isize);
                     }
-                    let fresh59 = &mut *nxt_mbr_0.offset(0);
-                    *fresh59 |= tx_0 & !*nxt_sig_0.offset(0);
-                    let fresh60 = &mut *nxt_mbr_0.offset(1);
-                    *fresh60 |= ux_0 >> 28 & !*nxt_sig_0.offset(1);
+                    let fresh59 = &mut *nxt_mbr_0.wrapping_offset(0);
+                    *fresh59 |= tx_0 & !*nxt_sig_0.wrapping_offset(0);
+                    let fresh60 = &mut *nxt_mbr_0.wrapping_offset(1);
+                    *fresh60 |= ux_0 >> 28 & !*nxt_sig_0.wrapping_offset(1);
                     i_6 += 8;
-                    cur_sig_2 = cur_sig_2.offset(1);
-                    cur_mbr_0 = cur_mbr_0.offset(1);
-                    nxt_sig_0 = nxt_sig_0.offset(1);
-                    nxt_mbr_0 = nxt_mbr_0.offset(1);
+                    cur_sig_2 = cur_sig_2.wrapping_offset(1);
+                    cur_mbr_0 = cur_mbr_0.wrapping_offset(1);
+                    nxt_sig_0 = nxt_sig_0.wrapping_offset(1);
+                    nxt_mbr_0 = nxt_mbr_0.wrapping_offset(1);
                 }
                 y_0 += 4;
             }
         }
         let mut y_1: i32 = 0_i32;
         while y_1 < height {
-            let mut sp_0: *mut i32 = (decoded_data as *mut i32).offset((y_1 * stride) as isize);
+            let mut sp_0: *mut i32 =
+                (decoded_data as *mut i32).wrapping_offset((y_1 * stride) as isize);
             let mut x_1: i32 = 0_i32;
             while x_1 < width {
                 let val_17: i32 = *sp_0 & 0x7fffffff;
@@ -1997,7 +2041,7 @@ pub fn opj_t1_ht_decode_cblk(
                     val_17
                 };
                 x_1 += 1;
-                sp_0 = sp_0.offset(1);
+                sp_0 = sp_0.wrapping_offset(1);
             }
             y_1 += 1;
         }
@@ -2095,5 +2139,202 @@ mod tests {
         // Mode 0 signals both u values are 1 and consumes no bits.
         assert_eq!(decode_init_uvlc(0xffff_ffff, 0), (0, [1, 1]));
         assert_eq!(decode_noninit_uvlc(0xffff_ffff, 0), (0, [1, 1]));
+    }
+}
+
+/// Robustness tests: feed random / malformed code-block data and headers
+/// through the HT block decoder; it must never panic (debug overflow checks
+/// included) and never touch memory outside its buffers.
+#[cfg(test)]
+mod robustness_tests {
+    use super::*;
+    use crate::event::NoopEventReporter;
+
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u32 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (self.0 >> 33) as u32
+        }
+        fn below(&mut self, n: u32) -> u32 {
+            self.next() % n
+        }
+    }
+
+    /// Builds a code-block over `data` with the given segment table and runs
+    /// the HT decoder on it.
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        t1: &mut t1::T1,
+        w: i32,
+        h: i32,
+        data: &mut [u8],
+        chunk_lens: &[u32],
+        segs: &[(u32, u32)],
+        mb: u32,
+        numbps: u32,
+        cblksty: u32,
+    ) -> bool {
+        let mut cblk = tcd::opj_tcd_cblk_dec {
+            x0: 0,
+            y0: 0,
+            x1: w,
+            y1: h,
+            mb,
+            numbps,
+            ..Default::default()
+        };
+        // One base pointer for all chunks (re-borrowing `data` per chunk would
+        // invalidate the earlier chunk pointers).
+        let base = data.as_mut_ptr();
+        let mut off = 0usize;
+        for &len in chunk_lens {
+            assert!(off + len as usize <= data.len());
+            cblk.chunks_storage.push(tcd::opj_tcd_seg_data_chunk {
+                data: base.wrapping_add(off),
+                len,
+            });
+            off += len as usize;
+        }
+        assert!(off <= data.len());
+        cblk.numchunks = chunk_lens.len() as u32;
+        cblk.numchunksalloc = cblk.numchunks;
+        for &(len, passes) in segs {
+            cblk.segs_storage.push(tcd::opj_tcd_seg {
+                len,
+                numpasses: passes,
+                real_num_passes: passes,
+                ..Default::default()
+            });
+        }
+        cblk.numsegs = segs.len() as u32;
+        cblk.real_num_segs = cblk.numsegs;
+        let mut rep = NoopEventReporter;
+        let rep = NonNull::from(&mut rep as &mut dyn event::EventReporter);
+        opj_t1_ht_decode_cblk(t1, &mut cblk, 0, 0, cblksty, rep, None, false)
+    }
+
+    #[test]
+    fn random_codeblocks_do_not_panic() {
+        // Keep the run short under Miri (`cargo miri test`).
+        let (iters, max_len) = if cfg!(miri) {
+            (24u32, 96u32)
+        } else {
+            (3000, 2048)
+        };
+        let dims: [(i32, i32); 9] = [
+            (64, 64),
+            (32, 32),
+            (1, 1),
+            (1, 7),
+            (7, 1),
+            (1024, 4),
+            (4, 1024),
+            (13, 11),
+            (16, 256),
+        ];
+        let mut rng = Rng(0x1234_5678_9abc_def0);
+        let mut t1 = t1::T1::create(false);
+        for iter in 0..iters {
+            let (w, h) = dims[(iter as usize) % dims.len()];
+            let (w, h) = if cfg!(miri) {
+                (w.min(16), h.min(16))
+            } else {
+                (w, h)
+            };
+            let total = rng.below(max_len) + 1;
+            let mut data: Vec<u8> = (0..total).map(|_| rng.next() as u8).collect();
+            // Bias the tail (Scup bytes) towards plausible values sometimes.
+            if total >= 2 && rng.below(2) == 0 {
+                let scup = 2 + rng.below(total.min(4079) - 1);
+                let l = total as usize;
+                data[l - 1] = (scup >> 4) as u8;
+                data[l - 2] = (data[l - 2] & 0xf0) | (scup & 0xf) as u8;
+            }
+            let nchunks = 1 + rng.below(3);
+            let mut chunk_lens = Vec::new();
+            let mut rest = total;
+            for i in 0..nchunks {
+                let l = if i + 1 == nchunks {
+                    rest
+                } else {
+                    rng.below(rest + 1)
+                };
+                chunk_lens.push(l);
+                rest -= l;
+            }
+            let l1 = if rng.below(4) == 0 {
+                rng.next()
+            } else {
+                rng.below(total + 1)
+            };
+            let l2 = if rng.below(4) == 0 {
+                rng.next()
+            } else {
+                rng.below(total + 1)
+            };
+            let nsegs = rng.below(3) as usize;
+            let segs = [(l1, 1 + rng.below(3)), (l2, rng.below(4))];
+            let mb = rng.below(33);
+            let numbps = match rng.below(4) {
+                0 => rng.next(),
+                _ => rng.below(mb + 2),
+            };
+            let cblksty = if rng.below(2) == 0 {
+                J2K_CCP_CBLKSTY_VSC
+            } else {
+                0
+            };
+            t1.mustuse_cblkdatabuffer = rng.below(2) == 0;
+            let _ = run(
+                &mut t1,
+                w,
+                h,
+                &mut data,
+                &chunk_lens,
+                &segs[..nsegs],
+                mb,
+                numbps,
+                cblksty,
+            );
+        }
+    }
+
+    #[test]
+    fn bad_geometry_is_rejected() {
+        let mut t1 = t1::T1::create(false);
+        let mut data = vec![0u8; 16];
+        // Too large / negative extents must fail cleanly, not assert.
+        for (w, h) in [(2048, 2), (2, 2048), (128, 64), (-4, 4), (4, -4)] {
+            assert!(!run(&mut t1, w, h, &mut data, &[16], &[(16, 1)], 5, 5, 0));
+        }
+        // Zero-sized block decodes to nothing.
+        assert!(run(&mut t1, 4, 0, &mut data, &[16], &[(16, 1)], 5, 5, 0));
+        // No chunks: zero block, also when the data buffer is mandatory.
+        t1.mustuse_cblkdatabuffer = true;
+        assert!(run(&mut t1, 4, 4, &mut data, &[], &[], 5, 5, 0));
+    }
+
+    #[test]
+    fn overflowing_segment_lengths_are_rejected() {
+        let mut t1 = t1::T1::create(false);
+        let mut data = vec![0x55u8; 64];
+        data[62] = 0x02;
+        data[63] = 0x01;
+        // lengths1 + lengths2 wraps around u32.
+        assert!(!run(
+            &mut t1,
+            8,
+            8,
+            &mut data,
+            &[64],
+            &[(16, 1), (u32::MAX - 8, 2)],
+            10,
+            8,
+            0
+        ));
     }
 }
