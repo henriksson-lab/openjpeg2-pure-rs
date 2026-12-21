@@ -5,7 +5,7 @@
 use super::{dwt, t1};
 use std::collections::VecDeque;
 use std::ptr::NonNull;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
 // Translation scaffold for OpenJPEG core module `thread`.
@@ -23,10 +23,25 @@ pub type MutexHandle = Option<NonNull<RustMutex>>;
 /// This encapsulates the single `NonNull::as_ref` dereference of the handle, so
 /// callers need no `unsafe`.
 pub fn lock_manager(handle: MutexHandle) -> Option<std::sync::MutexGuard<'static, ()>> {
-    // Safety: a `Some` handle is always built via `NonNull::from(&mutex)` from a
-    // live `RustMutex` created higher on the stack that outlives the returned
-    // guard (the guard is dropped within the caller's emit scope).
-    handle.map(|mutex| unsafe { mutex.as_ref() }.lock().unwrap())
+    // SAFETY: a `Some` handle is always built via `NonNull::from(&mutex)` from a
+    // live `RustMutex` created higher on the stack (tcd t1_decode / t1 encode)
+    // that outlives every job using it: the owner waits for pool completion
+    // (also on unwind, see `tcd::opj_tcd::t1_decode`) before the mutex is
+    // dropped. The `'static` guard lifetime is a lie the caller must not rely
+    // on: the guard has to be dropped within the job's emit scope.
+    handle.map(|mutex| lock_ignore_poison(unsafe { mutex.as_ref() }))
+}
+
+/// Locks `mutex`, recovering the guard if a previous holder panicked. The pool
+/// state stays consistent across a panic (all updates are single assignments),
+/// so poisoning must not cascade into panics on every later lock.
+fn lock_ignore_poison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `Condvar::wait` that tolerates a poisoned mutex (see `lock_ignore_poison`).
+fn wait_ignore_poison<'a, T>(cv: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+    cv.wait(guard).unwrap_or_else(|e| e.into_inner())
 }
 
 /// Thread-local codec workspace reused by worker jobs.
@@ -38,6 +53,7 @@ pub struct RustTls {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ThreadError {
     InvalidTlsKey,
+    InvalidThreadCount,
     NullThreadPool,
     ThreadSpawnFailed,
     WorkerStartupFailed,
@@ -49,9 +65,11 @@ struct WorkerThreadJob {
     payload: ThreadJobPayload,
 }
 
-// Worker payloads contain transitional raw pointers into tile buffers owned by
-// the caller. The translated callers submit disjoint code-block/transform jobs
-// and wait for pool completion before those buffers can be dropped.
+// SAFETY: worker payloads contain transitional raw pointers into tile buffers
+// owned by the caller. The translated callers (t1/dwt) submit jobs touching
+// disjoint code-block/transform regions and call
+// `opj_thread_pool_wait_completion` before those buffers can be dropped or
+// accessed again by the submitting thread.
 unsafe impl Send for WorkerThreadJob {}
 
 /// Work item payload executed by the OpenJPEG worker pool.
@@ -64,6 +82,9 @@ pub enum ThreadJobPayload {
     DwtDecodeV(Box<dwt::DwtDecodeVJob>),
     Dwt97DecodeH(Box<dwt::Dwt97DecodeHJob>),
     Dwt97DecodeV(Box<dwt::Dwt97DecodeVJob>),
+    /// Test-only payload: a counter bumped (or a panic triggered) by the job.
+    #[cfg(test)]
+    Test(std::sync::Arc<std::sync::atomic::AtomicUsize>, bool),
 }
 
 /// Worker-pool lifecycle state.
@@ -81,6 +102,10 @@ struct PoolState {
     pending_jobs_count: i32,
     waiting_worker_thread_count: usize,
     signaling_threshold: i32,
+    /// Set when a job panicked on a worker thread. The panic is caught so the
+    /// worker keeps serving the queue and `pending_jobs_count` stays accurate
+    /// (otherwise `wait_completion` would block forever).
+    job_panicked: bool,
 }
 
 /// Shared synchronization state for the worker pool.
@@ -115,8 +140,10 @@ impl Drop for RustThreadPool {
 
         opj_thread_pool_wait_completion(Some(self), 0);
 
-        let shared = self.shared.as_ref().unwrap();
-        let mut state = shared.mutex.lock().unwrap();
+        let Some(shared) = self.shared.as_ref() else {
+            return;
+        };
+        let mut state = lock_ignore_poison(&shared.mutex);
         state.state = WorkerThreadState::Stop;
         shared.job_available.notify_all();
         shared.job_progress.notify_all();
@@ -186,8 +213,20 @@ fn opj_worker_thread_function(shared: Arc<PoolShared>, worker_threads_count: usi
         ) else {
             break;
         };
-        unsafe {
-            (job.job_fn)(job.payload, &mut tls);
+        let WorkerThreadJob { job_fn, payload } = job;
+        // Catch panics so a single faulty job cannot kill the worker and leave
+        // `pending_jobs_count` permanently non-zero (deadlocking the producer).
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: the submitter built `payload` for `job_fn` and keeps the
+            // memory it references alive until pool completion (see the Send
+            // impl on `WorkerThreadJob`).
+            unsafe { job_fn(payload, &mut tls) }
+        }));
+        if result.is_err() {
+            lock_ignore_poison(&shared.mutex).job_panicked = true;
+            // The panicking job may have left the thread-local workspace in an
+            // inconsistent state; start over with a fresh one.
+            tls = opj_tls_new(());
         }
         job_finished = true;
     }
@@ -203,7 +242,9 @@ pub fn opj_thread_pool_setup(
     tp_ref: &mut RustThreadPool,
     num_threads: usize,
 ) -> Result<(), ThreadError> {
-    assert!(num_threads > 0);
+    if num_threads == 0 || tp_ref.shared.is_some() {
+        return Err(ThreadError::InvalidThreadCount);
+    }
 
     tp_ref.shared = Some(Arc::new(PoolShared {
         mutex: Mutex::new(PoolState {
@@ -212,13 +253,18 @@ pub fn opj_thread_pool_setup(
             pending_jobs_count: 0,
             waiting_worker_thread_count: 0,
             signaling_threshold: 0,
+            job_panicked: false,
         }),
         job_available: Condvar::new(),
         job_progress: Condvar::new(),
     }));
 
+    let shared_arc = match tp_ref.shared.as_ref() {
+        Some(shared) => Arc::clone(shared),
+        None => return Err(ThreadError::NullThreadPool),
+    };
     for i in 0..num_threads {
-        let shared = Arc::clone(tp_ref.shared.as_ref().unwrap());
+        let shared = Arc::clone(&shared_arc);
         let handle = std::thread::Builder::new()
             .spawn(move || opj_worker_thread_function(shared, num_threads))
             .map_err(|_| {
@@ -229,10 +275,10 @@ pub fn opj_thread_pool_setup(
     }
     tp_ref.worker_threads_count = num_threads;
 
-    let shared = tp_ref.shared.as_ref().unwrap();
-    let mut state = shared.mutex.lock().unwrap();
+    let shared = &shared_arc;
+    let mut state = lock_ignore_poison(&shared.mutex);
     while state.waiting_worker_thread_count < tp_ref.worker_threads_count {
-        state = shared.job_progress.wait(state).unwrap();
+        state = wait_ignore_poison(&shared.job_progress, state);
         if state.state == WorkerThreadState::Error {
             return Err(ThreadError::WorkerStartupFailed);
         }
@@ -253,7 +299,7 @@ fn opj_thread_pool_get_next_job(
     let mut signal_job_finished = signal_job_finished;
 
     loop {
-        let mut state = shared.mutex.lock().unwrap();
+        let mut state = lock_ignore_poison(&shared.mutex);
 
         if signal_job_finished {
             signal_job_finished = false;
@@ -274,14 +320,14 @@ fn opj_thread_pool_get_next_job(
         if !*marked_as_waiting {
             *marked_as_waiting = true;
             state.waiting_worker_thread_count += 1;
-            assert!(state.waiting_worker_thread_count <= worker_threads_count);
+            debug_assert!(state.waiting_worker_thread_count <= worker_threads_count);
         }
 
         // Announce the increased idle-worker count to `setup`.
         shared.job_progress.notify_all();
 
         while state.state != WorkerThreadState::Stop && state.job_queue.is_empty() {
-            state = shared.job_available.wait(state).unwrap();
+            state = wait_ignore_poison(&shared.job_available, state);
         }
 
         if *marked_as_waiting {
@@ -299,21 +345,22 @@ pub fn opj_thread_pool_submit_job(
 ) -> Result<(), ThreadError> {
     let tp = tp.ok_or(ThreadError::NullThreadPool)?;
 
-    if tp.shared.is_none() {
+    let Some(shared) = tp.shared.as_ref() else {
         unsafe {
             // Safety: direct execution preserves the submitted job callback contract;
             // callers construct typed payloads for the matching translated T1/DWT job.
             job_fn(payload, &mut tp.tls);
         }
         return Ok(());
-    }
+    };
+    let mut state = lock_ignore_poison(&shared.mutex);
 
-    let shared = tp.shared.as_ref().unwrap();
-    let mut state = shared.mutex.lock().unwrap();
-
-    state.signaling_threshold = (100 * tp.worker_threads_count) as i32;
+    state.signaling_threshold = tp
+        .worker_threads_count
+        .saturating_mul(100)
+        .min(i32::MAX as usize) as i32;
     while state.pending_jobs_count > state.signaling_threshold {
-        state = shared.job_progress.wait(state).unwrap();
+        state = wait_ignore_poison(&shared.job_progress, state);
     }
 
     state
@@ -334,14 +381,89 @@ pub fn opj_thread_pool_wait_completion(tp: Option<&RustThreadPool>, max_remainin
     };
 
     let max_remaining_jobs = max_remaining_jobs.max(0);
-    let mut state = shared.mutex.lock().unwrap();
+    let mut state = lock_ignore_poison(&shared.mutex);
     state.signaling_threshold = max_remaining_jobs;
     while state.pending_jobs_count > max_remaining_jobs {
-        state = shared.job_progress.wait(state).unwrap();
+        state = wait_ignore_poison(&shared.job_progress, state);
     }
+}
+
+/// Returns whether any job panicked on a worker thread since the last call,
+/// and clears the flag. Callers use this after `opj_thread_pool_wait_completion`
+/// to turn a caught worker panic into a decode/encode error.
+pub fn opj_thread_pool_take_job_panicked(tp: Option<&RustThreadPool>) -> bool {
+    let Some(shared) = tp.and_then(|tp| tp.shared.as_ref()) else {
+        return false;
+    };
+    let mut state = lock_ignore_poison(&shared.mutex);
+    core::mem::take(&mut state.job_panicked)
 }
 
 /// Original C function: `opj_thread_pool_get_thread_count` (openjpeg/src/lib/openjp2/thread.c:914).
 pub fn opj_thread_pool_get_thread_count(tp: Option<&RustThreadPool>) -> usize {
     tp.map_or(0, |tp| tp.worker_threads_count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    unsafe fn test_job(payload: ThreadJobPayload, _tls: &mut RustTls) {
+        let ThreadJobPayload::Test(counter, should_panic) = payload else {
+            unreachable!()
+        };
+        if should_panic {
+            panic!("intentional test panic");
+        }
+        counter.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn pool_runs_all_jobs() {
+        for threads in [0usize, 1, 4] {
+            let mut tp = opj_thread_pool_create(threads).unwrap();
+            let counter = Arc::new(AtomicUsize::new(0));
+            for _ in 0..1000 {
+                opj_thread_pool_submit_job(
+                    Some(&mut tp),
+                    test_job,
+                    ThreadJobPayload::Test(Arc::clone(&counter), false),
+                )
+                .unwrap();
+            }
+            opj_thread_pool_wait_completion(Some(&tp), 0);
+            assert_eq!(counter.load(Ordering::SeqCst), 1000);
+            assert!(!opj_thread_pool_take_job_panicked(Some(&tp)));
+        }
+    }
+
+    #[test]
+    fn worker_panic_does_not_deadlock() {
+        let mut tp = opj_thread_pool_create(2).unwrap();
+        let counter = Arc::new(AtomicUsize::new(0));
+        for i in 0..20 {
+            opj_thread_pool_submit_job(
+                Some(&mut tp),
+                test_job,
+                ThreadJobPayload::Test(Arc::clone(&counter), i % 5 == 0),
+            )
+            .unwrap();
+        }
+        // Must return (previously a panicking job left pending_jobs_count > 0).
+        opj_thread_pool_wait_completion(Some(&tp), 0);
+        assert_eq!(counter.load(Ordering::SeqCst), 16);
+        assert!(opj_thread_pool_take_job_panicked(Some(&tp)));
+        assert!(!opj_thread_pool_take_job_panicked(Some(&tp)));
+        drop(tp); // joins workers without hanging
+    }
+
+    #[test]
+    fn setup_rejects_zero_threads() {
+        let mut tp = opj_thread_pool_create(0).unwrap();
+        assert_eq!(
+            opj_thread_pool_setup(&mut tp, 0),
+            Err(ThreadError::InvalidThreadCount)
+        );
+    }
 }
