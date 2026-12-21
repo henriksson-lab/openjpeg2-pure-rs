@@ -609,6 +609,55 @@ pub struct opj_j2k_dec {
     pub m_ppm_sot_positions: Vec<i64>,
     /// PPM: per tile, the chunk indices of the tile-parts read for it.
     pub m_ppm_tile_parts: Vec<Vec<u32>>,
+    /// Components that received a COC (bit `COMP_MARKER_COC`) or QCC
+    /// (`COMP_MARKER_QCC`) in the main header (key `u32::MAX`) or in a tile's
+    /// headers (key = tile index). A COD / QCD read later in the same header
+    /// must not override them (ISO 15444-1 A.6: COC/QCC take precedence over
+    /// COD/QCD whatever the marker order; C lets the later marker win).
+    pub m_comp_markers_seen: std::collections::BTreeMap<u32, Vec<u8>>,
+}
+
+const COMP_MARKER_COC: u8 = 1;
+const COMP_MARKER_QCC: u8 = 2;
+
+impl opj_j2k {
+    /// Key of the header (main or current tile) a marker read now belongs to.
+    fn comp_marker_scope(&self) -> u32 {
+        if self.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            self.m_current_tile_number
+        } else {
+            u32::MAX
+        }
+    }
+
+    /// Note a COC / QCC for `compno` in the current header.
+    fn mark_comp_marker(&mut self, compno: u32, kind: u8) {
+        let numcomps = self
+            .m_private_image_storage
+            .as_deref()
+            .map_or(0, |image| image.numcomps as usize);
+        let scope = self.comp_marker_scope();
+        let flags = self
+            .m_specific_param
+            .m_decoder
+            .m_comp_markers_seen
+            .entry(scope)
+            .or_insert_with(|| vec![0; numcomps]);
+        if let Some(flag) = flags.get_mut(compno as usize) {
+            *flag |= kind;
+        }
+    }
+
+    /// Per component: whether a `kind` marker was read in the current header.
+    fn comp_markers_seen(&self, kind: u8) -> Vec<bool> {
+        self.m_specific_param
+            .m_decoder
+            .m_comp_markers_seen
+            .get(&self.comp_marker_scope())
+            .map_or_else(Vec::new, |flags| {
+                flags.iter().map(|&f| f & kind != 0).collect()
+            })
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1810,6 +1859,9 @@ pub fn opj_j2k_read_cod(
     let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
     let mut p_header_size = p_header_data.len() as u32;
     let mut offset = 0usize;
+    // Components with their own COC in this header keep it.
+    let l_has_coc = p_j2k.comp_markers_seen(COMP_MARKER_COC);
+    let mut l_saved_tccp0 = None;
 
     // Write the COD scalars into the in-use tcp, scoped so p_j2k is free again for
     // the read_sp_cod_sp_coc delegation below.
@@ -1885,9 +1937,14 @@ pub fn opj_j2k_read_cod(
         }
 
         p_header_size -= 5;
+        if l_has_coc.first() == Some(&true) {
+            l_saved_tccp0 = Some(l_tcp.tccps_storage[0].clone());
+        }
         let csty = l_tcp.csty;
         for i in 0..l_nb_comp as usize {
-            l_tcp.tccps_storage[i].csty = csty & J2K_CCP_CSTY_PRT;
+            if i == 0 || l_has_coc.get(i) != Some(&true) {
+                l_tcp.tccps_storage[i].csty = csty & J2K_CCP_CSTY_PRT;
+            }
         }
     }
 
@@ -1902,7 +1959,22 @@ pub fn opj_j2k_read_cod(
         return 0;
     }
 
-    p_j2k.copy_tile_component_parameters();
+    p_j2k.copy_tile_component_parameters(&l_has_coc);
+    if let Some(l_tccp0) = l_saved_tccp0 {
+        let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
+        let tile = p_j2k.m_current_tile_number as usize;
+        let l_tcp: &mut opj_tcp = if is_tph {
+            &mut p_j2k.m_cp.tcps_storage[tile]
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap()
+        };
+        l_tcp.tccps_storage[0] = l_tccp0;
+    }
     1
 }
 
@@ -2091,6 +2163,7 @@ pub fn opj_j2k_read_coc(
         return 0;
     }
 
+    p_j2k.mark_comp_marker(l_comp_no, COMP_MARKER_COC);
     1
 }
 
@@ -2145,6 +2218,23 @@ pub fn opj_j2k_read_qcd(
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
     let mut p_header_size = p_header_data.len() as u32;
+    // Components with their own QCC in this header keep it.
+    let l_has_qcc = p_j2k.comp_markers_seen(COMP_MARKER_QCC);
+    let l_saved_tccp0 = if l_has_qcc.first() == Some(&true) {
+        let tile = p_j2k.m_current_tile_number as usize;
+        if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            p_j2k.m_cp.tcps_storage[tile].tccps_storage.first().cloned()
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref()
+                .and_then(|tcp| tcp.tccps_storage.first().cloned())
+        }
+    } else {
+        None
+    };
     let ok = p_j2k.read_s_qcd_s_qcc(0, p_header_data, &mut p_header_size, p_manager);
     if ok == 0 {
         p_manager.emit(event::EventKind::Error, "Error reading QCD marker");
@@ -2156,7 +2246,21 @@ pub fn opj_j2k_read_qcd(
         return 0;
     }
 
-    p_j2k.copy_tile_quantization_parameters();
+    p_j2k.copy_tile_quantization_parameters(&l_has_qcc);
+    if let Some(l_tccp0) = l_saved_tccp0 {
+        let tile = p_j2k.m_current_tile_number as usize;
+        let l_tcp: &mut opj_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            &mut p_j2k.m_cp.tcps_storage[tile]
+        } else {
+            p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref_mut()
+                .unwrap()
+        };
+        l_tcp.tccps_storage[0] = l_tccp0;
+    }
     1
 }
 
@@ -2311,6 +2415,7 @@ pub fn opj_j2k_read_qcc(
         return 0;
     }
 
+    p_j2k.mark_comp_marker(l_comp_no, COMP_MARKER_QCC);
     1
 }
 
@@ -6862,6 +6967,7 @@ impl opj_j2k {
             let mut l_has_qcd = 0;
 
             p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSOC;
+            p_j2k.m_specific_param.m_decoder.m_comp_markers_seen.clear();
 
             if !p_j2k.read_soc(p_stream, p_manager) {
                 p_manager.emit(event::EventKind::Error, "Expected a SOC marker ");
@@ -8314,7 +8420,11 @@ mod tile_part_tests {
         out.extend_from_slice(main);
         for (i, tp) in tps.iter().enumerate() {
             let len = 12 + tp.header.len() + 2 + tp.data.len();
-            let psot = if last_psot_zero && i + 1 == tps.len() { 0 } else { len as u32 };
+            let psot = if last_psot_zero && i + 1 == tps.len() {
+                0
+            } else {
+                len as u32
+            };
             out.extend_from_slice(&[0xff, 0x90, 0, 10]);
             out.extend_from_slice(&tp.tile.to_be_bytes());
             out.extend_from_slice(&psot.to_be_bytes());
@@ -8336,7 +8446,12 @@ mod tile_part_tests {
             let mut i = 0;
             while i < d.len() {
                 assert_eq!(&d[i..i + 2], &[0xff, 0x91]);
-                let eph = i + 6 + d[i + 6..].windows(2).position(|w| w == [0xff, 0x92]).unwrap();
+                let eph = i
+                    + 6
+                    + d[i + 6..]
+                        .windows(2)
+                        .position(|w| w == [0xff, 0x92])
+                        .unwrap();
                 let next = d[eph + 2..]
                     .windows(2)
                     .position(|w| w == [0xff, 0x91])
@@ -8388,7 +8503,63 @@ mod tile_part_tests {
         let (_, mut rev) = parse(&src);
         rev.reverse();
         let ppm_main = to_ppm(&main, &mut rev);
-        assert_eq!(decode(&build(&ppm_main, &rev, false), None), decode(&src, None));
+        assert_eq!(
+            decode(&build(&ppm_main, &rev, false), None),
+            decode(&src, None)
+        );
+    }
+
+    /// Main header with the COD / QCD segment replaced by `f(body)`.
+    fn replace_segment(main: &[u8], marker: u32, f: impl Fn(&[u8]) -> Vec<u8>) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut p = 0;
+        while p < main.len() {
+            let len = be16(main, p + 2);
+            if be16(main, p) == marker as usize {
+                out.extend_from_slice(&f(&main[p + 4..p + 2 + len]));
+            } else {
+                out.extend_from_slice(&main[p..p + 2 + len]);
+            }
+            p += 2 + len;
+        }
+        out
+    }
+
+    #[test]
+    fn coc_and_qcc_before_cod_and_qcd_take_precedence() {
+        let src = source();
+        let (main, tps) = parse(&src);
+        // COC with the real coding style, then a COD with other code-blocks.
+        let coc_first = replace_segment(&main, J2K_MS_COD, |cod| {
+            let mut coc = vec![0, cod[0] & 1];
+            coc.extend_from_slice(&cod[5..]);
+            let mut other = cod.to_vec();
+            other[6] -= 1;
+            let mut v = segment(J2K_MS_COC as u16, &coc);
+            v.extend_from_slice(&segment(J2K_MS_COD as u16, &other));
+            v
+        });
+        assert_eq!(
+            decode(&build(&coc_first, &tps, false), None),
+            decode(&src, None)
+        );
+        // QCC with the real exponents, then a QCD with other ones.
+        let qcc_first = replace_segment(&main, J2K_MS_QCD, |qcd| {
+            let mut qcc = vec![0];
+            qcc.extend_from_slice(qcd);
+            let other: Vec<u8> = qcd
+                .iter()
+                .enumerate()
+                .map(|(i, &b)| if i == 0 { b } else { b + 8 })
+                .collect();
+            let mut v = segment(J2K_MS_QCC as u16, &qcc);
+            v.extend_from_slice(&segment(J2K_MS_QCD as u16, &other));
+            v
+        });
+        assert_eq!(
+            decode(&build(&qcc_first, &tps, false), None),
+            decode(&src, None)
+        );
     }
 }
 
@@ -8974,7 +9145,10 @@ impl opj_j2k {
 
 impl opj_j2k {
     /// Original C function: `opj_j2k_copy_tile_component_parameters` (openjpeg/src/lib/openjp2/j2k.c:11085).
-    pub fn copy_tile_component_parameters(&mut self) {
+    ///
+    /// Components flagged in `keep` (they have their own COC in this header)
+    /// are left alone.
+    pub fn copy_tile_component_parameters(&mut self, keep: &[bool]) {
         let p_j2k = self;
         let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
         let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
@@ -8992,6 +9166,9 @@ impl opj_j2k {
         let l_ref_tccp = l_tcp.tccps_storage[0].clone();
 
         for compno in 1..l_numcomps as usize {
+            if keep.get(compno) == Some(&true) {
+                continue;
+            }
             let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
             l_copied_tccp.numresolutions = l_ref_tccp.numresolutions;
             l_copied_tccp.cblkw = l_ref_tccp.cblkw;
@@ -9251,7 +9428,10 @@ impl opj_j2k {
 
 impl opj_j2k {
     /// Original C function: `opj_j2k_copy_tile_quantization_parameters` (openjpeg/src/lib/openjp2/j2k.c:11400).
-    pub fn copy_tile_quantization_parameters(&mut self) {
+    ///
+    /// Components flagged in `keep` (they have their own QCC in this header)
+    /// are left alone.
+    pub fn copy_tile_quantization_parameters(&mut self, keep: &[bool]) {
         let p_j2k = self;
         let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
         let l_numcomps = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
@@ -9271,6 +9451,9 @@ impl opj_j2k {
         let l_ref_tccp = l_tcp.tccps_storage[0].clone();
 
         for compno in 1..l_numcomps as usize {
+            if keep.get(compno) == Some(&true) {
+                continue;
+            }
             let l_copied_tccp = &mut l_tcp.tccps_storage[compno];
             l_copied_tccp.qntsty = l_ref_tccp.qntsty;
             l_copied_tccp.numgbits = l_ref_tccp.numgbits;
