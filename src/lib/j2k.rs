@@ -615,6 +615,10 @@ pub struct opj_j2k_dec {
     /// must not override them (ISO 15444-1 A.6: COC/QCC take precedence over
     /// COD/QCD whatever the marker order; C lets the later marker win).
     pub m_comp_markers_seen: std::collections::BTreeMap<u32, Vec<u8>>,
+    /// Tiles that had a POC in their own tile-part headers. The first one
+    /// replaces the main-header POCs the tile inherited (ISO 15444-1 A.6.6);
+    /// C appends to them, decoding the tile in the wrong packet order.
+    pub m_tiles_with_poc: std::collections::BTreeSet<u32>,
 }
 
 const COMP_MARKER_COC: u8 = 1;
@@ -2614,7 +2618,15 @@ pub fn opj_j2k_read_poc(
         return 0;
     }
 
-    let l_tcp: &mut opj_tcp = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+    let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
+    // First POC of this tile's own headers: drop the inherited main-header ones.
+    let l_replace_main_pocs = is_tph
+        && p_j2k
+            .m_specific_param
+            .m_decoder
+            .m_tiles_with_poc
+            .insert(p_j2k.m_current_tile_number);
+    let l_tcp: &mut opj_tcp = if is_tph {
         let tile = p_j2k.m_current_tile_number as usize;
         &mut p_j2k.m_cp.tcps_storage[tile]
     } else {
@@ -2625,7 +2637,7 @@ pub fn opj_j2k_read_poc(
             .as_deref_mut()
             .unwrap()
     };
-    let l_old_poc_nb = if l_tcp.poc {
+    let l_old_poc_nb = if l_tcp.poc && !l_replace_main_pocs {
         l_tcp.numpocs.wrapping_add(1)
     } else {
         0
@@ -6968,6 +6980,7 @@ impl opj_j2k {
 
             p_j2k.m_specific_param.m_decoder.m_state = J2K_STATE_MHSOC;
             p_j2k.m_specific_param.m_decoder.m_comp_markers_seen.clear();
+            p_j2k.m_specific_param.m_decoder.m_tiles_with_poc.clear();
 
             if !p_j2k.read_soc(p_stream, p_manager) {
                 p_manager.emit(event::EventKind::Error, "Expected a SOC marker ");
@@ -8369,6 +8382,10 @@ mod tile_part_tests {
     /// 24x8 grey image, three 8x8 tiles of two tile-parts (one per
     /// resolution), SOP + EPH, lossless.
     fn source() -> Vec<u8> {
+        source_with(|_| {})
+    }
+
+    fn source_with(tweak: impl FnOnce(&mut openjpeg::opj_cparameters)) -> Vec<u8> {
         let parm = openjpeg::opj_image_comptparm {
             dx: 1,
             dy: 1,
@@ -8394,6 +8411,7 @@ mod tile_part_tests {
         params.cp_tdy = 8;
         params.tp_on = 1;
         params.tp_flag = b'R' as i8;
+        tweak(&mut params);
         openjpeg::opj_setup_encoder(&mut codec, &mut params, &img).unwrap();
         let mut stream = std::io::Cursor::new(Vec::<u8>::new());
         openjpeg::opj_start_compress(&mut codec, &mut img, &mut stream).unwrap();
@@ -8561,6 +8579,36 @@ mod tile_part_tests {
         let area = Some((3, 2, 12, 5));
         assert_eq!(decode(&data, area), decode(&src, area));
         assert_eq!(decode(&data, None), decode(&src, None));
+    }
+
+    #[test]
+    fn tile_poc_replaces_main_header_poc() {
+        // Two layers; tile 1 has its own POC (RLCP instead of LRCP).
+        let src = source_with(|p| {
+            p.tcp_numlayers = 2;
+            p.tcp_rates[0] = 4.0;
+            p.tcp_rates[1] = 1.0;
+            p.cp_disto_alloc = true;
+            p.numpocs = 1;
+            p.poc[0] = openjpeg::opj_poc {
+                tile: 2,
+                resno0: 0,
+                compno0: 0,
+                layno1: 2,
+                resno1: 2,
+                compno1: 1,
+                prg1: openjpeg::opj_prog_order::Rlcp,
+                ..Default::default()
+            };
+        });
+        let (main, tps) = parse(&src);
+        // A main-header POC equivalent to the default LRCP progression.
+        let mut with_main_poc = main.clone();
+        with_main_poc.extend_from_slice(&segment(J2K_MS_POC as u16, &[0, 0, 0, 2, 2, 1, 0]));
+        assert_eq!(
+            decode(&build(&with_main_poc, &tps, false), None),
+            decode(&src, None)
+        );
     }
 
     /// Main header with the COD / QCD segment replaced by `f(body)`.
