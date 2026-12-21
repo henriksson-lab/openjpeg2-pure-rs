@@ -245,11 +245,17 @@ impl PiIterator<'_> {
                         continue;
                     }
                     let res = &comp.resolutions_storage[self.resno as usize];
-                    let (pw, ph) = (res.pw, res.ph);
+                    let nb_precincts = res.pw.wrapping_mul(res.ph);
                     if self.tp_on == 0 {
-                        self.poc.precno1 = pw.wrapping_mul(ph);
+                        self.poc.precno1 = nb_precincts;
                     }
-                    while self.precno < self.poc.precno1 {
+                    // In tile-part mode `precno1` is the tile-wide maximum
+                    // precinct count; C iterates up to it in every
+                    // resolution and then fails ("accessing precno") or
+                    // writes stray empty packets for precincts the
+                    // resolution does not have. Stop at its own count.
+                    let precno_end = self.poc.precno1.min(nb_precincts);
+                    while self.precno < precno_end {
                         match self.try_include() {
                             None => return false,
                             Some(true) => return true,
@@ -302,11 +308,17 @@ impl PiIterator<'_> {
                         continue;
                     }
                     let res = &comp.resolutions_storage[self.resno as usize];
-                    let (pw, ph) = (res.pw, res.ph);
+                    let nb_precincts = res.pw.wrapping_mul(res.ph);
                     if self.tp_on == 0 {
-                        self.poc.precno1 = pw.wrapping_mul(ph);
+                        self.poc.precno1 = nb_precincts;
                     }
-                    while self.precno < self.poc.precno1 {
+                    // In tile-part mode `precno1` is the tile-wide maximum
+                    // precinct count; C iterates up to it in every
+                    // resolution and then fails ("accessing precno") or
+                    // writes stray empty packets for precincts the
+                    // resolution does not have. Stop at its own count.
+                    let precno_end = self.poc.precno1.min(nb_precincts);
+                    while self.precno < precno_end {
                         match self.try_include() {
                             None => return false,
                             Some(true) => return true,
@@ -1642,6 +1654,26 @@ mod tests {
             seen.push((it.compno, it.precno));
         }
         assert_eq!(seen, vec![(1, 0), (1, 1)]);
+    }
+
+    #[test]
+    fn tile_part_lrcp_rlcp_stay_within_resolution_precincts() {
+        // Tile-part mode keeps the tile-wide maximum in `precno1` (4 here);
+        // component 0 only has 2 precincts and must not yield precno 2, 3.
+        for rlcp in [false, true] {
+            let mut r = event::NoopEventReporter;
+            let mut it = iter_with(&mut r, vec![comp(1, 2, 1), comp(1, 2, 2)], 16);
+            it.tp_on = 1;
+            it.poc.compno1 = 2;
+            it.poc.resno1 = 1;
+            it.poc.layno1 = 1;
+            it.poc.precno1 = 4;
+            let mut seen = Vec::new();
+            while if rlcp { it.next_rlcp() } else { it.next_lrcp() } {
+                seen.push((it.compno, it.precno));
+            }
+            assert_eq!(seen, vec![(0, 0), (0, 1), (1, 0), (1, 1), (1, 2), (1, 3)]);
+        }
     }
 
     #[test]
