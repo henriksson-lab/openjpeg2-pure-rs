@@ -59,7 +59,8 @@ Other behaviour changes:
 - `#[non_exhaustive]` was added to `Error`, `Format`, `ColorSpace`,
   `ChannelType`, `OutputFormat`, `AlphaMode`, `Upsampling`, `Image`,
   `ImageComponent`, `ImageInfo`, `ComponentInfo`, `TileGrid`,
-  `ExpectedImage`, `DecodedImage` and `DecodedImageInfo`.
+  `ExpectedImage`, `DecodedImage`, `DecodedImageInfo` and
+  `convert::YCbCrTransform`.
 - A region (or `reduce` on a tiny image) that rounds to no samples of some
   decoded component on the reduced grid is rejected up front with
   `InvalidParameter` (it previously failed during decoding as invalid data).
@@ -122,8 +123,20 @@ allocations. In detail:
   counts are capped at 1024, and a data race / aliasing violation in the
   tier-1 job hand-off was removed. Several Stacked Borrows violations found by
   Miri were fixed; small encode/decode smoke tests run under Miri.
-- cargo-fuzz targets (`decode`, `inspect`, `encode`) and a stable-Rust
-  regression harness (`fuzz/regress`) replaying every reproducer were added.
+- cargo-fuzz targets (`decode`, `inspect`, `encode`, `decode_api`,
+  `encode_api`) and a stable-Rust regression harness (`fuzz/regress`)
+  replaying every reproducer were added, plus `tools/diff_c.sh`, a randomized
+  differential tester against the OpenJPEG C binaries.
+- Per-tile decoder state is created only for tiles present in the stream: a
+  270-byte header declaring 65,535 tiles × 64 components no longer costs
+  5.5 GB (`inspect` now takes 9 MB / 10 ms on it).
+- `Encoder::encode` rejects image areas ending past 2^31 − 2^15 (the reach of
+  the precinct grid) with `InvalidImage` instead of failing mid-encode.
+- Region decoding works on 32-bit targets (it failed with an overflow error on
+  i686/wasm32/armv7); the wavelet transforms no longer deep-copy the tile
+  structure (lower peak memory).
+- Undefined behaviour removed: an out-of-bounds pointer formed for empty
+  code-blocks in tier-1 (found with Miri).
 
 ### Fixed
 
@@ -166,3 +179,27 @@ allocations. In detail:
 - The packet encoder no longer uses raw pointers.
 - `Encoder::encode` rejects images where a component's sub-sampling leaves it
   without samples (such streams could not be decoded).
+- Packed 8-bit output (`decode_to_u8` / `decode_into_u8`) upsamples
+  sub-sampled components using their sub-sampling factors and the image
+  origin, as `opj_decompress -upsample` does: odd-sized images and non-aligned
+  origins (e.g. a 5x5 4:2:0 image) now pack instead of failing with
+  `Unsupported`, and factors that didn't divide the size evenly no longer
+  stretch wrongly.
+- The encoder no longer fails with "insufficient output buffer" on tiles larger
+  than the image (a regression in this release) or on low-precision noisy
+  images (inherited from OpenJPEG); the tile is re-written into a larger
+  buffer when needed, leaving output unchanged wherever OpenJPEG succeeds.
+- Decoding fixes for valid streams that OpenJPEG also gets wrong: layered
+  HTJ2K refinement passes, PPM headers with several tiles or region decodes,
+  `Psot = 0` and `TNsot = 0` tile-parts in region decodes, COC/QCC before
+  COD/QCD, tile-header POCs, tile-components without samples, MCO referencing
+  any MCC record. See README "Known differences from OpenJPEG".
+- JP2: `cmap` entries beyond the palette columns (direct-mapped channels) are
+  kept with their own precision and sign; palette entries wider than 32 bits
+  are parsed; a codestream of 4 GiB or more is an encode error instead of a
+  corrupt file.
+- Encoding fixes (OpenJPEG bugs, mostly on the internal API): tile-parts with
+  spatial progressions and per-resolution precincts, POCs (missing,
+  duplicated or misassigned packets), cinema 4K with more than 3 components,
+  precinct sizes halving to 1, ROI shift and precision limits.
+- `openjp2 info` reads only the header; PNM output above 16 bits is refused.

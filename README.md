@@ -125,20 +125,59 @@ cargo test
 bash tools/parity_check.sh
 ```
 
-The decoder is byte-exact against the C reference on the checked fixture set, except for a known +/-1 rounding difference on some 9/7 lossy images caused by floating-point operation ordering.
+The decoder is byte-exact against the C reference on the checked fixture set. Beyond the fixtures,
+randomized differential runs against OpenJPEG 2.5.4 (`tools/diff_c.sh`; about 230,000 decodes with
+random reduce/region/layer/component settings, and 88,000 encoder configurations) found no
+differences on valid input other than those listed below.
 
 ## Known differences from OpenJPEG
 
-Output on valid, conformant codestreams is intended to be byte-exact with OpenJPEG (see Validation).
-Deliberate differences:
+Output on valid, conformant input is byte-exact with OpenJPEG wherever OpenJPEG's output is correct
+(the reference is OpenJPEG's Release build, see "Floating-point reference" below). Upstream bugs are
+not reproduced. Deliberate differences:
+
+### General
 
 - **Malformed or hostile input** returns an error instead of reproducing upstream crashes, heap
   overflows, out-of-bounds reads, infinite loops or header-driven multi-gigabyte allocations. Where
   upstream merely warns and continues (e.g. a corrupt code-block is zeroed), that tolerance is kept.
-- **HTJ2K region decoding** (`Decoder::region`) returns the decoded samples; upstream returns
-  a flat (all mid-grey) region for HT code-blocks.
-- **MQ encoder output buffer**: tiny code-blocks with many terminated passes (e.g. `TERMALL`) no longer
-  overflow the code-block buffer (upstream issue #1283); the buffer grows instead.
+- **Floating-point reference**: irreversible (9/7, ICT) arithmetic follows OpenJPEG's Release build,
+  which is compiled with `-ffast-math` and evaluates some expressions in a different order than the C
+  source. A C build without `-ffast-math` can differ from both in the last bit, and hence in rate
+  allocation choices.
+- **Per-tile decoder state is created lazily**, for the tiles present in the stream; upstream
+  allocates parameters for every declared tile when reading SIZ (a 270-byte header declaring 65,535
+  tiles × 64 components costs upstream 5 GB). A SIZ marker with more than 2^22 tiles × components is
+  rejected.
+- **`Decoder::region`** must lie inside the image; `opj_decompress` clamps an oversized region with a
+  warning.
+
+### Decoding
+
+- **HTJ2K region decoding** returns the decoded samples; upstream returns a flat (all mid-grey) region
+  for HT code-blocks.
+- **Layered HTJ2K**: refinement (SigProp/MagRef) passes that arrive in a later quality layer than the
+  cleanup pass start their own codeword segment, as ISO 15444-15 requires; upstream appends them to the
+  cleanup segment and misparses the packet header.
+- **HT MEL stuffing check** always covers the first 4 MEL bytes; upstream checks 1–4 bytes depending on
+  the buffer's memory alignment, so it accepts or rejects some malformed HT code-blocks unpredictably.
+- **PPM packet headers** are assigned to tiles by tile-part, so region decodes of multi-tile images,
+  interleaved tile-parts and tiles out of codestream order decode correctly; upstream reads them
+  through one running cursor and misdecodes or fails.
+- **A last tile-part with `Psot = 0`** outside the decode region is skipped; upstream decodes it as an
+  out-of-area tile and fails.
+- **Tile-parts with `TNsot = 0` plus TLM**: region decodes decode every intersecting tile; upstream
+  fails or leaves tiles undecoded.
+- **COC/QCC** take precedence over a COD/QCD read later in the same header, as the standard says;
+  upstream lets the later marker win.
+- **A POC in a tile-part header** replaces the main-header POC for that tile; upstream appends to it
+  and decodes the tile in the wrong packet order.
+- **Tile-components without samples** (e.g. a 2-pixel-wide edge tile of a component with `dx = 3`) are
+  skipped; upstream fails the whole decode.
+- **A 9/7 tile-component that is empty at the requested reduce level** is skipped; upstream fails the
+  whole decode.
+- **MCO markers** may reference any MCC record; upstream only ever matches the first one and otherwise
+  ignores the multi-component transform.
 - **Custom multi-component transforms** (MCT/MCC markers) require every affected component to hold
   enough samples; upstream checks only the first three and can overflow the heap.
 - **Matrix inversion** for custom MCT treats a zero or NaN final pivot as singular instead of producing
@@ -147,33 +186,64 @@ Deliberate differences:
   being accessed out of bounds.
 - **Packet headers** with a zero pass count, or more than 8192 segments in one code-block, are rejected
   (upstream loops forever allocating segments).
-- **User-supplied fixed-quality layer matrices** (`cp_matrice`) that decrease from one layer to the next
-  are clamped instead of reading out of bounds.
-- **Encoder parameter validation**: invalid images and options (e.g. precision outside 1..=24, more than
-  100 rates, out-of-range resolution counts) return an error up front.
-- **Colour transform with mixed precision**: `Encoder::mct(true)` requires the first three components to
-  share geometry and precision (upstream silently produces a lossy "lossless" stream).
-- **JP2 headers for mixed signed/unsigned components**: a per-component bit-depth (`bpcc`) box is
-  written whenever signedness differs; upstream only checks the bit depth and labels every component
-  unsigned.
-- **Signed palette entries** (`pclr`) are sign-extended; upstream copies the raw bits (e.g. `0xFF`
-  decodes as 255 instead of -1).
+
+### JP2 files
+
+- **Component mapping (`cmap`)**: every entry is an output channel, so direct-mapped channels (e.g. an
+  alpha channel, or a component mapped more than once) after the palette columns are kept; upstream
+  reads only as many entries as there are palette columns and drops the rest. More than 16384 output
+  channels is an error.
+- **Direct-mapped channels in palette images** keep their component's precision and sign; upstream
+  labels them with the bit depth and sign of the palette column with the same index.
+- **Palette (`pclr`) entries wider than 32 bits** are parsed correctly, and decoding a palette column
+  wider than 32 bits is an error (samples are 32-bit); upstream reads 4 bytes per entry and misreads
+  the rest of the palette.
+- **Signed palette entries** are sign-extended; upstream copies the raw bits (`0xFF` decodes as 255
+  instead of -1).
+- **An empty ICC profile** in a `colr` box decodes as "no profile"; upstream rejects the file.
+- **Mixed signed/unsigned components**: a `bpcc` box is written whenever signedness differs; upstream
+  only checks the bit depth and labels every component unsigned.
+- **A contiguous codestream box of 4 GiB or more** is an encode error; upstream writes a truncated box
+  length and so a corrupt file.
+
+### Encoding
+
+- **Tile output buffer**: where upstream fails with "insufficient output buffer" (low-precision noisy
+  images, `TERMALL`, ROI, tiles larger than the image), the tile is re-written into a larger buffer;
+  output is identical wherever upstream succeeds.
+- **MQ encoder code-block buffer**: tiny code-blocks with many terminated passes (e.g. `TERMALL`) no
+  longer overflow the code-block buffer (upstream issue #1283); the buffer grows instead.
+- **1- and 2-pixel-wide edge tiles, and sub-sampled components with empty resolutions**, are encoded
+  correctly; upstream's output there is not lossless.
 - **Tiled encoding with an image origin that is not a multiple of a component's sub-sampling** works;
   upstream computes the component row width one too small and reads out of bounds.
-- **Tile-parts with LRCP/RLCP progression** iterate only the precincts each resolution has; upstream
-  either fails the encode or writes stray packets that make the tile undecodable, so output differs
-  in those cases.
-- **1-pixel-wide tiles at odd positions** are encoded correctly; upstream's encoder gets them wrong, so
-  output differs there.
-- **Codestream limits**: more than 255 (or zero) tile-parts per tile is an encode error (upstream writes
-  wrapped `TPsot`/`TNsot`), and a SIZ marker with more than 2^22 tiles × components is rejected
-  (upstream would allocate gigabytes of tile parameters).
-- **Internal encoder call order** is enforced (start → encode → end); upstream's behaviour on misuse is
-  undefined. Not reachable through the public API.
-- **Floating-point reference**: irreversible (9/7, ICT) arithmetic follows OpenJPEG's Release build,
-  which is compiled with `-ffast-math` and evaluates some expressions in a different order than the C
-  source. A C build without `-ffast-math` can differ from both in the last bit, and hence in rate
-  allocation choices.
+- **Tile-parts**: LRCP/RLCP iterate only the precincts each resolution has, and RPCL/PCRL/CPRL with
+  per-resolution precincts write every packet; CPRL/position tile-parts on tiles whose origin is off
+  the precinct grid start at the tile origin; spare tile-parts are empty; later progressions honour
+  tile-part splitting. Upstream fails the encode or writes missing, duplicated or stray packets in
+  these cases.
+- **Progression order changes (POC)**: a later progression that raises the end layer writes its new
+  layers, overlapping progressions don't repeat packets, per-tile POCs are taken from the tile's own
+  entries, and tile-parts are counted over each POC's own progression and ranges. Upstream writes
+  missing or duplicated packets that desynchronize decoders. A tile whose packets would still be written
+  twice is an encode error.
+- **Cinema 4K progression changes** cover all components; upstream drops packets of components after
+  the third.
+- **Precinct sizes that halve to 1** above resolution 0 are signalled with exponent 1; upstream writes
+  0, which no decoder accepts.
+- **ROI shifts** that put a code-block's bit-planes above 30 are an encode error; upstream writes
+  streams neither decoder reads.
+- **Colour transform with mixed precision**: `Encoder::mct(true)` requires the first three components
+  to share geometry and precision (upstream silently produces a lossy "lossless" stream).
+- **Encoder parameter validation**: invalid images and options (e.g. precision outside 1..=24, more
+  than 100 rates, out-of-range resolution counts, components whose sub-sampling leaves no samples)
+  return an error up front.
+- **Codestream limits**: more than 255 (or zero) tile-parts per tile is an encode error (upstream
+  writes wrapped `TPsot`/`TNsot`).
+- **User-supplied fixed-quality layer matrices** (`cp_matrice`) that decrease from one layer to the next
+  are clamped instead of reading out of bounds.
+- **Internal encoder call order** is enforced (start → encode → end); upstream's behaviour on misuse
+  is undefined. Not reachable through the public API.
 
 ## Benchmarks
 
