@@ -668,6 +668,22 @@ fn jp2_encode_rejects_unsignalable_channel_type() {
     assert!(matches!(r, Err(Error::Unsupported(_))), "{r:?}");
     // A raw codestream carries no channel types: accepted.
     Encoder::new().encode(&image).unwrap();
+
+    // With an opacity channel the writer signals extra components as
+    // Unspecified, so that layout round-trips.
+    let mut image = make_image(8, 8, 3, 8);
+    let mut extra = image.components[0].clone();
+    extra.channel_type = openjp2::ChannelType::Unspecified;
+    let mut alpha = image.components[1].clone();
+    alpha.channel_type = openjp2::ChannelType::Opacity;
+    image.components.push(alpha);
+    image.components.push(extra);
+    let jp2 = Encoder::new().format(Format::Jp2).encode(&image).unwrap();
+    assert_eq!(Decoder::new().decode(&jp2).unwrap(), image);
+    // ... but not in a colour position.
+    image.components[1].channel_type = openjp2::ChannelType::Unspecified;
+    let r = Encoder::new().format(Format::Jp2).encode(&image);
+    assert!(matches!(r, Err(Error::Unsupported(_))), "{r:?}");
 }
 
 #[test]

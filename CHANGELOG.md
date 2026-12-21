@@ -88,9 +88,10 @@ Other behaviour changes:
 - Channel definitions: `ImageComponent::channel_type` (`ChannelType::Color`,
   `Opacity`, `PremultipliedOpacity`, `Unspecified`) from the JP2 `cdef` box;
   the JP2 encoder writes one opacity channel (sRGB, sYCC or greyscale images)
-  and rejects layouts it cannot signal (`PremultipliedOpacity`,
-  `Unspecified`, several opacity channels) with `Unsupported` instead of
-  silently dropping them.
+  (further components are signalled `Unspecified`) and rejects layouts it
+  cannot signal (`PremultipliedOpacity`, several opacity channels,
+  `Unspecified` without an opacity channel or in a colour position) with
+  `Unsupported` instead of silently dropping them.
 - `Encoder` settings `code_block_size(w, h)`, `progression(Progression)` and
   `tile_size(w, h)`, all validated with descriptive `InvalidParameter` errors.
 - `openjp2::Result<T>` alias.

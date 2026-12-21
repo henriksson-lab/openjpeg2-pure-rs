@@ -706,8 +706,9 @@ impl Image {
 
     /// Check what the JP2 writer can signal: one ICC profile, and at most
     /// one (non-premultiplied) opacity channel following the colour channels
-    /// of an sRGB, sYCC or greyscale image; no other channel types. The codec
-    /// would otherwise drop the channel definition with only a warning.
+    /// of an sRGB, sYCC or greyscale image (further components are then
+    /// signalled as unspecified). The codec would otherwise drop the channel
+    /// definition with only a warning.
     fn validate_jp2_metadata(&self) -> Result<()> {
         if let Some(icc) = &self.icc_profile {
             if icc.is_empty() || icc.len() > (u32::MAX - 11) as usize {
@@ -718,21 +719,26 @@ impl Image {
                 )));
             }
         }
-        if let Some(i) = self
+        // Without an opacity channel no `cdef` box is written, so every
+        // component decodes as a colour channel. With one, the writer marks
+        // the colour channels `Color` and every other non-alpha component
+        // `Unspecified`. Reject an `Unspecified` the box cannot carry.
+        let unspecified_before = |first_allowed: usize| match self
             .components
             .iter()
             .position(|c| c.channel_type == ChannelType::Unspecified)
         {
-            return Err(Error::Unsupported(format!(
-                "component {i}: the JP2 writer cannot signal ChannelType::Unspecified \
-                 (set it to Color to encode it as a colour channel)"
-            )));
-        }
+            Some(i) if i < first_allowed => Err(Error::Unsupported(format!(
+                "component {i}: the JP2 writer signals ChannelType::Unspecified only for \
+                     components after the colour channels of an image with an opacity channel"
+            ))),
+            _ => Ok(()),
+        };
         let alpha: Vec<usize> = (0..self.components.len())
             .filter(|&i| self.components[i].channel_type.is_alpha())
             .collect();
         let Some(&a) = alpha.first() else {
-            return Ok(());
+            return unspecified_before(usize::MAX);
         };
         let unsupported = |m: String| Err(Error::Unsupported(m));
         if alpha.len() > 1 {
@@ -765,7 +771,7 @@ impl Image {
                 self.color_space
             )));
         }
-        Ok(())
+        unspecified_before(colour_channels)
     }
 
     fn to_opj(&self, jp2: bool) -> Result<Box<opj_image>> {
@@ -1699,9 +1705,10 @@ impl Encoder {
     /// [`ICC profile`](Image::icc_profile) is written to the `colr` box and a
     /// single [`ChannelType::Opacity`] component to a `cdef` box (sRGB, sYCC
     /// or greyscale images without ICC profile; the alpha component must
-    /// follow the colour components); other layouts, pre-multiplied opacity
-    /// and [`ChannelType::Unspecified`] fail with [`Error::Unsupported`]
-    /// rather than being dropped. For [`Format::J2k`] the ICC profile and
+    /// follow the colour components; any further components are signalled
+    /// as [`ChannelType::Unspecified`]). Other layouts, pre-multiplied
+    /// opacity and `Unspecified` components the `cdef` box cannot carry fail
+    /// with [`Error::Unsupported`] rather than being dropped. For [`Format::J2k`] the ICC profile and
     /// channel types are ignored: a raw codestream cannot carry them.
     pub fn encode(&self, image: &Image) -> Result<Vec<u8>> {
         let (codec_format, jp2) = match self.format {
