@@ -700,7 +700,7 @@ mod tests {
         let mut n = 0.0;
         for (ca, cb) in a.components.iter().zip(&b.components) {
             for (x, y) in ca.data.iter().zip(&cb.data) {
-                se += f64::from(x - y).powi(2);
+                se += ((x - y) as f64).powi(2);
                 n += 1.0;
             }
         }

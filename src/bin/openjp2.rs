@@ -74,7 +74,11 @@ fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
         let max = ((1u32 << prec) - 1) as i32;
         let two_bytes = prec > 8;
         let chans = [&comps[0], &comps[1], &comps[2]];
-        let data: Vec<&[i32]> = chans.iter().map(|c| c.data.as_slice()).collect();
+        // Components of at most 16 bits (checked above) hold `i32` samples.
+        let data: Vec<&[i32]> = chans
+            .iter()
+            .map(|c| c.data.as_i32().unwrap_or(&[]))
+            .collect();
         let pixels = width * height;
         if data.iter().any(|d| d.len() < pixels) {
             return Err("decoded RGB component data is shorter than image dimensions".to_string());
@@ -105,7 +109,7 @@ fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
         let prec = comp.precision as u32;
         let max = ((1u32 << prec) - 1) as i32;
         let adjust = if comp.signed { 1i32 << (prec - 1) } else { 0 };
-        let gray = comp.data.as_slice();
+        let gray = comp.data.as_i32().unwrap_or(&[]);
         let pixels = width * height;
         if gray.len() < pixels {
             return Err(

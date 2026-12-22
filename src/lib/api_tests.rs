@@ -378,8 +378,8 @@ fn check_region(levels: u32, irreversible: bool) {
         for row in 0..h {
             let start = ((y + row) * width + x) as usize;
             assert_eq!(
-                &region.components[0].data[(row * w) as usize..((row + 1) * w) as usize],
-                &full.components[0].data[start..start + w as usize],
+                &region.components[0].data.as_i32().unwrap()[(row * w) as usize..((row + 1) * w) as usize],
+                &full.components[0].data.as_i32().unwrap()[start..start + w as usize],
                 "levels={levels}, irreversible={irreversible}, rect={x},{y},{w},{h}, row={row}"
             );
         }
@@ -467,8 +467,8 @@ fn region_with_reduce_matches_reduced_crop() {
                         let src = ((cy0 - fy0 + row) * fc.width + (cx0 - fx0)) as usize;
                         let dst = (row * pc.width) as usize;
                         assert_eq!(
-                            &pc.data[dst..dst + pc.width as usize],
-                            &fc.data[src..src + pc.width as usize],
+                            &pc.data.as_i32().unwrap()[dst..dst + pc.width as usize],
+                            &fc.data.as_i32().unwrap()[src..src + pc.width as usize],
                             "irr={irreversible} reduce={reduce} rect={x},{y},{rw},{rh} comp={ci} row={row}"
                         );
                     }
@@ -499,7 +499,7 @@ fn region_and_reduce_work_with_packed_output() {
         .unwrap();
     assert_eq!((packed.width, packed.height), (15, 10));
     let want: Vec<u8> = (0..15 * 10)
-        .flat_map(|i| planes.components.iter().map(move |c| c.data[i] as u8))
+        .flat_map(|i| planes.components.iter().map(move |c| c.data.as_i32().unwrap()[i] as u8))
         .collect();
     assert_eq!(packed.pixels, want);
     // Wrong expectations are reported before decoding.
@@ -574,7 +574,7 @@ fn component_selection() {
         .components(&[1])
         .decode_to_u8(&bytes, OutputFormat::Gray8 { channel: 0 })
         .unwrap();
-    let want: Vec<u8> = image.components[1].data.iter().map(|&v| v as u8).collect();
+    let want: Vec<u8> = image.components[1].data.iter().map(|v| v as u8).collect();
     assert_eq!(packed.pixels, want);
     assert!(matches!(
         Decoder::new()
@@ -838,7 +838,7 @@ fn end_to_end_gray8_matches_raw_decode() {
     let want: Vec<u8> = raw.components[0]
         .data
         .iter()
-        .map(|&v| v.clamp(0, 255) as u8)
+        .map(|v| v.clamp(0, 255) as u8)
         .collect();
     assert_eq!(decoded.pixels, want);
 

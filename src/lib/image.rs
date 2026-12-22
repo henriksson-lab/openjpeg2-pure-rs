@@ -46,7 +46,11 @@ pub fn opj_image_create(
             return Err(ImageError::ComponentDataOverflow);
         }
         let data_len = (comp.w as usize).wrapping_mul(comp.h as usize);
-        comp.data_storage = vec![0; data_len];
+        if comp.is_wide() {
+            comp.data64_storage = vec![0; data_len];
+        } else {
+            comp.data_storage = vec![0; data_len];
+        }
         compno += 1;
     }
 
@@ -137,6 +141,7 @@ pub fn opj_copy_image_header(
             factor: src_comp.factor,
             alpha: src_comp.alpha,
             data_storage: Vec::new(),
+            data64_storage: Vec::new(),
         };
         compno += 1;
     }

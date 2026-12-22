@@ -167,7 +167,7 @@ const BAD_KMAX: &[u8] = &[
 fn decode(decoder: &Decoder, data: &[u8]) -> Vec<i32> {
     let image = decoder.decode(data).expect("decode");
     assert_eq!(image.components.len(), 1);
-    image.components[0].data.clone()
+    image.components[0].data.as_i32().unwrap().to_vec()
 }
 
 #[test]

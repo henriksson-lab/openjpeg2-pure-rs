@@ -56,11 +56,9 @@ impl Write for ReadOnlyCursor<'_> {
 
 /// Maximum number of components allowed by the JPEG 2000 SIZ marker.
 const MAX_COMPONENTS: usize = 16384;
-/// Highest component precision accepted by the encoder. The tier-1 coder
-/// keeps samples in 32-bit integers with 6 fractional bits plus the wavelet
-/// gain, so above 24 bits the encode silently loses data (and can overflow
-/// `i32` in the DWT), exactly as in the C reference.
-const MAX_ENCODE_PRECISION: u8 = 24;
+/// Highest component precision accepted by the encoder (ITU-T T.800 Table
+/// A.11: Ssiz allows 1 to 38 bits).
+const MAX_ENCODE_PRECISION: u8 = 38;
 /// Largest component-grid end coordinate (`ceil(x1 / dx)`) the encoder
 /// handles: the tile coder rounds it up to the default 2^15 precinct size and
 /// requires the result to fit `i32` (C `opj_tcd_init_tile`).
@@ -423,7 +421,213 @@ fn icc_of(image: &opj_image) -> Option<Vec<u8>> {
 // Component-plane images
 // ---------------------------------------------------------------------------
 
-/// One image component: a plane of `i32` samples.
+/// The samples of one image component, row-major.
+///
+/// JPEG 2000 allows up to 38 bits per sample (ITU-T T.800 Table A.11, Ssiz).
+/// The decoder returns [`Samples::I32`] whenever the component's precision
+/// fits an `i32` (up to 31 bits, signed or unsigned) and [`Samples::I64`] for
+/// 32- to 38-bit components (and for JP2 palette columns of more than 31
+/// bits). The encoder accepts either variant at any precision.
+///
+/// Equality compares sample values, whatever the storage width:
+/// `Samples::I32(vec![1, 2]) == Samples::I64(vec![1, 2])`, and a `Samples`
+/// compares equal to a `Vec<i32>` / `Vec<i64>` / slice of the same values.
+///
+/// Marked `#[non_exhaustive]`: further storage types may be added.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum Samples {
+    /// Samples of components of at most 31 bits.
+    I32(Vec<i32>),
+    /// Samples of 32- to 38-bit components.
+    I64(Vec<i64>),
+}
+
+impl Samples {
+    /// Number of samples.
+    pub fn len(&self) -> usize {
+        match self {
+            Samples::I32(v) => v.len(),
+            Samples::I64(v) => v.len(),
+        }
+    }
+
+    /// Whether there are no samples.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Sample `i` widened to `i64`, or `None` if `i` is out of range.
+    pub fn get(&self, i: usize) -> Option<i64> {
+        match self {
+            Samples::I32(v) => v.get(i).map(|&s| i64::from(s)),
+            Samples::I64(v) => v.get(i).copied(),
+        }
+    }
+
+    /// The samples, if stored as `i32`.
+    pub fn as_i32(&self) -> Option<&[i32]> {
+        match self {
+            Samples::I32(v) => Some(v),
+            Samples::I64(_) => None,
+        }
+    }
+
+    /// The samples, if stored as `i64`.
+    pub fn as_i64(&self) -> Option<&[i64]> {
+        match self {
+            Samples::I32(_) => None,
+            Samples::I64(v) => Some(v),
+        }
+    }
+
+    /// The samples for modification, if stored as `i32`.
+    pub fn as_i32_mut(&mut self) -> Option<&mut Vec<i32>> {
+        match self {
+            Samples::I32(v) => Some(v),
+            Samples::I64(_) => None,
+        }
+    }
+
+    /// The samples for modification, if stored as `i64`.
+    pub fn as_i64_mut(&mut self) -> Option<&mut Vec<i64>> {
+        match self {
+            Samples::I32(_) => None,
+            Samples::I64(v) => Some(v),
+        }
+    }
+
+    /// All samples widened to `i64`.
+    pub fn to_i64(&self) -> Vec<i64> {
+        self.iter().collect()
+    }
+
+    /// Iterate over the samples, widened to `i64`.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = i64> + '_ {
+        let (a, b) = match self {
+            Samples::I32(v) => (v.as_slice(), &[][..]),
+            Samples::I64(v) => (&[][..], v.as_slice()),
+        };
+        SamplesIter {
+            a: a.iter(),
+            b: b.iter(),
+        }
+    }
+}
+
+struct SamplesIter<'a> {
+    a: core::slice::Iter<'a, i32>,
+    b: core::slice::Iter<'a, i64>,
+}
+
+impl Iterator for SamplesIter<'_> {
+    type Item = i64;
+    fn next(&mut self) -> Option<i64> {
+        match self.a.next() {
+            Some(&v) => Some(i64::from(v)),
+            None => self.b.next().copied(),
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = self.a.len() + self.b.len();
+        (n, Some(n))
+    }
+}
+
+impl ExactSizeIterator for SamplesIter<'_> {}
+
+impl Default for Samples {
+    fn default() -> Self {
+        Samples::I32(Vec::new())
+    }
+}
+
+impl From<Vec<i32>> for Samples {
+    fn from(v: Vec<i32>) -> Self {
+        Samples::I32(v)
+    }
+}
+
+impl From<Vec<i64>> for Samples {
+    fn from(v: Vec<i64>) -> Self {
+        Samples::I64(v)
+    }
+}
+
+impl PartialEq for Samples {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Samples::I32(a), Samples::I32(b)) => a == b,
+            (Samples::I64(a), Samples::I64(b)) => a == b,
+            _ => self.len() == other.len() && self.iter().eq(other.iter()),
+        }
+    }
+}
+
+impl Eq for Samples {}
+
+impl PartialEq<[i32]> for Samples {
+    fn eq(&self, other: &[i32]) -> bool {
+        match self {
+            Samples::I32(a) => a.as_slice() == other,
+            Samples::I64(_) => {
+                self.len() == other.len() && self.iter().eq(other.iter().map(|&v| i64::from(v)))
+            }
+        }
+    }
+}
+
+impl PartialEq<[i64]> for Samples {
+    fn eq(&self, other: &[i64]) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter().copied())
+    }
+}
+
+impl PartialEq<Vec<i32>> for Samples {
+    fn eq(&self, other: &Vec<i32>) -> bool {
+        *self == other[..]
+    }
+}
+
+impl PartialEq<Vec<i64>> for Samples {
+    fn eq(&self, other: &Vec<i64>) -> bool {
+        *self == other[..]
+    }
+}
+
+impl PartialEq<&[i32]> for Samples {
+    fn eq(&self, other: &&[i32]) -> bool {
+        *self == **other
+    }
+}
+
+impl PartialEq<&[i64]> for Samples {
+    fn eq(&self, other: &&[i64]) -> bool {
+        *self == **other
+    }
+}
+
+impl<const N: usize> PartialEq<[i32; N]> for Samples {
+    fn eq(&self, other: &[i32; N]) -> bool {
+        *self == other[..]
+    }
+}
+
+impl<const N: usize> PartialEq<[i64; N]> for Samples {
+    fn eq(&self, other: &[i64; N]) -> bool {
+        *self == other[..]
+    }
+}
+
+impl<'a> IntoIterator for &'a Samples {
+    type Item = i64;
+    type IntoIter = Box<dyn ExactSizeIterator<Item = i64> + 'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
+
+/// One image component: a plane of samples ([`Samples`]).
 ///
 /// Fields are public for reading and adjusting; construct with
 /// [`ImageComponent::new`] (the struct is `#[non_exhaustive]`).
@@ -445,18 +649,43 @@ pub struct ImageComponent {
     /// Role of the component (JP2 `cdef`).
     pub channel_type: ChannelType,
     /// Row-major samples, `width * height` of them.
-    pub data: Vec<i32>,
+    pub data: Samples,
 }
 
 impl ImageComponent {
-    /// A full-resolution (`dx = dy = 1`) colour component. Fails with
-    /// [`Error::InvalidImage`] unless `data.len() == width * height`.
+    /// A full-resolution (`dx = dy = 1`) colour component with `i32`
+    /// samples (any precision up to 31 bits; also accepted for wider
+    /// precisions when the values fit). Fails with [`Error::InvalidImage`]
+    /// unless `data.len() == width * height`.
     pub fn new(
         width: u32,
         height: u32,
         precision: u8,
         signed: bool,
         data: Vec<i32>,
+    ) -> Result<Self> {
+        Self::from_samples(width, height, precision, signed, Samples::I32(data))
+    }
+
+    /// As [`ImageComponent::new`], with `i64` samples: needed for 32- to
+    /// 38-bit components.
+    pub fn new_i64(
+        width: u32,
+        height: u32,
+        precision: u8,
+        signed: bool,
+        data: Vec<i64>,
+    ) -> Result<Self> {
+        Self::from_samples(width, height, precision, signed, Samples::I64(data))
+    }
+
+    /// As [`ImageComponent::new`], with samples of either width.
+    pub fn from_samples(
+        width: u32,
+        height: u32,
+        precision: u8,
+        signed: bool,
+        data: Samples,
     ) -> Result<Self> {
         let n = packed_len(width, height, 1)?;
         if data.len() != n {
@@ -599,10 +828,15 @@ impl Image {
             .take(image.numcomps as usize)
             .enumerate()
         {
-            if packed_len(c.w, c.h, 1).ok() != Some(c.data_storage.len()) {
+            let held = if c.is_wide() {
+                c.data64_storage.len()
+            } else {
+                c.data_storage.len()
+            };
+            if packed_len(c.w, c.h, 1).ok() != Some(held) {
                 return Err(Error::InvalidData(format!(
                     "decoded component {i} holds {} samples, expected {}x{}",
-                    c.data_storage.len(),
+                    held,
                     c.w,
                     c.h
                 )));
@@ -628,7 +862,11 @@ impl Image {
                 precision: c.prec as u8,
                 signed: c.sgnd != 0,
                 channel_type: ChannelType::from_cdef(c.alpha),
-                data: c.data_storage,
+                data: if c.is_wide() {
+                    Samples::I64(c.data64_storage)
+                } else {
+                    Samples::I32(c.data_storage)
+                },
             })
             .collect();
         Ok(Image {
@@ -731,11 +969,7 @@ impl Image {
             } else {
                 (0, (1i64 << prec) - 1)
             };
-            if let Some(v) = c
-                .data
-                .iter()
-                .find(|&&v| i64::from(v) < lo || i64::from(v) > hi)
-            {
+            if let Some(v) = c.data.iter().find(|&v| v < lo || v > hi) {
                 return bad(format!(
                     "component {i}: sample {v} outside the {}{prec}-bit range {lo}..={hi}",
                     if c.signed { "signed " } else { "" }
@@ -846,7 +1080,16 @@ impl Image {
         image.x1 = self.x0 + self.width;
         image.y1 = self.y0 + self.height;
         for (dst, src) in image.comps_storage.iter_mut().zip(&self.components) {
-            dst.data_storage = src.data.clone();
+            // Range-checked in `validate_for_encode`: a component of at most
+            // 31 bits fits `i32` storage whatever its `Samples` variant.
+            if dst.is_wide() {
+                dst.data64_storage = src.data.to_i64();
+            } else {
+                dst.data_storage = match &src.data {
+                    Samples::I32(v) => v.clone(),
+                    Samples::I64(v) => v.iter().map(|&x| x as i32).collect(),
+                };
+            }
             if jp2 && src.channel_type.is_alpha() {
                 dst.alpha = 1;
             }
@@ -1761,7 +2004,18 @@ fn pack_channel(
     let g = CompGeom::of(comp);
     check_component_geometry(idx, g, area)?;
     let (cw, ch) = (g.w as usize, g.h as usize);
-    let data = &comp.data_storage;
+    // Wide (32- to 38-bit) samples clamp to 8 bits like the others.
+    let narrowed;
+    let data: &[i32] = if comp.is_wide() {
+        narrowed = comp
+            .data64_storage
+            .iter()
+            .map(|&v| v.clamp(-1, 256) as i32)
+            .collect::<Vec<i32>>();
+        &narrowed
+    } else {
+        &comp.data_storage
+    };
     if data.len() < cw * ch {
         return Err(Error::InvalidData(format!(
             "component {idx} holds {} samples, expected {cw}x{ch}",

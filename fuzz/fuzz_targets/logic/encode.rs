@@ -2,7 +2,7 @@
 //! the result. For the "plain lossless" subset (reversible, single rate 0,
 //! no subsampling, origin 0, in-range samples) the round-trip must be exact.
 use arbitrary::Unstructured;
-use openjp2::{ColorSpace, Encoder, Format, Image, ImageComponent};
+use openjp2::{ColorSpace, Encoder, Format, Image, ImageComponent, Samples};
 
 #[derive(Debug)]
 struct Case {
@@ -57,7 +57,7 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
         if !(1..=16).contains(&prec) {
             plain = false;
         }
-        let p = prec.clamp(1, 31) as u32;
+        let p = prec.clamp(1, 38) as u32;
         let (lo, hi): (i64, i64) = if signed {
             (-(1i64 << (p - 1)), (1i64 << (p - 1)) - 1)
         } else {
@@ -74,7 +74,7 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
         let mut s = seed | 1;
         for i in 0..n {
             let v: i64 = if out_of_range {
-                u.arbitrary::<i32>().unwrap_or(i as i32) as i64
+                if p > 31 { u.arbitrary::<i64>().unwrap_or(i as i64) } else { u.arbitrary::<i32>().unwrap_or(i as i32) as i64 }
             } else {
                 match pattern % 4 {
                     0 => lo + (i as i64 % (hi - lo + 1)),
@@ -91,9 +91,16 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
                     },
                 }
             };
-            data.push(v as i32);
+            data.push(v);
         }
-        let Ok(comp) = ImageComponent::new(cw, ch, prec, signed, data) else {
+        let Ok(comp) = ImageComponent::from_samples(
+            cw,
+            ch,
+            prec,
+            signed,
+            // 32- to 38-bit samples need i64 storage; others use i32.
+            if p > 31 { Samples::I64(data) } else { Samples::I32(data.into_iter().map(|v| v as i32).collect()) },
+        ) else {
             return Err(arbitrary::Error::IncorrectFormat);
         };
         comps.push(comp.with_subsampling(dx, dy));
@@ -176,7 +183,7 @@ pub fn describe(bytes: &[u8]) -> String {
                 .image
                 .components
                 .iter()
-                .map(|k| format!("{}x{} d{}x{} prec{} sgnd{} data[..4]={:?}", k.width, k.height, k.dx, k.dy, k.precision, k.signed, &k.data[..k.data.len().min(4)]))
+                .map(|k| format!("{}x{} d{}x{} prec{} sgnd{} data[..4]={:?}", k.width, k.height, k.dx, k.dy, k.precision, k.signed, k.data.iter().take(4).collect::<Vec<i64>>()))
                 .collect();
             format!(
                 "image {}x{} @({},{}) {:?}\n  comps: {:#?}\n  opts: {:?}\n  plain_lossless: {}",

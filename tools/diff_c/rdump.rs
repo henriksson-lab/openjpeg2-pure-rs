@@ -89,7 +89,8 @@ fn main() {
     }
     for k in &im.components {
         let mut buf = Vec::with_capacity(k.data.len() * 4);
-        for v in &k.data { buf.extend_from_slice(&v.to_le_bytes()); }
+        // The C dump writes 32-bit samples (C cannot decode wider ones).
+        for v in &k.data { buf.extend_from_slice(&(v as i32).to_le_bytes()); }
         o.write_all(&buf).unwrap();
     }
     println!("OK");

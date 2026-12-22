@@ -42,7 +42,7 @@ fn psnr(a: &Image, b: &Image) -> f64 {
     let (mut se, mut n) = (0.0f64, 0.0f64);
     for (ca, cb) in a.components.iter().zip(&b.components) {
         for (x, y) in ca.data.iter().zip(&cb.data) {
-            se += (f64::from(*x) - f64::from(*y)).powi(2);
+            se += (x as f64 - y as f64).powi(2);
             n += 1.0;
         }
     }

@@ -13,9 +13,9 @@ use std::io::Write;
 /// Map one codec sample (precision `prec`, possibly signed) to an 8-bit value.
 /// Decoded precision comes from the file (1..=38, more after palette
 /// expansion), so compute in `i64` with a clamped precision.
-fn to_u8(sample: i32, prec: u32, sgnd: bool) -> u8 {
+fn to_u8(sample: i64, prec: u32, sgnd: bool) -> u8 {
     let prec = prec.clamp(1, 62);
-    let s = i64::from(sample);
+    let s = sample;
     // Shift signed samples into an unsigned [0, 2^prec) range first.
     let s = if sgnd { s + (1i64 << (prec - 1)) } else { s };
     // Scale the `prec`-bit value down (or up) to 8 bits.
@@ -94,7 +94,7 @@ fn main() {
         for i in 0..cw * ch {
             for c in 0..3usize {
                 let comp = &image.components[c];
-                row.push(to_u8(comp.data[i], u32::from(comp.precision), comp.signed));
+                row.push(to_u8(comp.data.get(i).unwrap_or(0), u32::from(comp.precision), comp.signed));
             }
         }
         f.write_all(&row).unwrap();
@@ -103,7 +103,7 @@ fn main() {
         let row: Vec<u8> = comp0
             .data
             .iter()
-            .map(|&s| to_u8(s, u32::from(comp0.precision), comp0.signed))
+            .map(|s| to_u8(s, u32::from(comp0.precision), comp0.signed))
             .collect();
         f.write_all(&row).unwrap();
     }

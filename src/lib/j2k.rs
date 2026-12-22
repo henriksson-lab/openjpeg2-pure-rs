@@ -9505,7 +9505,7 @@ mod tile_part_tests {
         if let Some((x, y, w, h)) = region {
             d = d.region(x, y, w, h);
         }
-        d.decode(data).unwrap().components.remove(0).data
+        d.decode(data).unwrap().components.remove(0).data.as_i32().unwrap().to_vec()
     }
 
     /// SIZ declaring 65535 1x1 tiles of 64 components, then one empty tile.
@@ -9565,13 +9565,13 @@ mod tile_part_tests {
         let data = stream.into_inner();
 
         let decoded = Decoder::new().format(Format::J2k).decode(&data).unwrap();
-        let got: Vec<Vec<i32>> = decoded.components.iter().map(|c| c.data.clone()).collect();
+        let got: Vec<Vec<i32>> = decoded.components.iter().map(|c| c.data.as_i32().unwrap().to_vec()).collect();
         assert_eq!(got, expected);
         for reduce in 1..3 {
             assert!(Decoder::new().format(Format::J2k).reduce(reduce).decode(&data).is_ok());
         }
         let region = Decoder::new().format(Format::J2k).region(40, 1, 71, 1).decode(&data);
-        assert_eq!(region.unwrap().components[0].data[..], expected[0][79..150]);
+        assert_eq!(region.unwrap().components[0].data.as_i32().unwrap()[..], expected[0][79..150]);
     }
 
     #[test]
@@ -13839,7 +13839,7 @@ mod hardening_tests {
         openjpeg::opj_end_compress(&mut codec, &mut stream).unwrap();
         let out = decode(&stream.into_inner()).unwrap();
         for (c, e) in out.components.iter().zip(&expect) {
-            assert_eq!(&c.data[..], &e[..]);
+            assert_eq!(&c.data.as_i32().unwrap()[..], &e[..]);
         }
     }
 

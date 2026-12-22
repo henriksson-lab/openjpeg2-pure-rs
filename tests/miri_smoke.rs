@@ -129,7 +129,7 @@ fn multi_tile_region_reduce() {
     for y in 0..4 {
         for x in 0..5 {
             let src = &img.components[1];
-            assert_eq!(c.data[y * 5 + x], src.data[(y + 3) * 11 + x + 4]);
+            assert_eq!(c.data.as_i32().unwrap()[y * 5 + x], src.data.as_i32().unwrap()[(y + 3) * 11 + x + 4]);
         }
     }
     let reduced = dec.clone().reduce(1).decode(&bytes).unwrap();

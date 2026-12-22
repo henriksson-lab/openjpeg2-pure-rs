@@ -426,7 +426,18 @@ pub struct opj_image_comp {
     pub resno_decoded: u32,
     pub factor: u32,
     pub data_storage: Vec<i32>,
+    /// Samples of a component wider than 31 bits (`prec` 32..=38, ITU-T
+    /// T.800 Table A.11, or a JP2 palette column of more than 31 bits):
+    /// used instead of `data_storage`, which is then empty.
+    pub data64_storage: Vec<i64>,
     pub alpha: u16,
+}
+
+impl opj_image_comp {
+    /// Whether the samples are kept in `data64_storage`.
+    pub fn is_wide(&self) -> bool {
+        self.prec > 31
+    }
 }
 
 #[derive(Clone, Debug, Default)]

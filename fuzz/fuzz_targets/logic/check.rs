@@ -118,7 +118,7 @@ pub fn ref_pack(img: &Image, out: &OutputFormat) -> Option<Vec<u8>> {
                         let col = (((img.x0 as u64 + x as u64) / c.dx as u64)
                             .saturating_sub((img.x0 as u64).div_ceil(c.dx as u64)))
                         .min(c.width as u64 - 1) as usize;
-                        buf[(y * w + x) * n + ch] = c.data[row * cw + col].clamp(0, 255) as u8;
+                        buf[(y * w + x) * n + ch] = c.data.get(row * cw + col).unwrap_or(0).clamp(0, 255) as u8;
                     }
                 }
             }
@@ -154,9 +154,10 @@ pub fn region_matches_crop(full: &Image, sub: &Image, region: (u32, u32, u32, u3
         let oy = red(ry0.div_ceil(f.dy), r) - red(fy0.div_ceil(f.dy), r);
         assert!(ox + s.width <= f.width && oy + s.height <= f.height, "region: comp {i} crop outside full decode");
         for y in 0..s.height as usize {
-            let srow = &s.data[y * s.width as usize..][..s.width as usize];
-            let frow = &f.data[(oy as usize + y) * f.width as usize + ox as usize..][..s.width as usize];
-            if srow != frow {
+            let sw = s.width as usize;
+            let srow = s.data.iter().skip(y * sw).take(sw);
+            let frow = f.data.iter().skip((oy as usize + y) * f.width as usize + ox as usize).take(sw);
+            if !srow.eq(frow) {
                 panic!("region: comp {i} row {y} differs from crop of full decode");
             }
         }

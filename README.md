@@ -59,9 +59,13 @@ fn example(bytes: &[u8]) -> Result<(), openjp2::Error> {
     let info = Decoder::new().inspect(bytes)?;
     println!("{}x{}, {} resolution levels", info.width, info.height, info.num_resolutions);
 
-    // Full decode to i32 component planes (format auto-detected).
+    // Full decode to component planes (format auto-detected). Samples are
+    // `Samples::I32` up to 31 bits per sample, `Samples::I64` for 32 to 38.
     let image = Decoder::new().threads(4).decode(bytes)?;
-    let first_component: &[i32] = &image.components[0].data;
+    let first_sample: Option<i64> = image.components[0].data.get(0);
+    if let Some(samples) = image.components[0].data.as_i32() {
+        println!("{} i32 samples, first {first_sample:?}", samples.len());
+    }
 
     // Half resolution of a region (region in full-resolution reference-grid coordinates).
     let part = Decoder::new()

@@ -82,8 +82,9 @@ pub struct opj_jp2_cmap_comp {
 #[derive(Clone, Debug, Default)]
 /// JP2 palette box state including palette entries and component mappings.
 pub struct opj_jp2_pclr {
-    /// Palette entries, owned directly (aliasing raw pointer removed).
-    pub entries_storage: Vec<u32>,
+    /// Palette entries, owned directly (aliasing raw pointer removed): the
+    /// raw `Bi`-bit values (up to 38 bits, ISO/IEC 15444-1 I.5.3.4).
+    pub entries_storage: Vec<u64>,
     /// Per-channel sign flags, owned directly (aliasing raw pointer removed).
     pub channel_sign_storage: Vec<u8>,
     /// Per-channel bit depths, owned directly (aliasing raw pointer removed).
@@ -838,23 +839,20 @@ pub fn opj_jp2_apply_pclr(
             );
             return false;
         }
-        // Palette entries are decoded into 32-bit samples. Bit depths of
-        // 33..=38 are legal (and parsed correctly by `opj_jp2_read_pclr`) but
-        // cannot be represented; C reads 4 bytes of each and misparses the
-        // rest of the box.
-        if map.mtyp == 1 && channel_size[pcol] > 32 {
-            p_manager.emit(
-                event::EventKind::Error,
-                "Palette entries wider than 32 bits are not supported.",
-            );
-            return false;
-        }
+        // Palette columns of 1 to 38 bits (I.5.3.4; `opj_jp2_read_pclr`
+        // rejects wider ones). Columns of more than 31 bits produce wide
+        // (`i64`) components; C reads 4 bytes of each entry and misparses
+        // the rest of the box.
         // Prevent null pointer access (C) / short-buffer reads (here).
         let comp = &image.comps_storage[cmp];
         let samples = (comp.w as usize).checked_mul(comp.h as usize);
+        let held = if comp.is_wide() {
+            comp.data64_storage.len()
+        } else {
+            comp.data_storage.len()
+        };
         match samples {
-            Some(samples)
-                if !comp.data_storage.is_empty() && comp.data_storage.len() >= samples => {}
+            Some(samples) if held != 0 && held >= samples => {}
             _ => {
                 p_manager.emit(
                     event::EventKind::Error,
@@ -875,37 +873,6 @@ pub fn opj_jp2_apply_pclr(
     for map in cmap {
         let src = &old_components[map.cmp as usize];
         let max = src.w as usize * src.h as usize;
-        let src_data = &src.data_storage[..max];
-        // Up to 255 output channels can be built from one decoded plane, so
-        // a tiny palette box can multiply the image size by 255: allocate
-        // fallibly instead of aborting the process.
-        let mut data: Vec<i32> = Vec::new();
-        if data.try_reserve_exact(max).is_err() {
-            p_manager.emit(
-                event::EventKind::Error,
-                "Not enough memory to apply the palette in opj_jp2_apply_pclr().",
-            );
-            return false;
-        }
-        if map.mtyp == 0 {
-            data.extend_from_slice(src_data);
-        } else {
-            let pcol = map.pcol as usize;
-            // Signed palette columns hold `channel_size`-bit two's-complement
-            // values (zero-padded to whole bytes in the box). C copies the raw
-            // bits, so a signed 8-bit entry 0xFF came out as 255 instead of
-            // -1, outside the range of the signed component it produces.
-            let size = u32::from(channel_size[pcol]);
-            let ext = if channel_sign[pcol] != 0 && size < 32 {
-                32 - size
-            } else {
-                0
-            };
-            data.extend(src_data.iter().map(|&k| {
-                let k = (k.max(0) as usize).min(top_k);
-                ((entries[k * nr_channels + pcol] << ext) as i32) >> ext
-            }));
-        }
         // A direct-mapped channel is the component itself. C labels it
         // with the bit depth and sign of the palette column of the same
         // index instead.
@@ -915,6 +882,58 @@ pub fn opj_jp2_apply_pclr(
             let pcol = map.pcol as usize;
             (u32::from(channel_size[pcol]), u32::from(channel_sign[pcol]))
         };
+        let wide_out = prec > 31;
+        // Up to 255 output channels can be built from one decoded plane, so
+        // a tiny palette box can multiply the image size by 255: allocate
+        // fallibly instead of aborting the process.
+        let mut data: Vec<i32> = Vec::new();
+        let mut data64: Vec<i64> = Vec::new();
+        let reserved = if wide_out {
+            data64.try_reserve_exact(max)
+        } else {
+            data.try_reserve_exact(max)
+        };
+        if reserved.is_err() {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Not enough memory to apply the palette in opj_jp2_apply_pclr().",
+            );
+            return false;
+        }
+        if map.mtyp == 0 {
+            if src.is_wide() {
+                data64.extend_from_slice(&src.data64_storage[..max]);
+            } else {
+                data.extend_from_slice(&src.data_storage[..max]);
+            }
+        } else {
+            let pcol = map.pcol as usize;
+            // Signed palette columns hold `channel_size`-bit two's-complement
+            // values (zero-padded to whole bytes in the box). C copies the raw
+            // bits, so a signed 8-bit entry 0xFF came out as 255 instead of
+            // -1, outside the range of the signed component it produces.
+            let size = u32::from(channel_size[pcol]).min(64);
+            let ext = if channel_sign[pcol] != 0 { 64 - size } else { 0 };
+            let value = |k: i64| -> i64 {
+                let k = (k.max(0) as usize).min(top_k);
+                ((entries[k * nr_channels + pcol] << ext) as i64) >> ext
+            };
+            if src.is_wide() {
+                let idx = src.data64_storage[..max].iter().map(|&k| value(k));
+                if wide_out {
+                    data64.extend(idx);
+                } else {
+                    data.extend(idx.map(|v| v as i32));
+                }
+            } else {
+                let idx = src.data_storage[..max].iter().map(|&k| value(i64::from(k)));
+                if wide_out {
+                    data64.extend(idx);
+                } else {
+                    data.extend(idx.map(|v| v as i32));
+                }
+            }
+        }
         new_components.push(openjpeg::opj_image_comp {
             dx: src.dx,
             dy: src.dy,
@@ -928,6 +947,7 @@ pub fn opj_jp2_apply_pclr(
             resno_decoded: src.resno_decoded,
             factor: src.factor,
             data_storage: data,
+            data64_storage: data64,
             alpha: src.alpha,
         });
     }
@@ -992,23 +1012,31 @@ pub fn opj_jp2_read_pclr(
         let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset..], 1);
         offset += 1;
         jp2_pclr.channel_size_storage[i] = ((l_value & 0x7f) + 1) as u8;
+        // I.5.3.4: Bi signals bit depths of 1 to 38 bits.
+        if jp2_pclr.channel_size_storage[i] > 38 {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Invalid PCLR box: palette column wider than 38 bits",
+            );
+            return false;
+        }
         jp2_pclr.channel_sign_storage[i] = if (l_value & 0x80) != 0 { 1 } else { 0 };
     }
 
     let mut idx = 0usize;
     for _ in 0..nr_entries {
         for i in 0..nr_channels as usize {
-            // Each entry takes ceil(B / 8) bytes (B <= 128). C caps the read
-            // at 4 bytes, misparsing every later entry of a palette with a
-            // 33..=38-bit column; keep the low 32 bits here (such columns are
-            // rejected by `opj_jp2_apply_pclr`).
+            // Each entry takes ceil(B / 8) bytes (B <= 38, I.5.3.4). C caps
+            // the read at 4 bytes, misparsing every later entry of a palette
+            // with a 33..=38-bit column.
             let bytes_to_read = (jp2_pclr.channel_size_storage[i] as u32 + 7) >> 3;
             if offset as u32 + bytes_to_read > p_pclr_header_size {
                 return false;
             }
-            let low = bytes_to_read.min(4);
-            let skip = (bytes_to_read - low) as usize;
-            let l_value = cio::opj_read_bytes_be_buf(&p_pclr_header_data[offset + skip..], low);
+            let mut l_value = 0u64;
+            for &b in &p_pclr_header_data[offset..offset + bytes_to_read as usize] {
+                l_value = (l_value << 8) | u64::from(b);
+            }
             offset += bytes_to_read as usize;
             jp2_pclr.entries_storage[idx] = l_value;
             idx += 1;
@@ -3239,7 +3267,7 @@ mod hardening_tests {
                 nr_channels,
                 channel_size_storage: vec![8; nr_channels as usize],
                 channel_sign_storage: vec![0; nr_channels as usize],
-                entries_storage: entries,
+                entries_storage: entries.into_iter().map(u64::from).collect(),
                 cmap_storage: cmap,
             })),
             ..Default::default()
@@ -3293,11 +3321,11 @@ mod hardening_tests {
         let mut ev = event::NoopEventReporter;
         let mut jp2 = opj_jp2::default();
         // NPC = 2 (4-bit and 38-bit columns), 2 entries; the 38-bit entries
-        // take 5 bytes each.
+        // take 5 bytes each and are read whole.
         let mut pclr = vec![0, 2, 2, 3, 37];
         pclr.extend_from_slice(&[1, 0x20, 0, 0, 0, 9, 2, 0, 0, 0, 0, 7]);
         assert!(opj_jp2_read_pclr(&mut jp2, &mut pclr, &mut ev));
-        assert_eq!(jp2.color.jp2_pclr.as_ref().unwrap().entries_storage, vec![1, 9, 2, 7]);
+        assert_eq!(jp2.color.jp2_pclr.as_ref().unwrap().entries_storage, vec![1, 0x20_0000_0009, 2, 7]);
         // Palette column 0, then component 0 and component 1 used directly.
         let mut cmap = vec![0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0];
         assert!(opj_jp2_read_cmap(&mut jp2, &mut cmap, &mut ev));
@@ -3326,12 +3354,19 @@ mod hardening_tests {
         assert_eq!((c[1].prec, c[1].sgnd, &c[1].data_storage[..]), (8, 0, &[1, 0][..]));
         assert_eq!((c[2].prec, c[2].sgnd, &c[2].data_storage[..]), (12, 1, &[-5, 6][..]));
 
-        // A used 38-bit column cannot be represented: clean error.
+        // A used 38-bit column produces a wide (i64) component.
         let pclr = jp2.color.jp2_pclr.as_mut().unwrap();
         pclr.cmap_storage.truncate(2);
         pclr.cmap_storage[1] = opj_jp2_cmap_comp { cmp: 0, mtyp: 1, pcol: 1 };
         let mut image = image_1comp(2, 1, vec![1, 0]);
-        assert!(!opj_jp2_apply_pclr(&mut image, &mut jp2.color, &mut ev));
+        assert!(opj_jp2_apply_pclr(&mut image, &mut jp2.color, &mut ev));
+        let c = &image.comps_storage;
+        assert_eq!((c[1].prec, c[1].data_storage.len()), (38, 0));
+        assert_eq!(c[1].data64_storage, vec![7, 0x20_0000_0009]);
+
+        // Columns wider than 38 bits are rejected (I.5.3.4).
+        let mut bad = opj_jp2::default();
+        assert!(!opj_jp2_read_pclr(&mut bad, &mut vec![0, 1, 1, 38, 0, 0, 0, 0, 0], &mut ev));
     }
 
     #[test]

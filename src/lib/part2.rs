@@ -2233,7 +2233,7 @@ mod tests {
             for j in 0..3 {
                 let v = (t[2 * j] * c[0] + t[2 * j + 1] * c[1] + o[j]).round_ties_even().clamp(-512.0, 511.0) as i32;
                 let out = [2, 0, 1][j];
-                assert_eq!(img.components[out].data[i], v, "sample {i} output {out}");
+                assert_eq!(img.components[out].data.as_i32().unwrap()[i], v, "sample {i} output {out}");
             }
         }
         assert!(img.components.iter().all(|c| c.precision == 10 && c.signed));
@@ -2244,7 +2244,7 @@ mod tests {
         let reg = Decoder::new().format(Format::J2k).region(3, 2, 6, 5).decode(&data).unwrap();
         for y in 0..5usize {
             for x in 0..6usize {
-                assert_eq!(reg.components[1].data[y * 6 + x], img.components[1].data[(y + 2) * w as usize + x + 3]);
+                assert_eq!(reg.components[1].data.as_i32().unwrap()[y * 6 + x], img.components[1].data.as_i32().unwrap()[(y + 2) * w as usize + x + 3]);
             }
         }
     }
@@ -2306,9 +2306,9 @@ mod tests {
         let img = decode(&data).unwrap();
         assert_eq!((img.components[1].precision, img.components[1].signed), (4, false));
         for i in 0..(w * h) as usize {
-            assert_eq!(img.components[0].data[i], (cs[0][i] + 30).clamp(0, 255));
+            assert_eq!(img.components[0].data.as_i32().unwrap()[i], (cs[0][i] + 30).clamp(0, 255));
             let y = (cs[1][i] + 128).clamp(0, 255);
-            assert_eq!(img.components[1].data[i], (f64::from(y) / 255.0 * 15.0).round_ties_even() as i32);
+            assert_eq!(img.components[1].data.as_i32().unwrap()[i], (f64::from(y) / 255.0 * 15.0).round_ties_even() as i32);
         }
     }
 
@@ -2371,7 +2371,7 @@ mod tests {
         let img = decode(&data).unwrap();
         for (i, &v) in q.iter().enumerate() {
             let x = if v == 0 { 0.0 } else { f64::from(v.signum()) * (f64::from(v.abs()) + 0.5 - 0.25) * delta };
-            assert_eq!(img.components[0].data[i], x.round_ties_even() as i32, "sample {i}");
+            assert_eq!(img.components[0].data.as_i32().unwrap()[i], x.round_ties_even() as i32, "sample {i}");
         }
         // Style 10: TCQ, every pass decoded: compare with the unit-level
         // reconstruction in code-block scan order.
@@ -2381,7 +2381,7 @@ mod tests {
         dequant_cblk(&mut d, w as usize, 0.0, true, true, delta as f32);
         for (i, &bits) in d.iter().enumerate() {
             let x = f64::from(f32::from_bits(bits as u32));
-            assert_eq!(img.components[0].data[i], x.round_ties_even() as i32, "sample {i}");
+            assert_eq!(img.components[0].data.as_i32().unwrap()[i], x.round_ties_even() as i32, "sample {i}");
         }
     }
 
@@ -2401,7 +2401,7 @@ mod tests {
         let reg = Decoder::new().format(Format::J2k).region(5, 3, 7, 6).decode(&data).unwrap();
         for y in 0..6usize {
             for x in 0..7usize {
-                assert_eq!(reg.components[0].data[y * 7 + x], full.components[0].data[(y + 3) * w as usize + x + 5]);
+                assert_eq!(reg.components[0].data.as_i32().unwrap()[y * 7 + x], full.components[0].data.as_i32().unwrap()[(y + 3) * w as usize + x + 5]);
             }
         }
     }

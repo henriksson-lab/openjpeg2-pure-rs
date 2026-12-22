@@ -30,7 +30,7 @@ fn make_image(w: u32, h: u32, ncomp: u32, prec: u32) -> Image {
 }
 
 fn originals(image: &Image) -> Vec<Vec<i32>> {
-    image.components.iter().map(|c| c.data.clone()).collect()
+    image.components.iter().map(|c| c.data.as_i32().unwrap().to_vec()).collect()
 }
 
 fn encode(image: &Image, irreversible: bool, use_mct: bool) -> Vec<u8> {
@@ -63,7 +63,7 @@ fn roundtrip_lossless(w: u32, h: u32, ncomp: u32, prec: u32, use_mct: bool) {
     for c in 0..ncomp as usize {
         let got = &decoded.components[c].data;
         assert_eq!(got.len(), orig[c].len());
-        let diff = orig[c].iter().zip(got).filter(|(a, b)| a != b).count();
+        let diff = orig[c].iter().zip(got).filter(|(a, b)| i64::from(**a) != *b).count();
         assert_eq!(diff, 0, "comp {c}: {diff} lossless mismatches");
     }
 }
@@ -112,11 +112,11 @@ fn roundtrip_irreversible(w: u32, h: u32, ncomp: u32, prec: u32, max_abs_err: i3
         let worst = orig[c]
             .iter()
             .zip(got)
-            .map(|(a, b)| (a - b).abs())
+            .map(|(a, b)| (i64::from(*a) - b).abs())
             .max()
             .unwrap_or(0);
         assert!(
-            worst <= max_abs_err,
+            worst <= i64::from(max_abs_err),
             "comp {c}: max abs error {worst} > {max_abs_err}"
         );
     }

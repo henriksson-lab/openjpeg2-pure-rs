@@ -10,7 +10,7 @@
 //!     component selection equals the full decode's component (no MCT),
 //!     decode_to_u8 equals the documented packing of decode().
 use arbitrary::Unstructured;
-use openjp2::{ChannelType, ColorSpace, Decoder, Encoder, Format, Image, ImageComponent, OutputFormat, Progression};
+use openjp2::{ChannelType, ColorSpace, Decoder, Encoder, Format, Image, ImageComponent, Samples, OutputFormat, Progression};
 use std::num::NonZeroUsize;
 
 #[path = "check.rs"]
@@ -72,7 +72,7 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
         } else {
             (u.int_in_range(1..=16)?, u.arbitrary()?)
         };
-        let p = prec.clamp(1, 31) as u32;
+        let p = prec.clamp(1, 38) as u32;
         let (lo, hi): (i64, i64) = if signed { (-(1i64 << (p - 1)), (1i64 << (p - 1)) - 1) } else { (0, (1i64 << p) - 1) };
         let out_of_range = wild && u.ratio(1, 4)?;
         let n = cw as usize * ch as usize;
@@ -81,7 +81,7 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
         let mut s = u.arbitrary::<u32>()? | 1;
         for i in 0..n {
             let v: i64 = if out_of_range {
-                u.arbitrary::<i32>().unwrap_or(i as i32) as i64
+                if p > 31 { u.arbitrary::<i64>().unwrap_or(i as i64) } else { u.arbitrary::<i32>().unwrap_or(i as i32) as i64 }
             } else {
                 match pattern % 5 {
                     0 => lo + (i as i64 % (hi - lo + 1)),
@@ -99,9 +99,16 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
                     },
                 }
             };
-            data.push(v as i32);
+            data.push(v);
         }
-        let Ok(comp) = ImageComponent::new(cw, ch, prec, signed, data) else {
+        let Ok(comp) = ImageComponent::from_samples(
+            cw,
+            ch,
+            prec,
+            signed,
+            // 32- to 38-bit samples need i64 storage; others use i32.
+            if p > 31 { Samples::I64(data) } else { Samples::I32(data.into_iter().map(|v| v as i32).collect()) },
+        ) else {
             return Err(arbitrary::Error::IncorrectFormat);
         };
         let ct = match u.int_in_range(0..=15u8)? {
@@ -374,7 +381,7 @@ pub fn describe(bytes: &[u8]) -> String {
                 .image
                 .components
                 .iter()
-                .map(|k| format!("{}x{} d{}x{} prec{} sgnd{} {:?} data[..4]={:?}", k.width, k.height, k.dx, k.dy, k.precision, k.signed, k.channel_type, &k.data[..k.data.len().min(4)]))
+                .map(|k| format!("{}x{} d{}x{} prec{} sgnd{} {:?} data[..4]={:?}", k.width, k.height, k.dx, k.dy, k.precision, k.signed, k.channel_type, k.data.iter().take(4).collect::<Vec<i64>>()))
                 .collect();
             format!(
                 "image {}x{} @({},{}) {:?} icc={:?}\n  comps: {:#?}\n  opts: {:?}\n  lossless: {} checks: {:#x}",

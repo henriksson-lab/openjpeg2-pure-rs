@@ -161,7 +161,7 @@ fn peak(a: &Image, b: &Image) -> i32 {
     for (x, y) in a.components.iter().zip(&b.components) {
         assert_eq!((x.width, x.height), (y.width, y.height));
         for (p, q) in x.data.iter().zip(&y.data) {
-            pk = pk.max((p - q).abs());
+            pk = pk.max((p - q).abs() as i32);
         }
     }
     pk

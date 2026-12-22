@@ -50,14 +50,14 @@ fn facade_lossless_roundtrip_gray() {
     assert_eq!(decoded.components.len(), 1);
     let got = &decoded.components[0].data;
     assert_eq!(got.len(), orig.len());
-    let diff = orig.iter().zip(got).filter(|(a, b)| a != b).count();
+    let diff = orig.iter().zip(got).filter(|(a, b)| i64::from(*a) != *b).count();
     assert_eq!(diff, 0, "{diff} lossless mismatches through the facade");
 }
 
 #[test]
 fn facade_lossless_roundtrip_rgb() {
     let image = make_image(24, 24, 3, 8);
-    let orig: Vec<Vec<i32>> = image.components.iter().map(|c| c.data.clone()).collect();
+    let orig: Vec<Vec<i32>> = image.components.iter().map(|c| c.data.as_i32().unwrap().to_vec()).collect();
 
     let bytes = Encoder::new()
         .mct(true)
@@ -68,7 +68,7 @@ fn facade_lossless_roundtrip_rgb() {
     assert_eq!(decoded.components.len(), 3);
     for c in 0..3 {
         let got = &decoded.components[c].data;
-        let diff = orig[c].iter().zip(got).filter(|(a, b)| a != b).count();
+        let diff = orig[c].iter().zip(got).filter(|(a, b)| i64::from(**a) != *b).count();
         assert_eq!(diff, 0, "comp {c}: {diff} mismatches through the facade");
     }
 }
@@ -470,16 +470,16 @@ fn invalid_encode_images_are_errors() {
     };
     let invalid = |r: Result<Vec<u8>, Error>| matches!(r, Err(Error::InvalidImage(_)));
     assert!(invalid(with(&|im| im.components[0].precision = 0)));
-    // Above 24 bits the tier-1 coder cannot represent samples losslessly.
-    for prec in [25, 32] {
+    // T.800 Table A.11: at most 38 bits per sample.
+    for prec in [39, 64] {
         assert!(invalid(with(&|im| im.components[0].precision = prec)));
     }
     assert!(invalid(with(&|im| im.components[0].dx = 0)));
-    assert!(invalid(with(&|im| im.components[0].data[3] = 256)));
-    assert!(invalid(with(&|im| im.components[0].data[3] = -1)));
+    assert!(invalid(with(&|im| im.components[0].data.as_i32_mut().unwrap()[3] = 256)));
+    assert!(invalid(with(&|im| im.components[0].data.as_i32_mut().unwrap()[3] = -1)));
     assert!(invalid(with(&|im| im.width = 17)));
     assert!(invalid(with(&|im| im.x0 = u32::MAX)));
-    assert!(invalid(with(&|im| im.components[0].data.truncate(10))));
+    assert!(invalid(with(&|im| im.components[0].data.as_i32_mut().unwrap().truncate(10))));
     assert!(invalid(with(&|im| im.components.clear())));
     // A sub-sampled component must have exactly the sub-sampled extent.
     assert!(invalid(with(&|im| {
@@ -489,7 +489,7 @@ fn invalid_encode_images_are_errors() {
         let c = &mut im.components[0];
         c.dx = 2;
         c.width = 8;
-        c.data = vec![1; 8 * 16];
+        c.data = vec![1; 8 * 16].into();
     });
     assert!(ok.is_ok());
 
@@ -647,7 +647,7 @@ fn ref_upsample(img: &Image, k: usize) -> Vec<u8> {
             let q = (x / c.dx)
                 .saturating_sub(img.x0.div_ceil(c.dx))
                 .min(c.width - 1);
-            out.push(c.data[(r * c.width + q) as usize].clamp(0, 255) as u8);
+            out.push(c.data.as_i32().unwrap()[(r * c.width + q) as usize].clamp(0, 255) as u8);
         }
     }
     out

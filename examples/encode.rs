@@ -42,7 +42,7 @@ fn make_gradient(w: u32, h: u32, ncomp: u32, prec: u8) -> Image {
 fn main() {
     let (w, h, ncomp, prec) = (256u32, 256, 3, 8);
     let image = make_gradient(w, h, ncomp, prec);
-    let original: Vec<Vec<i32>> = image.components.iter().map(|c| c.data.clone()).collect();
+    let original: Vec<Vec<i32>> = image.components.iter().map(|c| c.data.as_i32().unwrap().to_vec()).collect();
 
     // Lossless (reversible 5/3 wavelet) with the reversible colour transform.
     // See the `Encoder` docs for lossy, layered, tiled and JP2 output.
@@ -65,7 +65,7 @@ fn main() {
             original[c]
                 .iter()
                 .zip(&decoded.components[c].data)
-                .filter(|(a, b)| a != b)
+                .filter(|(a, b)| i64::from(**a) != *b)
                 .count()
         })
         .sum();

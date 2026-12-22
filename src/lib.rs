@@ -65,7 +65,7 @@ pub use api::convert;
 pub use api::{
     AlphaMode, ChannelType, ColorSpace, ComponentInfo, DecodedImage, DecodedImageInfo, Decoder,
     Encoder, Error, ExpectedImage, Format, Image, ImageComponent, ImageInfo, OutputFormat,
-    Progression, Result, TileGrid, Upsampling,
+    Progression, Result, Samples, TileGrid, Upsampling,
 };
 pub use jp2::ReaderRequirements;
 pub use jpx::{Composition, CompositingLayer, Instruction, InstructionSet, JpxInfo, LayerCodestream, LayerOpacity};

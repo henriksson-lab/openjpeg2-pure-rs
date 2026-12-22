@@ -629,7 +629,7 @@ fn upsample(img: &Image, c: usize) -> Plane {
             let sx = ((x0 + x) / dx)
                 .saturating_sub(cx0)
                 .min(cw.saturating_sub(1));
-            data.push(i64::from(comp.data[sy * cw + sx]));
+            data.push(comp.data.get(sy * cw + sx).unwrap_or(0));
         }
     }
     Plane { w, h, data }
@@ -964,7 +964,7 @@ fn plane_of(img: &Image, c: usize) -> Plane {
     Plane {
         w: comp.width as usize,
         h: comp.height as usize,
-        data: comp.data.iter().map(|&v| i64::from(v)).collect(),
+        data: comp.data.to_i64(),
     }
 }
 
