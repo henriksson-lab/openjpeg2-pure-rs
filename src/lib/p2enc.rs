@@ -93,6 +93,62 @@ pub struct Part2 {
     pub(crate) derived: bool,
     pub(crate) precincts: Vec<(u8, u8)>,
     pub(crate) rois: Vec<p2wave::RoiShape>,
+    pub(crate) dco: Option<Vec<i16>>,
+    pub(crate) nlt: Option<Nonlinearity>,
+    pub(crate) mct: Option<ComponentTransform>,
+    pub(crate) quant: Option<Quantization>,
+    /// Reconstructed component depths (CBD), set by [`forward_image`].
+    pub(crate) recon: Vec<(u32, bool)>,
+}
+
+/// Non-linear point transform of the decoded samples (T.801 Annex K, NLT
+/// marker A.3.10), applied by the decoder to every component. The
+/// encoder applies its inverse to the input samples (searching the
+/// monotonic decoder mapping), so the input keeps its bit depth.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Nonlinearity {
+    /// Gamma-style curve (Tnlt 1, Table A.45, Equation K-2). Each
+    /// parameter is coded as an 8.16 fixed point number (0 to 255.99998).
+    Gamma { e: f64, s: f64, t: f64, a: f64, b: f64 },
+    /// Look-up table (Tnlt 2, Table A.46, Equations K-6 to K-9): 2 to 8192
+    /// `values` of `bits` (1..=32) bits each over the normalised input
+    /// range `[dmin, dmax]` (0 <= dmin < dmax <= 1). Must be monotonic.
+    Lookup { dmin: f64, dmax: f64, bits: u8, values: Vec<u32> },
+}
+
+/// Array-based multiple component transform (T.801 Annex J; MCT, MCC,
+/// MCO and CBD markers, A.3.6 to A.3.9) across all components, which must
+/// share size and sub-sampling. The decoder's offsets re-add the DC level
+/// shift of unsigned components. The codestream components are signed,
+/// with the smallest depth that holds them. Raw codestreams only
+/// ([`crate::Format::J2k`]).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ComponentTransform {
+    /// Irreversible decorrelation (J.3.1.1.1): the forward N x N matrix,
+    /// row-major (codestream component i = row i times the image
+    /// components); its inverse is signalled.
+    Decorrelation(Vec<f64>),
+    /// Irreversible dependency transform (J.3.1.2.1): the strictly lower
+    /// triangular prediction weights `t10, t20, t21, t30, ...` (component
+    /// i is coded as its difference from `sum_j t_ij x_j`).
+    Dependency(Vec<f64>),
+    /// Reversible dependency transform (J.3.1.2.3): `t10, t11, t20, t21,
+    /// t22, ...`, row i holding the weights `t_i0 .. t_i(i-1)` and the
+    /// divisor `t_ii` (a power of 2). Lossless with a reversible kernel.
+    ReversibleDependency(Vec<i32>),
+}
+
+/// Part 2 quantization of irreversible coefficients (T.801 A.2.4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Quantization {
+    /// Variable deadzone (Annex C): reconstruction `(|q| + 1/2 - nz)` step
+    /// sizes, deadzone `2 (1 - nz)` step sizes; `nz` in [-1, 1).
+    Deadzone(f32),
+    /// Trellis coded quantization (Annex D).
+    Trellis,
 }
 
 impl Part2 {
@@ -162,6 +218,33 @@ impl Part2 {
     /// allowed for resolution 0). Empty: the default 2^15 precincts.
     pub fn precincts(mut self, sizes: &[(u8, u8)]) -> Self {
         self.precincts = sizes.to_vec();
+        self
+    }
+
+    /// DC offsets (DCO marker, A.3.1 and Annex B), one per component:
+    /// subtracted before coding in place of the Part 1 DC level shift and
+    /// added back by the decoder.
+    pub fn dc_offsets(mut self, offsets: &[i16]) -> Self {
+        self.dco = Some(offsets.to_vec());
+        self
+    }
+
+    /// Non-linear point transform of the decoded samples (NLT marker).
+    pub fn nonlinearity(mut self, nlt: Nonlinearity) -> Self {
+        self.nlt = Some(nlt);
+        self
+    }
+
+    /// Multiple component transform (MCT / MCC / MCO / CBD markers).
+    pub fn component_transform(mut self, transform: ComponentTransform) -> Self {
+        self.mct = Some(transform);
+        self
+    }
+
+    /// Deadzone or trellis coded quantization (irreversible kernels; not
+    /// with [`crate::Encoder::high_throughput`]).
+    pub fn quantization(mut self, q: Quantization) -> Self {
+        self.quant = Some(q);
         self
     }
 
@@ -426,6 +509,20 @@ impl EncState {
         if !self.opts.rois.is_empty() {
             r |= 0x0400;
         }
+        if self.opts.dco.is_some() {
+            r |= 0x0001;
+        }
+        match self.opts.quant {
+            Some(Quantization::Deadzone(_)) => r |= 0x0002,
+            Some(Quantization::Trellis) => r |= 0x0004,
+            None => {}
+        }
+        if self.opts.mct.is_some() {
+            r |= 0x0100;
+        }
+        if self.opts.nlt.is_some() {
+            r |= 0x0200;
+        }
         r
     }
 }
@@ -490,7 +587,30 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
     }
     let (no_h, no_v) = p2wave::dfs_masks(&st.dfs).map_err(|l| format!("decomposition level {l} without split"))?;
     let numcomps = image.numcomps as usize;
+    if let Some(d) = &opts.dco {
+        if d.len() != numcomps {
+            return Err(format!("dc_offsets: {} offsets for {numcomps} components", d.len()));
+        }
+        if opts.mct.is_some() {
+            return Err("dc_offsets: not with a component transform (Annex B)".into());
+        }
+    }
+    let quant_ext = match opts.quant {
+        Some(Quantization::Deadzone(nz)) => {
+            if !(-1.0..1.0).contains(&nz) {
+                return Err("deadzone: nz must be in [-1, 1)".into());
+            }
+            // As coded (16-bit, Table A.13).
+            Some(crate::part2::QuantExt { tcq: false, nz: vec![f32::from(nz_code(nz)) / 32768.0] })
+        }
+        Some(Quantization::Trellis) => Some(crate::part2::QuantExt { tcq: true, nz: Vec::new() }),
+        None => None,
+    };
     for tcp in cp.tcps_storage.iter_mut() {
+        if opts.mct.is_some() {
+            // The Part 2 transform replaces RCT / ICT.
+            tcp.mct = 0;
+        }
         if opts.anchor != (false, false) {
             let position = |p: openjpeg::opj_prog_order| {
                 !matches!(p, openjpeg::opj_prog_order::Lrcp | openjpeg::opj_prog_order::Rlcp)
@@ -560,6 +680,18 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
                 tccp.p2.rois = opts.rois.clone();
             }
             stepsizes(tccp, prec)?;
+            if let Some(q) = &quant_ext {
+                if tccp.qmfbid == 1 {
+                    return Err("quantization: deadzone / trellis need an irreversible kernel".into());
+                }
+                if tccp.cblksty & 0x40 != 0 {
+                    return Err("quantization: not with HTJ2K code-blocks".into());
+                }
+                tccp.p2q = Some(Box::new(q.clone()));
+            }
+            if let Some(d) = &opts.dco {
+                tccp.m_dc_level_shift = i32::from(d[compno]);
+            }
         }
     }
     cp.rsiz = st.rsiz();
@@ -741,9 +873,24 @@ fn spcod(tccp: &opj_tccp, levels: u8, sso: bool) -> Vec<u8> {
     v
 }
 
-/// SQcd / SQcc (Table A.12) of a tile-component.
+/// The 16-bit deadzone adjustment (Table A.13: nz times 2^15).
+fn nz_code(nz: f32) -> i16 {
+    (f64::from(nz) * 32768.0).round().clamp(-32768.0, 32767.0) as i16
+}
+
+/// SQcd / SQcc (Table A.12) of a tile-component; Part 2 deadzone (styles
+/// 3 / 4, Tables A.13 / A.14) and TCQ (9 / 10) styles from `tccp.p2q`.
 fn sqcd(tccp: &opj_tccp) -> Vec<u8> {
-    let mut v = vec![(tccp.qntsty | (tccp.numgbits << 5)) as u8];
+    let derived = tccp.qntsty == 1;
+    let (style, nz) = match tccp.p2q.as_deref() {
+        Some(q) if q.tcq => (if derived { 9 } else { 10 }, None),
+        Some(q) => (if derived { 3 } else { 4 }, Some(nz_code(q.nz_for(0)))),
+        None => (tccp.qntsty, None),
+    };
+    let mut v = vec![(style | (tccp.numgbits << 5)) as u8];
+    if let Some(nz) = nz {
+        v.extend_from_slice(&nz.to_be_bytes());
+    }
     let n = if tccp.qntsty == 1 { 1 } else { num_bands(tccp) };
     for st in &tccp.stepsizes_storage[..n] {
         if tccp.qntsty == 0 {
@@ -791,7 +938,8 @@ pub(crate) fn main_header(cp: &opj_cp, numcomps: usize) -> Result<Vec<u8>, Strin
     // takes NL from the COD).
     let mut cod = vec![tcp.csty as u8, tcp.prg as u8];
     put16(&mut cod, tcp.numlayers);
-    cod.push(tcp.mct as u8);
+    // Array-based multiple component transform (Table A.17 of T.801).
+    cod.push(if st.opts.mct.is_some() { 2 } else { tcp.mct as u8 });
     cod.extend(spcod(t0, (t0.numresolutions - 1) as u8, sso));
     segment(&mut out, 0xFF52, &cod)?;
     for compno in 0..numcomps {
@@ -829,7 +977,296 @@ pub(crate) fn main_header(cp: &opj_cp, numcomps: usize) -> Result<Vec<u8>, Strin
             segment(&mut out, 0xFF5D, &b)?;
         }
     }
+    component_markers(&st.opts, numcomps, &mut out)?;
     Ok(out)
+}
+
+/// DCO (A.3.1), NLT (A.3.10), CBD (A.3.6), MCT / MCC / MCO (A.3.7 to
+/// A.3.9) marker segments of the main header.
+fn component_markers(o: &Part2, numcomps: usize, out: &mut Vec<u8>) -> Result<(), String> {
+    if let Some(d) = &o.dco {
+        // Sdco 1: signed 16-bit offsets (Table A.21).
+        let mut b = vec![1u8];
+        for v in d {
+            b.extend_from_slice(&v.to_be_bytes());
+        }
+        segment(out, 0xFF70, &b)?;
+    }
+    if let Some(nl) = &o.nlt {
+        let &(p, s) = o.recon.first().ok_or("nonlinearity: no component depth")?;
+        segment(out, 0xFF76, &nlt_body(nl, bd_byte(p, s))?)?;
+    }
+    let Some(t) = &o.mct else {
+        return Ok(());
+    };
+    let n = numcomps;
+    let mut cbd = Vec::new();
+    put16(&mut cbd, n as u32);
+    cbd.extend(o.recon.iter().map(|&(p, s)| bd_byte(p, s)));
+    if o.recon.len() != n {
+        return Err("component_transform: reconstructed depths missing".into());
+    }
+    segment(out, 0xFF78, &cbd)?;
+    let offsets: Vec<f64> = o.recon.iter().map(|&(p, s)| if s { 0.0 } else { f64::from(1u32 << (p - 1)) }).collect();
+    let (xtype, rev, values, etype): (u8, bool, Vec<f64>, u8) = match t {
+        ComponentTransform::Decorrelation(f) => (1, false, invert(f, n)?, 3),
+        ComponentTransform::Dependency(w) => (0, false, w.clone(), 3),
+        ComponentTransform::ReversibleDependency(w) => (0, true, w.iter().map(|&v| f64::from(v)).collect(), 1),
+    };
+    let array = |atype: u8, etype: u8, vals: &[f64]| -> Vec<u8> {
+        let mut b = vec![0, 0];
+        put16(&mut b, 1 | (u32::from(atype) << 8) | (u32::from(etype) << 10));
+        b.extend_from_slice(&[0, 0]);
+        for &v in vals {
+            match etype {
+                1 => b.extend_from_slice(&(v as i32).to_be_bytes()),
+                _ => b.extend_from_slice(&v.to_be_bytes()),
+            }
+        }
+        b
+    };
+    let has_t = !values.is_empty();
+    if has_t {
+        segment(out, 0xFF74, &array(xtype, etype, &values)).map_err(|_| "component_transform: too many components for one MCT marker".to_string())?;
+    }
+    segment(out, 0xFF74, &array(2, if rev { 1 } else { 3 }, &offsets))?;
+    let mut b = vec![0, 0, 1, 0, 0, 0, 1, xtype];
+    let wide = n > 256;
+    for _ in 0..2 {
+        put16(&mut b, n as u32 | if wide { 0x8000 } else { 0 });
+        for c in 0..n {
+            if wide {
+                put16(&mut b, c as u32);
+            } else {
+                b.push(c as u8);
+            }
+        }
+    }
+    let tmcc = u32::from(has_t) | (1 << 8) | (u32::from(rev) << 16);
+    b.extend_from_slice(&tmcc.to_be_bytes()[1..]);
+    segment(out, 0xFF75, &b)?;
+    segment(out, 0xFF77, &[1, 1])?;
+    Ok(())
+}
+
+/// BDcbd / BDnlt byte (Tables A.31 and A.43).
+fn bd_byte(prec: u32, signed: bool) -> u8 {
+    (prec.saturating_sub(1) as u8 & 0x7f) | if signed { 0x80 } else { 0 }
+}
+
+/// NLT marker body (Table A.41), Cnlt 65535: all components.
+fn nlt_body(nl: &Nonlinearity, bd: u8) -> Result<Vec<u8>, String> {
+    let mut b = vec![0xFF, 0xFF, bd];
+    match nl {
+        Nonlinearity::Gamma { e, s, t, a, b: bb } => {
+            b.push(1);
+            for &v in &[*e, *s, *t, *a, *bb] {
+                if !(0.0..256.0).contains(&v) {
+                    return Err("nonlinearity: gamma parameters must be in [0, 256)".into());
+                }
+                let int = v.floor();
+                let frac = ((v - int) * 65535.0).round();
+                b.push(int as u8);
+                put16(&mut b, frac as u32);
+            }
+        }
+        Nonlinearity::Lookup { dmin, dmax, bits, values } => {
+            b.push(2);
+            if values.len() < 2 || values.len() > 8192 {
+                return Err("nonlinearity: 2 to 8192 table values".into());
+            }
+            if !(0.0 <= *dmin && dmin < dmax && *dmax <= 1.0) {
+                return Err("nonlinearity: 0 <= dmin < dmax <= 1".into());
+            }
+            if !(1..=32).contains(bits) || values.iter().any(|&v| *bits < 32 && v >> bits != 0) {
+                return Err("nonlinearity: table values must fit 1..=32 bits".into());
+            }
+            put16(&mut b, values.len() as u32 - 1);
+            for d in [*dmin, *dmax] {
+                b.extend_from_slice(&((d * 4294967295.0).round() as u32).to_be_bytes());
+            }
+            b.push(*bits);
+            let size = match bits {
+                1..=8 => 1,
+                9..=16 => 2,
+                _ => 4,
+            };
+            for &v in values {
+                b.extend_from_slice(&v.to_be_bytes()[4 - size..]);
+            }
+        }
+    }
+    Ok(b)
+}
+
+/// Inverse of an n x n row-major matrix (Gauss-Jordan, partial pivoting).
+fn invert(m: &[f64], n: usize) -> Result<Vec<f64>, String> {
+    if m.len() != n * n || m.iter().any(|v| !v.is_finite()) {
+        return Err(format!("component_transform: the matrix needs {n} x {n} finite values"));
+    }
+    let mut a = m.to_vec();
+    let mut inv: Vec<f64> = (0..n * n).map(|k| if k / n == k % n { 1.0 } else { 0.0 }).collect();
+    for col in 0..n {
+        let piv = (col..n)
+            .max_by(|&i, &j| a[i * n + col].abs().total_cmp(&a[j * n + col].abs()))
+            .unwrap_or(col);
+        if a[piv * n + col].abs() < 1e-12 {
+            return Err("component_transform: singular matrix".into());
+        }
+        for k in 0..n {
+            a.swap(col * n + k, piv * n + k);
+            inv.swap(col * n + k, piv * n + k);
+        }
+        let p = a[col * n + col];
+        for k in 0..n {
+            a[col * n + k] /= p;
+            inv[col * n + k] /= p;
+        }
+        for r in 0..n {
+            if r != col {
+                let f = a[r * n + col];
+                if f != 0.0 {
+                    for k in 0..n {
+                        a[r * n + k] -= f * a[col * n + k];
+                        inv[r * n + k] -= f * inv[col * n + k];
+                    }
+                }
+            }
+        }
+    }
+    Ok(inv)
+}
+
+/// The decoder's NLT of a component of depth `prec` / `signed`, as signalled.
+fn nlt_of(nl: &Nonlinearity, prec: u32, signed: bool) -> Result<crate::part2::Nlt, String> {
+    let body = nlt_body(nl, bd_byte(prec, signed))?;
+    let mut p2 = crate::part2::Part2Tcp::default();
+    crate::part2::parse_nlt(&mut p2, &body, 0, 1).map_err(|e| format!("nonlinearity: {e}"))?;
+    p2.nlt.pop().ok_or_else(|| "nonlinearity".to_string())
+}
+
+/// Component and sample transforms applied to the input image before
+/// coding (Annexes J and K, inverse of the decoder's): the inverse NLT,
+/// then the forward multiple component transform. Returns the codestream
+/// components (None: no such option), and records the reconstructed
+/// depths in `opts.recon`.
+pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool) -> crate::Result<Option<crate::api::Image>> {
+    let bad = |m: String| crate::Error::InvalidParameter(format!("part2: {m}"));
+    opts.recon = img.components.iter().map(|c| (u32::from(c.precision), c.signed)).collect();
+    if opts.nlt.is_none() && opts.mct.is_none() {
+        return Ok(None);
+    }
+    let mut out = img.clone();
+    if let Some(nl) = &opts.nlt {
+        let (p, s) = opts.recon[0];
+        if opts.recon.iter().any(|&d| d != (p, s)) || !(1..=16).contains(&p) {
+            return Err(bad("nonlinearity: all components need the same depth, at most 16 bits".into()));
+        }
+        let nlt = nlt_of(nl, p, s).map_err(bad)?;
+        let (lo, hi) = crate::part2::range_of(p, s);
+        let (lo, hi) = (lo as i64, hi as i64);
+        let table: Vec<i32> = (lo..=hi)
+            .map(|y| crate::part2::round_clip(crate::part2::nlt_apply(&nlt, y as f64, p, s), lo as f64, hi as f64))
+            .collect();
+        if table.windows(2).any(|w| w[1] < w[0]) {
+            return Err(bad("nonlinearity: the decoder mapping must be non-decreasing".into()));
+        }
+        for c in &mut out.components {
+            for v in &mut c.data {
+                let z = *v;
+                let i = table.partition_point(|&f| f < z);
+                let pick = match (i.checked_sub(1), table.get(i)) {
+                    (Some(j), Some(&f)) if (z - table[j]) < (f - z) => j,
+                    (Some(j), None) => j,
+                    _ => i,
+                };
+                *v = (lo + pick as i64) as i32;
+            }
+        }
+    }
+    if let Some(t) = &opts.mct {
+        if jp2 {
+            return Err(bad("component_transform: raw codestreams only (Format::J2k)".into()));
+        }
+        let n = out.components.len();
+        let c0 = &out.components[0];
+        let geo = (c0.width, c0.height, c0.dx, c0.dy);
+        if out.components.iter().any(|c| (c.width, c.height, c.dx, c.dy) != geo) {
+            return Err(bad("component_transform: components must share size and sub-sampling".into()));
+        }
+        let off: Vec<f64> = opts.recon.iter().map(|&(p, s)| if s { 0.0 } else { f64::from(1u32 << (p - 1)) }).collect();
+        let len = c0.data.len();
+        let src: Vec<Vec<i32>> = out.components.iter().map(|c| c.data.clone()).collect();
+        let tri = n * (n - 1) / 2;
+        match t {
+            ComponentTransform::Decorrelation(f) => {
+                invert(f, n).map_err(bad)?;
+                for (i, comp) in out.components.iter_mut().enumerate() {
+                    let row = &f[i * n..(i + 1) * n];
+                    for k in 0..len {
+                        let v: f64 = (0..n).map(|j| row[j] * (f64::from(src[j][k]) - off[j])).sum();
+                        comp.data[k] = clamp_i32(v.round_ties_even());
+                    }
+                }
+            }
+            ComponentTransform::Dependency(w) => {
+                if w.len() != tri || w.iter().any(|v| !v.is_finite()) {
+                    return Err(bad(format!("component_transform: {tri} finite dependency weights needed")));
+                }
+                let mut kk = 0;
+                for i in 0..n {
+                    let row = &w[kk..kk + i];
+                    kk += i;
+                    for k in 0..len {
+                        let pred: f64 = (0..i).map(|j| row[j] * f64::from(src[j][k])).sum();
+                        out.components[i].data[k] = clamp_i32((f64::from(src[i][k]) - off[i] - pred).round_ties_even());
+                    }
+                }
+            }
+            ComponentTransform::ReversibleDependency(w) => {
+                let count = (n * (n + 1) / 2).saturating_sub(1);
+                if w.len() != count || n < 2 {
+                    return Err(bad(format!("component_transform: {count} reversible dependency values needed (2 or more components)")));
+                }
+                let mut kk = 0;
+                for i in 1..n {
+                    let row = &w[kk..kk + i];
+                    let d = i64::from(w[kk + i]);
+                    kk += i + 1;
+                    if d <= 0 || !(d as u64).is_power_of_two() {
+                        return Err(bad("component_transform: reversible divisors must be powers of 2".into()));
+                    }
+                    for k in 0..len {
+                        let s: i64 = (0..i).map(|j| i64::from(row[j]) * i64::from(src[j][k])).sum();
+                        let pred = (s + d.div_euclid(2)).div_euclid(d);
+                        out.components[i].data[k] = clamp_i32((i64::from(src[i][k]) - off[i] as i64 - pred) as f64);
+                    }
+                }
+                for k in 0..len {
+                    out.components[0].data[k] = clamp_i32((i64::from(src[0][k]) - off[0] as i64) as f64);
+                }
+            }
+        }
+        // Signed codestream components of the smallest depth that holds
+        // them (no DC level shift is applied to them).
+        for c in &mut out.components {
+            let (mn, mx) = c.data.iter().fold((0i64, 0i64), |(a, b), &v| (a.min(i64::from(v)), b.max(i64::from(v))));
+            let mut p = 2u32;
+            while p < 31 && (mn < -(1i64 << (p - 1)) || mx > (1i64 << (p - 1)) - 1) {
+                p += 1;
+            }
+            if mn < -(1i64 << (p - 1)) || mx > (1i64 << (p - 1)) - 1 {
+                return Err(bad("component_transform: transformed samples exceed 31 bits".into()));
+            }
+            c.precision = p as u8;
+            c.signed = true;
+        }
+    }
+    Ok(Some(out))
+}
+
+fn clamp_i32(v: f64) -> i32 {
+    v.clamp(-((1u64 << 30) as f64), ((1u64 << 30) - 1) as f64) as i32
 }
 
 /// Marker segments of a tile's first tile-part header: a COC per

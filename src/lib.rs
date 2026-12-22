@@ -68,7 +68,10 @@ pub use api::{
     Progression, Result, TileGrid, Upsampling,
 };
 pub use jp2::ReaderRequirements;
-pub use p2enc::{DecompositionSplit, LiftingKernel, LiftingStep, Part2, RoiRegion, WaveletKernel};
+pub use p2enc::{
+    ComponentTransform, DecompositionSplit, LiftingKernel, LiftingStep, Nonlinearity, Part2, Quantization, RoiRegion,
+    WaveletKernel,
+};
 
 #[cfg(feature = "internal-benches")]
 #[path = "lib/bench_dwt.rs"]

@@ -1995,6 +1995,13 @@ impl Encoder {
             }
         }
 
+        // T.801 component / sample options: the codestream components.
+        let mut part2 = self.part2.clone();
+        let transformed = match part2.as_mut() {
+            Some(p) => crate::p2enc::forward_image(p, image, jp2)?,
+            None => None,
+        };
+        let image = transformed.as_ref().unwrap_or(image);
         let mut opj_image = image.to_opj(jp2)?;
 
         let diag = Diagnostics::default();
@@ -2031,7 +2038,7 @@ impl Encoder {
             params.mode = 0x40;
         }
         params.mode |= self.mode_bits;
-        params.part2 = self.part2.clone().map(Box::new);
+        params.part2 = part2.map(Box::new);
         params.irreversible = self.irreversible;
         params.tcp_mct = i8::from(self.mct);
         params.numresolution = match self.resolutions {

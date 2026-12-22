@@ -1326,6 +1326,107 @@ pub(crate) fn dequant_cblk(data: &mut [i32], w: usize, nz: f32, tcq: bool, full:
     }
 }
 
+/// Encoder side of the Part 2 quantization extensions for one code-block:
+/// `data` holds the tier-1 input in code-block scan order (T.800 D.1),
+/// each value the coefficient divided by the Part 1 step size with `frac`
+/// fraction bits; it receives the quantizer indices in the same format
+/// (index magnitude shifted up by `frac`, the fraction set to one half).
+///
+/// * Variable deadzone (C.1): `q = sign(y) floor(|y| / step + nz)`, the
+///   quantizer whose reconstruction `(|q| + 1/2 - nz) step` is the
+///   decoder's (C-3).
+/// * TCQ (D.3): the Viterbi search of Table D.2 over the eight-state
+///   trellis, with the reconstruction levels the decoder uses (D.4.1,
+///   step size D-1 = half the Part 1 one, `r = 0.125` for `|q| <= 2`), and
+///   the A1 negation of the indices +-1.
+pub(crate) fn quant_cblk_enc(data: &mut [i32], frac: u32, nz: f32, tcq: bool) {
+    let one = f64::from(1u32 << frac);
+    let half = 1i32 << frac.saturating_sub(1);
+    let put = |q: i64| -> i32 {
+        let m = (q.unsigned_abs().min(1 << 24) as i32) << frac;
+        let m = if q == 0 { 0 } else { m | half };
+        if q < 0 {
+            -m
+        } else {
+            m
+        }
+    };
+    if !tcq {
+        let nz = f64::from(nz);
+        for x in data.iter_mut() {
+            let v = f64::from(*x) / one;
+            let q = (v.abs() + nz).floor().max(0.0) as i64;
+            *x = put(if v < 0.0 { -q } else { q });
+        }
+        return;
+    }
+    const STATE_A1: [bool; 8] = [false, false, true, true, false, false, true, true];
+    const NEXT: [[u8; 2]; 8] = [[0, 4], [4, 0], [1, 5], [5, 1], [6, 2], [2, 6], [7, 3], [3, 7]];
+    // Reconstruction (units of the Part 1 step) of index q in a state of
+    // union quantizer A1 (`a1`) or A0, after the A1 negation (D.4.1).
+    let rec = |a1: bool, q: i64| -> f64 {
+        let r = if q.abs() <= 2 { 0.125 } else { 0.0 };
+        match (a1, q.signum()) {
+            (_, 0) => 0.0,
+            (false, 1) => ((2 * q - 1) as f64 - r) * 0.5,
+            (false, _) => ((2 * q) as f64 + r) * 0.5,
+            (true, 1) => ((2 * q) as f64 - r) * 0.5,
+            (true, _) => ((2 * q + 1) as f64 + r) * 0.5,
+        }
+    };
+    let n = data.len();
+    let mut cost = [f64::INFINITY; 8];
+    cost[0] = 0.0;
+    // Per stage and state: (parent state, index leading here).
+    let mut back: Vec<[(u8, i64); 8]> = Vec::with_capacity(n);
+    for &x in data.iter() {
+        let v = f64::from(x) / one;
+        let q0 = v.round() as i64;
+        let mut next = [f64::INFINITY; 8];
+        let mut bp = [(0u8, 0i64); 8];
+        for s in 0..8 {
+            if !cost[s].is_finite() {
+                continue;
+            }
+            let a1 = STATE_A1[s];
+            // Best index of each parity (q = 0 is even).
+            let mut best = [(f64::INFINITY, 0i64); 2];
+            for q in (q0 - 2..=q0 + 2).chain(core::iter::once(0)) {
+                let e = v - rec(a1, q);
+                let d = e * e;
+                let p = (q & 1) as usize;
+                if d < best[p].0 {
+                    best[p] = (d, q);
+                }
+            }
+            for (p, &(d, q)) in best.iter().enumerate() {
+                let t = usize::from(NEXT[s][p]);
+                let c = cost[s] + d;
+                if c < next[t] {
+                    next[t] = c;
+                    bp[t] = (s as u8, q);
+                }
+            }
+        }
+        cost = next;
+        back.push(bp);
+    }
+    // Trace back (Table D.2), then the A1 negation of +-1.
+    let mut s = (0..8).min_by(|&a, &b| cost[a].total_cmp(&cost[b])).unwrap_or(0);
+    let mut qs = vec![0i64; n];
+    for k in (0..n).rev() {
+        let (p, q) = back[k][s];
+        qs[k] = q;
+        s = usize::from(p);
+    }
+    let mut st = 0usize;
+    for (x, &q) in data.iter_mut().zip(&qs) {
+        let coded = if STATE_A1[st] && q.abs() == 1 { -q } else { q };
+        *x = put(coded);
+        st = usize::from(NEXT[st][(q & 1) as usize]);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Visual masking (Annex E).
 // ---------------------------------------------------------------------------

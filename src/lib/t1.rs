@@ -2263,6 +2263,8 @@ pub struct T1CblkEncodeProcessingJob {
     /// HT code-blocks: code every HT set (needed when rate allocation may
     /// truncate), instead of only the full-precision one.
     pub ht_all_sets: bool,
+    /// T.801 Annexes C / D: deadzone adjustment and TCQ of this band.
+    pub p2q: Option<(f32, bool)>,
     pub pret: NonNull<bool>,
     pub mutex: thread::MutexHandle,
 }
@@ -3136,6 +3138,14 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
             }
         }
 
+        // T.801 Annexes C / D: deadzone / trellis coded quantization of
+        // the irreversible coefficients (t1.data is in scan order).
+        if let (Some((nz, tcq)), 0) = (job.p2q, job.qmfbid) {
+            let n = cblk_w as usize * cblk_h as usize;
+            let data = core::slice::from_raw_parts_mut(t1.data, n);
+            crate::part2::quant_cblk_enc(data, T1_NMSEDEC_FRACBITS as u32, nz, tcq);
+        }
+
         // T.801 Annex L (L.2.1, informative): coefficients move
         // s_Max - s(u, v) = map - s_Min bit-planes up (L-5 / L-7); the
         // code-block is coded with s_Block more bit-planes and its zero
@@ -3293,9 +3303,12 @@ pub fn opj_t1_encode_cblks(
             let tccp = &tccps[compno as usize];
 
             let mut resno: u32 = 0;
+            let mut step_base = 0usize;
             while resno < (*tilec).numresolutions {
                 // Shared borrows only: running jobs read these structures.
                 let res = (*tilec).resolutions_storage.as_ptr().add(resno as usize);
+                let res_step_base = step_base;
+                step_base += (*res).numbands as usize;
 
                 let mut bandno: u32 = 0;
                 while bandno < (*res).numbands {
@@ -3304,6 +3317,10 @@ pub fn opj_t1_encode_cblks(
                         bandno += 1;
                         continue;
                     }
+                    let band_p2q = tccp
+                        .p2q
+                        .as_deref()
+                        .map(|q| (q.nz_for(res_step_base + bandno as usize), q.tcq));
 
                     let mut precno: u32 = 0;
                     while precno < (*res).pw * (*res).ph {
@@ -3330,6 +3347,7 @@ pub fn opj_t1_encode_cblks(
                                 // the raw pointer: never exceed the real slice.
                                 mct_numcomps: mct_numcomps.min(mct_norms.len() as u32),
                                 ht_all_sets,
+                                p2q: band_p2q,
                                 pret: pret_handle,
                                 mutex: mutex_handle,
                             });
