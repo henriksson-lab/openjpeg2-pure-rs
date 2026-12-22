@@ -2,7 +2,7 @@
 //!
 //! Translated from the OpenJPEG core module `t1`.
 
-use super::{dwt, event, ht_dec, ht_enc, j2k, mqc, opj_includes, tcd, thread};
+use super::{dwt, event, ht_dec, ht_enc, j2k, mqc, opj_includes, t1_wide, tcd, thread};
 use core::mem::size_of;
 use core::ptr;
 use core::ptr::NonNull;
@@ -10,23 +10,23 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 // Translation scaffold for OpenJPEG core module `t1`.
 
-type opj_flag_t = u32;
+pub(crate) type opj_flag_t = u32;
 
-const T1_NMSEDEC_BITS: u32 = 7;
-const T1_NMSEDEC_FRACBITS: i32 = T1_NMSEDEC_BITS as i32 - 1;
+pub(crate) const T1_NMSEDEC_BITS: u32 = 7;
+pub(crate) const T1_NMSEDEC_FRACBITS: i32 = T1_NMSEDEC_BITS as i32 - 1;
 
-const T1_CTXNO_ZC: u32 = 0;
-const T1_NUMCTXS_ZC: u32 = 9;
-const T1_NUMCTXS_SC: u32 = 5;
-const T1_CTXNO_SC: u32 = T1_CTXNO_ZC + T1_NUMCTXS_ZC;
-const T1_CTXNO_MAG: u32 = T1_CTXNO_SC + T1_NUMCTXS_SC;
-const T1_CTXNO_AGG: u32 = 17;
-const T1_CTXNO_UNI: u32 = 18;
+pub(crate) const T1_CTXNO_ZC: u32 = 0;
+pub(crate) const T1_NUMCTXS_ZC: u32 = 9;
+pub(crate) const T1_NUMCTXS_SC: u32 = 5;
+pub(crate) const T1_CTXNO_SC: u32 = T1_CTXNO_ZC + T1_NUMCTXS_ZC;
+pub(crate) const T1_CTXNO_MAG: u32 = T1_CTXNO_SC + T1_NUMCTXS_SC;
+pub(crate) const T1_CTXNO_AGG: u32 = 17;
+pub(crate) const T1_CTXNO_UNI: u32 = 18;
 
-const T1_TYPE_RAW: u8 = 1;
-const T1_TYPE_MQ: u8 = 0;
-const OPJ_COMMON_CBLK_DATA_EXTRA: u32 = 2;
-const OPJ_TLS_KEY_T1: i32 = 0;
+pub(crate) const T1_TYPE_RAW: u8 = 1;
+pub(crate) const T1_TYPE_MQ: u8 = 0;
+pub(crate) const OPJ_COMMON_CBLK_DATA_EXTRA: u32 = 2;
+pub(crate) const OPJ_TLS_KEY_T1: i32 = 0;
 
 /// Errors returned by tier-1 code-block decoding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,32 +35,32 @@ pub enum T1DecodeError {
     CodeBlockDecodeFailed,
 }
 
-const T1_SIGMA_0: u32 = 1 << 0;
-const T1_SIGMA_1: u32 = 1 << 1;
-const T1_SIGMA_2: u32 = 1 << 2;
-const T1_SIGMA_3: u32 = 1 << 3;
-const T1_SIGMA_4: u32 = 1 << 4;
-const T1_SIGMA_5: u32 = 1 << 5;
-const T1_SIGMA_6: u32 = 1 << 6;
-const T1_SIGMA_7: u32 = 1 << 7;
-const T1_SIGMA_8: u32 = 1 << 8;
-const T1_SIGMA_10: u32 = 1 << 10;
-const T1_SIGMA_13: u32 = 1 << 13;
-const T1_SIGMA_15: u32 = 1 << 15;
-const T1_SIGMA_16: u32 = 1 << 16;
-const T1_SIGMA_17: u32 = 1 << 17;
-const T1_CHI_0_I: u32 = 18;
-const T1_CHI_1_I: u32 = 19;
-const T1_MU_0: u32 = 1 << 20;
-const T1_PI_0: u32 = 1 << 21;
-const T1_CHI_2_I: u32 = 22;
-const T1_PI_1: u32 = 1 << 24;
-const T1_PI_2: u32 = 1 << 27;
-const T1_PI_3: u32 = 1 << 30;
-const T1_CHI_5_I: u32 = 31;
+pub(crate) const T1_SIGMA_0: u32 = 1 << 0;
+pub(crate) const T1_SIGMA_1: u32 = 1 << 1;
+pub(crate) const T1_SIGMA_2: u32 = 1 << 2;
+pub(crate) const T1_SIGMA_3: u32 = 1 << 3;
+pub(crate) const T1_SIGMA_4: u32 = 1 << 4;
+pub(crate) const T1_SIGMA_5: u32 = 1 << 5;
+pub(crate) const T1_SIGMA_6: u32 = 1 << 6;
+pub(crate) const T1_SIGMA_7: u32 = 1 << 7;
+pub(crate) const T1_SIGMA_8: u32 = 1 << 8;
+pub(crate) const T1_SIGMA_10: u32 = 1 << 10;
+pub(crate) const T1_SIGMA_13: u32 = 1 << 13;
+pub(crate) const T1_SIGMA_15: u32 = 1 << 15;
+pub(crate) const T1_SIGMA_16: u32 = 1 << 16;
+pub(crate) const T1_SIGMA_17: u32 = 1 << 17;
+pub(crate) const T1_CHI_0_I: u32 = 18;
+pub(crate) const T1_CHI_1_I: u32 = 19;
+pub(crate) const T1_MU_0: u32 = 1 << 20;
+pub(crate) const T1_PI_0: u32 = 1 << 21;
+pub(crate) const T1_CHI_2_I: u32 = 22;
+pub(crate) const T1_PI_1: u32 = 1 << 24;
+pub(crate) const T1_PI_2: u32 = 1 << 27;
+pub(crate) const T1_PI_3: u32 = 1 << 30;
+pub(crate) const T1_CHI_5_I: u32 = 31;
 
-const T1_SIGMA_THIS: u32 = T1_SIGMA_4;
-const T1_SIGMA_NEIGHBOURS: u32 = T1_SIGMA_0
+pub(crate) const T1_SIGMA_THIS: u32 = T1_SIGMA_4;
+pub(crate) const T1_SIGMA_NEIGHBOURS: u32 = T1_SIGMA_0
     | T1_SIGMA_1
     | T1_SIGMA_2
     | T1_SIGMA_3
@@ -68,18 +68,18 @@ const T1_SIGMA_NEIGHBOURS: u32 = T1_SIGMA_0
     | T1_SIGMA_6
     | T1_SIGMA_7
     | T1_SIGMA_8;
-const T1_CHI_THIS_I: u32 = T1_CHI_1_I;
-const T1_MU_THIS: u32 = T1_MU_0;
-const T1_PI_THIS: u32 = T1_PI_0;
+pub(crate) const T1_CHI_THIS_I: u32 = T1_CHI_1_I;
+pub(crate) const T1_MU_THIS: u32 = T1_MU_0;
+pub(crate) const T1_PI_THIS: u32 = T1_PI_0;
 
-const J2K_CCP_CBLKSTY_LAZY: u32 = 0x01;
-const J2K_CCP_CBLKSTY_RESET: u32 = 0x02;
-const J2K_CCP_CBLKSTY_TERMALL: u32 = 0x04;
-const J2K_CCP_CBLKSTY_VSC: u32 = 0x08;
-const J2K_CCP_CBLKSTY_PTERM: u32 = 0x10;
-const J2K_CCP_CBLKSTY_SEGSYM: u32 = 0x20;
-const J2K_CCP_CBLKSTY_HT: u32 = 0x40;
-const J2K_CCP_CBLKSTY_HTMIXED: u32 = 0x80;
+pub(crate) const J2K_CCP_CBLKSTY_LAZY: u32 = 0x01;
+pub(crate) const J2K_CCP_CBLKSTY_RESET: u32 = 0x02;
+pub(crate) const J2K_CCP_CBLKSTY_TERMALL: u32 = 0x04;
+pub(crate) const J2K_CCP_CBLKSTY_VSC: u32 = 0x08;
+pub(crate) const J2K_CCP_CBLKSTY_PTERM: u32 = 0x10;
+pub(crate) const J2K_CCP_CBLKSTY_SEGSYM: u32 = 0x20;
+pub(crate) const J2K_CCP_CBLKSTY_HT: u32 = 0x40;
+pub(crate) const J2K_CCP_CBLKSTY_HTMIXED: u32 = 0x80;
 
 const LUT_CTXNO_SC: [u8; 256] = [
     0x9, 0x9, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0xc, 0xc, 0xd, 0xb, 0xc, 0xc, 0xd, 0xb, 0x9, 0x9, 0xa,
@@ -2181,7 +2181,7 @@ impl T1 {
 
     /// Flag-plane part of `opj_t1_allocate_buffers`: (re)allocates and resets
     /// the flags for a `w x h` code-block (`w, h <= 1024`, `w * h <= 4096`).
-    fn init_flags(&mut self, w: u32, h: u32) {
+    pub(crate) fn init_flags(&mut self, w: u32, h: u32) {
         let t1 = self;
         let flags_stride = w + 2;
         let flags_height = h.div_ceil(4);
@@ -2400,7 +2400,52 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
         // HT|MIXED tile-components hold HT and Part 1 code-blocks; t2 marks
         // the Part 1 ones (T.814 A.4), decoded without the HT style bits.
         let is_ht = (job.cblksty & J2K_CCP_CBLKSTY_HT) != 0 && !(*cblk).mixed_part1;
-        let decode_result = if is_ht {
+        // More bit-planes (with the RGN shift) than the 32-bit coder holds:
+        // decode with i64 coefficients, descale the ROI there (the values
+        // then fit again: the tile coder takes the wide path for blocks
+        // whose own bit-planes do not), and copy them into the i32 buffer.
+        let deep = !is_ht
+            && roi.is_none()
+            && job.roishift > 0
+            && t1_wide::needs_deep_decode((*cblk).numbps, job.roishift as u32);
+        let decode_result = if deep {
+            let w = ((*cblk).x1.wrapping_sub((*cblk).x0)) as u32;
+            let h = ((*cblk).y1.wrapping_sub((*cblk).y0)) as u32;
+            let mut wide = Vec::new();
+            match t1_wide::decode_cblk(
+                t1,
+                &*cblk,
+                (*band).bandno,
+                job.roishift as u32,
+                job.cblksty & !(J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED),
+                &mut wide,
+            ) {
+                Ok(info) if t1.allocate_buffers_line_1451(w, h) => {
+                    let dst = if (*cblk).decoded_data.is_null() {
+                        t1.data
+                    } else {
+                        (*cblk).decoded_data
+                    };
+                    for (i, &v) in wide.iter().enumerate() {
+                        *dst.add(i) = v.clamp(i64::from(i32::MIN + 1), i64::from(i32::MAX)) as i32;
+                    }
+                    if job.check_pterm && (info.pterm_remaining_bytes || info.pterm_synthesized) {
+                        let _manager_guard = thread::lock_manager(job.p_manager_mutex);
+                        let mut manager = job.p_manager;
+                        manager.as_mut().emit(
+                            event::EventKind::Warning,
+                            if info.pterm_remaining_bytes {
+                                "PTERM check failure: remaining bytes in code block"
+                            } else {
+                                "PTERM check failure: synthesized markers read"
+                            },
+                        );
+                    }
+                    Ok(())
+                }
+                _ => Err(T1DecodeError::CodeBlockDecodeFailed),
+            }
+        } else if is_ht {
             if ht_dec::opj_t1_ht_decode_cblk(
                 t1,
                 &mut *cblk,
@@ -2453,7 +2498,7 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
                     }
                 }
             }
-        } else if job.roishift != 0 {
+        } else if job.roishift != 0 && !deep {
             if job.roishift >= 31 {
                 let mut j = 0;
                 while j < cblk_h {
@@ -2899,7 +2944,12 @@ impl T1 {
             let mut segno = 0;
             while segno < numsegs {
                 let seg = (*cblk).segs_storage.as_mut_ptr().add(segno);
-                let type_ = if bpno_plus_one <= ((*cblk).numbps as i32).wrapping_sub(4)
+                // T.800 D.6: the bypass starts with the fifth bit-plane coded
+                // in the code-block, which (with an RGN shift, H.1) is
+                // `roishift + numbps - 4`. C compares with `numbps - 4` and so
+                // misdecodes bypass code-blocks of an ROI component.
+                let type_ = if bpno_plus_one
+                    <= (roishift.wrapping_add((*cblk).numbps) as i32).wrapping_sub(4)
                     && passtype < 2
                     && (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0
                 {

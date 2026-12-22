@@ -1493,6 +1493,13 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
         return Ok(None);
     }
     let mut out = img.clone();
+    // The transforms work on 32-bit samples (components of at most 31 bits).
+    let mut planes: Vec<Vec<i32>> = out
+        .components
+        .iter()
+        .map(|c| c.data.as_i32().map(<[i32]>::to_vec))
+        .collect::<Option<_>>()
+        .ok_or_else(|| bad("component and sample transforms of components above 31 bits are not supported".into()))?;
     if let Some((c, _)) = opts.nlt_comp.iter().find(|(c, _)| usize::from(*c) >= opts.recon.len()) {
         return Err(bad(format!("component_nonlinearity: no component {c}")));
     }
@@ -1503,7 +1510,7 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
     if opts.nlt.is_some() && default_depths.windows(2).any(|w| w[0] != w[1]) {
         return Err(bad("nonlinearity: the components it applies to need the same depth".into()));
     }
-    for (ci, c) in out.components.iter_mut().enumerate() {
+    for (ci, plane) in planes.iter_mut().enumerate() {
         let Some(nl) = opts.nlt_comp.iter().find(|(k, _)| usize::from(*k) == ci).map(|(_, n)| n).or(opts.nlt.as_ref())
         else {
             continue;
@@ -1522,7 +1529,7 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
             return Err(bad("nonlinearity: the decoder mapping must be non-decreasing".into()));
         }
         {
-            for v in &mut c.data {
+            for v in plane.iter_mut() {
                 let z = *v;
                 let i = table.partition_point(|&f| f < z);
                 let pick = match (i.checked_sub(1), table.get(i)) {
@@ -1546,16 +1553,16 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
         }
         let off: Vec<f64> = opts.recon.iter().map(|&(p, s)| if s { 0.0 } else { f64::from(1u32 << (p - 1)) }).collect();
         let len = c0.data.len();
-        let src: Vec<Vec<i32>> = out.components.iter().map(|c| c.data.clone()).collect();
+        let src: Vec<Vec<i32>> = planes.clone();
         let tri = n * (n - 1) / 2;
         match t {
             ComponentTransform::Decorrelation(f) => {
                 invert(f, n).map_err(bad)?;
-                for (i, comp) in out.components.iter_mut().enumerate() {
+                for (i, plane) in planes.iter_mut().enumerate() {
                     let row = &f[i * n..(i + 1) * n];
                     for k in 0..len {
                         let v: f64 = (0..n).map(|j| row[j] * (f64::from(src[j][k]) - off[j])).sum();
-                        comp.data[k] = clamp_i32(v.round_ties_even());
+                        plane[k] = clamp_i32(v.round_ties_even());
                     }
                 }
             }
@@ -1569,7 +1576,7 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                     kk += i;
                     for k in 0..len {
                         let pred: f64 = (0..i).map(|j| row[j] * f64::from(src[j][k])).sum();
-                        out.components[i].data[k] = clamp_i32((f64::from(src[i][k]) - off[i] - pred).round_ties_even());
+                        planes[i][k] = clamp_i32((f64::from(src[i][k]) - off[i] - pred).round_ties_even());
                     }
                 }
             }
@@ -1589,11 +1596,11 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                     for k in 0..len {
                         let s: i64 = (0..i).map(|j| i64::from(row[j]) * i64::from(src[j][k])).sum();
                         let pred = (s + d.div_euclid(2)).div_euclid(d);
-                        out.components[i].data[k] = clamp_i32((i64::from(src[i][k]) - off[i] as i64 - pred) as f64);
+                        planes[i][k] = clamp_i32((i64::from(src[i][k]) - off[i] as i64 - pred) as f64);
                     }
                 }
                 for k in 0..len {
-                    out.components[0].data[k] = clamp_i32((i64::from(src[0][k]) - off[0] as i64) as f64);
+                    planes[0][k] = clamp_i32((i64::from(src[0][k]) - off[0] as i64) as f64);
                 }
             }
             ComponentTransform::ReversibleDecorrelation(w) => {
@@ -1611,7 +1618,7 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                     }
                     crate::part2::decorr_rev_forward(&t, &mut p);
                     for j in 0..n {
-                        out.components[j].data[k] = clamp_i32(p[j] as f64);
+                        planes[j][k] = clamp_i32(p[j] as f64);
                     }
                 }
             }
@@ -1627,13 +1634,13 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                         let x: Vec<i64> = (0..n).map(|j| i64::from(src[j][k]) - off[j] as i64).collect();
                         let c = crate::part2::fdwt_vector(&x, i0, nl, &|v, u0| p2wave::line_lift_rev(&a, v, u0, true));
                         for j in 0..n {
-                            out.components[j].data[k] = clamp_i32(c[j] as f64);
+                            planes[j][k] = clamp_i32(c[j] as f64);
                         }
                     } else {
                         let x: Vec<f64> = (0..n).map(|j| f64::from(src[j][k]) - off[j]).collect();
                         let c = crate::part2::fdwt_vector(&x, i0, nl, &|v, u0| p2wave::line_lift_irr(&a, v, u0, true));
                         for j in 0..n {
-                            out.components[j].data[k] = clamp_i32(c[j].round_ties_even());
+                            planes[j][k] = clamp_i32(c[j].round_ties_even());
                         }
                     }
                 }
@@ -1641,8 +1648,8 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
         }
         // Signed codestream components of the smallest depth that holds
         // them (no DC level shift is applied to them).
-        for c in &mut out.components {
-            let (mn, mx) = c.data.iter().fold((0i64, 0i64), |(a, b), &v| (a.min(i64::from(v)), b.max(i64::from(v))));
+        for (c, plane) in out.components.iter_mut().zip(&planes) {
+            let (mn, mx) = plane.iter().fold((0i64, 0i64), |(a, b), &v| (a.min(i64::from(v)), b.max(i64::from(v))));
             let mut p = 2u32;
             while p < 31 && (mn < -(1i64 << (p - 1)) || mx > (1i64 << (p - 1)) - 1) {
                 p += 1;
@@ -1653,6 +1660,9 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
             c.precision = p as u8;
             c.signed = true;
         }
+    }
+    for (c, plane) in out.components.iter_mut().zip(planes) {
+        c.data = crate::api::Samples::I32(plane);
     }
     Ok(Some(out))
 }

@@ -26,7 +26,7 @@ fn peak(a: &Image, b: &Image) -> i32 {
     let mut pk = 0;
     for (x, y) in a.components.iter().zip(&b.components) {
         assert_eq!((x.width, x.height), (y.width, y.height));
-        for (p, q) in x.data.iter().zip(&y.data) {
+        for (p, q) in x.data.as_i32().unwrap().iter().zip(y.data.as_i32().unwrap()) {
             pk = pk.max((p - q).abs());
         }
     }
@@ -247,7 +247,7 @@ fn region_of_interest_is_coded_first() {
             for x in 0..128 {
                 let i = (roi.0 + 4..roi.0 + roi.2 - 4).contains(&x) && (roi.1 + 4..roi.1 + roi.3 - 4).contains(&y);
                 if i == inside {
-                    let d = (out.components[0].data[y * 128 + x] - img.components[0].data[y * 128 + x]) as f64;
+                    let d = (out.components[0].data.as_i32().unwrap()[y * 128 + x] - img.components[0].data.as_i32().unwrap()[y * 128 + x]) as f64;
                     e += d * d;
                     n += 1.0;
                 }

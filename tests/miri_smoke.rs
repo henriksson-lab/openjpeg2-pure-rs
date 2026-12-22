@@ -158,3 +158,17 @@ fn part2_tcq_and_roi() {
         assert!((a - b).abs() <= 3);
     }
 }
+
+/// Wide (64-bit) pipeline: 34-bit samples, tiled, region decode.
+#[test]
+fn wide_samples_roundtrip() {
+    let (w, h) = (12u32, 9u32);
+    let data: Vec<i64> = (0..w * h).map(|i| (i64::from(i) * 0x1_2345_6789) % (1i64 << 34)).collect();
+    let comp = ImageComponent::new_i64(w, h, 34, false, data).unwrap();
+    let img = Image::new(w, h, ColorSpace::Greyscale, vec![comp]).unwrap();
+    let bytes = Encoder::new().resolutions(2).tile_size(8, 8).encode(&img).unwrap();
+    let out = Decoder::new().decode(&bytes).unwrap();
+    assert_eq!(out.components[0].data, img.components[0].data);
+    let reg = Decoder::new().region(2, 3, 7, 4).decode(&bytes).unwrap();
+    assert_eq!(reg.components[0].data.get(0), img.components[0].data.get((3 * w + 2) as usize));
+}

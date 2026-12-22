@@ -2,6 +2,52 @@
 
 ## Unreleased
 
+### Breaking: `ImageComponent::data` is `Samples`
+
+Components may now hold samples of up to 38 bits (ITU-T T.800 Table A.11), so the sample buffer is
+an enum: `#[non_exhaustive] pub enum Samples { I32(Vec<i32>), I64(Vec<i64>) }`. The decoder returns
+`I32` for components of up to 31 bits and `I64` for 32 to 38 bits (and for JP2 palette columns wider
+than 31 bits).
+
+| before | now |
+| --- | --- |
+| `comp.data: Vec<i32>` | `comp.data: Samples` |
+| `comp.data[i]` | `comp.data.get(i)` (`Option<i64>`), or `comp.data.as_i32().unwrap()[i]` |
+| `&comp.data` as `&[i32]` | `comp.data.as_i32()` (`Option<&[i32]>`; `None` for `I64`) |
+| `comp.data.iter()` (`&i32`) | `comp.data.iter()` (`i64` values, either variant) |
+| `comp.data.len()` / `is_empty()` | unchanged |
+| mutate `comp.data[i] = v` | `comp.data.as_i32_mut().unwrap()[i] = v` / `as_i64_mut()` |
+| `ImageComponent::new(w, h, prec, signed, Vec<i32>)` | unchanged; `ImageComponent::new_i64(.., Vec<i64>)` and `from_samples(.., Samples)` for wide data |
+| `comp.data == vec![..]` | still works (`Samples` compares by value with `[i32]`, `[i64]`, `Vec`s and arrays) |
+
+Helpers: `len`, `is_empty`, `get`, `iter`, `as_i32`, `as_i64`, `as_i32_mut`, `as_i64_mut`, `to_i64`,
+`From<Vec<i32>>`, `From<Vec<i64>>`.
+
+### Added: samples up to 38 bits, deep bit-planes
+
+- Decoding and encoding of 1- to 38-bit components (SIZ `Ssiz` up to 37). Tiles that need more than
+  32-bit arithmetic use a separate 64-bit pipeline (tier-1 up to 62 bit-planes, `i64` 5-3 and `f64`
+  9-7 DWT, RCT / ICT, DC level shift and clipping); all other tiles are coded exactly as before.
+- Decoding of Part 1 code-blocks with 31 or more bit-planes, e.g. reversibly coded 28- to 31-bit
+  samples (upstream: "32 bits are not enough").
+- Max-shift ROI beyond 30 bit-planes (e.g. shift 14 and more on 16-bit samples): decoded per
+  code-block with 64-bit coefficients (top 62 bit-planes); the encoder accepts such shifts.
+- JP2 palettes with columns of up to 38 bits (PCLR `Bi`), previously rejected above 32.
+- The encoder keeps quantization exponents within 5 bits (εb <= 31), moving the excess into guard
+  bits (reversible) or the step size (irreversible), and refuses data beyond Mb ("Not enough guard
+  bits"). `Decoder::max_memory` accounts 16 bytes per sample of wide components.
+- Not supported (clean errors): HT code-blocks beyond 30 bit-planes, HT encoding and custom MCTs of
+  wide components, Part 2 extensions on wide tiles, `opj_write_tile` with wide components.
+
+### Fixed
+
+- ROI (RGN) with the selective arithmetic coding bypass: the raw passes start at the fifth bit-plane
+  counted from `roishift + numbps` (T.800 D.6); upstream counted from `numbps` and decoded such
+  code-blocks wrongly.
+- Irreversible encoding of about 21- to 24-bit components (bright, smooth content overflowed the
+  32-bit coefficients, upstream too): such components now use the wide pipeline. Output for other
+  irreversible encodes is unchanged.
+- Encoding of 25- to 31-bit components (previously refused; upstream writes wrong streams).
 ### Added: ISO/IEC 15444-2 wavelet, ROI and quantization extensions (decoder)
 
 - ADS arbitrary decompositions (A.3.4, Annex F), SSO single sample overlap (Annex I.3), CBAP

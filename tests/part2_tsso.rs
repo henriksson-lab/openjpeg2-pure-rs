@@ -24,7 +24,7 @@ fn peak(a: &Image, b: &Image) -> i32 {
     a.components
         .iter()
         .zip(&b.components)
-        .flat_map(|(x, y)| x.data.iter().zip(&y.data).map(|(p, q)| (p - q).abs()))
+        .flat_map(|(x, y)| x.data.as_i32().unwrap().iter().zip(y.data.as_i32().unwrap()).map(|(p, q)| (p - q).abs()))
         .max()
         .unwrap()
 }
@@ -43,7 +43,7 @@ fn overlapping_tiles_round_trip() {
         let r = Decoder::new().region(x0 + 13, y0 + 9, 30, 21).decode(&cs).unwrap();
         for y in 0..21 {
             for x in 0..30 {
-                assert_eq!(r.components[1].data[y * 30 + x], out.components[1].data[(y + 9) * 70 + x + 13]);
+                assert_eq!(r.components[1].data.as_i32().unwrap()[y * 30 + x], out.components[1].data.as_i32().unwrap()[(y + 9) * 70 + x + 13]);
             }
         }
         let red = Decoder::new().reduce(1).decode(&cs).unwrap();

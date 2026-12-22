@@ -438,6 +438,23 @@ impl opj_image_comp {
     pub fn is_wide(&self) -> bool {
         self.prec > 31
     }
+
+    /// Whether the component holds samples (in either storage).
+    pub fn has_data(&self) -> bool {
+        !self.data_storage.is_empty() || !self.data64_storage.is_empty()
+    }
+
+    /// Drop the samples (both storages).
+    pub fn clear_data(&mut self) {
+        self.data_storage.clear();
+        self.data64_storage.clear();
+    }
+
+    /// Move the samples (both storages) of `src` into `self`.
+    pub fn take_data_from(&mut self, src: &mut opj_image_comp) {
+        self.data_storage = core::mem::take(&mut src.data_storage);
+        self.data64_storage = core::mem::take(&mut src.data64_storage);
+    }
 }
 
 #[derive(Clone, Debug, Default)]

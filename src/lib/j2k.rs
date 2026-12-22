@@ -784,7 +784,10 @@ fn estimate_tile_decode_memory(
             let (lx, ly) = p2wave::res_shifts(&tccp.p2, level);
             let w = ceil_shr(cx1, lx).saturating_sub(ceil_shr(cx0, lx));
             let h = ceil_shr(cy1, ly).saturating_sub(ceil_shr(cy0, ly));
-            samples = samples.saturating_add(w.saturating_mul(h).saturating_mul(4));
+            // Wide components (`tcd_wide`): an i64 / f64 tile-component
+            // buffer and the i64 output, instead of i32 samples.
+            let bytes = if comp.prec > 31 { 16 } else { 4 };
+            samples = samples.saturating_add(w.saturating_mul(h).saturating_mul(bytes));
             largest_comp = largest_comp.max(w.saturating_mul(h));
         }
     }
@@ -1994,7 +1997,8 @@ pub fn opj_j2k_read_siz(
             return 0;
         }
 
-        if l_img_comp.prec > 31 {
+        // Table A.11: Ssiz signals 1 to 38 bits per sample.
+        if l_img_comp.prec > 38 {
             p_manager.emit(
                 event::EventKind::Error,
                 "Invalid component precision in SIZ marker",
@@ -2095,7 +2099,9 @@ pub fn opj_j2k_read_siz(
     l_default_tcp.m_nb_max_mcc_records = OPJ_J2K_MCC_DEFAULT_NB_RECORDS;
 
     for i in 0..l_image.numcomps as usize {
-        if l_image.comps_storage[i].sgnd == 0 {
+        // Components wider than 31 bits are decoded by the wide pipeline,
+        // which derives its (i64) DC level shift from the precision.
+        if l_image.comps_storage[i].sgnd == 0 && l_image.comps_storage[i].prec <= 31 {
             l_default_tcp.tccps_storage[i].m_dc_level_shift =
                 1i32 << (l_image.comps_storage[i].prec - 1);
         }
@@ -4000,9 +4006,10 @@ impl opj_j2k {
                                     // "negative" numbps.
                                     let numbps = cblk.numbps as i32;
                                     // ROI (max-shift): a decoder places the
-                                    // bit-planes at roishift + numbps and
-                                    // supports at most 30 (C's and ours).
-                                    too_deep |= roishift > 0 && i64::from(numbps) + roishift > 30;
+                                    // bit-planes at roishift + numbps (H.1);
+                                    // ours decodes the top 62 of them (the
+                                    // ROI exactly), C at most 30.
+                                    too_deep |= roishift > 0 && numbps > 0 && i64::from(numbps) > 62;
                                     // More bit-planes than the band's Mb (too
                                     // few guard bits): the zero bit-plane count
                                     // would be negative.
@@ -4017,7 +4024,7 @@ impl opj_j2k {
                             }
                         }
                         let msg = if too_deep {
-                            "ROI shift too large: bit-planes + shift exceed 30"
+                            "ROI shift too large: bit-planes + shift exceed 62"
                         } else if too_few_guard_bits {
                             "Not enough guard bits: coefficients exceed the signalled bit-planes"
                         } else if too_deep_ht {
@@ -6374,7 +6381,7 @@ impl opj_j2k {
             }
             if image.comps_storage[..image.numcomps as usize]
                 .iter()
-                .any(|comp| comp.prec == 0 || comp.prec > 31 || comp.dx == 0 || comp.dy == 0)
+                .any(|comp| comp.prec == 0 || comp.prec > 38 || comp.dx == 0 || comp.dy == 0)
             {
                 p_manager.emit(
                     event::EventKind::Error,
@@ -6382,19 +6389,38 @@ impl opj_j2k {
                 );
                 return false;
             }
-            // T1 codes coefficients with 6 fractional bits in an i32: beyond 24
-            // bits (25 without a wavelet transform) C and this port silently
-            // produce streams that do not decode to the input. Refuse instead.
-            let max_prec = if parameters.numresolution <= 1 { 25 } else { 24 };
-            if image.comps_storage[..image.numcomps as usize]
-                .iter()
-                .any(|comp| comp.prec > max_prec)
-            {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "Component precision above 24 bits (25 with a single resolution) cannot be encoded",
-                );
-                return false;
+            // Beyond 24 bits (25 without a wavelet transform) the 32-bit
+            // pipeline cannot hold the coefficients (6 fraction bits in an
+            // i32): such tiles are encoded by the wide pipeline (`tcd_wide`),
+            // which codes Part 1 code-blocks with the RCT / ICT or no MCT.
+            if image.comps_storage[..image.numcomps as usize].iter().any(|comp| {
+                !crate::tcd_wide::narrow_encode_ok(
+                    comp.prec,
+                    parameters.numresolution.max(0) as u32,
+                    !parameters.irreversible,
+                )
+            }) {
+                if (parameters.mode as u32 & J2K_CCP_CBLKSTY_HT) != 0 {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        "HT block coding is not supported for components wider than the 32-bit pipeline holds (above 24 bits reversible, about 20 bits irreversible)",
+                    );
+                    return false;
+                }
+                if parameters.part2.is_some() {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        "ISO/IEC 15444-2 coding options are not supported for components wider than the 32-bit pipeline holds",
+                    );
+                    return false;
+                }
+                if !parameters.mct_data_storage.is_empty() || parameters.tcp_mct == 2 {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        "Custom multiple component transforms are not supported for components wider than the 32-bit pipeline holds",
+                    );
+                    return false;
+                }
             }
             if image.x0 >= image.x1
                 || image.y0 >= image.y1
@@ -6943,7 +6969,9 @@ impl opj_j2k {
                     while i < image.numcomps {
                         let tccp = &mut tcp.tccps_storage[i as usize];
                         let comp = &image_comps[i as usize];
-                        if comp.sgnd == 0 {
+                        // Components wider than 31 bits are encoded by the
+                        // wide pipeline, which derives its own (i64) shift.
+                        if comp.sgnd == 0 && comp.prec <= 31 {
                             tccp.m_dc_level_shift = 1 << (comp.prec - 1);
                         }
                         i += 1;
@@ -7044,6 +7072,7 @@ impl opj_j2k {
                     }
 
                     dwt::opj_dwt_calc_explicit_stepsizes(&mut *tccp, image_comps[i as usize].prec);
+                    opj_j2k_fit_exponents(tccp);
                     i += 1;
                 }
 
@@ -11384,17 +11413,14 @@ impl opj_j2k {
                 .m_comps_indices_to_decode_storage;
             for compno in 0..p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode as usize {
                 let dec_compno = comps_indices[compno] as usize;
-                if output_image.comps_storage[dec_compno]
-                    .data_storage
-                    .is_empty()
-                {
+                if !output_image.comps_storage[dec_compno].has_data() {
                     p_manager.emit(event::EventKind::Warning, "Failed to decode component");
                     decoded_all_used_components = false;
                 }
             }
         } else {
             for compno in 0..output_image.numcomps as usize {
-                if output_image.comps_storage[compno].data_storage.is_empty() {
+                if !output_image.comps_storage[compno].has_data() {
                     p_manager.emit(event::EventKind::Warning, "Failed to decode component");
                     decoded_all_used_components = false;
                 }
@@ -11480,6 +11506,9 @@ impl opj_j2k {
             else {
                 return false;
             };
+            if !l_tcd.wide_out.is_empty() {
+                return crate::tcd_wide::update_image_data_wide(l_tcd, l_output_image);
+            }
             if !l_tcd.part2_out.is_empty() {
                 return opj_j2k_update_image_data_part2(l_tcd, l_output_image);
             }
@@ -11608,7 +11637,9 @@ impl opj_j2k {
                 &mut p_j2k.m_private_image_storage,
                 &mut p_j2k.m_tp,
             );
-            let l_updated = if l_tcd.part2_out.is_empty() {
+            let l_updated = if !l_tcd.wide_out.is_empty() {
+                crate::tcd_wide::update_image_data_wide(l_tcd, l_output_image)
+            } else if l_tcd.part2_out.is_empty() {
                 opj_j2k_update_image_data(l_tcd, l_output_image)
             } else {
                 opj_j2k_update_image_data_part2(l_tcd, l_output_image)
@@ -11803,7 +11834,9 @@ impl opj_j2k {
                 &mut p_j2k.m_private_image_storage,
                 &mut p_j2k.m_tp,
             );
-            let l_updated = if l_tcd.part2_out.is_empty() {
+            let l_updated = if !l_tcd.wide_out.is_empty() {
+                crate::tcd_wide::update_image_data_wide(l_tcd, l_output_image)
+            } else if l_tcd.part2_out.is_empty() {
                 opj_j2k_update_image_data(l_tcd, l_output_image)
             } else {
                 opj_j2k_update_image_data_part2(l_tcd, l_output_image)
@@ -11875,7 +11908,7 @@ impl opj_j2k {
 
         if numcomps_to_decode > 0 {
             for comp in &mut p_image.comps_storage {
-                comp.data_storage.clear();
+                comp.clear_data();
             }
 
             let Some(indices) = p_j2k
@@ -11896,12 +11929,12 @@ impl opj_j2k {
                 dst_comp.resno_decoded = src_comp.resno_decoded;
                 // Move the decoded sample buffer out of the codec's output image
                 // into the caller's component (was: transfer of the raw `data` ptr).
-                dst_comp.data_storage = core::mem::take(&mut src_comp.data_storage);
+                dst_comp.take_data_from(src_comp);
                 new_components.push(dst_comp);
             }
 
             for comp in output.comps_storage[..orig_numcomps].iter_mut() {
-                comp.data_storage.clear();
+                comp.clear_data();
             }
 
             p_image.numcomps = numcomps_to_decode as u32;
@@ -11913,7 +11946,7 @@ impl opj_j2k {
             {
                 dst_comp.resno_decoded = src_comp.resno_decoded;
                 // Move the decoded sample buffer from codec output to caller image.
-                dst_comp.data_storage = core::mem::take(&mut src_comp.data_storage);
+                dst_comp.take_data_from(src_comp);
             }
         }
 
@@ -11941,7 +11974,7 @@ impl opj_j2k {
             && p_image
                 .comps_storage
                 .first()
-                .is_some_and(|c| c.factor == 0 && c.data_storage.is_empty())
+                .is_some_and(|c| c.factor == 0 && !c.has_data())
         {
             for comp in p_image.comps_storage.iter_mut() {
                 comp.factor = reduce;
@@ -12065,7 +12098,7 @@ impl opj_j2k {
         );
         if p_image.numcomps > private_image.numcomps {
             for comp in p_image.comps_storage.iter_mut().skip(numcomps) {
-                comp.data_storage.clear();
+                comp.clear_data();
             }
             p_image.numcomps = private_image.numcomps;
         }
@@ -12284,6 +12317,22 @@ impl opj_j2k {
                         &mut p_j2k.m_private_image_storage,
                         &mut p_j2k.m_tp,
                     );
+                    if p_tcd.wide_encode_needed() {
+                        // Samples beyond 24 bits: read straight from the
+                        // image into the wide pipeline's buffers.
+                        if p_tcd.load_wide_input().is_err() {
+                            p_manager.emit(
+                                event::EventKind::Error,
+                                "Size mismatch between tile data and image component data.",
+                            );
+                            return false;
+                        }
+                        if !p_j2k.post_write_tile(p_stream, p_manager) {
+                            return false;
+                        }
+                        i += 1;
+                        continue;
+                    }
                     if !opj_j2k_prepare_tile_component_data(p_tcd, l_reuse_data != 0, p_manager) {
                         return false;
                     }
@@ -12436,10 +12485,10 @@ impl opj_j2k {
             .zip(private_image.comps_storage.iter_mut())
             .take(numcomps)
         {
-            if !image_comp.data_storage.is_empty() {
+            if image_comp.has_data() {
                 // Move the caller's sample buffer into the codec's private image
                 // (was: transfer of the raw `data` pointer between components).
-                private_comp.data_storage = core::mem::take(&mut image_comp.data_storage);
+                private_comp.take_data_from(image_comp);
             }
         }
         p_j2k.m_private_image_storage = Some(private_image);
@@ -12590,6 +12639,31 @@ fn opj_j2k_prepare_tile_component_data(
         }
     }
     true
+}
+
+/// Keep the quantization exponents within the 5 bits of Sqcd / SPqcd
+/// (T.800 A.6.4, Table A.30: εb <= 31). Only components above 25 bits reach
+/// beyond (εb = precision + gain for reversible coding). Reversible: the
+/// excess goes into guard bits (Mb = G + εb - 1, Equation E-2, unchanged)
+/// up to the 3-bit maximum of 7; streams whose coefficients still exceed Mb
+/// are refused after tier-1 ("Not enough guard bits"). Irreversible: the
+/// step size grows instead (Equation E-3), coarser quantization.
+fn opj_j2k_fit_exponents(tccp: &mut opj_tccp) {
+    let excess = tccp
+        .stepsizes_storage
+        .iter()
+        .map(|s| s.expn - 31)
+        .max()
+        .unwrap_or(0);
+    if excess <= 0 {
+        return;
+    }
+    for s in tccp.stepsizes_storage.iter_mut() {
+        s.expn = s.expn.min(31);
+    }
+    if tccp.qmfbid == 1 {
+        tccp.numgbits = (tccp.numgbits + excess as u32).min(7);
+    }
 }
 
 /// Original C function: `opj_get_tile_dimensions` (openjpeg/src/lib/openjp2/j2k.c:12856).
@@ -13372,6 +13446,13 @@ impl opj_j2k {
                 &mut p_j2k.m_private_image_storage,
                 &mut p_j2k.m_tp,
             );
+            if p_tcd.wide_encode_needed() {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Tile-by-tile encoding is not supported for components wider than the 32-bit pipeline holds",
+                );
+                return false;
+            }
             if !opj_j2k_prepare_tile_component_data(p_tcd, false, p_manager) {
                 return false;
             }
@@ -13746,14 +13827,44 @@ mod hardening_tests {
     }
 
     #[test]
-    fn roi_shift_beyond_decodable_bit_planes_is_rejected() {
+    fn roi_with_code_block_styles_roundtrips() {
+        // T.800 D.6: the bypass starts with the fifth bit-plane coded in the
+        // code-block, i.e. at `roishift + numbps - 4` in the decoder (C uses
+        // `numbps - 4` and misdecodes these streams). Also through the deep
+        // (i64) tier-1 decoder (shifts of 23 and more).
+        let expect: Vec<i32> = (0..64 * 64).map(|i| (i * 37) % 256).collect();
+        for shift in [10, 23, 50] {
+            for mode in [0, 1, 1 | 4, 1 | 16, 2, 4, 8, 32, 63] {
+                let data = encode_raw(64, 64, |p| {
+                    p.roi_compno = 0;
+                    p.roi_shift = shift;
+                    p.mode = mode;
+                })
+                .unwrap();
+                assert_eq!(
+                    decode(&data).unwrap().components[0].data,
+                    expect,
+                    "shift {shift} mode {mode}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn roi_shift_beyond_32_bit_planes_roundtrips() {
         // 8-bit samples code into at least 8 bit-planes: a shift of 23 needs
-        // 31 or more, which no decoder accepts.
-        assert!(encode_raw(16, 16, |p| {
-            p.roi_compno = 0;
-            p.roi_shift = 23;
-        })
-        .is_err());
+        // 31 or more, which C (and the 32-bit tier-1 decoder) cannot decode;
+        // the deep decoder does, as for shifts beyond 62 planes (the whole
+        // component is ROI here, so it stays exact).
+        for shift in [23, 40, 54, 60, 100, 255] {
+            let data = encode_raw(16, 16, |p| {
+                p.roi_compno = 0;
+                p.roi_shift = shift;
+            })
+            .unwrap();
+            let expect: Vec<i32> = (0..16 * 16).map(|i| (i * 37) % 256).collect();
+            assert_eq!(decode(&data).unwrap().components[0].data, expect, "shift {shift}");
+        }
         let data = encode_raw(16, 16, |p| {
             p.roi_compno = 0;
             p.roi_shift = 10;
@@ -13844,7 +13955,7 @@ mod hardening_tests {
     }
 
     #[test]
-    fn precision_beyond_t1_range_is_rejected() {
+    fn precision_up_to_38_bits_is_accepted() {
         let setup = |prec: u32, numres: i32| {
             let parm = openjpeg::opj_image_comptparm {
                 dx: 1,
@@ -13864,10 +13975,13 @@ mod hardening_tests {
             params.numresolution = numres;
             openjpeg::opj_setup_encoder(&mut codec, &mut params, &img).is_ok()
         };
+        // Beyond 24 bits the wide pipeline encodes (T.800 Table A.11: up
+        // to 38 bits).
         assert!(setup(24, 2));
         assert!(setup(25, 1));
-        assert!(!setup(25, 2));
-        assert!(!setup(26, 1));
+        assert!(setup(25, 2));
+        assert!(setup(38, 6));
+        assert!(!setup(39, 1));
     }
 
     #[test]

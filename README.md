@@ -158,14 +158,41 @@ tools/conformance.sh /path/to/openjpeg-data      # uses input/conformance and ba
 
 ### ISO/IEC 15444-1 features not supported
 
-- **Sample precision above 31 bits** (SIZ allows up to 38) is rejected, as are palette columns wider
-  than 32 bits. Tier-1 decoding is limited to M_b + ROI shift <= 30 bit-planes per sub-band, so
-  reversible coding of more than about 27-bit samples, or a max-shift ROI on 16-bit samples (shift 14
-  or more, while a proper max-shift is about 18), fails to decode (as upstream).
+- **HT code-blocks beyond 30 bit-planes**: an HTJ2K code-block whose sub-band has M_b + ROI shift
+  > 30 bit-planes is a decode error (as upstream), and HT encoding of components the 32-bit pipeline
+  cannot hold (see "Wide samples" below) is refused. Part 1 (EBCOT) code-blocks have no such limit.
+- **Part 2 extensions with samples beyond 31 bits** (or deep coefficients needing the wide pipeline),
+  custom multiple component transforms of such components, and tile-by-tile encoding
+  (`opj_write_tile`) of them are clean errors.
 - **Image and tile coordinates of 2^31 and above** (SIZ allows up to 2^32 - 1) are rejected (as
   upstream).
 - **More than 2^22 tiles x components** (e.g. 16,384 components in more than 256 tiles) are rejected
   to bound header-driven allocations.
+
+### Wide samples (precision up to 38 bits)
+
+SIZ precisions of 1 to 38 bits (T.800 Table A.11) are decoded and encoded. Components of up to 31
+bits are returned as `Samples::I32`, wider ones (and JP2 palette columns wider than 31 bits, up to
+the 38 bits a PCLR box allows) as `Samples::I64`. Tiles that need more than 32-bit arithmetic go
+through a separate 64-bit pipeline (tier-1 on `i64` coefficients with up to 62 bit-planes, Annex D;
+dequantization, Annex E; 5-3 DWT on `i64` and 9-7 on `f64`, Annex F; RCT / ICT and DC level shift,
+Annex G); every other tile is decoded and encoded exactly as before. Decoding selects it for
+components wider than 31 bits and for code-blocks with 31 or more bit-planes (e.g. reversibly coded
+28- to 31-bit samples); encoding for components above 24 bits reversible (25 without a wavelet
+transform) and, irreversible, above `prec - 1 + log2(N_LL) + 6 < 31` (20 bits at the default 5
+decomposition levels). The wide pipeline decodes a tile-component whole and then cuts the requested
+region; threads are not used inside it.
+
+- **Representable range**: Mb = G + εb − 1 is at most 7 + 31 − 1 = 37 bit-planes (Table A.30, the 5-bit
+  exponent and 3-bit guard-bit fields). The encoder clamps exponents to 31 and moves the excess into
+  guard bits (reversible) or a larger step size (irreversible); reversible data whose coefficients
+  still need more bit-planes (e.g. the most negative 38-bit value, magnitude 2^37, or full-range 38-bit
+  data through a wavelet transform) is refused ("Not enough guard bits"). Irreversible coding of such
+  components quantizes with step sizes of up to about 2^(prec − 31).
+- **Max-shift ROI** with more than 30 bit-planes (e.g. shift 14 or more on 16-bit samples) is decoded
+  per code-block with 64-bit coefficients. Beyond 62 bit-planes (RGN shift + code-block bit-planes)
+  the top 62 are decoded: ROI coefficients exactly, background coefficients without their lowest
+  bit-planes. The encoder accepts any RGN shift up to 62 bit-planes.
 
 ## Known differences from OpenJPEG
 
@@ -193,6 +220,11 @@ not reproduced. Deliberate differences:
 
 ### Decoding
 
+- **ROI with selective arithmetic coding bypass**: the raw passes start with the fifth bit-plane
+  coded in the code-block, counted from `roishift + numbps` (T.800 D.6); upstream counts from
+  `numbps` and decodes such code-blocks (RGN shift with code-block style bit 0) to wrong samples.
+- **Samples beyond 31 bits and deep code-blocks** are decoded (see "Wide samples"); upstream rejects
+  precisions above 31 bits and code-blocks with M_b + ROI shift > 30.
 - **HTJ2K region decoding** returns the decoded samples; upstream returns a flat (all mid-grey) region
   for HT code-blocks.
 - **Layered HTJ2K**: refinement (SigProp/MagRef) passes that arrive in a later quality layer than the
@@ -454,14 +486,19 @@ all. Options apply to every tile and component.
   the third.
 - **Precinct sizes that halve to 1** above resolution 0 are signalled with exponent 1; upstream writes
   0, which no decoder accepts.
-- **ROI shifts** that put a code-block's bit-planes above 30 are an encode error; upstream writes
-  streams neither decoder reads.
+- **ROI shifts** that put a code-block's bit-planes above 62 are an encode error; upstream writes
+  streams it cannot read beyond 30 (this decoder reads them up to 62, see "Wide samples").
+- **Precision**: 25- to 38-bit components are encoded (upstream silently writes wrong streams above
+  24 bits); irreversible components between about 21 and 24 bits whose 9-7 coefficients overflow the
+  32-bit coefficients (bright, smooth content: upstream and earlier versions wrote streams decoding to
+  garbage) go through the wide pipeline. Lossless 25- to 31-bit output decodes identically with
+  OpenJPEG 2.5's `opj_decompress`.
 - **Too few guard bits** (e.g. `GUARD_BITS=0` on noisy data), where a code-block needs more
   bit-planes than its band signals, is an encode error; upstream writes a negative zero-bit-plane
   count, which decodes to wrong samples.
 - **Colour transform with mixed precision**: `Encoder::mct(true)` requires the first three components
   to share geometry and precision (upstream silently produces a lossy "lossless" stream).
-- **Encoder parameter validation**: invalid images and options (e.g. precision outside 1..=24, more
+- **Encoder parameter validation**: invalid images and options (e.g. precision outside 1..=38, more
   than 100 rates, out-of-range resolution counts, components whose sub-sampling leaves no samples)
   return an error up front.
 - **Codestream limits**: more than 255 (or zero) tile-parts per tile is an encode error (upstream

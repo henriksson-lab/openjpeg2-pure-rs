@@ -27,7 +27,7 @@ fn peak(a: &Image, b: &Image) -> i32 {
     let mut pk = 0;
     for (x, y) in a.components.iter().zip(&b.components) {
         assert_eq!((x.width, x.height, x.precision, x.signed), (y.width, y.height, y.precision, y.signed));
-        for (p, q) in x.data.iter().zip(&y.data) {
+        for (p, q) in x.data.as_i32().unwrap().iter().zip(y.data.as_i32().unwrap()) {
             pk = pk.max((p - q).abs());
         }
     }
@@ -38,7 +38,7 @@ fn mse(a: &Image, b: &Image) -> f64 {
     let mut s = 0.0;
     let mut n = 0.0;
     for (x, y) in a.components.iter().zip(&b.components) {
-        for (p, q) in x.data.iter().zip(&y.data) {
+        for (p, q) in x.data.as_i32().unwrap().iter().zip(y.data.as_i32().unwrap()) {
             s += f64::from(p - q).powi(2);
             n += 1.0;
         }
@@ -252,7 +252,7 @@ fn precinct_quantization_round_trip() {
         let mut s = 0.0;
         for y in y0..y0 + 32 {
             for x in x0..x0 + 32 {
-                s += f64::from(a.components[0].data[y * 64 + x] - img.components[0].data[y * 64 + x]).powi(2);
+                s += f64::from(a.components[0].data.as_i32().unwrap()[y * 64 + x] - img.components[0].data.as_i32().unwrap()[y * 64 + x]).powi(2);
             }
         }
         s

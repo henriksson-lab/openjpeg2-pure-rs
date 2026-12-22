@@ -83,6 +83,8 @@ pub(crate) mod bio;
 pub(crate) mod cio;
 #[path = "lib/dwt.rs"]
 pub(crate) mod dwt;
+#[path = "lib/dwt_wide.rs"]
+pub(crate) mod dwt_wide;
 #[path = "lib/event.rs"]
 pub(crate) mod event;
 #[path = "lib/function_list.rs"]
@@ -121,10 +123,14 @@ pub(crate) mod pi;
 pub(crate) mod sparse_array;
 #[path = "lib/t1.rs"]
 pub(crate) mod t1;
+#[path = "lib/t1_wide.rs"]
+pub(crate) mod t1_wide;
 #[path = "lib/t2.rs"]
 pub(crate) mod t2;
 #[path = "lib/tcd.rs"]
 pub(crate) mod tcd;
+#[path = "lib/tcd_wide.rs"]
+pub(crate) mod tcd_wide;
 #[path = "lib/tgt.rs"]
 pub(crate) mod tgt;
 #[path = "lib/thread.rs"]

@@ -440,6 +440,13 @@ pub struct opj_tcd {
     /// Reconstructed image components of the last decoded tile when a Part 2
     /// CBD marker segment defines them (T.801 Annex J); empty otherwise.
     pub part2_out: Vec<crate::part2::P2OutComp>,
+    /// Reconstructed tile-components of the last tile decoded by the wide
+    /// (64-bit) pipeline (`tcd_wide`), one per image component; empty when
+    /// the 32-bit pipeline decoded it.
+    pub wide_out: Vec<Option<crate::tcd_wide::WideOutComp>>,
+    /// Samples of the tile being encoded by the wide pipeline (one buffer
+    /// per component, tile-component area); empty for the 32-bit pipeline.
+    pub wide_in: Vec<Vec<i64>>,
 }
 
 /// Packet-length marker information collected during tile encoding.
@@ -2207,21 +2214,26 @@ impl opj_tcd {
                 self.tcd_tileno = p_tile_no;
                 self.tcp = (*self.cp).tcps_storage.as_mut_ptr().add(p_tile_no as usize);
 
-                if self.dc_level_shift_encode().is_err() {
-                    return Err(TcdError::MctEncodeFailed);
-                }
-                if self.mct_encode().is_err() {
-                    return Err(TcdError::MctEncodeFailed);
-                }
-                if self.dwt_encode().is_err() {
-                    return Err(TcdError::DwtEncodeFailed);
-                }
-                // T.801 Annex E: visual masking after the forward DWT.
-                if crate::part2::vms_active((*self.cp).rsiz, (*self.tcp).p2c.as_deref()) {
-                    self.part2_visual_masking(true)?;
-                }
-                if self.t1_encode().is_err() {
-                    return Err(TcdError::T1EncodeFailed);
+                if !self.wide_in.is_empty() {
+                    // Components beyond the 32-bit pipeline (`tcd_wide`).
+                    self.encode_tile_wide_t1()?;
+                } else {
+                    if self.dc_level_shift_encode().is_err() {
+                        return Err(TcdError::MctEncodeFailed);
+                    }
+                    if self.mct_encode().is_err() {
+                        return Err(TcdError::MctEncodeFailed);
+                    }
+                    if self.dwt_encode().is_err() {
+                        return Err(TcdError::DwtEncodeFailed);
+                    }
+                    // T.801 Annex E: visual masking after the forward DWT.
+                    if crate::part2::vms_active((*self.cp).rsiz, (*self.tcp).p2c.as_deref()) {
+                        self.part2_visual_masking(true)?;
+                    }
+                    if self.t1_encode().is_err() {
+                        return Err(TcdError::T1EncodeFailed);
+                    }
                 }
                 self.rate_allocate_encode(p_dest, p_cstr_info.as_deref_mut(), p_manager);
             }
@@ -2441,6 +2453,11 @@ impl opj_tcd {
                 .is_err()
             {
                 return Err(TcdError::T2DecodeFailed);
+            }
+            // Samples or coefficients beyond 31 bits: 64-bit pipeline.
+            self.wide_out.clear();
+            if self.wide_tile_needed() {
+                return self.decode_tile_wide(&mut *p_manager);
             }
             if self.t1_decode(&mut *p_manager).is_err() {
                 return Err(TcdError::T1DecodeFailed);

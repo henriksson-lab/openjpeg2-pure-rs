@@ -170,16 +170,16 @@ fn opacity_box_sets_channel_types() {
 fn chroma_key_becomes_opacity() {
     let a = image(24, 16, 3, 3);
     let fa = jp2(&a);
-    let key: Vec<u8> = (0..3).map(|c| a.components[c].data[5] as u8).collect();
+    let key: Vec<u8> = (0..3).map(|c| a.components[c].data.as_i32().unwrap()[5] as u8).collect();
     let jplh = bx(b"jplh", &bx(b"opct", &[&[2u8, 3][..], &key].concat()));
     let f = jpx(&fa, &[], &[jplh, bx(b"jp2c", &codestream(&fa))]);
     let out = Decoder::new().decode(&f).unwrap();
     assert_eq!(out.components.len(), 4);
     assert_eq!(out.components[..3], a.components[..]);
     assert_eq!(out.components[3].channel_type, ChannelType::Opacity);
-    let alpha = &out.components[3].data;
+    let alpha = out.components[3].data.as_i32().unwrap();
     for (i, &v) in alpha.iter().enumerate() {
-        let keyed = (0..3).all(|c| a.components[c].data[i] == i32::from(key[c]));
+        let keyed = (0..3).all(|c| a.components[c].data.as_i32().unwrap()[i] == i32::from(key[c]));
         assert_eq!(v, if keyed { 0 } else { 255 }, "{i}");
     }
     assert_eq!(alpha[5], 0);

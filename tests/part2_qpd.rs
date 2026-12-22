@@ -71,7 +71,7 @@ fn qpd_from_qcd(s: &[u8], de: i32, qpc: bool) -> Vec<u8> {
 }
 
 fn decode(s: &[u8]) -> Vec<i32> {
-    Decoder::new().decode(s).unwrap().components[0].data.clone()
+    Decoder::new().decode(s).unwrap().components[0].data.as_i32().unwrap().to_vec()
 }
 
 #[test]
