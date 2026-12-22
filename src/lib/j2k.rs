@@ -9737,7 +9737,10 @@ impl opj_j2k {
 
         l_tccp.cblksty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
-        if l_tccp.cblksty & J2K_CCP_CBLKSTY_HTMIXED != 0 {
+        // T.814 A.4: bit 7 (MIXED) is only meaningful together with bit 6
+        // (HT); HT|MIXED tile-components may hold HT and Part 1 code-blocks,
+        // told apart per code-block by t2 (C rejects every MIXED value).
+        if l_tccp.cblksty & J2K_CCP_CBLKSTY_HTMIXED != 0 && l_tccp.cblksty & 0x40 == 0 {
             p_manager.emit(
                 event::EventKind::Error,
                 "Error reading SPCod SPCoc element. Unsupported Mixed HT code-block style found",

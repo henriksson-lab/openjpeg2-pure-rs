@@ -79,6 +79,7 @@ const J2K_CCP_CBLKSTY_VSC: u32 = 0x08;
 const J2K_CCP_CBLKSTY_PTERM: u32 = 0x10;
 const J2K_CCP_CBLKSTY_SEGSYM: u32 = 0x20;
 const J2K_CCP_CBLKSTY_HT: u32 = 0x40;
+const J2K_CCP_CBLKSTY_HTMIXED: u32 = 0x80;
 
 const LUT_CTXNO_SC: [u8; 256] = [
     0x9, 0x9, 0xa, 0xa, 0x9, 0x9, 0xa, 0xa, 0xc, 0xc, 0xd, 0xb, 0xc, 0xc, 0xd, 0xb, 0x9, 0x9, 0xa,
@@ -2348,7 +2349,10 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
         let t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).expect("T1 TLS was just initialized");
         t1.mustuse_cblkdatabuffer = job.mustuse_cblkdatabuffer;
 
-        let decode_result = if (job.cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
+        // HT|MIXED tile-components hold HT and Part 1 code-blocks; t2 marks
+        // the Part 1 ones (T.814 A.4), decoded without the HT style bits.
+        let is_ht = (job.cblksty & J2K_CCP_CBLKSTY_HT) != 0 && !(*cblk).mixed_part1;
+        let decode_result = if is_ht {
             if ht_dec::opj_t1_ht_decode_cblk(
                 t1,
                 &mut *cblk,
@@ -2368,7 +2372,7 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
                 &mut *cblk,
                 (*band).bandno,
                 job.roishift as u32,
-                job.cblksty,
+                job.cblksty & !(J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED),
                 job.p_manager,
                 job.p_manager_mutex,
                 job.check_pterm,

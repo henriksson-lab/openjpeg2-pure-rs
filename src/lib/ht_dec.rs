@@ -984,15 +984,6 @@ pub fn opj_t1_ht_decode_cblk(
         };
         let mut qinf: [u32; 2] = [0; 2];
         let stripe_causal: bool = cblksty & J2K_CCP_CBLKSTY_VSC != 0;
-        if roishift != 0 {
-            let _manager_guard = thread::lock_manager(p_manager_mutex);
-            (*p_manager.as_ptr()).emit(
-                event::EventKind::Error,
-                "We do not support ROI in decoding HT codeblocks
-",
-            );
-            return false;
-        }
         if !opj_t1_allocate_buffers(
             t1,
             ((*cblk).x1.wrapping_sub((*cblk).x0)) as u32,
@@ -1012,6 +1003,13 @@ pub fn opj_t1_ht_decode_cblk(
             return true;
         }
         let zero_bplanes: u32 = (*cblk).mb.wrapping_add(1).wrapping_sub((*cblk).numbps);
+        // ROI (RGN maxshift s): T.814 clause 6 has the HT magnitude bits
+        // processed as in T.800, including its Annex H ROI transform, so the
+        // code-block spans `mb + s` bit-planes (as `bpno_plus_one = roishift
+        // + numbps` in the Part 1 decoder) and S_blk counts from their top;
+        // the caller then applies the same ROI descaling as for Part 1
+        // code-blocks. `zero_bplanes` (= S_blk + 1) is unaffected.
+        let mb: u32 = (*cblk).mb.saturating_add(roishift);
         // Bounds-checked views of the chunk/segment tables filled by t2.
         let numchunks = ((*cblk).numchunks as usize).min((*cblk).chunks_storage.len());
         let chunks = &(&(*cblk).chunks_storage)[..numchunks];
@@ -1116,7 +1114,7 @@ pub fn opj_t1_ht_decode_cblk(
         // above it grow by one per skipped placeholder or HT set. Overflow
         // (corrupt pass counts) fails the `zero_bplanes > mb` check below.
         let zero_bplanes: u32 = zero_bplanes.saturating_add(set_skip);
-        let numbps: u32 = (*cblk).numbps.wrapping_sub(set_skip);
+        let numbps: u32 = (*cblk).numbps.wrapping_add(roishift).wrapping_sub(set_skip);
         // For sub-tile (region) decoding the samples go straight into the
         // code-block's own zeroed `width * height` buffer, which is what the
         // caller reads them from (as `opj_t1_decode_cblk` does for classic
@@ -1153,13 +1151,10 @@ pub fn opj_t1_ht_decode_cblk(
         let mbr2: *mut u32 = mbr1.wrapping_offset(132);
         let mut sip: *mut u32 = sigma1;
         let mut sip_shift: u32 = 0;
+        // A zero-length refinement segment means Z_blk = 1 (T.814 B.3): only
+        // the cleanup pass is decoded. This is legitimate (B.3 NOTE 3), so
+        // unlike C there is no "malformed" warning.
         if num_passes > 1 && lengths2 == 0 {
-            let _manager_guard = thread::lock_manager(p_manager_mutex);
-            (*p_manager.as_ptr()).emit(
-            event::EventKind::Warning,
-            "A malformed codeblock that has more than one coding pass, but zero length for 2nd and potentially the 3rd pass in an HT codeblock.
-",
-        );
             num_passes = 1;
         }
         if num_passes > 3 {
@@ -1170,22 +1165,28 @@ pub fn opj_t1_ht_decode_cblk(
         );
             return false;
         }
-        if (*cblk).mb > 30 {
+        if mb > 30 {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
-            &format!("32 bits are not enough to decode this codeblock, since the number of bitplane, {}, is larger than 30.\n", (*cblk).mb),
+            &format!("32 bits are not enough to decode this codeblock, since the number of bitplane, {mb}, is larger than 30.\n"),
         );
             return false;
         }
-        if zero_bplanes > (*cblk).mb {
+        // N_b = S_blk + 1 + z_n decoded magnitude bits (T.814 7.6) cannot
+        // exceed the M_b bit-planes of the sub-band (T.800 E.1; plus the ROI
+        // shift): S_blk >= M_b is an error, and with S_blk = M_b - 1 the
+        // refinement passes (z_n = 1) would code a bit-plane below the LSB,
+        // so only the cleanup pass is decoded. (OpenJPH, which works in a
+        // fixed 31-bit word, decodes both into fractional bit-planes.)
+        if zero_bplanes > mb {
             let _manager_guard = thread::lock_manager(p_manager_mutex);
             (*p_manager.as_ptr()).emit(
             event::EventKind::Error,
-            &format!("Malformed HT codeblock. Decoding this codeblock is stopped. There are {zero_bplanes} zero bitplanes in {} bitplanes.\n", (*cblk).mb),
+            &format!("Malformed HT codeblock. Decoding this codeblock is stopped. There are {zero_bplanes} zero bitplanes in {mb} bitplanes.\n"),
         );
             return false;
-        } else if zero_bplanes == (*cblk).mb && num_passes > 1 {
+        } else if zero_bplanes == mb && num_passes > 1 {
             // Emit the warning exactly once, process-wide. `swap` returning false
             // means this is the first thread to reach here.
             if !ONLY_CLEANUP_PASS_IS_DECODED.swap(true, Ordering::Relaxed) {

@@ -136,6 +136,10 @@ pub struct opj_tcd_cblk_dec {
     pub decoded_data: *mut i32,
     pub decoded_data_storage: Vec<i32>,
     pub corrupted: bool,
+    /// Code-block of an HT|MIXED tile-component that turned out to be a
+    /// Part 1 (EBCOT) code-block (ITU-T T.814 A.4; decided by t2 at its
+    /// first non-zero codeword segment length).
+    pub mixed_part1: bool,
 }
 
 /// Encoder or decoder code-block table owned by a precinct.

@@ -108,6 +108,14 @@ Other behaviour changes:
   quality-layered conformance streams (`ds0_ht_02/04/05/07/08/10/16`,
   `ds1_ht_01/02/03`) now decode; upstream rejects them ("more than 3 coding
   passes", misparsed headers).
+- HTJ2K MIXED code-block style (HT and Part 1 code-blocks in one
+  tile-component, ISO/IEC 15444-15 A.4: a code-block is HT if its first
+  non-zero codeword segment length has Lblock > 3 and a leading 0 bit) and
+  ROI (RGN maxshift) with HT code-blocks. The conformance streams
+  `ds0_hm_06/15` and `ds0_ht_03/06/13/15` now decode (bit-exact with the
+  Part 1 originals where Kakadu reports so, and with Grok on the reversible
+  ones); upstream rejects them. A zero-length HT refinement segment
+  (Z_blk = 1, legitimate per 15444-15 B.3) no longer warns.
 - `openjp2::Result<T>` alias.
 - This changelog.
 

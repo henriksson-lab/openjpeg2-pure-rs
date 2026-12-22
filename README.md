@@ -164,6 +164,12 @@ not reproduced. Deliberate differences:
 - **HTJ2K placeholder passes and multiple HT sets** (ISO 15444-15 Annex B, e.g. quality-layered
   streams transcoded by Kakadu) are decoded, using the last non-empty HT set; upstream fails ("more
   than 3 coding passes") or misparses the packet headers.
+- **HTJ2K MIXED code-blocks** (code-block style HT|MIXED: HT and Part 1 code-blocks in one
+  tile-component, told apart per code-block as ISO 15444-15 A.4 specifies) and **ROI (RGN) with HT
+  code-blocks** are decoded; upstream rejects both. HT code-blocks whose magnitude bits would exceed
+  the sub-band's M_b bit-planes are an error (S_blk >= M_b) or lose the refinement passes below the
+  LSB, as upstream does; OpenJPH decodes them into fractional bit-planes. A zero-length HT
+  refinement segment (Z_blk = 1) is accepted silently; upstream warns that it is malformed.
 - **HT MEL stuffing check** always covers the first 4 MEL bytes; upstream checks 1–4 bytes depending on
   the buffer's memory alignment, so it accepts or rejects some malformed HT code-blocks unpredictably.
 - **PPM packet headers** are assigned to tiles by tile-part, so region decodes of multi-tile images,

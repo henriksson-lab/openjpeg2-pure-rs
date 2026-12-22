@@ -11,6 +11,7 @@ const J2K_CP_CSTY_EPH: u32 = 0x04;
 const J2K_CCP_CBLKSTY_LAZY: u32 = 0x01;
 const J2K_CCP_CBLKSTY_TERMALL: u32 = 0x04;
 const J2K_CCP_CBLKSTY_HT: u32 = 0x40;
+const J2K_CCP_CBLKSTY_HTMIXED: u32 = 0x80;
 const OPJ_J2K_DEFAULT_NB_SEGS: u32 = 10;
 
 // Translation scaffold for OpenJPEG core module `t2`.
@@ -1123,10 +1124,15 @@ impl T2<'_> {
                     let l_increment = l_bio.getcommacode().map_err(hb)?;
                     l_cblk.numlenbits = l_cblk.numlenbits.saturating_add(l_increment);
 
-                    if (cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
+                    if (cblksty & J2K_CCP_CBLKSTY_HT) != 0
+                        && (l_cblk.numsegs == 0 || !l_cblk.mixed_part1)
+                    {
                         opj_t2_read_ht_lengths(&mut l_bio, l_cblk, cblksty, &emit)?;
                         continue;
                     }
+                    // A Part 1 code-block of an HT|MIXED tile-component
+                    // follows the Part 1 segment rules.
+                    let cblksty = cblksty & !(J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED);
 
                     let mut l_segno = 0u32;
                     if l_cblk.numsegs == 0 {
@@ -1467,7 +1473,9 @@ fn opj_t2_read_ht_lengths(
     emit: &dyn Fn(event::EventKind, &str),
 ) -> Result<(), T2Error> {
     let hb = |_| T2Error::PacketHeader;
+    let mixed = (cblksty & J2K_CCP_CBLKSTY_HTMIXED) != 0;
     let mut l_segno = if l_cblk.numsegs == 0 {
+        l_cblk.mixed_part1 = false;
         opj_t2_init_seg(l_cblk, 0, cblksty, true)?;
         0
     } else {
@@ -1496,6 +1504,7 @@ fn opj_t2_read_ht_lengths(
         Ok(bits as u32)
     };
     let mut n = l_cblk.numnewpasses;
+    let mut part1 = false;
     while n > 0 {
         let seg = l_cblk
             .segs_storage
@@ -1513,7 +1522,14 @@ fn opj_t2_read_ht_lengths(
                 bits = len_bits(with_cleanup)?;
                 len = l_bio.read(bits).map_err(hb)?;
             }
-            if len != 0 {
+            // HT|MIXED (T.814 A.4): an HT code-block's first non-zero
+            // length has Lblock > 3 and a leading 0 bit; anything else
+            // reveals a Part 1 code-block (whose codeword segment, without
+            // bypass/termall, spans the whole contribution). Grok applies
+            // the same test.
+            let ht_cleanup =
+                len != 0 && (!mixed || (numlenbits > 3 && len > 1 && (len >> (bits - 1)) == 0));
+            if ht_cleanup {
                 if len < 2 {
                     emit(
                         event::EventKind::Error,
@@ -1524,17 +1540,46 @@ fn opj_t2_read_ht_lengths(
                 seg.maxpasses = s + with_cleanup;
                 (with_cleanup, len)
             } else {
-                // Placeholder passes only: one zero-length codeword segment
-                // spanning the whole contribution.
+                // Placeholder passes only (or, MIXED, a Part 1 code-block):
+                // one codeword segment spanning the whole contribution.
                 let rest = len_bits(n)? - bits;
-                if l_bio.read(rest).map_err(hb)? != 0 {
-                    emit(
-                        event::EventKind::Error,
-                        "HT code-block: placeholder passes with non-zero length",
-                    );
-                    return Err(T2Error::PacketHeader);
+                let len = if rest == 0 {
+                    len
+                } else if len == 0 {
+                    l_bio.read(rest).map_err(hb)?
+                } else {
+                    // len != 0 implies bits >= 1, so rest <= 31.
+                    (len << rest) | l_bio.read(rest).map_err(hb)?
+                };
+                if len != 0 {
+                    if !mixed {
+                        emit(
+                            event::EventKind::Error,
+                            "HT code-block: placeholder passes with non-zero length",
+                        );
+                        return Err(T2Error::PacketHeader);
+                    }
+                    // Part 1 code-block: segment 0 (with any earlier
+                    // zero-length passes) becomes its first Part 1 codeword
+                    // segment.
+                    let part1_sty = cblksty & !(J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED);
+                    seg.maxpasses = if (part1_sty & J2K_CCP_CBLKSTY_TERMALL) != 0 {
+                        1
+                    } else if (part1_sty & J2K_CCP_CBLKSTY_LAZY) != 0 {
+                        10
+                    } else {
+                        109
+                    };
+                    if u64::from(s) + u64::from(n) > u64::from(seg.maxpasses) {
+                        emit(
+                            event::EventKind::Error,
+                            "Invalid number of passes in opj_t2_read_packet_header()",
+                        );
+                        return Err(T2Error::PacketHeader);
+                    }
+                    part1 = true;
                 }
-                (n, 0)
+                (n, len)
             }
         } else {
             let newpasses = seg.maxpasses.saturating_sub(seg.numpasses).min(n);
@@ -1563,6 +1608,9 @@ fn opj_t2_read_ht_lengths(
             l_segno += 1;
             opj_t2_init_seg(l_cblk, l_segno, cblksty, false)?;
         }
+    }
+    if part1 {
+        l_cblk.mixed_part1 = true;
     }
     Ok(())
 }
