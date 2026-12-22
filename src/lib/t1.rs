@@ -2283,6 +2283,9 @@ pub struct T1CblkDecodeProcessingJob {
     pub p_manager: NonNull<dyn event::EventReporter>,
     pub p_manager_mutex: thread::MutexHandle,
     pub check_pterm: bool,
+    /// Part 2 extended dequantization of this band (T.801 Annexes C, D):
+    /// deadzone adjustment nz and TCQ flag. None for Part 1 dequantization.
+    pub p2q: Option<(f32, bool)>,
 }
 
 /// Original C function: `opj_t1_clbl_decode_processor` (openjpeg/src/lib/openjp2/t1.c:1610).
@@ -2449,6 +2452,26 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
 
         debug_assert!(!(*cblk).decoded_data.is_null() || !(*tilec).data.is_null());
 
+        // Part 2 extended dequantization: reconstruct into `datap` as f32
+        // bit patterns, copied out below instead of the Part 1 scaling.
+        let p2_dequantized = match job.p2q {
+            Some((nz, tcq)) if job.qmfbid != 1 => {
+                let passes: u32 = (*cblk)
+                    .segs_storage
+                    .iter()
+                    .take((*cblk).real_num_segs as usize)
+                    .map(|seg| seg.real_num_passes)
+                    .sum();
+                let full = job.roishift == 0
+                    && (*cblk).numbps > 0
+                    && passes >= 3 * (*cblk).numbps - 2;
+                let data = core::slice::from_raw_parts_mut(datap, (cblk_w * cblk_h) as usize);
+                crate::part2::dequant_cblk(data, cblk_w as usize, nz, tcq, full, (*band).stepsize);
+                true
+            }
+            _ => false,
+        };
+
         if !(*cblk).decoded_data.is_null() {
             let cblk_size = cblk_w * cblk_h;
             if job.qmfbid == 1 {
@@ -2457,7 +2480,7 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
                     *datap.add(i as usize) /= 2;
                     i += 1;
                 }
-            } else {
+            } else if !p2_dequantized {
                 let stepsize = 0.5f32 * (*band).stepsize;
                 // Contiguous `decoded_data` block: dequantize in place, storing
                 // each `(sample as f32) * stepsize` as its f32 bit pattern back
@@ -2499,7 +2522,11 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
                 let mut tiledp2 = tiledp;
                 let mut i = 0;
                 while i < cblk_w {
-                    *tiledp2 = (*datap as f32) * stepsize;
+                    *tiledp2 = if p2_dequantized {
+                        f32::from_bits(*datap as u32)
+                    } else {
+                        (*datap as f32) * stepsize
+                    };
                     datap = datap.add(1);
                     tiledp2 = tiledp2.add(1);
                     i += 1;
@@ -2555,12 +2582,23 @@ pub fn opj_t1_decode_cblks(
         // pointers while this loop is still running; only take shared borrows
         // here (`as_ptr`), never `&mut`, so the accesses do not alias a unique
         // borrow. The band pointer is only ever read by the jobs.
+        // Step-size index of the first band of the resolution: sub-bands are
+        // numbered in resolution order (T.800 A.6.4), with the band count of
+        // each resolution (1, 2 or 3 with a T.801 DFS decomposition).
+        let mut step_base = 0usize;
         let mut resno = 0;
         while resno < (*tilec).minimum_num_resolutions {
             let res = (*tilec).resolutions_storage.as_ptr().add(resno as usize);
+            let res_step_base = step_base;
+            step_base += (*res).numbands as usize;
             let mut bandno = 0;
             while bandno < (*res).numbands {
                 let band = (*res).bands.as_ptr().add(bandno as usize) as *mut tcd::opj_tcd_band;
+                let tccps: &[crate::j2k::opj_tccp] = &(*tcd.tcp).tccps_storage;
+                let band_p2q = tccps
+                    .get(compno as usize)
+                    .and_then(|tccp| tccp.p2q.as_deref())
+                    .map(|q| (q.nz_for(res_step_base + bandno as usize), q.tcq));
                 let mut precno = 0;
                 while precno < (*res).pw * (*res).ph {
                     let precinct = (*band).precincts_storage.as_ptr().add(precno as usize);
@@ -2649,6 +2687,7 @@ pub fn opj_t1_decode_cblks(
                             cblksty,
                             roishift,
                             qmfbid,
+                            p2q: band_p2q,
                             mustuse_cblkdatabuffer: thread::opj_thread_pool_get_thread_count(
                                 tp.map(|tp| tp.as_ref()),
                             ) > 1,

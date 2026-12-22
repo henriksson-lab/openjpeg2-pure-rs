@@ -2,7 +2,7 @@
 //!
 //! Translated from the OpenJPEG core module `j2k`.
 
-use super::{cio, dwt, event, function_list, image, invert, mct, openjpeg, p2wave, pi, tcd, thread};
+use super::{cio, dwt, event, function_list, image, invert, mct, openjpeg, p2wave, part2, pi, tcd, thread};
 use openjpeg::opj_prog_order::{Cprl, Lrcp, Pcrl, Rlcp, Rpcl, Unknown};
 use std::io::{Read, Seek, SeekFrom, Write};
 
@@ -63,6 +63,11 @@ const J2K_MS_MCT: u32 = 0xff74;
 const J2K_MS_MCC: u32 = 0xff75;
 const J2K_MS_MCO: u32 = 0xff77;
 const J2K_MS_CBD: u32 = 0xff78;
+const J2K_MS_DCO: u32 = 0xff70;
+const J2K_MS_VMS: u32 = 0xff71;
+const J2K_MS_NLT: u32 = 0xff76;
+const J2K_MS_QPD: u32 = 0xff5a;
+const J2K_MS_QPC: u32 = 0xff5b;
 const J2K_MS_CAP: u32 = 0xff50;
 // T.801 (Part 2) wavelet markers, A.3.3 to A.3.5.
 const J2K_MS_DFS: u32 = 0xff72;
@@ -306,6 +311,8 @@ pub struct opj_tccp {
     pub m_dc_level_shift: i32,
     /// Part 2 decomposition (DFS) and transformation kernel (ATK).
     pub p2: p2wave::Part2Tccp,
+    /// T.801 extended quantization (deadzone, TCQ), None for Part 1 styles.
+    pub p2q: Option<Box<part2::QuantExt>>,
 }
 
 impl Default for opj_tccp {
@@ -328,6 +335,7 @@ impl Default for opj_tccp {
             prch_storage: Vec::new(),
             m_dc_level_shift: 0,
             p2: p2wave::Part2Tccp::default(),
+            p2q: None,
         }
     }
 }
@@ -352,6 +360,7 @@ impl Clone for opj_tccp {
             prch_storage: self.prch_storage.clone(),
             m_dc_level_shift: self.m_dc_level_shift,
             p2: self.p2.clone(),
+            p2q: self.p2q.clone(),
         };
         if !cloned.stepsizes_storage.is_empty() {
             cloned.stepsizes = cloned.stepsizes_storage.as_mut_ptr();
@@ -473,6 +482,9 @@ pub struct opj_tcp {
     pub poc: bool,
     /// Part 2: the tile's ATK markers, the COD level count.
     pub p2: p2wave::Part2Tcp,
+    /// T.801 component/sample extension parameters (decoder), None when the
+    /// headers carry none.
+    pub p2c: Option<Box<part2::Part2Tcp>>,
 }
 
 impl Default for opj_tcp {
@@ -518,6 +530,7 @@ impl Default for opj_tcp {
             ppt: false,
             poc: false,
             p2: p2wave::Part2Tcp::default(),
+            p2c: None,
         }
     }
 }
@@ -565,6 +578,7 @@ impl Clone for opj_tcp {
             ppt: self.ppt,
             poc: self.poc,
             p2: self.p2.clone(),
+            p2c: self.p2c.clone(),
         };
         if !cloned.tccps_storage.is_empty() {
             cloned.tccps = cloned.tccps_storage.as_mut_ptr();
@@ -684,6 +698,12 @@ fn estimate_tile_decode_memory(
             })
             .sum::<u64>();
     total = total.saturating_add(pi_per_poc.saturating_mul(u64::from(tcp.numpocs) + 1));
+    // Part 2 component processing (T.801 Annexes J, K): every component is
+    // decoded and held as f64 while the transform runs.
+    let p2_mode = part2::tile_mode(cp.rsiz, tcp.p2c.as_deref());
+    let p2_output = p2_mode == part2::TileMode::Output;
+    let decoded_comps = if p2_output { &[][..] } else { decoded_comps };
+    let mut largest_comp: u64 = 0;
     for (compno, (comp, tccp)) in image
         .comps_storage
         .iter()
@@ -746,6 +766,25 @@ fn estimate_tile_decode_memory(
             let w = ceil_shr(cx1, lx).saturating_sub(ceil_shr(cx0, lx));
             let h = ceil_shr(cy1, ly).saturating_sub(ceil_shr(cy0, ly));
             samples = samples.saturating_add(w.saturating_mul(h).saturating_mul(4));
+            largest_comp = largest_comp.max(w.saturating_mul(h));
+        }
+    }
+    match p2_mode {
+        part2::TileMode::Part1 => {}
+        // One component at a time as f64.
+        part2::TileMode::InPlace => total = total.saturating_add(largest_comp.saturating_mul(8)),
+        part2::TileMode::Output => {
+            // f64 copies of the codestream components, f64 stage outputs and
+            // the i32 reconstructed components (at most the largest
+            // component's size each).
+            let ncbd = tcp
+                .p2c
+                .as_deref()
+                .and_then(|p| p.cbd.as_ref())
+                .map_or(0, |c| c.len() as u64);
+            total = total
+                .saturating_add(samples.saturating_mul(2))
+                .saturating_add(ncbd.saturating_mul(largest_comp).saturating_mul(8 + 4));
         }
     }
     (total.saturating_add(samples), samples)
@@ -2186,6 +2225,10 @@ pub fn opj_j2k_read_cod(
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let m_layer = p_j2k.m_cp.m_specific_param.m_dec.m_layer;
     let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
+    // T.801 Table A.8: array- (2) and wavelet-based (4) multiple component
+    // transforms, alone or together (6), with the MCT capability.
+    let l_part2_mct =
+        p_j2k.m_cp.rsiz & (part2::RSIZ_PART2 | part2::RSIZ_MCT) == part2::RSIZ_PART2 | part2::RSIZ_MCT;
     let mut p_header_size = p_header_data.len() as u32;
     let mut offset = 0usize;
     // Components with their own COC in this header keep it.
@@ -2267,7 +2310,7 @@ pub fn opj_j2k_read_cod(
 
         l_tcp.mct = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
-        if l_tcp.mct > 1 {
+        if l_tcp.mct > 1 && !(l_part2_mct && matches!(l_tcp.mct, 2 | 4 | 6)) {
             p_manager.emit(
                 event::EventKind::Error,
                 "Invalid multiple component transformation",
@@ -4197,6 +4240,17 @@ pub fn opj_j2k_read_rgn(
     let l_nb_comp = p_j2k.m_private_image_storage.as_deref().unwrap().numcomps;
     let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
 
+    // T.801 A.2.5, Table A.16: Srgn 1 (rectangle) and 2 (ellipse) are the
+    // arbitrary region of interest of Annex L, not supported.
+    if p_j2k.m_cp.rsiz & part2::RSIZ_PART2 != 0
+        && matches!(p_header_data.get(l_comp_room as usize), Some(1 | 2))
+    {
+        p_manager.emit(
+            event::EventKind::Error,
+            "Arbitrary region of interest (RGN Srgn 1 or 2, ISO/IEC 15444-2 Annex L) is not supported",
+        );
+        return 0;
+    }
     if p_header_size != 2u32.wrapping_add(l_comp_room) {
         p_manager.emit(event::EventKind::Error, "Error reading RGN marker");
         return 0;
@@ -4697,85 +4751,9 @@ pub fn opj_j2k_read_mct(
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    let p_header_size = p_header_data.len() as u32;
-    let Some(l_tcp) = opj_j2k_decoding_tcp(
-        &mut p_j2k.m_cp,
-        &mut p_j2k.m_specific_param.m_decoder,
-        p_j2k.m_current_tile_number,
-    ) else {
-        return 0;
-    };
-
-    if p_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, "Error reading MCT marker");
-        return 0;
-    }
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[0..], 2);
-    if l_tmp != 0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            "Cannot take in charge mct data within multiple MCT records",
-        );
-        return 1;
-    }
-
-    if p_header_size <= 6 {
-        p_manager.emit(event::EventKind::Error, "Error reading MCT marker");
-        return 0;
-    }
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[2..], 2);
-    let l_indix = l_tmp & 0xff;
-    let l_nb = l_tcp.m_nb_mct_records as usize;
-    let l_record_idx = match l_tcp
-        .m_mct_records_storage
-        .iter()
-        .take(l_nb)
-        .position(|record| record.m_index == l_indix)
-    {
-        Some(idx) => idx,
-        None => {
-            if l_tcp.m_nb_mct_records == l_tcp.m_nb_max_mct_records {
-                l_tcp.m_nb_max_mct_records = l_tcp
-                    .m_nb_max_mct_records
-                    .saturating_add(OPJ_J2K_MCT_DEFAULT_NB_RECORDS);
-            }
-            // The record count is bounded by the 256 possible 8-bit indices.
-            let l_needed = (l_nb + 1).max(l_tcp.m_nb_max_mct_records as usize);
-            if l_tcp.m_mct_records_storage.len() < l_needed {
-                l_tcp
-                    .m_mct_records_storage
-                    .resize(l_needed, opj_mct_data::default());
-            }
-            l_tcp.m_nb_mct_records += 1;
-            l_nb
-        }
-    };
-
-    let l_mct_data = &mut l_tcp.m_mct_records_storage[l_record_idx];
-    l_mct_data.m_data_storage = Vec::new();
-    l_mct_data.m_data = core::ptr::null_mut();
-    l_mct_data.m_data_size = 0;
-
-    l_mct_data.m_index = l_indix;
-    l_mct_data.m_array_type = ((l_tmp >> 8) & 3) as u8;
-    l_mct_data.m_element_type = ((l_tmp >> 10) & 3) as u8;
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[4..], 2);
-    if l_tmp != 0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            "Cannot take in charge multiple MCT markers",
-        );
-        return 1;
-    }
-
-    l_mct_data.m_data_storage = p_header_data[6..].to_vec();
-    l_mct_data.m_data = l_mct_data.m_data_storage.as_mut_ptr();
-    l_mct_data.m_data_size = l_mct_data.m_data_storage.len() as u32;
-
-    1
+    opj_j2k_read_part2(p_j2k, p_header_data, p_manager, "MCT", |p2, d, tag, _| {
+        part2::parse_mct(p2, d, tag)
+    })
 }
 
 impl opj_j2k {
@@ -4898,210 +4876,9 @@ pub fn opj_j2k_read_mcc(
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    let mut p_header_size = p_header_data.len() as u32;
-    let Some(l_tcp) = opj_j2k_decoding_tcp(
-        &mut p_j2k.m_cp,
-        &mut p_j2k.m_specific_param.m_decoder,
-        p_j2k.m_current_tile_number,
-    ) else {
-        return 0;
-    };
-
-    if p_header_size < 2 {
-        p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-        return 0;
-    }
-
-    let mut offset = 0usize;
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-    if l_tmp != 0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            "Cannot take in charge multiple data spanning",
-        );
-        return 1;
-    }
-
-    if p_header_size < 7 {
-        p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-        return 0;
-    }
-
-    let mut l_indix = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-    offset += 1;
-
-    let l_nb = l_tcp.m_nb_mcc_records as usize;
-    let (l_record_idx, l_new_mcc) = match l_tcp
-        .m_mcc_records_storage
-        .iter()
-        .take(l_nb)
-        .position(|record| record.m_index == l_indix)
-    {
-        Some(idx) => (idx, false),
-        None => {
-            if l_tcp.m_nb_mcc_records == l_tcp.m_nb_max_mcc_records {
-                l_tcp.m_nb_max_mcc_records = l_tcp
-                    .m_nb_max_mcc_records
-                    .saturating_add(OPJ_J2K_MCC_DEFAULT_NB_RECORDS);
-            }
-            let l_needed = (l_nb + 1).max(l_tcp.m_nb_max_mcc_records as usize);
-            if l_tcp.m_mcc_records_storage.len() < l_needed {
-                l_tcp
-                    .m_mcc_records_storage
-                    .resize(l_needed, opj_simple_mcc_decorrelation_data::default());
-            }
-            (l_nb, true)
-        }
-    };
-    let l_nb_mct_records = l_tcp.m_nb_mct_records as usize;
-    let l_mct_records = &l_tcp.m_mct_records_storage;
-    let l_mcc_record = &mut l_tcp.m_mcc_records_storage[l_record_idx];
-    l_mcc_record.m_index = l_indix;
-
-    let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-    if l_tmp != 0 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            "Cannot take in charge multiple data spanning",
-        );
-        return 1;
-    }
-
-    let l_nb_collections = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-
-    if l_nb_collections > 1 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            "Cannot take in charge multiple collections",
-        );
-        return 1;
-    }
-
-    p_header_size -= 7;
-
-    for _ in 0..l_nb_collections {
-        if p_header_size < 3 {
-            p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-            return 0;
-        }
-
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-
-        if l_tmp != 1 {
-            p_manager.emit(
-                event::EventKind::Warning,
-                "Cannot take in charge collections other than array decorrelation",
-            );
-            return 1;
-        }
-
-        let mut l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-        p_header_size -= 3;
-
-        let mut l_nb_bytes_by_comp = 1 + (l_nb_comps >> 15);
-        l_mcc_record.m_nb_comps = l_nb_comps & 0x7fff;
-
-        if p_header_size < l_nb_bytes_by_comp * l_mcc_record.m_nb_comps + 2 {
-            p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-            return 0;
-        }
-
-        p_header_size -= l_nb_bytes_by_comp * l_mcc_record.m_nb_comps + 2;
-
-        for j in 0..l_mcc_record.m_nb_comps {
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
-            offset += l_nb_bytes_by_comp as usize;
-            if l_tmp != j {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    "Cannot take in charge collections with indix shuffle",
-                );
-                return 1;
-            }
-        }
-
-        l_nb_comps = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-        offset += 2;
-
-        l_nb_bytes_by_comp = 1 + (l_nb_comps >> 15);
-        l_nb_comps &= 0x7fff;
-
-        if l_nb_comps != l_mcc_record.m_nb_comps {
-            p_manager.emit(
-                event::EventKind::Warning,
-                "Cannot take in charge collections without same number of indixes",
-            );
-            return 1;
-        }
-
-        if p_header_size < l_nb_bytes_by_comp * l_mcc_record.m_nb_comps + 3 {
-            p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-            return 0;
-        }
-
-        p_header_size -= l_nb_bytes_by_comp * l_mcc_record.m_nb_comps + 3;
-
-        for j in 0..l_mcc_record.m_nb_comps {
-            let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_nb_bytes_by_comp);
-            offset += l_nb_bytes_by_comp as usize;
-            if l_tmp != j {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    "Cannot take in charge collections with indix shuffle",
-                );
-                return 1;
-            }
-        }
-
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 3);
-        offset += 3;
-
-        l_mcc_record.m_is_irreversible = ((l_tmp >> 16) & 1) == 0;
-        l_mcc_record.m_decorrelation_array = None;
-        l_mcc_record.m_offset_array = None;
-
-        let find_record = |index: u32| {
-            l_mct_records
-                .iter()
-                .take(l_nb_mct_records)
-                .position(|record| record.m_index == index)
-                .map(|pos| pos as u32)
-        };
-
-        l_indix = l_tmp & 0xff;
-        if l_indix != 0 {
-            l_mcc_record.m_decorrelation_array = find_record(l_indix);
-            if l_mcc_record.m_decorrelation_array.is_none() {
-                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-                return 0;
-            }
-        }
-
-        l_indix = (l_tmp >> 8) & 0xff;
-        if l_indix != 0 {
-            l_mcc_record.m_offset_array = find_record(l_indix);
-            if l_mcc_record.m_offset_array.is_none() {
-                p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-                return 0;
-            }
-        }
-    }
-
-    if p_header_size != 0 {
-        p_manager.emit(event::EventKind::Error, "Error reading MCC marker");
-        return 0;
-    }
-
-    if l_new_mcc {
-        l_tcp.m_nb_mcc_records += 1;
-    }
-
-    1
+    opj_j2k_read_part2(p_j2k, p_header_data, p_manager, "MCC", |p2, d, tag, _| {
+        part2::parse_mcc(p2, d, tag)
+    })
 }
 
 impl opj_j2k {
@@ -5157,144 +4934,9 @@ pub fn opj_j2k_read_mco(
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    let p_header_size = p_header_data.len() as u32;
-    let Some(l_image) = p_j2k.m_private_image_storage.as_deref() else {
-        return 0;
-    };
-    let Some(l_tcp) = opj_j2k_decoding_tcp(
-        &mut p_j2k.m_cp,
-        &mut p_j2k.m_specific_param.m_decoder,
-        p_j2k.m_current_tile_number,
-    ) else {
-        return 0;
-    };
-
-    if p_header_size < 1 {
-        p_manager.emit(event::EventKind::Error, "Error reading MCO marker");
-        return 0;
-    }
-
-    let l_nb_stages = cio::opj_read_bytes_be_buf(&p_header_data[0..], 1);
-
-    if l_nb_stages > 1 {
-        p_manager.emit(
-            event::EventKind::Warning,
-            "Cannot take in charge multiple transformation stages.",
-        );
-        return 1;
-    }
-
-    if p_header_size != l_nb_stages + 1 {
-        p_manager.emit(event::EventKind::Warning, "Error reading MCO marker");
-        return 0;
-    }
-
-    for l_tccp in l_tcp
-        .tccps_storage
-        .iter_mut()
-        .take(l_image.numcomps as usize)
-    {
-        l_tccp.m_dc_level_shift = 0;
-    }
-
-    l_tcp.m_mct_decoding_matrix_storage = Vec::new();
-    l_tcp.m_mct_decoding_matrix = core::ptr::null_mut();
-
-    for stage in 0..l_nb_stages as usize {
-        let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[1 + stage..], 1);
-        if !opj_j2k_add_mct(l_tcp, l_image, l_tmp) {
-            return 0;
-        }
-    }
-
-    1
-}
-
-/// Original C function: `opj_j2k_add_mct` (openjpeg/src/lib/openjp2/j2k.c:6484).
-pub fn opj_j2k_add_mct(p_tcp: &mut opj_tcp, p_image: &openjpeg::opj_image, p_index: u32) -> bool {
-    // C's lookup loop never advances its record pointer, so only the first
-    // MCC record can match there; search all of them.
-    let l_nb_mcc = (p_tcp.m_nb_mcc_records as usize).min(p_tcp.m_mcc_records_storage.len());
-    let Some(&l_mcc_record) = p_tcp.m_mcc_records_storage[..l_nb_mcc]
-        .iter()
-        .find(|record| record.m_index == p_index)
-    else {
-        return true;
-    };
-
-    if l_mcc_record.m_nb_comps != p_image.numcomps {
-        return true;
-    }
-    let numcomps = p_image.numcomps as usize;
-
-    if let Some(l_deco_idx) = l_mcc_record.m_decorrelation_array {
-        let Some(l_deco_array) = p_tcp.m_mct_records_storage.get(l_deco_idx as usize) else {
-            return false;
-        };
-        let l_element_type = l_deco_array.m_element_type as usize;
-        let l_element_size = match l_element_type {
-            0 => 2usize,
-            1 | 2 => 4usize,
-            3 => 8usize,
-            _ => return false,
-        };
-        let l_nb_elem = numcomps * numcomps;
-        if l_deco_array.m_data_size as usize != l_element_size * l_nb_elem {
-            return false;
-        }
-        let Some(l_deco_data) = l_deco_array
-            .m_data_storage
-            .get(..l_deco_array.m_data_size as usize)
-        else {
-            return false;
-        };
-
-        let mut l_matrix = vec![0f32; l_nb_elem];
-        match l_element_type {
-            0 => opj_j2k_read_int16_to_float(l_deco_data, &mut l_matrix),
-            1 => opj_j2k_read_int32_to_float(l_deco_data, &mut l_matrix),
-            2 => opj_j2k_read_float32_to_float(l_deco_data, &mut l_matrix),
-            _ => opj_j2k_read_float64_to_float(l_deco_data, &mut l_matrix),
-        }
-        p_tcp.m_mct_decoding_matrix_storage = l_matrix;
-        p_tcp.m_mct_decoding_matrix = p_tcp.m_mct_decoding_matrix_storage.as_mut_ptr();
-    }
-
-    if let Some(l_offset_idx) = l_mcc_record.m_offset_array {
-        let Some(l_offset_array) = p_tcp.m_mct_records_storage.get(l_offset_idx as usize) else {
-            return false;
-        };
-        let l_element_type = l_offset_array.m_element_type as usize;
-        let l_element_size = match l_element_type {
-            0 => 2usize,
-            1 | 2 => 4usize,
-            3 => 8usize,
-            _ => return false,
-        };
-        if l_offset_array.m_data_size as usize != l_element_size * numcomps {
-            return false;
-        }
-        let Some(l_offset_src_data) = l_offset_array
-            .m_data_storage
-            .get(..l_offset_array.m_data_size as usize)
-        else {
-            return false;
-        };
-
-        let mut l_offset_storage = vec![0i32; numcomps];
-        match l_element_type {
-            0 => opj_j2k_read_int16_to_int32(l_offset_src_data, &mut l_offset_storage),
-            1 => opj_j2k_read_int32_to_int32(l_offset_src_data, &mut l_offset_storage),
-            2 => opj_j2k_read_float32_to_int32(l_offset_src_data, &mut l_offset_storage),
-            _ => opj_j2k_read_float64_to_int32(l_offset_src_data, &mut l_offset_storage),
-        }
-
-        for (l_tccp, &offset) in p_tcp.tccps_storage.iter_mut().zip(&l_offset_storage) {
-            l_tccp.m_dc_level_shift = offset;
-        }
-    }
-
-    true
+    opj_j2k_read_part2(p_j2k, p_header_data, p_manager, "MCO", |p2, d, _, _| {
+        part2::parse_mco(p2, d)
+    })
 }
 
 impl opj_j2k {
@@ -5362,42 +5004,101 @@ pub fn opj_j2k_read_cbd(
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    let p_header_size = p_header_data.len() as u32;
-    let l_image = p_j2k.m_private_image_storage.as_deref_mut().unwrap();
-    let l_num_comp = l_image.numcomps;
+    opj_j2k_read_part2(p_j2k, p_header_data, p_manager, "CBD", |p2, d, _, _| {
+        if p2.cbd.is_some() {
+            return Err("more than one CBD marker segment".into());
+        }
+        part2::parse_cbd(p2, d)
+    })
+}
 
-    if p_header_size != l_num_comp.wrapping_add(2) {
-        p_manager.emit(event::EventKind::Error, "Crror reading CBD marker");
+/// DCO marker segment (T.801 A.3.1).
+pub fn opj_j2k_read_dco(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    opj_j2k_read_part2(p_j2k, p_header_data, p_manager, "DCO", |p2, d, _, nc| {
+        part2::parse_dco(p2, d, nc)
+    })
+}
+
+/// VMS marker segment (T.801 A.3.2).
+pub fn opj_j2k_read_vms(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    opj_j2k_read_part2(p_j2k, p_header_data, p_manager, "VMS", |p2, d, tag, _| {
+        part2::parse_vms(p2, d, tag)
+    })
+}
+
+/// NLT marker segment (T.801 A.3.10).
+pub fn opj_j2k_read_nlt(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    opj_j2k_read_part2(p_j2k, p_header_data, p_manager, "NLT", |p2, d, tag, nc| {
+        part2::parse_nlt(p2, d, tag, nc)
+    })
+}
+
+/// QPD / QPC marker segments (T.801 A.3.11, A.3.12): precinct-dependent
+/// quantization is not supported. With the capability signalled in Rsiz the
+/// codestream cannot be decoded without it (Table A.2 note a).
+pub fn opj_j2k_read_qpx(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    let _ = p_header_data;
+    if p_j2k.m_cp.rsiz & part2::RSIZ_PART2 != 0 && p_j2k.m_cp.rsiz & part2::RSIZ_PPQ != 0 {
+        p_manager.emit(
+            event::EventKind::Error,
+            "Precinct-dependent quantization (QPD/QPC, ISO/IEC 15444-2 A.3.11) is not supported",
+        );
         return 0;
     }
+    p_manager.emit(
+        event::EventKind::Warning,
+        "QPD/QPC marker segment without the precinct-dependent quantization capability: ignored",
+    );
+    1
+}
 
-    let mut offset = 0usize;
-    let l_nb_comp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
-    offset += 2;
-
-    if l_nb_comp != l_num_comp {
-        p_manager.emit(event::EventKind::Error, "Crror reading CBD marker");
+/// Shared body of the Part 2 marker segment readers: select the main header
+/// or tile parameters, parse with `parse`, report errors. The segments are
+/// validated in every codestream but applied only in a Part 2 codestream
+/// (Rsiz bit 15, Table A.2; see `part2::tile_mode`).
+fn opj_j2k_read_part2(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &[u8],
+    p_manager: &mut dyn event::EventReporter,
+    name: &str,
+    parse: impl FnOnce(&mut part2::Part2Tcp, &[u8], u8, u32) -> Result<(), String>,
+) -> i32 {
+    let numcomps = p_j2k
+        .m_private_image_storage
+        .as_deref()
+        .map_or(0, |i| i.numcomps);
+    let tag = u8::from(p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH);
+    let Some(l_tcp) = opj_j2k_decoding_tcp(
+        &mut p_j2k.m_cp,
+        &mut p_j2k.m_specific_param.m_decoder,
+        p_j2k.m_current_tile_number,
+    ) else {
         return 0;
-    }
-
-    for i in 0..l_num_comp as usize {
-        let l_comp_def = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
-        offset += 1;
-
-        let l_comp = &mut l_image.comps_storage[i];
-        l_comp.sgnd = (l_comp_def >> 7) & 1;
-        l_comp.prec = (l_comp_def & 0x7f).wrapping_add(1);
-
-        if l_comp.prec > 31 {
-            p_manager.emit(
-                event::EventKind::Error,
-                "Invalid values for component precision in CBD marker",
-            );
-            return 0;
+    };
+    let p2 = l_tcp.p2c.get_or_insert_with(Default::default);
+    match parse(p2, p_header_data, tag, numcomps) {
+        Ok(()) => 1,
+        Err(e) => {
+            p_manager.emit(event::EventKind::Error, &format!("Error reading {name} marker: {e}"));
+            0
         }
     }
-
-    1
 }
 
 /// Original C function: `opj_j2k_read_cap` (openjpeg/src/lib/openjp2/j2k.c:6701).
@@ -7273,7 +6974,83 @@ impl opj_j2k {
             p_j2k.m_private_image_storage.as_deref().unwrap(),
             &mut image,
         );
+        if !p_j2k.part2_output_header(&mut image, p_manager) {
+            return None;
+        }
         Some(image)
+    }
+
+    /// The main header's Part 2 component parameters and the decoding mode
+    /// they select (T.801 Annexes J, K).
+    fn part2_main(&self) -> (part2::TileMode, Option<&part2::Part2Tcp>) {
+        let p2 = self
+            .m_specific_param
+            .m_decoder
+            .m_default_tcp_storage
+            .as_deref()
+            .and_then(|t| t.p2c.as_deref());
+        (part2::tile_mode(self.m_cp.rsiz, p2), p2)
+    }
+
+    /// Number of reconstructed image components the decode produces when a
+    /// CBD marker segment defines them (T.801 J.2.1), else None.
+    pub(crate) fn part2_output_numcomps(&self) -> Option<u32> {
+        let (_, p2) = self.part2_main();
+        part2::output_numcomps(self.m_cp.rsiz, p2).map(|n| n as u32)
+    }
+
+    /// Turn the image header returned by `read_header` into the header of
+    /// the decoded image: with a CBD (T.801 A.3.6) the reconstructed image
+    /// components (count and depths from the CBD, sample grid of the
+    /// codestream component each derives from); with an NLT (A.3.10) the
+    /// decoded bit depths.
+    fn part2_output_header(
+        &self,
+        image: &mut openjpeg::opj_image,
+        p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
+        let (mode, p2) = self.part2_main();
+        let Some(p2) = p2 else {
+            return true;
+        };
+        let numcomps = (image.numcomps as usize).min(image.comps_storage.len());
+        let siz: Vec<(u32, bool)> = image.comps_storage[..numcomps]
+            .iter()
+            .map(|c| (c.prec, c.sgnd != 0))
+            .collect();
+        match mode {
+            part2::TileMode::Part1 => {}
+            part2::TileMode::InPlace => {
+                for (n, comp) in image.comps_storage[..numcomps].iter_mut().enumerate() {
+                    let (prec, sgnd) = part2::final_depth(p2, n, &siz, mode);
+                    comp.prec = prec;
+                    comp.sgnd = u32::from(sgnd);
+                }
+            }
+            part2::TileMode::Output => {
+                let ncbd = p2.cbd.as_ref().map_or(0, |c| c.len());
+                if numcomps == 0 {
+                    return false;
+                }
+                let mut comps = Vec::new();
+                if comps.try_reserve_exact(ncbd).is_err() {
+                    p_manager.emit(event::EventKind::Error, "Not enough memory for the CBD components");
+                    return false;
+                }
+                for n in 0..ncbd {
+                    let src = part2::output_geometry_source(p2, n, numcomps);
+                    let mut comp = image.comps_storage[src].clone();
+                    let (prec, sgnd) = part2::final_depth(p2, n, &siz, mode);
+                    comp.prec = prec;
+                    comp.sgnd = u32::from(sgnd);
+                    comp.alpha = 0;
+                    comps.push(comp);
+                }
+                image.comps_storage = comps;
+                image.numcomps = ncbd as u32;
+            }
+        }
+        true
     }
 }
 
@@ -8063,6 +7840,10 @@ fn opj_j2k_get_marker_handler(p_id: u32) -> MarkerHandler {
         J2K_MS_CPF => (J2K_STATE_MH, Some(opj_j2k_read_cpf)),
         J2K_MS_MCC => (MH_TPH, Some(opj_j2k_read_mcc)),
         J2K_MS_MCO => (MH_TPH, Some(opj_j2k_read_mco)),
+        J2K_MS_DCO => (MH_TPH, Some(opj_j2k_read_dco)),
+        J2K_MS_VMS => (MH_TPH, Some(opj_j2k_read_vms)),
+        J2K_MS_NLT => (MH_TPH, Some(opj_j2k_read_nlt)),
+        J2K_MS_QPD | J2K_MS_QPC => (MH_TPH, Some(opj_j2k_read_qpx)),
         // Unknown marker: the `J2K_MS_UNK` fallback entry.
         _ => {
             return MarkerHandler {
@@ -8809,7 +8590,13 @@ impl opj_j2k {
         else {
             return false;
         };
-        let numcomps_to_decode = p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode;
+        // Reconstructed image components depend on every codestream
+        // component (T.801 J.2): decode them all, select at the output.
+        let numcomps_to_decode = if p_j2k.part2_output_numcomps().is_some() {
+            0
+        } else {
+            p_j2k.m_specific_param.m_decoder.m_numcomps_to_decode
+        };
         let Some(l_tcd) = p_j2k.m_tcd_storage.as_deref_mut() else {
             return false;
         };
@@ -8917,6 +8704,54 @@ fn opj_j2k_try_alloc_zeroed_i32(len: usize) -> Option<Vec<i32>> {
         }
         Some(Vec::from_raw_parts(ptr, len, len))
     }
+}
+
+/// Copy the reconstructed image components of the last decoded tile
+/// (`tcd.part2_out`, T.801 Annex J) into the output image components.
+pub fn opj_j2k_update_image_data_part2(
+    p_tcd: &mut tcd::opj_tcd,
+    p_output_image: &mut openjpeg::opj_image,
+) -> bool {
+    let numcomps = (p_output_image.numcomps as usize).min(p_output_image.comps_storage.len());
+    for (src, dest) in p_tcd
+        .part2_out
+        .iter()
+        .zip(p_output_image.comps_storage[..numcomps].iter_mut())
+    {
+        dest.resno_decoded = src.resno_decoded;
+        let Some(scale) = 1i64.checked_shl(dest.factor) else {
+            return false;
+        };
+        let dx0 = (i64::from(dest.x0) + scale - 1) / scale;
+        let dy0 = (i64::from(dest.y0) + scale - 1) / scale;
+        let (dw, dh) = (i64::from(dest.w), i64::from(dest.h));
+        let x0 = i64::from(src.x0).max(dx0);
+        let y0 = i64::from(src.y0).max(dy0);
+        let x1 = i64::from(src.x1).min(dx0 + dw);
+        let y1 = i64::from(src.y1).min(dy0 + dh);
+        if x0 >= x1 || y0 >= y1 {
+            continue;
+        }
+        let sw = i64::from(src.x1 - src.x0);
+        if src.data.len() as i64 != sw * i64::from(src.y1 - src.y0) {
+            return false;
+        }
+        let len = (dw * dh) as usize;
+        if dest.data_storage.len() != len {
+            let Some(buf) = opj_j2k_try_alloc_zeroed_i32(len) else {
+                return false;
+            };
+            dest.data_storage = buf;
+        }
+        let w = (x1 - x0) as usize;
+        for y in y0..y1 {
+            let s = ((y - i64::from(src.y0)) * sw + (x0 - i64::from(src.x0))) as usize;
+            let d = ((y - dy0) * dw + (x0 - dx0)) as usize;
+            dest.data_storage[d..d + w].copy_from_slice(&src.data[s..s + w]);
+        }
+    }
+    p_tcd.part2_out.clear();
+    true
 }
 
 /// Original C function: `opj_j2k_update_image_data` (openjpeg/src/lib/openjp2/j2k.c:10213).
@@ -9428,32 +9263,6 @@ mod tile_part_tests {
     }
 
     #[test]
-    fn mco_selects_any_mcc_record() {
-        let parm = openjpeg::opj_image_comptparm { w: 1, h: 1, dx: 1, dy: 1, prec: 8, bpp: 8, ..Default::default() };
-        let img = image::opj_image_create(&[parm], openjpeg::opj_color_space::Gray).unwrap();
-        let record = |m_index, m_offset_array| opj_simple_mcc_decorrelation_data {
-            m_index,
-            m_nb_comps: 1,
-            m_offset_array,
-            ..Default::default()
-        };
-        let mut tcp = opj_tcp {
-            tccps_storage: vec![opj_tccp::default()],
-            m_mct_records_storage: vec![opj_mct_data {
-                m_element_type: 1,
-                m_data_storage: 5i32.to_be_bytes().to_vec(),
-                m_data_size: 4,
-                ..Default::default()
-            }],
-            m_mcc_records_storage: vec![record(1, None), record(2, Some(0))],
-            m_nb_mcc_records: 2,
-            ..Default::default()
-        };
-        assert!(opj_j2k_add_mct(&mut tcp, &img, 2));
-        assert_eq!(tcp.tccps_storage[0].m_dc_level_shift, 5);
-    }
-
-    #[test]
     fn codestream_info_has_all_precinct_sizes() {
         let src = source();
         let mut j2k = opj_j2k::create_decompress().unwrap();
@@ -9732,10 +9541,14 @@ impl opj_j2k {
         }
 
         let private_image = p_j2k.m_private_image_storage.as_deref().unwrap();
-        let mut already_mapped_storage = vec![false; private_image.numcomps as usize];
+        // With a CBD the indices select reconstructed image components.
+        let l_numcomps = p_j2k
+            .part2_output_numcomps()
+            .unwrap_or(private_image.numcomps);
+        let mut already_mapped_storage = vec![false; l_numcomps as usize];
 
         for &comp_index in comps_indices {
-            if comp_index >= private_image.numcomps {
+            if comp_index >= l_numcomps {
                 p_manager.emit(event::EventKind::Error, "Invalid component index");
                 return false;
             }
@@ -10549,6 +10362,10 @@ impl opj_j2k {
 
         l_tccp.qntsty = l_tmp & 0x1f;
         l_tccp.numgbits = l_tmp >> 5;
+        l_tccp.p2q = None;
+        if p_j2k.m_cp.rsiz & part2::RSIZ_PART2 != 0 && matches!(l_tccp.qntsty, 3 | 4 | 5 | 9 | 10) {
+            return opj_j2k_read_part2_quant(l_tccp, &p_header_data[offset..], p_header_size, p_manager);
+        }
         let l_num_band = if l_tccp.qntsty == J2K_CCP_QNTSTY_SIQNT {
             // One 16-bit step size follows; C reads it before checking the
             // remaining size (out-of-bounds read), so check first.
@@ -10612,6 +10429,72 @@ impl opj_j2k {
     }
 }
 
+/// Extended quantization styles of a Part 2 codestream (T.801 A.2.4,
+/// Tables A.12 to A.15): variable deadzone (Annex C) with derived (3) or
+/// expounded (4, 5) step sizes, and trellis coded quantization (Annex D)
+/// with derived (9) or expounded (10) step sizes. The step sizes are stored
+/// as Part 1 scalar derived / expounded ones; the deadzone adjustments and
+/// the TCQ flag go to `tccp.p2q`. `p_data` follows the Sqcx byte;
+/// `p_header_size` is the byte count left and is decremented by what is read.
+fn opj_j2k_read_part2_quant(
+    l_tccp: &mut opj_tccp,
+    p_data: &[u8],
+    p_header_size: &mut u32,
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    let size = (*p_header_size as usize).min(p_data.len());
+    let style = l_tccp.qntsty;
+    let u16_at = |i: usize| u32::from(u16::from_be_bytes([p_data[i], p_data[i + 1]]));
+    let nz_at = |i: usize| f32::from(i16::from_be_bytes([p_data[i], p_data[i + 1]])) / 32768.0;
+    let (derived, step_pos, step_stride, nbands, nz_stride) = match style {
+        // NLLL only: 32 bits, deadzone then step size (Table A.13).
+        3 => (true, 2, 4, 1, 4),
+        // One deadzone (Table A.14), then 16-bit step sizes (Table A.15).
+        4 => (false, 2, 2, size.saturating_sub(2) / 2, 0),
+        // 32 bits per sub-band (Table A.13).
+        5 => (false, 2, 4, size / 4, 4),
+        9 => (true, 0, 2, 1, 0),
+        _ => (false, 0, 2, size / 2, 0),
+    };
+    let used = if style == 4 { 2 + 2 * nbands } else { step_stride * nbands };
+    if nbands == 0 || used > size || nbands > OPJ_J2K_MAXBANDS as usize {
+        p_manager.emit(event::EventKind::Error, "Error reading extended SQcd or SQcc element");
+        return 0;
+    }
+    let mut nz = Vec::new();
+    for b in 0..nbands {
+        let st = u16_at(step_pos + b * step_stride);
+        l_tccp.stepsizes_storage[b].expn = (st >> 11) as i32;
+        l_tccp.stepsizes_storage[b].mant = (st & 0x7ff) as i32;
+        if nz_stride != 0 {
+            nz.push(nz_at(b * nz_stride));
+        }
+    }
+    if style == 4 {
+        nz.push(nz_at(0));
+    }
+    if derived {
+        l_tccp.qntsty = J2K_CCP_QNTSTY_SIQNT;
+        for l_band_no in 1..OPJ_J2K_MAXBANDS as usize {
+            let l_expn = l_tccp.stepsizes_storage[0].expn - ((l_band_no - 1) / 3) as i32;
+            l_tccp.stepsizes_storage[l_band_no].expn = l_expn.max(0);
+            l_tccp.stepsizes_storage[l_band_no].mant = l_tccp.stepsizes_storage[0].mant;
+        }
+    } else {
+        l_tccp.qntsty = J2K_CCP_QNTSTY_SEQNT;
+    }
+    // Equation C-2: a single signalled adjustment applies to every band.
+    if nz.len() > 1 && nz.iter().all(|&v| v == nz[0]) {
+        nz.truncate(1);
+    }
+    let tcq = style >= 9;
+    if tcq || nz.iter().any(|&v| v != 0.0) {
+        l_tccp.p2q = Some(Box::new(part2::QuantExt { tcq, nz }));
+    }
+    *p_header_size -= used as u32;
+    1
+}
+
 impl opj_j2k {
     /// Original C function: `opj_j2k_copy_tile_quantization_parameters` (openjpeg/src/lib/openjp2/j2k.c:11400).
     ///
@@ -10645,6 +10528,7 @@ impl opj_j2k {
             l_copied_tccp.numgbits = l_ref_tccp.numgbits;
             l_copied_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]
                 .copy_from_slice(&l_ref_tccp.stepsizes_storage[..OPJ_J2K_MAXBANDS as usize]);
+            l_copied_tccp.p2q = l_ref_tccp.p2q.clone();
         }
     }
 }
@@ -11213,6 +11097,9 @@ impl opj_j2k {
             else {
                 return false;
             };
+            if !l_tcd.part2_out.is_empty() {
+                return opj_j2k_update_image_data_part2(l_tcd, l_output_image);
+            }
             let numcomps = l_output_image.numcomps as usize;
             for ((l_output_comp, l_tile_comp), l_tcd_comp) in l_output_image
                 .comps_storage
@@ -11338,7 +11225,12 @@ impl opj_j2k {
                 &mut p_j2k.m_private_image_storage,
                 &mut p_j2k.m_tp,
             );
-            if !opj_j2k_update_image_data(l_tcd, l_output_image) {
+            let l_updated = if l_tcd.part2_out.is_empty() {
+                opj_j2k_update_image_data(l_tcd, l_output_image)
+            } else {
+                opj_j2k_update_image_data_part2(l_tcd, l_output_image)
+            };
+            if !l_updated {
                 return false;
             }
 
@@ -11528,7 +11420,12 @@ impl opj_j2k {
                 &mut p_j2k.m_private_image_storage,
                 &mut p_j2k.m_tp,
             );
-            if !opj_j2k_update_image_data(l_tcd, l_output_image) {
+            let l_updated = if l_tcd.part2_out.is_empty() {
+                opj_j2k_update_image_data(l_tcd, l_output_image)
+            } else {
+                opj_j2k_update_image_data_part2(l_tcd, l_output_image)
+            };
+            if !l_updated {
                 return false;
             }
             p_j2k.release_tile_data(l_current_tile_no);
@@ -11713,6 +11610,13 @@ impl opj_j2k {
             return false;
         };
 
+        if p_j2k.part2_output_numcomps().is_some() {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Decoding single tiles of a codestream with a Part 2 multiple component transform is not supported",
+            );
+            return false;
+        }
         if p_image.numcomps < private_image.numcomps
             || (p_image.comps_storage.len() as u64) < u64::from(private_image.numcomps)
             || private_image.comps_storage.len() < private_image.numcomps as usize
@@ -13190,8 +13094,15 @@ mod hardening_tests {
         };
         let mco = segment(0xff77, &[1, 1]);
 
+        // A Part 2 codestream with the MCT capability, array-based MCT in
+        // COD and a CBD for the single output component (T.801 A.2, A.3.6).
+        let cod = find_marker(&data, 0xff52);
+        let cbd = segment(0xff78, &[0, 1, 7]);
         let build = |mcc_seg: Vec<u8>| {
             let mut v = data[..sot].to_vec();
+            v[6..8].copy_from_slice(&0x8100u16.to_be_bytes());
+            v[cod + 8] = 2;
+            v.extend_from_slice(&cbd);
             v.extend_from_slice(&mct);
             v.extend_from_slice(&mcc_seg);
             v.extend_from_slice(&mco);

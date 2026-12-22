@@ -402,6 +402,9 @@ pub struct opj_tcd {
     pub win_y1: u32,
     pub whole_tile_decoding: bool,
     pub used_component: Vec<bool>,
+    /// Reconstructed image components of the last decoded tile when a Part 2
+    /// CBD marker segment defines them (T.801 Annex J); empty otherwise.
+    pub part2_out: Vec<crate::part2::P2OutComp>,
 }
 
 /// Packet-length marker information collected during tile encoding.
@@ -2023,6 +2026,15 @@ impl opj_tcd {
             self.win_y0 = win_y0;
             self.win_x1 = win_x1;
             self.win_y1 = win_y1;
+            // Visual masking (T.801 E.3) runs over whole sub-bands: decode
+            // the whole tile, the output keeps the requested window.
+            if crate::part2::vms_active((*self.cp).rsiz, (*self.tcp).p2c.as_deref()) {
+                let t = &*(*self.tcd_image).tiles;
+                self.win_x0 = t.x0 as u32;
+                self.win_y0 = t.y0 as u32;
+                self.win_x1 = t.x1 as u32;
+                self.win_y1 = t.y1 as u32;
+            }
             self.whole_tile_decoding = true;
 
             self.used_component.clear();
@@ -2234,8 +2246,19 @@ impl opj_tcd {
                 }
             }
 
+            // T.801 Annex E: masking compensation before the inverse DWT.
+            if crate::part2::vms_active((*self.cp).rsiz, (*self.tcp).p2c.as_deref()) {
+                self.part2_visual_masking()?;
+            }
             if self.dwt_decode().is_err() {
                 return Err(TcdError::DwtDecodeFailed);
+            }
+            // T.801 component extensions (MCT/CBD, DCO, NLT) replace the
+            // Part 1 component transform and DC level shift.
+            let p2_mode = crate::part2::tile_mode((*self.cp).rsiz, (*self.tcp).p2c.as_deref());
+            self.part2_out.clear();
+            if p2_mode != crate::part2::TileMode::Part1 {
+                return self.part2_component_decode(p2_mode, p_manager);
             }
             if !self.mct_decode(p_manager) {
                 return Err(TcdError::MctDecodeFailed);
@@ -3308,7 +3331,7 @@ fn tilecomp_encode_samples(tilec: &mut opj_tcd_tilecomp) -> Result<&mut [i32], T
 /// Returns `(width, height, stride, use_data_win)` of the decoded samples of
 /// `tilec` at resolution `resno_decoded`, as used by the DC level shift and the
 /// tile output copy. `None` if the resolution indices or extents are invalid.
-fn tilecomp_output_geometry(
+pub(crate) fn tilecomp_output_geometry(
     tilec: &opj_tcd_tilecomp,
     resno_decoded: u32,
     whole: bool,

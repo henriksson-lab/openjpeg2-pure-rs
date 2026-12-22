@@ -25,6 +25,9 @@ const JP2_CMAP: u32 = 0x636d_6170;
 const JP2_CDEF: u32 = 0x6364_6566;
 const JP2_BPCC: u32 = 0x6270_6363;
 const JP2_JP2: u32 = 0x6a70_3220;
+/// JPX Fragment Table and Fragment List boxes (T.801 M.11.3, M.11.3.1).
+const JP2_FTBL: u32 = 0x6674_626c;
+const JP2_FLST: u32 = 0x666c_7374;
 const JPIP_IPTR: u32 = 0x6970_7472;
 const JPIP_FIDX: u32 = 0x6669_6478;
 const JPIP_CIDX: u32 = 0x6369_6478;
@@ -143,6 +146,11 @@ pub struct opj_jp2 {
     pub ignore_pclr_cmap_cdef: bool,
     pub has_jp2h: u8,
     pub has_ihdr: u8,
+    /// JPX (T.801 M.11.3): fragments (offset, length) of the first
+    /// codestream when a Fragment Table box gives it, and the assembled
+    /// codestream the J2K decoder then reads instead of the file.
+    pub fragments: Vec<(u64, u32)>,
+    pub fragment_stream: Option<std::io::Cursor<Vec<u8>>>,
 }
 
 macro_rules! jp2_procedure {
@@ -1163,7 +1171,15 @@ pub fn opj_jp2_read_colr(
         jp2.color.icc_profile_storage =
             p_colr_header_data[offset..offset + icc_len as usize].to_vec();
         jp2.color.jp2_has_colr = 1;
-    } else if jp2.meth > 2 {
+    } else if jp2.meth == 3 {
+        // JPX "Any ICC" method (T.801 M.11.7.2): an ICC profile of any
+        // class, exposed like the restricted ICC method.
+        let icc_len = p_colr_header_size - 3;
+        jp2.color.icc_profile_len = icc_len;
+        jp2.color.icc_profile_storage =
+            p_colr_header_data[offset..offset + icc_len as usize].to_vec();
+        jp2.color.jp2_has_colr = 1;
+    } else if jp2.meth > 3 {
         p_manager.emit(
             event::EventKind::Info,
             "COLR BOX meth value is not regular; ignoring Colour Specification box.",
@@ -1246,6 +1262,10 @@ impl opj_jp2 {
     ) -> bool {
         let jp2 = self;
         let j2k = jp2.j2k.as_mut().unwrap().as_mut();
+        let p_stream: &mut dyn cio::CodecStream = match jp2.fragment_stream.as_mut() {
+            Some(s) => s,
+            None => p_stream,
+        };
         let ok = { j2k.decode(p_stream, p_image, p_manager) };
         if !ok {
             p_manager.emit(
@@ -1822,6 +1842,10 @@ impl opj_jp2 {
             if box_.type_ == JP2_JP2C {
                 if (jp2.jp2_state & JP2_STATE_HEADER) != 0 {
                     jp2.jp2_state |= JP2_STATE_CODESTREAM;
+                    // A Fragment Table box before it gives the first codestream.
+                    if !jp2.fragments.is_empty() {
+                        return jp2.assemble_fragments(stream, p_manager);
+                    }
                     return true;
                 }
                 p_manager.emit(event::EventKind::Error, "bad placed jpeg codestream");
@@ -1838,6 +1862,20 @@ impl opj_jp2 {
             }
 
             let l_current_data_size = box_.length - header_bytes_read;
+            if box_.type_ == JP2_FTBL
+                && jp2.fragments.is_empty()
+                && (jp2.jp2_state & JP2_STATE_FILE_TYPE) != 0
+            {
+                if l_current_data_size as i64 > stream.remaining().unwrap_or(0) as i64 {
+                    p_manager.emit(event::EventKind::Error, "Invalid box size for remaining stream data");
+                    return false;
+                }
+                let mut body = vec![0u8; l_current_data_size as usize];
+                if stream.read_exact(&mut body).is_err() || !jp2.read_ftbl(&body, p_manager) {
+                    return false;
+                }
+                continue;
+            }
             let l_current_handler = opj_jp2_find_handler(box_.type_);
             let l_current_handler_misplaced = opj_jp2_img_find_handler(box_.type_);
             let mut handler = l_current_handler;
@@ -1924,6 +1962,84 @@ impl opj_jp2 {
             }
         }
 
+        if !jp2.fragments.is_empty() && (jp2.jp2_state & JP2_STATE_HEADER) != 0 {
+            jp2.jp2_state |= JP2_STATE_CODESTREAM;
+            return jp2.assemble_fragments(stream, p_manager);
+        }
+        true
+    }
+
+    /// Parse a Fragment Table box (T.801 M.11.3): its Fragment List box
+    /// (M.11.3.1, Table M.21) gives the fragments of the codestream as
+    /// (offset, length, data reference) triples. Only fragments in the file
+    /// itself (data reference 0) are supported.
+    fn read_ftbl(&mut self, body: &[u8], p_manager: &mut dyn event::EventReporter) -> bool {
+        let mut pos = 0usize;
+        while pos + 8 <= body.len() {
+            let len = u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
+            let ty = u32::from_be_bytes([body[pos + 4], body[pos + 5], body[pos + 6], body[pos + 7]]);
+            if len < 8 || pos + len > body.len() {
+                break;
+            }
+            if ty == JP2_FLST {
+                let d = &body[pos + 8..pos + len];
+                if d.len() < 2 {
+                    break;
+                }
+                let nf = usize::from(u16::from_be_bytes([d[0], d[1]]));
+                if nf == 0 || d.len() != 2 + 14 * nf {
+                    break;
+                }
+                let mut frags = Vec::new();
+                for k in 0..nf {
+                    let e = &d[2 + 14 * k..2 + 14 * (k + 1)];
+                    let off = u64::from_be_bytes([e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]]);
+                    let flen = u32::from_be_bytes([e[8], e[9], e[10], e[11]]);
+                    let dr = u16::from_be_bytes([e[12], e[13]]);
+                    if dr != 0 {
+                        p_manager.emit(
+                            event::EventKind::Error,
+                            "JPX codestream fragments in other files (data references) are not supported",
+                        );
+                        return false;
+                    }
+                    frags.push((off, flen));
+                }
+                self.fragments = frags;
+                return true;
+            }
+            pos += len;
+        }
+        p_manager.emit(event::EventKind::Error, "Malformed JPX Fragment Table box");
+        false
+    }
+
+    /// Read the fragments of the first codestream into memory; the J2K
+    /// decoder reads from them.
+    fn assemble_fragments(
+        &mut self,
+        stream: &mut dyn cio::CodecStream,
+        p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
+        let end = stream.seek(SeekFrom::End(0)).unwrap_or(0);
+        let total: u64 = self.fragments.iter().map(|&(_, l)| u64::from(l)).sum();
+        let mut data = Vec::new();
+        if total > end || data.try_reserve_exact(total as usize).is_err() {
+            p_manager.emit(event::EventKind::Error, "JPX codestream fragments exceed the file");
+            return false;
+        }
+        for &(off, len) in &self.fragments {
+            let start = data.len();
+            data.resize(start + len as usize, 0);
+            if off.checked_add(u64::from(len)).is_none_or(|e| e > end)
+                || stream.seek(SeekFrom::Start(off)).is_err()
+                || stream.read_exact(&mut data[start..]).is_err()
+            {
+                p_manager.emit(event::EventKind::Error, "JPX codestream fragment outside the file");
+                return false;
+            }
+        }
+        self.fragment_stream = Some(std::io::Cursor::new(data));
         true
     }
 
@@ -2334,6 +2450,10 @@ impl opj_jp2 {
 
         let enumcs = jp2.enumcs;
         let j2k = jp2.j2k.as_mut().unwrap().as_mut();
+        let p_stream: &mut dyn cio::CodecStream = match jp2.fragment_stream.as_mut() {
+            Some(s) => s,
+            None => p_stream,
+        };
         let mut image = j2k.read_header(p_stream, p_manager)?;
         image.color_space = match enumcs {
             16 => openjpeg::opj_color_space::Srgb,
@@ -2395,6 +2515,10 @@ impl opj_jp2 {
     ) -> Result<openjpeg::TileHeader, ()> {
         let p_jp2 = self;
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+        let p_stream: &mut dyn cio::CodecStream = match p_jp2.fragment_stream.as_mut() {
+            Some(s) => s,
+            None => p_stream,
+        };
         j2k.read_tile_header(true, p_stream, p_manager)
     }
 
@@ -2421,6 +2545,10 @@ impl opj_jp2 {
     ) -> bool {
         let p_jp2 = self;
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+        let p_stream: &mut dyn cio::CodecStream = match p_jp2.fragment_stream.as_mut() {
+            Some(s) => s,
+            None => p_stream,
+        };
         j2k.decode_tile(p_tile_index, p_data, p_stream, p_manager)
     }
 
@@ -2466,6 +2594,10 @@ impl opj_jp2 {
             "JP2 boxes after the codestream will not be read by this function.",
         );
         let j2k = p_jp2.j2k.as_mut().unwrap().as_mut();
+        let p_stream: &mut dyn cio::CodecStream = match p_jp2.fragment_stream.as_mut() {
+            Some(s) => s,
+            None => p_stream,
+        };
         let ok = { j2k.get_tile(p_stream, p_image, p_manager, tile_index) };
         if !ok {
             p_manager.emit(

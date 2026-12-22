@@ -10,8 +10,11 @@ Pure Rust translation of OpenJPEG `libopenjp2` for JPEG 2000 / HTJ2K.
 
 - Decodes and encodes J2K codestreams and JP2/JPH files.
 - Supports reversible 5/3 and irreversible 9/7 DWT, RCT/ICT color transforms, MQ tier-1/tier-2 coding, and HTJ2K (ITU-T T.814 | ISO/IEC 15444-15) block decoding and encoding (`Encoder::high_throughput`).
-- Supports reversible 5/3 and irreversible 9/7 DWT, RCT/ICT color transforms, MQ tier-1/tier-2 coding, and HTJ2K block decoding.
 - Decodes the JPEG 2000 Part 2 (ITU-T T.801) wavelet extensions ATK (arbitrary kernels) and DFS (horizontal/vertical-only decomposition levels); see "Part 2 wavelet extensions" below.
+- Decodes the ISO/IEC 15444-2 (T.801) component and sample extensions: multiple component
+  transforms (MCT/MCC/MCO/CBD), variable DC offset, non-linear point transforms, variable deadzone
+  and trellis coded quantization, visual masking; reads JPX files with fragmented codestreams. See
+  "Part 2 component and sample extensions" below.
 - Provides one clean public API in `openjp2`; translated OpenJPEG internals are not part of the supported public surface.
 - Uses a pure-`std` worker pool for multi-threaded decode/encode.
 - Uses runtime-dispatched SIMD on x86/x86_64 where available, with scalar fallbacks for other targets.
@@ -214,10 +217,6 @@ not reproduced. Deliberate differences:
   skipped; upstream fails the whole decode.
 - **A 9/7 tile-component that is empty at the requested reduce level** is skipped; upstream fails the
   whole decode.
-- **MCO markers** may reference any MCC record; upstream only ever matches the first one and otherwise
-  ignores the multi-component transform.
-- **Custom multi-component transforms** (MCT/MCC markers) require every affected component to hold
-  enough samples; upstream checks only the first three and can overflow the heap.
 - **Matrix inversion** for custom MCT treats a zero or NaN final pivot as singular instead of producing
   an inf/NaN matrix.
 - **Precinct indices** outside the precinct grid in RPCL/PCRL/CPRL progressions are skipped instead of
@@ -254,7 +253,50 @@ available; the later editions were not consulted.
   quantization of a sub-band with an odd number of single-direction levels (`n_b` fractional), and
   encoding of any Part 2 feature.
 
+### Part 2 component and sample extensions (ITU-T T.801)
+
+Upstream (and Grok) reject `COD` multiple component transform values other than 0 and 1, so they
+decode none of these codestreams (including what `opj_compress -m` writes); upstream's MCO/CBD
+handling only zeroed the DC level shift and overwrote the SIZ precisions. Implemented from T.801
+(08/2002); later editions (2021, 2023) could not be obtained, so features they added (e.g. further
+NLT types) are not supported (unknown `Tnlt` values are ignored). Decoder only; the encoder still
+writes Part 1 codestreams (plus upstream's `-m` style array MCT through the internal API).
+
+- **Multiple component transforms** (Annex J, Rsiz MCT bit, `COD` SGcod 2/4/6): MCT, MCC and MCO
+  marker segments in the main and tile-part headers (tile values override), series segments
+  (`Zmct`/`Zmcc`), several collections per stage and several stages, array-based decorrelation and
+  dependency transforms (reversible and irreversible, all element types, offsets) and wavelet-based
+  transforms with the 5-3 and 9-7 kernels (arbitrary ATK kernels are not supported). A CBD marker
+  segment defines the decoded image: its component count and depths, sample grid of the codestream
+  component each derives from; `Decoder::components` selects reconstructed components. The
+  transform inputs are not clipped to the SIZ depths. The reversible decorrelation follows J-4/J-5
+  literally (row l carries its scale at column N-1-l); the informative forward equations print
+  `oi = 1` for the default offsets, 0 is used.
+- **Variable DC offset** (Annex B, DCO) of all four types replaces the Part 1 level shift, after the
+  Part 1 RCT/ICT.
+- **Non-linear point transforms** (Annex K, NLT): gamma (Equation K-2 on normalised values; the
+  scaled form K-3 to K-5 is not used, it disagrees for exponents other than 1) and LUT styles;
+  component values take precedence over the default (65535) value, tile over main header. The decoded
+  image reports the NLT output depths.
+- **Variable deadzone quantization** (Annex C, Sqcd/Sqcc styles 3, 4, 5): reconstruction moves
+  towards zero by nz·Δ for both signs (the 2002 text prints `- nz` for negative indices, which is
+  not symmetric).
+- **Trellis coded quantization** (Annex D, styles 9, 10): full trellis dequantization (D.4.1, r = 0.125
+  for |q| <= 2) when every coding pass of a code-block is decoded, approximate dequantization (D.4.2)
+  otherwise.
+- **Visual masking** (Annex E, VMS): applied before the inverse DWT; such tiles are decoded whole (a
+  region decode crops the result).
+- **Not supported** (clean errors): arbitrary ROI shapes (RGN `Srgn` 1/2, Annex L) and
+  precinct-dependent quantization (QPD/QPC). Wavelet-based multiple component transforms with an
+  ATK kernel. The deadzone and TCQ step-size index of a sub-band follows the DFS band layout.
+
 ### JP2 files
+
+- **JPX** (T.801 Annex M): the first codestream may come from a Fragment Table box (fragments in the
+  file itself, any order); fragments in other files are an error. `colr` method 3 (any ICC) exposes
+  its profile like method 2. Other JPX features (compositing layers, codestream/compositing layer
+  header boxes, reader requirements, opacity boxes, multiple codestreams) are ignored: the first
+  codestream is decoded with the JP2 header's colour information.
 
 - **Component mapping (`cmap`)**: every entry is an output channel, so direct-mapped channels (e.g. an
   alpha channel, or a component mapped more than once) after the palette columns are kept; upstream

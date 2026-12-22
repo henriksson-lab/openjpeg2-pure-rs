@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added: ISO/IEC 15444-2 component and sample extensions (decoder)
+
+- Multiple component transforms (T.801 Annex J): MCT/MCC/MCO/CBD marker segments, array-based
+  decorrelation and dependency transforms (reversible and irreversible), wavelet-based transforms
+  (5-3, 9-7), multiple collections and stages, tile-part header overrides; the decoded image has the
+  CBD's reconstructed components. `COD` MCT values 2/4/6 are accepted with the Part 2 MCT capability.
+- Variable DC offset (Annex B), non-linear gamma and LUT transforms (Annex K).
+- Variable deadzone (Annex C) and trellis coded (Annex D) dequantization: extended Sqcd/Sqcc styles
+  3, 4, 5, 9, 10.
+- Visual masking compensation (Annex E).
+- JPX: codestreams split into fragments by a Fragment Table box; `colr` method 3 (any ICC).
+- Arbitrary ROI (RGN Srgn 1/2) and QPD/QPC are reported as unsupported.
+
+### Changed
+
+- The upstream-derived decoder handling of MCO/CBD (zeroing the DC level shift, overwriting the SIZ
+  precisions with the CBD depths) is replaced by the above; MCT/MCC/MCO segments are validated in
+  every codestream but applied only when Rsiz signals Part 2.
+
 ## 0.2.0
 
 This release redesigns the public API (breaking) and hardens the codec against
