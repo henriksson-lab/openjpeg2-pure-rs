@@ -2,7 +2,7 @@
 //!
 //! Translated from the OpenJPEG core module `pi`.
 
-use super::{event, j2k, openjpeg, t2};
+use super::{event, j2k, openjpeg, p2wave, t2};
 use core::mem::size_of;
 use core::ptr;
 use core::ptr::NonNull;
@@ -23,6 +23,24 @@ pub struct PiResolution {
     pub pdy: u32,
     pub pw: u32,
     pub ph: u32,
+    /// T.801 DFS: horizontal / vertical resolution shifts (F-1), used when
+    /// `p2_shifts` is set instead of the Part 1 `levelno` for both axes.
+    pub p2_shifts: bool,
+    pub xshift: u32,
+    pub yshift: u32,
+}
+
+impl PiResolution {
+    /// Horizontal / vertical shifts of this resolution, `levelno` (NL - r)
+    /// for both in Part 1.
+    #[inline]
+    pub fn shifts(&self, levelno: u32) -> (u32, u32) {
+        if self.p2_shifts {
+            (self.xshift, self.yshift)
+        } else {
+            (levelno, levelno)
+        }
+    }
 }
 
 /// Packet-iterator component sampling and resolution table.
@@ -127,13 +145,14 @@ impl PiIterator<'_> {
             .enumerate()
             .take(comp.numresolutions as usize)
         {
-            let levelno = u64::from(comp.numresolutions) - 1 - resno as u64;
-            let shift = u64::from(res.pdx) + levelno;
+            let levelno = comp.numresolutions - 1 - resno as u32;
+            let (xs, ys) = res.shifts(levelno);
+            let shift = u64::from(res.pdx) + u64::from(xs);
             if shift < 32 && comp.dx <= u32::MAX / (1u32 << shift) {
                 let dx = comp.dx * (1u32 << shift);
                 *dx_acc = if *dx_acc == 0 { dx } else { (*dx_acc).min(dx) };
             }
-            let shift = u64::from(res.pdy) + levelno;
+            let shift = u64::from(res.pdy) + u64::from(ys);
             if shift < 32 && comp.dy <= u32::MAX / (1u32 << shift) {
                 let dy = comp.dy * (1u32 << shift);
                 *dy_acc = if *dy_acc == 0 { dy } else { (*dy_acc).min(dy) };
@@ -155,21 +174,20 @@ impl PiIterator<'_> {
             return None;
         }
         let levelno = comp.numresolutions - 1 - resno;
-        let rpx = res.pdx.checked_add(levelno)?;
-        let rpy = res.pdy.checked_add(levelno)?;
+        let (xs, ys) = res.shifts(levelno);
+        let rpx = res.pdx.checked_add(xs)?;
+        let rpy = res.pdy.checked_add(ys)?;
         if rpx >= 64 || rpy >= 64 {
             return None;
         }
         let (dx, dy) = (u64::from(comp.dx), u64::from(comp.dy));
 
-        if ((dx << levelno) >> levelno) as u32 != comp.dx
-            || ((dy << levelno) >> levelno) as u32 != comp.dy
-        {
+        if ((dx << xs) >> xs) as u32 != comp.dx || ((dy << ys) >> ys) as u32 != comp.dy {
             return None;
         }
 
-        let rdx = dx << levelno;
-        let rdy = dy << levelno;
+        let rdx = dx << xs;
+        let rdy = dy << ys;
         let trx0 = u64::from(self.tx0).div_ceil(rdx) as u32;
         let try0 = u64::from(self.ty0).div_ceil(rdy) as u32;
         let trx1 = u64::from(self.tx1).div_ceil(rdx) as u32;
@@ -180,12 +198,12 @@ impl PiIterator<'_> {
         }
         // See ISO-15441. B.12.1.3 Resolution level-position-component-layer progression
         if !(u64::from(self.y).is_multiple_of(dy << rpy)
-            || (self.y == self.ty0 && !(u64::from(try0) << levelno).is_multiple_of(1u64 << rpy)))
+            || (self.y == self.ty0 && !(u64::from(try0) << ys).is_multiple_of(1u64 << rpy)))
         {
             return None;
         }
         if !(u64::from(self.x).is_multiple_of(dx << rpx)
-            || (self.x == self.tx0 && !(u64::from(trx0) << levelno).is_multiple_of(1u64 << rpx)))
+            || (self.x == self.tx0 && !(u64::from(trx0) << xs).is_multiple_of(1u64 << rpx)))
         {
             return None;
         }
@@ -647,25 +665,25 @@ pub fn opj_get_all_encoding_parameters(
             l_level_no -= 1;
             let l_pdx = l_tccp.prcw_storage[resno as usize];
             let l_pdy = l_tccp.prch_storage[resno as usize];
+            // T.801 F-1: per-axis shifts (both `l_level_no` in Part 1).
+            let (l_xs, l_ys) = p2wave::res_shifts(&l_tccp.p2, l_level_no);
             if let Some(l_resolution_slice) = l_resolution_slice.as_mut() {
                 l_resolution_slice[resolution_index] = l_pdx;
                 resolution_index += 1;
                 l_resolution_slice[resolution_index] = l_pdy;
                 resolution_index += 1;
             }
-            if l_pdx + l_level_no < 32 && l_img_comp.dx <= u32::MAX / (1u32 << (l_pdx + l_level_no))
-            {
-                dx_min = dx_min.min(l_img_comp.dx * (1u32 << (l_pdx + l_level_no)));
+            if l_pdx + l_xs < 32 && l_img_comp.dx <= u32::MAX / (1u32 << (l_pdx + l_xs)) {
+                dx_min = dx_min.min(l_img_comp.dx * (1u32 << (l_pdx + l_xs)));
             }
-            if l_pdy + l_level_no < 32 && l_img_comp.dy <= u32::MAX / (1u32 << (l_pdy + l_level_no))
-            {
-                dy_min = dy_min.min(l_img_comp.dy * (1u32 << (l_pdy + l_level_no)));
+            if l_pdy + l_ys < 32 && l_img_comp.dy <= u32::MAX / (1u32 << (l_pdy + l_ys)) {
+                dy_min = dy_min.min(l_img_comp.dy * (1u32 << (l_pdy + l_ys)));
             }
-            let resolution_scale = 1u64 << l_level_no;
-            let l_rx0 = u64::from(l_tcx0).div_ceil(resolution_scale) as u32;
-            let l_ry0 = u64::from(l_tcy0).div_ceil(resolution_scale) as u32;
-            let l_rx1 = u64::from(l_tcx1).div_ceil(resolution_scale) as u32;
-            let l_ry1 = u64::from(l_tcy1).div_ceil(resolution_scale) as u32;
+            let (x_scale, y_scale) = (1u64 << l_xs, 1u64 << l_ys);
+            let l_rx0 = u64::from(l_tcx0).div_ceil(x_scale) as u32;
+            let l_ry0 = u64::from(l_tcy0).div_ceil(y_scale) as u32;
+            let l_rx1 = u64::from(l_tcx1).div_ceil(x_scale) as u32;
+            let l_ry1 = u64::from(l_tcy1).div_ceil(y_scale) as u32;
             let l_px0 = (l_rx0 >> l_pdx) << l_pdx;
             let l_py0 = (l_ry0 >> l_pdy) << l_pdy;
             let precinct_width_scale = 1u64 << l_pdx;
@@ -911,6 +929,19 @@ fn opj_pi_build<'a>(
     let mut l_pi = opj_pi_create(p_image, p_cp, p_tile_no, manager);
     for pi in l_pi.iter_mut() {
         opj_pi_fill_geometry(pi, p_image, &encoding, steps, &l_tmp_data);
+        // T.801 DFS: per-axis resolution shifts.
+        for (comp, tccp) in pi.comps_storage.iter_mut().zip(&tcp.tccps_storage) {
+            if tccp.p2.no_hsplit == 0 && tccp.p2.no_vsplit == 0 {
+                continue;
+            }
+            let numres = tccp.numresolutions;
+            for (resno, res) in comp.resolutions_storage.iter_mut().enumerate().take(numres as usize) {
+                let (xs, ys) = p2wave::res_shifts(&tccp.p2, numres - 1 - resno as u32);
+                res.p2_shifts = true;
+                res.xshift = xs;
+                res.yshift = ys;
+            }
+        }
         // All iterators of a tile share one include table (C shares the
         // pointer). It lives in the first iterator; t2 hands it over with
         // `opj_pi_share_include` before iterating another one.
@@ -1827,6 +1858,7 @@ mod tests {
                 pdy: 1,
                 pw,
                 ph,
+                ..Default::default()
             }],
         }
     }

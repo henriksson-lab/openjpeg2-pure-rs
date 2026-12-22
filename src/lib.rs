@@ -101,6 +101,8 @@ pub(crate) mod mqc;
 pub(crate) mod openjpeg;
 #[path = "lib/opj_includes.rs"]
 pub(crate) mod opj_includes;
+#[path = "lib/p2wave.rs"]
+pub(crate) mod p2wave;
 #[path = "lib/pi.rs"]
 pub(crate) mod pi;
 #[path = "lib/sparse_array.rs"]

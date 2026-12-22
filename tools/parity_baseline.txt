@@ -9,5 +9,5 @@
 eacfe163e483621793065e72a35d51cc  htj2k_cpf_broadcast.jhc
 d69b69e788ad9f5a19465c288c4c0c1c  kodim23_mono.j2c
 7f5612806fdec80f4fc30964511bbdbc  u04_small.j2c
-FAIL  ATK_DFS_IRV.j2c
-FAIL  ATK_DFS_REV.j2c
+b28a725414a479d914d01f0fa17ff34a  ATK_DFS_IRV.j2c
+027a4489a7d2d5b2d746901c910e7d8b  ATK_DFS_REV.j2c

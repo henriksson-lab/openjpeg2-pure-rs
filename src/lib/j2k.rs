@@ -2,7 +2,7 @@
 //!
 //! Translated from the OpenJPEG core module `j2k`.
 
-use super::{cio, dwt, event, function_list, image, invert, mct, openjpeg, pi, tcd, thread};
+use super::{cio, dwt, event, function_list, image, invert, mct, openjpeg, p2wave, pi, tcd, thread};
 use openjpeg::opj_prog_order::{Cprl, Lrcp, Pcrl, Rlcp, Rpcl, Unknown};
 use std::io::{Read, Seek, SeekFrom, Write};
 
@@ -64,6 +64,10 @@ const J2K_MS_MCC: u32 = 0xff75;
 const J2K_MS_MCO: u32 = 0xff77;
 const J2K_MS_CBD: u32 = 0xff78;
 const J2K_MS_CAP: u32 = 0xff50;
+// T.801 (Part 2) wavelet markers, A.3.3 to A.3.5.
+const J2K_MS_DFS: u32 = 0xff72;
+const J2K_MS_ADS: u32 = 0xff73;
+const J2K_MS_ATK: u32 = 0xff79;
 const J2K_MS_UNK: u32 = 0;
 const J2K_MS_SOT: u32 = 0xff90;
 const J2K_MS_SOP: u32 = 0xff91;
@@ -300,6 +304,8 @@ pub struct opj_tccp {
     pub prch: *mut u32,
     pub prch_storage: Vec<u32>,
     pub m_dc_level_shift: i32,
+    /// Part 2 decomposition (DFS) and transformation kernel (ATK).
+    pub p2: p2wave::Part2Tccp,
 }
 
 impl Default for opj_tccp {
@@ -321,6 +327,7 @@ impl Default for opj_tccp {
             prch: core::ptr::null_mut(),
             prch_storage: Vec::new(),
             m_dc_level_shift: 0,
+            p2: p2wave::Part2Tccp::default(),
         }
     }
 }
@@ -344,6 +351,7 @@ impl Clone for opj_tccp {
             prch: core::ptr::null_mut(),
             prch_storage: self.prch_storage.clone(),
             m_dc_level_shift: self.m_dc_level_shift,
+            p2: self.p2.clone(),
         };
         if !cloned.stepsizes_storage.is_empty() {
             cloned.stepsizes = cloned.stepsizes_storage.as_mut_ptr();
@@ -463,6 +471,8 @@ pub struct opj_tcp {
     pub cod: bool,
     pub ppt: bool,
     pub poc: bool,
+    /// Part 2: the tile's ATK markers, the COD level count.
+    pub p2: p2wave::Part2Tcp,
 }
 
 impl Default for opj_tcp {
@@ -507,6 +517,7 @@ impl Default for opj_tcp {
             cod: false,
             ppt: false,
             poc: false,
+            p2: p2wave::Part2Tcp::default(),
         }
     }
 }
@@ -553,6 +564,7 @@ impl Clone for opj_tcp {
             cod: self.cod,
             ppt: self.ppt,
             poc: self.poc,
+            p2: self.p2.clone(),
         };
         if !cloned.tccps_storage.is_empty() {
             cloned.tccps = cloned.tccps_storage.as_mut_ptr();
@@ -776,6 +788,8 @@ pub struct opj_cp {
     pub ppm: bool,
     pub m_is_decoder: bool,
     pub allow_different_bit_depth_sign: bool,
+    /// Part 2 main-header DFS and ATK markers.
+    pub p2: p2wave::Part2Cp,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -847,6 +861,9 @@ pub struct opj_j2k_dec {
     /// replaces the main-header POCs the tile inherited (ISO 15444-1 A.6.6);
     /// C appends to them, decoding the tile in the wrong packet order.
     pub m_tiles_with_poc: std::collections::BTreeSet<u32>,
+    /// Set while a COC (not a COD) is read: a Part 2 levels byte naming a
+    /// DFS marker takes the level count from the COD (T.801 Table A.9).
+    pub m_p2_in_coc: bool,
 }
 
 const COMP_MARKER_COC: u8 = 1;
@@ -2257,10 +2274,25 @@ pub fn opj_j2k_read_cod(
         }
     }
 
+    p_j2k.m_specific_param.m_decoder.m_p2_in_coc = false;
     let ok = p_j2k.read_sp_cod_sp_coc(0, &p_header_data[offset..], &mut p_header_size, p_manager);
     if ok == 0 {
         p_manager.emit(event::EventKind::Error, "Error reading COD marker");
         return 0;
+    }
+    {
+        let numres = if is_tph {
+            p_j2k.m_cp.tcps_storage[p_j2k.m_current_tile_number as usize].tccps_storage[0].numresolutions
+        } else {
+            p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref().unwrap().tccps_storage[0]
+                .numresolutions
+        };
+        let l_tcp: &mut opj_tcp = if is_tph {
+            &mut p_j2k.m_cp.tcps_storage[p_j2k.m_current_tile_number as usize]
+        } else {
+            p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref_mut().unwrap()
+        };
+        l_tcp.p2.cod_numres = numres;
     }
 
     if p_header_size != 0 {
@@ -2456,12 +2488,14 @@ pub fn opj_j2k_read_coc(
         l_tccp.csty = l_csty;
     }
 
+    p_j2k.m_specific_param.m_decoder.m_p2_in_coc = true;
     let sp_ok = p_j2k.read_sp_cod_sp_coc(
         l_comp_no,
         &p_header_data[offset..],
         &mut p_header_size,
         p_manager,
     );
+    p_j2k.m_specific_param.m_decoder.m_p2_in_coc = false;
     if sp_ok == 0 {
         p_manager.emit(event::EventKind::Error, "Error reading COC marker");
         return 0;
@@ -5354,12 +5388,155 @@ pub fn opj_j2k_read_cbd(
 }
 
 /// Original C function: `opj_j2k_read_cap` (openjpeg/src/lib/openjp2/j2k.c:6701).
+///
+/// CAP (T.800 A.5.2): Pcap (32 bits, bit `32 - i` set when Part `i`
+/// capabilities are used) followed by one 16-bit Ccap per set bit. C skips
+/// the segment; here its layout is checked and the Part 2 entry kept (a set
+/// Pcap2 enables the T.801 COD/COC extensions like Rsiz bit 15 does).
 pub fn opj_j2k_read_cap(
-    _p_j2k: &mut opj_j2k,
-    _p_header_data: &mut [u8],
-    _p_manager: &mut dyn event::EventReporter,
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
+    if p_header_data.len() < 4 {
+        p_manager.emit(event::EventKind::Error, "Error reading CAP marker");
+        return 0;
+    }
+    let pcap = cio::opj_read_bytes_be_buf(p_header_data, 4);
+    if p_header_data.len() != 4 + 2 * pcap.count_ones() as usize {
+        p_manager.emit(
+            event::EventKind::Error,
+            "CAP marker length does not match its Pcap field",
+        );
+        return 0;
+    }
+    p_j2k.m_cp.p2.pcap = pcap;
+    if pcap & p2wave::PCAP_PART2 != 0 {
+        // Ccap entries follow in Pcap bit order, Part 2 being the first
+        // part a Ccap can belong to after Part 1 (bit 31, never set).
+        let before = (pcap & !(p2wave::PCAP_PART2 | (p2wave::PCAP_PART2 - 1))).count_ones() as usize;
+        p_j2k.m_cp.p2.ccap2 = cio::opj_read_bytes_be_buf(&p_header_data[4 + 2 * before..], 2) as u16;
+    }
     1
+}
+
+/// DFS marker (T.801 A.3.3), main header.
+pub fn opj_j2k_read_dfs(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    match p2wave::parse_dfs(p_header_data) {
+        Ok((index, splits)) => {
+            let dfs = &mut p_j2k.m_cp.p2.dfs;
+            dfs.retain(|(i, _)| *i != index);
+            dfs.push((index, splits));
+            1
+        }
+        Err(e) => {
+            p_manager.emit(event::EventKind::Error, e);
+            0
+        }
+    }
+}
+
+/// ADS marker (T.801 A.3.4): checked and skipped; a COD/COC naming one is
+/// rejected (arbitrary sub-band decompositions are not supported).
+pub fn opj_j2k_read_ads(
+    _p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    match p_header_data.first() {
+        Some(&index) if (1..=127).contains(&index) => 1,
+        _ => {
+            p_manager.emit(event::EventKind::Error, "Error reading ADS marker");
+            0
+        }
+    }
+}
+
+/// ATK marker (T.801 A.3.5), main or tile-part header. A tile-part ATK
+/// overrides a main-header one with the same index for that tile.
+pub fn opj_j2k_read_atk(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    let kernel = match p2wave::parse_atk(p_header_data) {
+        Ok(k) => std::sync::Arc::new(k),
+        Err(e) => {
+            p_manager.emit(event::EventKind::Error, e);
+            return 0;
+        }
+    };
+    let atks = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+        match p_j2k.m_cp.tcps_storage.get_mut(p_j2k.m_current_tile_number as usize) {
+            Some(tcp) => &mut tcp.p2.atks,
+            None => return 0,
+        }
+    } else {
+        &mut p_j2k.m_cp.p2.atks
+    };
+    atks.retain(|k| k.index != kernel.index);
+    atks.push(kernel);
+    1
+}
+
+/// Resolves the DFS (`resolve_dfs`, main header) and ATK references of
+/// `tccps` (T.801 Tables A.9 / A.10). An ATK index is looked up in
+/// `tile_atks` first, then in the main header's.
+fn opj_j2k_resolve_part2(
+    tccps: &mut [opj_tccp],
+    p2: &p2wave::Part2Cp,
+    tile_atks: &[std::sync::Arc<p2wave::AtkKernel>],
+    resolve_dfs: bool,
+    p_manager: &mut dyn event::EventReporter,
+) -> bool {
+    for (compno, tccp) in tccps.iter_mut().enumerate() {
+        if resolve_dfs && tccp.p2.dfs_index != 0 {
+            let index = tccp.p2.dfs_index;
+            let Some((_, splits)) = p2.dfs.iter().find(|(i, _)| *i == index) else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    &format!("Component {compno} names DFS marker {index}, which is not in the main header"),
+                );
+                return false;
+            };
+            match p2wave::dfs_masks(splits) {
+                Ok((no_h, no_v)) => {
+                    tccp.p2.no_hsplit = no_h;
+                    tccp.p2.no_vsplit = no_v;
+                }
+                Err(level) => {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        &format!(
+                            "DFS marker {index} splits neither way at decomposition level {level}"
+                        ),
+                    );
+                    return false;
+                }
+            }
+        }
+        if tccp.p2.atk_index != 0 {
+            let index = tccp.p2.atk_index;
+            let Some(kernel) = tile_atks
+                .iter()
+                .chain(p2.atks.iter())
+                .find(|k| k.index == index)
+            else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    &format!("Component {compno} names ATK marker {index}, which is not present"),
+                );
+                return false;
+            };
+            tccp.qmfbid = u32::from(kernel.reversible);
+            tccp.p2.kernel = Some(kernel.clone());
+        }
+    }
+    true
 }
 
 /// Original C function: `opj_j2k_read_cpf` (openjpeg/src/lib/openjp2/j2k.c:6727).
@@ -7624,6 +7801,20 @@ impl opj_j2k {
                 return false;
             }
 
+            if let Some(l_default_tcp) =
+                p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref_mut()
+            {
+                if !opj_j2k_resolve_part2(
+                    &mut l_default_tcp.tccps_storage,
+                    &p_j2k.m_cp.p2,
+                    &[],
+                    true,
+                    p_manager,
+                ) {
+                    return false;
+                }
+            }
+
             let mut ppm_chunks = Vec::new();
             if !opj_j2k_merge_ppm(&mut p_j2k.m_cp, &mut ppm_chunks, p_manager) {
                 p_manager.emit(event::EventKind::Error, "Failed to merge PPM data");
@@ -7850,6 +8041,9 @@ fn opj_j2k_get_marker_handler(p_id: u32) -> MarkerHandler {
         J2K_MS_MCT => (MH_TPH, Some(opj_j2k_read_mct)),
         J2K_MS_CBD => (J2K_STATE_MH, Some(opj_j2k_read_cbd)),
         J2K_MS_CAP => (J2K_STATE_MH, Some(opj_j2k_read_cap)),
+        J2K_MS_DFS => (J2K_STATE_MH, Some(opj_j2k_read_dfs)),
+        J2K_MS_ADS => (MH_TPH, Some(opj_j2k_read_ads)),
+        J2K_MS_ATK => (MH_TPH, Some(opj_j2k_read_atk)),
         J2K_MS_CPF => (J2K_STATE_MH, Some(opj_j2k_read_cpf)),
         J2K_MS_MCC => (MH_TPH, Some(opj_j2k_read_mcc)),
         J2K_MS_MCO => (MH_TPH, Some(opj_j2k_read_mco)),
@@ -7893,6 +8087,9 @@ fn opj_j2k_is_known_marker(p_id: u32) -> bool {
             | J2K_MS_MCO
             | J2K_MS_CBD
             | J2K_MS_CAP
+            | J2K_MS_DFS
+            | J2K_MS_ADS
+            | J2K_MS_ATK
             | J2K_MS_SOT
             | J2K_MS_SOP
             | J2K_MS_SOD
@@ -8391,6 +8588,19 @@ impl opj_j2k {
         };
         if !opj_j2k_merge_ppt(current_tcp, p_manager) {
             p_manager.emit(event::EventKind::Error, "Failed to merge PPT data");
+            return Err(());
+        }
+        let tile_atks = core::mem::take(&mut current_tcp.p2.atks);
+        let resolved = opj_j2k_resolve_part2(
+            &mut current_tcp.tccps_storage,
+            &p_j2k.m_cp.p2,
+            &tile_atks,
+            false,
+            p_manager,
+        );
+        // Re-borrow: the resolution above needed `m_cp.p2` alongside the tcp.
+        p_j2k.m_cp.tcps_storage[p_j2k.m_current_tile_number as usize].p2.atks = tile_atks;
+        if !resolved {
             return Err(());
         }
 
@@ -9861,7 +10071,51 @@ impl opj_j2k {
         // Peek numresolutions from the header (byte 0) before taking the tccp
         // borrow, so the reduce-error path can write m_decoder.m_state without a
         // conflicting borrow held.
-        let numresolutions = cio::opj_read_bytes_be_buf(&p_header_data[0..], 1) + 1;
+        let levels_byte = cio::opj_read_bytes_be_buf(&p_header_data[0..], 1);
+        let is_part2 = p_j2k.m_cp.rsiz & OPJ_PROFILE_PART2 != 0
+            || p_j2k.m_cp.p2.pcap & p2wave::PCAP_PART2 != 0;
+        let p_j2k_rsiz_sso = p_j2k.m_cp.rsiz & 0x0010 != 0;
+        let is_tph = p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH;
+        // T.801 Table A.9: with Part 2 capabilities, 0x81..0xFF names a DFS
+        // marker (main header) or an ADS marker (tile-part header).
+        let mut dfs_ref = 0u8;
+        let numresolutions = if is_part2 && levels_byte & 0x80 != 0 {
+            if is_tph {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Arbitrary decomposition styles (ADS marker, T.801 A.3.4) are not supported",
+                );
+                return 0;
+            }
+            if levels_byte == 0x80 {
+                p_manager.emit(event::EventKind::Error, "Invalid DFS marker index 0");
+                return 0;
+            }
+            if !p_j2k.m_specific_param.m_decoder.m_p2_in_coc {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "A COD marker naming a DFS marker leaves the number of decomposition levels undefined",
+                );
+                return 0;
+            }
+            let cod_numres = p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_default_tcp_storage
+                .as_deref()
+                .map_or(0, |tcp| tcp.p2.cod_numres);
+            if cod_numres == 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "A COC marker naming a DFS marker must follow the COD marker",
+                );
+                return 0;
+            }
+            dfs_ref = (levels_byte & 0x7f) as u8;
+            cod_numres
+        } else {
+            levels_byte + 1
+        };
         if numresolutions > OPJ_J2K_MAXRLVLS {
             p_manager.emit(event::EventKind::Error, "Invalid value for numresolutions");
             return 0;
@@ -9891,6 +10145,13 @@ impl opj_j2k {
         let mut offset = 0usize;
 
         l_tccp.numresolutions = numresolutions;
+        if !is_tph {
+            // The DFS of a component is assigned in the main header only; a
+            // tile-part COD/COC keeps it (A.3.3).
+            l_tccp.p2.dfs_index = dfs_ref;
+            l_tccp.p2.no_hsplit = 0;
+            l_tccp.p2.no_vsplit = 0;
+        }
         offset += 1;
 
         l_tccp.cblkw = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
@@ -9923,7 +10184,14 @@ impl opj_j2k {
         l_tccp.qmfbid = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
 
-        if l_tccp.qmfbid > 1 {
+        l_tccp.p2.atk_index = 0;
+        l_tccp.p2.kernel = None;
+        if l_tccp.qmfbid > 1 && is_part2 {
+            // T.801 Table A.10: an ATK marker index. Its kernel (and so the
+            // reversibility) is resolved once the header is complete.
+            l_tccp.p2.atk_index = l_tccp.qmfbid as u8;
+            l_tccp.qmfbid = 0;
+        } else if l_tccp.qmfbid > 1 {
             p_manager.emit(
                 event::EventKind::Error,
                 "Error reading SPCod SPCoc element, Invalid transformation found",
@@ -9932,6 +10200,25 @@ impl opj_j2k {
         }
 
         *p_header_size -= 5;
+
+        // T.801 Table A.7: with the single sample overlap capability a 16-bit
+        // SSO field follows the transformation.
+        if is_part2 && p_j2k_rsiz_sso {
+            if *p_header_size < 2 || p_header_data.len() < offset + 2 {
+                p_manager.emit(event::EventKind::Error, "Error reading SPCod SPCoc element");
+                return 0;
+            }
+            let sso = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
+            offset += 2;
+            *p_header_size -= 2;
+            if sso & 0x8000 != 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Single sample overlap transforms (SSO, T.801 Annex I) are not supported",
+                );
+                return 0;
+            }
+        }
 
         if l_tccp.csty & J2K_CCP_CSTY_PRT != 0 {
             if *p_header_size < l_tccp.numresolutions
@@ -9996,6 +10283,13 @@ impl opj_j2k {
             l_copied_tccp.cblkh = l_ref_tccp.cblkh;
             l_copied_tccp.cblksty = l_ref_tccp.cblksty;
             l_copied_tccp.qmfbid = l_ref_tccp.qmfbid;
+            l_copied_tccp.p2.atk_index = l_ref_tccp.p2.atk_index;
+            l_copied_tccp.p2.kernel = l_ref_tccp.p2.kernel.clone();
+            if !is_tph {
+                l_copied_tccp.p2.dfs_index = l_ref_tccp.p2.dfs_index;
+                l_copied_tccp.p2.no_hsplit = l_ref_tccp.p2.no_hsplit;
+                l_copied_tccp.p2.no_vsplit = l_ref_tccp.p2.no_vsplit;
+            }
             let numresolutions = l_ref_tccp.numresolutions as usize;
             l_copied_tccp.prcw_storage[..numresolutions]
                 .copy_from_slice(&l_ref_tccp.prcw_storage[..numresolutions]);

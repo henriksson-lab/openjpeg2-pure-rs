@@ -2,7 +2,7 @@
 //!
 //! Translated from the OpenJPEG core module `tcd`.
 
-use super::{dwt, event, j2k, mct, openjpeg, opj_includes, t1, t2, tgt, thread};
+use super::{dwt, event, j2k, mct, openjpeg, opj_includes, p2wave, t1, t2, tgt, thread};
 use core::mem::size_of;
 use core::ptr;
 use std::ptr::NonNull;
@@ -1335,6 +1335,11 @@ impl opj_tcd {
 
                 let mut l_level_no = (*l_tilec).numresolutions;
                 let mut l_res = (*l_tilec).resolutions_storage.as_mut_ptr();
+                // T.801 Annex F: a DFS changes the resolution / sub-band
+                // geometry, an ATK the sub-band gains (the Part 2 inverse
+                // transform is normalised as in the standard).
+                let l_p2 = (*l_tccp).p2.clone();
+                let p2_active = !is_encoder && l_p2.is_active();
                 // Bounds of stepsizes/prcw/prch (>= 3*numres-2 / numres entries)
                 // were validated above.
                 let mut l_step_size = (*l_tccp).stepsizes_storage.as_ptr();
@@ -1344,15 +1349,13 @@ impl opj_tcd {
                     let mut l_x0b;
                     let mut l_y0b;
                     l_level_no -= 1;
-                    let level_scale = 1i64 << l_level_no;
-                    (*l_res).x0 =
-                        ((i64::from((*l_tilec).x0) + level_scale - 1) >> l_level_no) as i32;
-                    (*l_res).y0 =
-                        ((i64::from((*l_tilec).y0) + level_scale - 1) >> l_level_no) as i32;
-                    (*l_res).x1 =
-                        ((i64::from((*l_tilec).x1) + level_scale - 1) >> l_level_no) as i32;
-                    (*l_res).y1 =
-                        ((i64::from((*l_tilec).y1) + level_scale - 1) >> l_level_no) as i32;
+                    // Equation F-1 (B-14 for Part 1): per-axis resolution shifts.
+                    let (l_xs, l_ys) = p2wave::res_shifts(&l_p2, l_level_no);
+                    let (x_scale, y_scale) = (1i64 << l_xs, 1i64 << l_ys);
+                    (*l_res).x0 = ((i64::from((*l_tilec).x0) + x_scale - 1) >> l_xs) as i32;
+                    (*l_res).y0 = ((i64::from((*l_tilec).y0) + y_scale - 1) >> l_ys) as i32;
+                    (*l_res).x1 = ((i64::from((*l_tilec).x1) + x_scale - 1) >> l_xs) as i32;
+                    (*l_res).y1 = ((i64::from((*l_tilec).y1) + y_scale - 1) >> l_ys) as i32;
 
                     let l_pdx = (&(*l_tccp).prcw_storage)[resno as usize];
                     let l_pdy = (&(*l_tccp).prch_storage)[resno as usize];
@@ -1403,17 +1406,41 @@ impl opj_tcd {
                     }
                     let l_nb_precinct_size = l_nb_precincts * size_of::<opj_tcd_precinct>() as u32;
 
+                    // Splits of the decomposition level whose sub-bands this
+                    // resolution adds (T.801 F.1.2): HL/LH/HH, HX or XH.
+                    let l_lev = l_level_no + 1;
+                    let (l_hsplit, l_vsplit) = if resno == 0 || !p2_active {
+                        (true, true)
+                    } else {
+                        l_p2.split(l_lev)
+                    };
+                    if !l_hsplit && !l_vsplit {
+                        manager.emit(event::EventKind::Error, "Decomposition level without sub-bands");
+                        return false;
+                    }
+                    let l_band_orients: &[u32] = match (l_hsplit, l_vsplit) {
+                        (true, true) => &[1, 2, 3],
+                        (true, false) => &[1],
+                        _ => &[2],
+                    };
                     let (tlcbgxstart, tlcbgystart, cbgwidthexpn, cbgheightexpn) = if resno == 0 {
                         (*l_res).numbands = 1;
                         (l_tl_prc_x_start, l_tl_prc_y_start, l_pdx, l_pdy)
                     } else {
-                        (*l_res).numbands = 3;
-                        (
-                            ((i64::from(l_tl_prc_x_start) + 1) >> 1) as i32,
-                            ((i64::from(l_tl_prc_y_start) + 1) >> 1) as i32,
-                            l_pdx - 1,
-                            l_pdy - 1,
-                        )
+                        (*l_res).numbands = l_band_orients.len() as u32;
+                        // Table F.2: a direction that is not split keeps the
+                        // precinct size of the resolution.
+                        let (gx, ex) = if l_hsplit {
+                            (((i64::from(l_tl_prc_x_start) + 1) >> 1) as i32, l_pdx - 1)
+                        } else {
+                            (l_tl_prc_x_start, l_pdx)
+                        };
+                        let (gy, ey) = if l_vsplit {
+                            (((i64::from(l_tl_prc_y_start) + 1) >> 1) as i32, l_pdy - 1)
+                        } else {
+                            (l_tl_prc_y_start, l_pdy)
+                        };
+                        (gx, gy, ex, ey)
                     };
 
                     let cblkwidthexpn = (*l_tccp).cblkw.min(cbgwidthexpn);
@@ -1424,14 +1451,23 @@ impl opj_tcd {
                     while bandno < (*l_res).numbands {
                         if resno == 0 {
                             (*l_band).bandno = 0;
-                            (*l_band).x0 =
-                                ((i64::from((*l_tilec).x0) + level_scale - 1) >> l_level_no) as i32;
-                            (*l_band).y0 =
-                                ((i64::from((*l_tilec).y0) + level_scale - 1) >> l_level_no) as i32;
-                            (*l_band).x1 =
-                                ((i64::from((*l_tilec).x1) + level_scale - 1) >> l_level_no) as i32;
-                            (*l_band).y1 =
-                                ((i64::from((*l_tilec).y1) + level_scale - 1) >> l_level_no) as i32;
+                            (*l_band).x0 = (*l_res).x0;
+                            (*l_band).y0 = (*l_res).y0;
+                            (*l_band).x1 = (*l_res).x1;
+                            (*l_band).y1 = (*l_res).y1;
+                        } else if p2_active {
+                            // B-15 per axis (T.801 F.2.4, Table F.2): HX is
+                            // high-pass horizontally (orientation as HL), XH
+                            // vertically (as LH).
+                            (*l_band).bandno = l_band_orients[bandno as usize];
+                            let (dh, dv) = l_p2.depths(l_lev);
+                            let xo = if (*l_band).bandno & 1 != 0 { 1i64 << (dh - 1) } else { 0 };
+                            let yo = if (*l_band).bandno & 2 != 0 { 1i64 << (dv - 1) } else { 0 };
+                            let (sx, sy) = (1i64 << dh, 1i64 << dv);
+                            (*l_band).x0 = ((i64::from((*l_tilec).x0) - xo + sx - 1) >> dh) as i32;
+                            (*l_band).y0 = ((i64::from((*l_tilec).y0) - yo + sy - 1) >> dv) as i32;
+                            (*l_band).x1 = ((i64::from((*l_tilec).x1) - xo + sx - 1) >> dh) as i32;
+                            (*l_band).y1 = ((i64::from((*l_tilec).y1) - yo + sy - 1) >> dv) as i32;
                         } else {
                             (*l_band).bandno = bandno + 1;
                             l_x0b = ((*l_band).bandno & 1) as i32;
@@ -1463,7 +1499,7 @@ impl opj_tcd {
                             continue;
                         }
 
-                        let log2_gain = if !is_encoder && (*l_tccp).qmfbid == 0 {
+                        let log2_gain = if !is_encoder && (*l_tccp).qmfbid == 0 && !p2_active {
                             0
                         } else if (*l_band).bandno == 0 {
                             0
@@ -1473,10 +1509,29 @@ impl opj_tcd {
                             1
                         };
                         let rb = (*l_image_comp).prec as i32 + log2_gain;
-                        (*l_band).stepsize = ((1.0 + (*l_step_size).mant as f64 / 2048.0)
-                            * 2.0f64.powi(rb - (*l_step_size).expn))
+                        let (l_mant, l_expn) = if p2_active
+                            && (*l_tccp).qntsty == 1 /* J2K_CCP_QNTSTY_SIQNT */
+                        {
+                            // E-5 with n_b of Table F.2: epsilon_0 - NL + n_b.
+                            let s0 = &(&(*l_tccp).stepsizes_storage)[0];
+                            let lev = if resno == 0 { l_level_no } else { l_level_no + 1 };
+                            let (dh, dv) = l_p2.depths(lev);
+                            if (dh + dv) % 2 != 0 {
+                                manager.emit(
+                                    event::EventKind::Error,
+                                    "Derived quantization of a sub-band with a fractional number of decomposition levels is not supported",
+                                );
+                                return false;
+                            }
+                            let nl = (*l_tccp).numresolutions as i32 - 1;
+                            (s0.mant, s0.expn - nl + ((dh + dv) / 2) as i32)
+                        } else {
+                            ((*l_step_size).mant, (*l_step_size).expn)
+                        };
+                        (*l_band).stepsize = ((1.0 + l_mant as f64 / 2048.0)
+                            * 2.0f64.powi(rb - l_expn))
                             as f32;
-                        (*l_band).numbps = (*l_step_size).expn + (*l_tccp).numgbits as i32 - 1;
+                        (*l_band).numbps = l_expn + (*l_tccp).numgbits as i32 - 1;
 
                         if (*l_band).precincts_storage.len() < l_nb_precincts as usize {
                             if try_grow(&mut (*l_band).precincts_storage, l_nb_precincts as usize)
@@ -1978,6 +2033,12 @@ impl opj_tcd {
                     compno += 1;
                     continue;
                 }
+                // Part 2 decompositions / kernels are reconstructed for the
+                // whole tile-component; a window is cut from the result.
+                if (&(*self.tcp).tccps_storage)[compno as usize].p2.is_active() {
+                    compno += 1;
+                    continue;
+                }
                 if !opj_tcd_is_whole_tilecomp_decoding(
                     &tile.comps[compno as usize],
                     &image_components[compno as usize],
@@ -2431,10 +2492,10 @@ impl opj_tcd {
                 continue;
             }
             // Safety: self.tcp / self.image are borrowed views into the live cp / image.
-            let Some(qmfbid) = (unsafe { &*tcp_ptr })
+            let Some((qmfbid, p2)) = (unsafe { &*tcp_ptr })
                 .tccps_storage
                 .get(compno)
-                .map(|c| c.qmfbid)
+                .map(|c| (c.qmfbid, c.p2.is_active().then(|| c.p2.clone())))
             else {
                 return Err(TcdError::InvalidComponent);
             };
@@ -2446,7 +2507,11 @@ impl opj_tcd {
                 return Err(TcdError::InvalidComponent);
             };
             let tilec = &mut tile.comps[compno];
-            let res = if qmfbid == 1 {
+            let res = if let Some(p2) = p2 {
+                // T.801 Annexes F and H (always a whole tile-component, see
+                // `decode_tile`).
+                p2wave::decode_tilec(tilec, resno_decoded + 1, &p2, qmfbid == 1)
+            } else if qmfbid == 1 {
                 dwt::opj_dwt_decode(whole, tp, tilec, resno_decoded + 1)
             } else {
                 dwt::opj_dwt_decode_real(whole, tp, tilec, resno_decoded + 1)
@@ -3298,6 +3363,10 @@ pub fn opj_tcd_is_subband_area_of_interest(
     band_y1: u32,
 ) -> bool {
     let tccp = &tcp.tccps_storage[compno as usize];
+    if tccp.p2.is_active() {
+        // Decoded whole (T.801 kernels can be arbitrarily long).
+        return true;
+    }
     let filter_margin = if tccp.qmfbid == 1 { 2 } else { 3 };
     let tilec = &tile.comps[compno as usize];
     let image_comp = &image.comps_storage[compno as usize];
