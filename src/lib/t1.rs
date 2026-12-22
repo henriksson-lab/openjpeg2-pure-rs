@@ -3619,7 +3619,7 @@ impl T1 {
             cblk.data_size = bytes.len() as u32;
         }
         cblk.data_storage[1..1 + bytes.len()].copy_from_slice(&bytes);
-        cblk.data = unsafe { cblk.data_storage.as_mut_ptr().add(1) };
+        cblk.data = cblk.data_storage.as_mut_ptr().wrapping_add(1);
         cblk.ht_sets = sets;
         cblk.numbps = k;
         cblk.totalpasses = npasses;

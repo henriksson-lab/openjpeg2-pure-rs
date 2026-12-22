@@ -3023,6 +3023,8 @@ impl opj_tcd {
         // HT code-blocks code every HT set only when rate allocation can
         // truncate them (several layers, a rate or distortion target, or the
         // fixed layer allocation); otherwise only the full-precision one.
+        // Safety: `self.cp` is the live coding-parameter view set by
+        // `init_encode` (as for `tcp_ptr` above).
         let fixed_alloc = unsafe {
             (*self.cp).m_specific_param.m_enc.m_quality_layer_alloc_strategy
                 == j2k::QualityLayerAllocationStrategy::FixedLayer

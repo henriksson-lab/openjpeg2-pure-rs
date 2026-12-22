@@ -125,6 +125,12 @@ Other behaviour changes:
   bounds them only by the marker length; tile-part headers may add more), up
   to 65,535; upstream rejects them ("Too many POCs").
 - `Decoder::reduce(32)` for streams with 33 resolution levels (NL = 32).
+- HTJ2K encoding, `Encoder::high_throughput(bool)` (ITU-T T.814 | ISO/IEC
+  15444-15): HT cleanup, SigProp and MagRef passes (clause 7, Annex F),
+  HT segment lengths in packet headers (B.2/B.3; A.4 rule for HT|MIXED),
+  Rsiz bit 14 and the CAP marker (A.2/A.3), JPH brand for JP2 output (D.3).
+  Lossless and lossy (rate targets, quality layers via further HT sets).
+  Upstream's code-block style 0x40 wrote Part 1 data flagged as HT.
 - `openjp2::Result<T>` alias.
 - This changelog.
 

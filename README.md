@@ -9,7 +9,7 @@ Pure Rust translation of OpenJPEG `libopenjp2` for JPEG 2000 / HTJ2K.
 ## Status
 
 - Decodes and encodes J2K codestreams and JP2/JPH files.
-- Supports reversible 5/3 and irreversible 9/7 DWT, RCT/ICT color transforms, MQ tier-1/tier-2 coding, and HTJ2K block decoding.
+- Supports reversible 5/3 and irreversible 9/7 DWT, RCT/ICT color transforms, MQ tier-1/tier-2 coding, and HTJ2K (ITU-T T.814 | ISO/IEC 15444-15) block decoding and encoding (`Encoder::high_throughput`).
 - Provides one clean public API in `openjp2`; translated OpenJPEG internals are not part of the supported public surface.
 - Uses a pure-`std` worker pool for multi-threaded decode/encode.
 - Uses runtime-dispatched SIMD on x86/x86_64 where available, with scalar fallbacks for other targets.
@@ -73,6 +73,8 @@ fn example(bytes: &[u8]) -> Result<(), openjp2::Error> {
         .progression(Progression::Rpcl)
         .tile_size(512, 512)
         .encode(&image)?;
+    // HTJ2K (Part 15) block coding: lossless here; rates and layers work too.
+    let htj2k: Vec<u8> = Encoder::new().high_throughput(true).encode(&image)?;
     Ok(())
 }
 ```
@@ -281,6 +283,20 @@ not reproduced. Deliberate differences:
   are clamped instead of reading out of bounds.
 - **Internal encoder call order** is enforced (start → encode → end); upstream's behaviour on misuse
   is undefined. Not reachable through the public API.
+- **HTJ2K encoding** (`Encoder::high_throughput`, code-block style bit 6): upstream has no HT block
+  encoder and writes Part 1 MQ data flagged as HT (undecodable). Here the code-blocks are HT-coded
+  (ISO 15444-15: cleanup, SigProp and MagRef passes), the codestream gets Rsiz bit 14 and a CAP
+  marker (Ccap15 with the HTONLY/MIXED, SINGLEHT/MULTIHT, RGN, HTIRV bits and the magnitude bound),
+  and JP2 output becomes a JPH file (brand `jph `). Lossless and single-layer lossy output decodes
+  identically with OpenJPEG 2.5.4, OpenJPH and Grok (Grok: samples up to 16 bits; ±1 differences
+  from its own 9/7). Lossless output is within a few bytes of OpenJPH's. Rate targets (`-r`) truncate
+  HT code-blocks at an HT cleanup pass or after a whole HT set; quality layers carry a further,
+  more precise HT set of a code-block (MULTIHT, Annex B), which costs bytes (each set is complete)
+  and which OpenJPEG, OpenJPH (one layer only) and Grok (first HT set) do not decode fully.
+  Code-block style bit 3 (vertically causal) is honoured, HT|MIXED (bits 6 and 7) codes every
+  code-block as HT with the A.4 first-length rule, and the other style bits, reserved for HT
+  code-blocks, are ignored. A sub-band with more than 30 bit-planes (9/7 at 23+ bits) is an encode
+  error, since HT decoders (OpenJPEG's, ours) cannot read it.
 
 ## Benchmarks
 
