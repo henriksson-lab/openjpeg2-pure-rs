@@ -10,6 +10,8 @@ Pure Rust translation of OpenJPEG `libopenjp2` for JPEG 2000 / HTJ2K.
 
 - Decodes and encodes J2K codestreams and JP2/JPH files.
 - Supports reversible 5/3 and irreversible 9/7 DWT, RCT/ICT color transforms, MQ tier-1/tier-2 coding, and HTJ2K (ITU-T T.814 | ISO/IEC 15444-15) block decoding and encoding (`Encoder::high_throughput`).
+- Supports reversible 5/3 and irreversible 9/7 DWT, RCT/ICT color transforms, MQ tier-1/tier-2 coding, and HTJ2K block decoding.
+- Decodes the JPEG 2000 Part 2 (ITU-T T.801) wavelet extensions ATK (arbitrary kernels) and DFS (horizontal/vertical-only decomposition levels); see "Part 2 wavelet extensions" below.
 - Provides one clean public API in `openjp2`; translated OpenJPEG internals are not part of the supported public surface.
 - Uses a pure-`std` worker pool for multi-threaded decode/encode.
 - Uses runtime-dispatched SIMD on x86/x86_64 where available, with scalar fallbacks for other targets.
@@ -222,6 +224,35 @@ not reproduced. Deliberate differences:
   being accessed out of bounds.
 - **Packet headers** with a zero pass count, or more than 8192 segments in one code-block, are rejected
   (upstream loops forever allocating segments).
+
+### Part 2 wavelet extensions (ITU-T T.801)
+
+Upstream rejects these codestreams. Implemented from T.801 (08/2002), the only edition that was
+available; the later editions were not consulted.
+
+- **ATK** (Annexes G/H): reversible (integer, `>> ε` rounding with `β`) and irreversible (f64) lifting
+  kernels, whole-sample symmetric (WS) and arbitrary (ARB) ones, symmetric or constant extension,
+  ATK markers in the main or a tile-part header. Lifting steps are applied **in marker order, the
+  first one updating the parity given by `m_init` and the parities alternating**: this is what the
+  Kakadu and KHW-encoder conformance streams use (`atk_rev_53_rounding` is only bit-exact this way),
+  whereas the 2002 text indexes the steps the other way round. The irreversible high-pass band is
+  scaled by half the kernel's analysis high-pass gain at Nyquist (Kakadu's convention, required by
+  `atk_irv_k`, whose `K` does not normalise the kernel); for a normalised kernel this equals the
+  standard's `1/K`. Part 2 tile-components use the sub-band gains of T.800 Table E-1 and decode the
+  irreversible transform in f64, so a Part 1 9/7 stream re-signalled through an ATK can differ by ±1
+  from the Part 1 decode (which follows OpenJPEG's f32 arithmetic).
+- **DFS** (Annex F): per-level splits (both, horizontal only, vertical only) with per-axis resolution
+  sizes (F-1), HX/XH sub-bands (HL/LH contexts, Table F.1), unhalved precinct and code-block
+  partitions in an unsplit direction (Table F.2) and derived quantization with `n_b` of Table F.2.
+  Levels past the end of the DFS list repeat its last entry (Figure F.11); a level that splits neither
+  way is rejected. A COC naming a DFS takes its number of levels from the COD; a COD naming a DFS is
+  rejected (Table A.9 leaves its level count undefined). Reduced images have per-axis sizes.
+- Part 2 tile-components are always reconstructed whole (a region decode cuts the window from the
+  full tile), so region decoding does not save work on tiles that use them.
+- **Not supported** (rejected with a specific error): ADS (arbitrary decomposition styles, A.3.4),
+  SSO / TSSO (single-sample overlap, Annex I.3), CBAP (code-block anchor points, I.2), derived
+  quantization of a sub-band with an odd number of single-direction levels (`n_b` fractional), and
+  encoding of any Part 2 feature.
 
 ### JP2 files
 

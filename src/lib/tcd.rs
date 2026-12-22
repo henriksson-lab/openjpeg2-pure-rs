@@ -1415,7 +1415,10 @@ impl opj_tcd {
                         l_p2.split(l_lev)
                     };
                     if !l_hsplit && !l_vsplit {
-                        manager.emit(event::EventKind::Error, "Decomposition level without sub-bands");
+                        manager.emit(
+                            event::EventKind::Error,
+                            "Decomposition level without sub-bands",
+                        );
                         return false;
                     }
                     let l_band_orients: &[u32] = match (l_hsplit, l_vsplit) {
@@ -1461,8 +1464,16 @@ impl opj_tcd {
                             // vertically (as LH).
                             (*l_band).bandno = l_band_orients[bandno as usize];
                             let (dh, dv) = l_p2.depths(l_lev);
-                            let xo = if (*l_band).bandno & 1 != 0 { 1i64 << (dh - 1) } else { 0 };
-                            let yo = if (*l_band).bandno & 2 != 0 { 1i64 << (dv - 1) } else { 0 };
+                            let xo = if (*l_band).bandno & 1 != 0 {
+                                1i64 << (dh - 1)
+                            } else {
+                                0
+                            };
+                            let yo = if (*l_band).bandno & 2 != 0 {
+                                1i64 << (dv - 1)
+                            } else {
+                                0
+                            };
                             let (sx, sy) = (1i64 << dh, 1i64 << dv);
                             (*l_band).x0 = ((i64::from((*l_tilec).x0) - xo + sx - 1) >> dh) as i32;
                             (*l_band).y0 = ((i64::from((*l_tilec).y0) - yo + sy - 1) >> dv) as i32;
@@ -1509,12 +1520,15 @@ impl opj_tcd {
                             1
                         };
                         let rb = (*l_image_comp).prec as i32 + log2_gain;
-                        let (l_mant, l_expn) = if p2_active
-                            && (*l_tccp).qntsty == 1 /* J2K_CCP_QNTSTY_SIQNT */
-                        {
+                        // qntsty 1: J2K_CCP_QNTSTY_SIQNT (derived quantization).
+                        let (l_mant, l_expn) = if p2_active && (*l_tccp).qntsty == 1 {
                             // E-5 with n_b of Table F.2: epsilon_0 - NL + n_b.
                             let s0 = &(&(*l_tccp).stepsizes_storage)[0];
-                            let lev = if resno == 0 { l_level_no } else { l_level_no + 1 };
+                            let lev = if resno == 0 {
+                                l_level_no
+                            } else {
+                                l_level_no + 1
+                            };
                             let (dh, dv) = l_p2.depths(lev);
                             if (dh + dv) % 2 != 0 {
                                 manager.emit(
@@ -1528,9 +1542,8 @@ impl opj_tcd {
                         } else {
                             ((*l_step_size).mant, (*l_step_size).expn)
                         };
-                        (*l_band).stepsize = ((1.0 + l_mant as f64 / 2048.0)
-                            * 2.0f64.powi(rb - l_expn))
-                            as f32;
+                        (*l_band).stepsize =
+                            ((1.0 + l_mant as f64 / 2048.0) * 2.0f64.powi(rb - l_expn)) as f32;
                         (*l_band).numbps = l_expn + (*l_tccp).numgbits as i32 - 1;
 
                         if (*l_band).precincts_storage.len() < l_nb_precincts as usize {
@@ -2027,17 +2040,24 @@ impl opj_tcd {
             let image = &*self.image;
             let image_components = &image.comps_storage[..image.numcomps as usize];
 
+            // Part 2 decompositions / kernels are reconstructed for the whole
+            // tile-component (a window is cut from the result), so a tile
+            // with one is decoded whole.
+            let any_p2 = (&(*self.tcp).tccps_storage)[..(*self.image).numcomps as usize]
+                .iter()
+                .enumerate()
+                .any(|(c, tccp)| {
+                    tccp.p2.is_active()
+                        && (self.used_component.is_empty() || self.used_component[c])
+                });
             let mut compno = 0;
             while compno < (*self.image).numcomps {
                 if !self.used_component.is_empty() && !self.used_component[compno as usize] {
                     compno += 1;
                     continue;
                 }
-                // Part 2 decompositions / kernels are reconstructed for the
-                // whole tile-component; a window is cut from the result.
-                if (&(*self.tcp).tccps_storage)[compno as usize].p2.is_active() {
-                    compno += 1;
-                    continue;
+                if any_p2 {
+                    break;
                 }
                 if !opj_tcd_is_whole_tilecomp_decoding(
                     &tile.comps[compno as usize],

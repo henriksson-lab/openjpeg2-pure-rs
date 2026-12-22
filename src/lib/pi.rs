@@ -935,7 +935,12 @@ fn opj_pi_build<'a>(
                 continue;
             }
             let numres = tccp.numresolutions;
-            for (resno, res) in comp.resolutions_storage.iter_mut().enumerate().take(numres as usize) {
+            for (resno, res) in comp
+                .resolutions_storage
+                .iter_mut()
+                .enumerate()
+                .take(numres as usize)
+            {
                 let (xs, ys) = p2wave::res_shifts(&tccp.p2, numres - 1 - resno as u32);
                 res.p2_shifts = true;
                 res.xshift = xs;

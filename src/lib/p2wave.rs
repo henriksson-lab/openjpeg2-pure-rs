@@ -101,7 +101,11 @@ impl Part2Tccp {
     /// vertical splits in decomposition levels `1..=lev`.
     pub fn depths(&self, lev: u32) -> (u32, u32) {
         let lev = lev.min(MAX_LEVELS);
-        let mask = if lev == 32 { u32::MAX } else { (1u32 << lev) - 1 };
+        let mask = if lev == 32 {
+            u32::MAX
+        } else {
+            (1u32 << lev) - 1
+        };
         (
             lev - (self.no_hsplit & mask).count_ones(),
             lev - (self.no_vsplit & mask).count_ones(),
@@ -265,7 +269,10 @@ pub fn parse_atk(data: &[u8]) -> Result<AtkKernel, &'static str> {
         }
         let (coef_i, coef_f) = if reversible {
             (
-                coefs.iter().map(|&a| int_param(a)).collect::<Result<Vec<_>, _>>()?,
+                coefs
+                    .iter()
+                    .map(|&a| int_param(a))
+                    .collect::<Result<Vec<_>, _>>()?,
                 Vec::new(),
             )
         } else {
@@ -694,16 +701,56 @@ pub fn decode_tilec(
         }
         if hs {
             if reversible {
-                pass(data, &mut line_i, &synth_i, w, sn_h, x0 & 1 == 1, h, stride, 1);
+                pass(
+                    data,
+                    &mut line_i,
+                    &synth_i,
+                    w,
+                    sn_h,
+                    x0 & 1 == 1,
+                    h,
+                    stride,
+                    1,
+                );
             } else {
-                pass(data, &mut line_f, &synth_f, w, sn_h, x0 & 1 == 1, h, stride, 1);
+                pass(
+                    data,
+                    &mut line_f,
+                    &synth_f,
+                    w,
+                    sn_h,
+                    x0 & 1 == 1,
+                    h,
+                    stride,
+                    1,
+                );
             }
         }
         if vs {
             if reversible {
-                pass(data, &mut line_i, &synth_i, h, sn_v, y0 & 1 == 1, w, 1, stride);
+                pass(
+                    data,
+                    &mut line_i,
+                    &synth_i,
+                    h,
+                    sn_v,
+                    y0 & 1 == 1,
+                    w,
+                    1,
+                    stride,
+                );
             } else {
-                pass(data, &mut line_f, &synth_f, h, sn_v, y0 & 1 == 1, w, 1, stride);
+                pass(
+                    data,
+                    &mut line_f,
+                    &synth_f,
+                    h,
+                    sn_v,
+                    y0 & 1 == 1,
+                    w,
+                    1,
+                    stride,
+                );
             }
         }
     }
@@ -765,7 +812,7 @@ mod tests {
             let n = y.len() as i64;
             let get = |v: &Vec<i64>, i: i64| v[extend(i, n as usize, true)];
             let mut x = y.clone();
-            let par = |j: i64| ((j + i0 as i64) & 1) as i64;
+            let par = |j: i64| (j + i0 as i64) & 1;
             for j in 0..n {
                 if par(j) == 0 {
                     let s = get(&x, j - 1) + get(&x, j + 1);
@@ -830,7 +877,11 @@ mod tests {
     #[test]
     fn high_scale_of_normalised_kernel_is_inverse_k() {
         let k = kernel_97();
-        assert!((k.high_scale() - 1.0 / k.k).abs() < 1e-9, "{}", k.high_scale());
+        assert!(
+            (k.high_scale() - 1.0 / k.k).abs() < 1e-9,
+            "{}",
+            k.high_scale()
+        );
     }
 
     #[test]
@@ -839,7 +890,10 @@ mod tests {
         assert!(parse_atk(&[0x11, 0x02]).is_err());
         assert!(parse_atk(&[0x11, 0x02, 0x01, 0x00, 0x01]).is_err());
         assert!(parse_atk(&[0x02, 0x02, 0x7f, 0xc0, 0x00, 0x00, 0x00]).is_err());
-        assert_eq!(parse_dfs(&[0x00, 0x01, 0x05, 0x5a, 0x80]).unwrap().1, vec![1, 1, 2, 2, 2]);
+        assert_eq!(
+            parse_dfs(&[0x00, 0x01, 0x05, 0x5a, 0x80]).unwrap().1,
+            vec![1, 1, 2, 2, 2]
+        );
         assert!(parse_dfs(&[0x00, 0x01, 0x05, 0x5a]).is_err());
         assert!(parse_dfs(&[0x00, 0x00, 0x00]).is_err());
         assert_eq!(dfs_masks(&[1, 0, 1]), Err(2));

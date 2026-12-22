@@ -131,6 +131,19 @@ Other behaviour changes:
   Rsiz bit 14 and the CAP marker (A.2/A.3), JPH brand for JP2 output (D.3).
   Lossless and lossy (rate targets, quality layers via further HT sets).
   Upstream's code-block style 0x40 wrote Part 1 data flagged as HT.
+- JPEG 2000 Part 2 (ITU-T T.801) wavelet extensions, decoding:
+  arbitrary transformation kernels (ATK marker, Annexes G/H: reversible and
+  irreversible, whole-sample symmetric and arbitrary kernels, any number of
+  lifting steps, main- and tile-header ATKs) and downsampling factor styles
+  (DFS marker, Annex F: decomposition levels split both ways, horizontally
+  only or vertically only, with the HX/XH sub-bands, per-axis resolution and
+  precinct geometry, gains and derived quantization). Reduce and region
+  decoding work with both. COD/COC Part 2 fields (Table A.9 DFS reference,
+  Table A.10 ATK index, the SSO field) and the CAP marker are parsed. The
+  conformance streams `ATK_DFS_IRV`/`ATK_DFS_REV` (HTJ2K, 4:2:2 3840x2160)
+  and Kakadu's `atk_irv_k`, `atk_rev_53_rounding`, `atk_rev_haar` match their
+  reference images (peak error 1, 2, 1, 0, 0). ADS, SSO/TSSO and CBAP are
+  rejected with explicit messages; see the README.
 - `openjp2::Result<T>` alias.
 - This changelog.
 

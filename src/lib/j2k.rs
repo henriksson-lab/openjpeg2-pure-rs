@@ -698,8 +698,10 @@ fn estimate_tile_decode_memory(
         let numres = tccp.numresolutions.min(33);
         for resno in 0..numres {
             let level = numres - 1 - resno;
-            let (rx0, ry0) = (ceil_shr(cx0, level), ceil_shr(cy0, level));
-            let (rx1, ry1) = (ceil_shr(cx1, level), ceil_shr(cy1, level));
+            // T.801 F-1: per-axis shifts of a DFS decomposition.
+            let (lx, ly) = p2wave::res_shifts(&tccp.p2, level);
+            let (rx0, ry0) = (ceil_shr(cx0, lx), ceil_shr(cy0, ly));
+            let (rx1, ry1) = (ceil_shr(cx1, lx), ceil_shr(cy1, ly));
             let pdx = tccp.prcw_storage.get(resno as usize).copied().unwrap_or(15).min(31);
             let pdy = tccp.prch_storage.get(resno as usize).copied().unwrap_or(15).min(31);
             let (pw, ph) = if rx0 >= rx1 || ry0 >= ry1 {
@@ -740,8 +742,9 @@ fn estimate_tile_decode_memory(
         let decoded = decoded_comps.is_empty() || decoded_comps.contains(&(compno as u32));
         if decoded && numres > 0 {
             let level = reduce.min(numres - 1);
-            let w = ceil_shr(cx1, level).saturating_sub(ceil_shr(cx0, level));
-            let h = ceil_shr(cy1, level).saturating_sub(ceil_shr(cy0, level));
+            let (lx, ly) = p2wave::res_shifts(&tccp.p2, level);
+            let w = ceil_shr(cx1, lx).saturating_sub(ceil_shr(cx0, lx));
+            let h = ceil_shr(cy1, ly).saturating_sub(ceil_shr(cy0, ly));
             samples = samples.saturating_add(w.saturating_mul(h).saturating_mul(4));
         }
     }
@@ -2214,7 +2217,17 @@ pub fn opj_j2k_read_cod(
         l_tcp.csty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
         if (l_tcp.csty & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH)) != 0 {
-            p_manager.emit(event::EventKind::Error, "Unknown Scod value in COD marker");
+            // T.801 Table A.5: bits 3 / 4 are the code-block anchor point
+            // offsets zx / zy (I.2), defined only for Part 2 codestreams.
+            let cbap_only = l_tcp.csty
+                & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH | 0x18)
+                == 0;
+            let msg = if cbap_only && p_j2k.m_cp.rsiz & 0x8000 != 0 {
+                "Code-block anchor points (CBAP, T.801 I.2: Scod zx / zy = 1) are not supported"
+            } else {
+                "Unknown Scod value in COD marker"
+            };
+            p_manager.emit(event::EventKind::Error, msg);
             return 0;
         }
 
@@ -7813,6 +7826,9 @@ impl opj_j2k {
                 ) {
                     return false;
                 }
+                if let Some(l_image) = p_j2k.m_private_image_storage.as_deref_mut() {
+                    opj_j2k_p2_reduced_dims(l_image, Some(l_default_tcp));
+                }
             }
 
             let mut ppm_chunks = Vec::new();
@@ -8930,10 +8946,13 @@ pub fn opj_j2k_update_image_data(
         return false;
     }
 
-    for ((l_img_comp_src, l_img_comp_dest), l_tilec) in l_image_src.comps_storage[..numcomps]
+    let p_tcd_tcp = p_tcd.tcp as *const opj_tcp;
+    for (compno, ((l_img_comp_src, l_img_comp_dest), l_tilec)) in l_image_src.comps_storage
+        [..numcomps]
         .iter()
         .zip(p_output_image.comps_storage.iter_mut())
         .zip(l_tile.comps.iter_mut())
+        .enumerate()
     {
         l_img_comp_dest.resno_decoded = l_img_comp_src.resno_decoded;
 
@@ -8985,11 +9004,21 @@ pub fn opj_j2k_update_image_data(
         let l_width_src = res_x1.wrapping_sub(res_x0) as u32;
         let l_height_src = res_y1.wrapping_sub(res_y0) as u32;
 
-        let Some(dest_scale) = 1u64.checked_shl(l_img_comp_dest.factor) else {
+        // T.801 F-1: per-axis reduction of a DFS component.
+        // SAFETY: `p_tcd.tcp` is the decoded tile's live coding parameters.
+        let (fx, fy) = unsafe { p_tcd_tcp.as_ref() }
+            .and_then(|tcp| tcp.tccps_storage.get(compno))
+            .filter(|tccp| tccp.p2.no_hsplit != 0 || tccp.p2.no_vsplit != 0)
+            .map_or((l_img_comp_dest.factor, l_img_comp_dest.factor), |tccp| {
+                tccp.p2.depths(l_img_comp_dest.factor)
+            });
+        let (Some(dest_scale_x), Some(dest_scale_y)) =
+            (1u64.checked_shl(fx), 1u64.checked_shl(fy))
+        else {
             return false;
         };
-        let l_x0_dest = u64::from(l_img_comp_dest.x0).div_ceil(dest_scale) as u32;
-        let l_y0_dest = u64::from(l_img_comp_dest.y0).div_ceil(dest_scale) as u32;
+        let l_x0_dest = u64::from(l_img_comp_dest.x0).div_ceil(dest_scale_x) as u32;
+        let l_y0_dest = u64::from(l_img_comp_dest.y0).div_ceil(dest_scale_y) as u32;
         let l_x1_dest = l_x0_dest.wrapping_add(l_img_comp_dest.w);
         let l_y1_dest = l_y0_dest.wrapping_add(l_img_comp_dest.h);
 
@@ -9592,6 +9621,37 @@ mod tile_part_tests {
 }
 
 /// Original C function: `opj_j2k_update_image_dimensions` (openjpeg/src/lib/openjp2/j2k.c:10430).
+/// T.801 F-1: the reduced size of a component with a DFS decomposition
+/// uses its horizontal / vertical depths at the reduction factor instead of
+/// the factor itself (`opj_j2k_update_image_dimensions` and the SIZ header
+/// update assume dyadic levels). Components without DFS are untouched.
+fn opj_j2k_p2_reduced_dims(p_image: &mut openjpeg::opj_image, default_tcp: Option<&opj_tcp>) {
+    let Some(tcp) = default_tcp else {
+        return;
+    };
+    let (x0, y0, x1, y1) = (
+        u64::from(p_image.x0),
+        u64::from(p_image.y0),
+        u64::from(p_image.x1),
+        u64::from(p_image.y1),
+    );
+    for (comp, tccp) in p_image.comps_storage.iter_mut().zip(&tcp.tccps_storage) {
+        if (tccp.p2.no_hsplit == 0 && tccp.p2.no_vsplit == 0) || comp.dx == 0 || comp.dy == 0 {
+            continue;
+        }
+        let (fx, fy) = tccp.p2.depths(comp.factor);
+        let (dx, dy) = (u64::from(comp.dx), u64::from(comp.dy));
+        let span = |a: u64, b: u64, d: u64, f: u32| {
+            let s = 1u64 << f.min(63);
+            b.div_ceil(d)
+                .div_ceil(s)
+                .saturating_sub(a.div_ceil(d).div_ceil(s)) as u32
+        };
+        comp.w = span(x0, x1, dx, fx);
+        comp.h = span(y0, y1, dy, fy);
+    }
+}
+
 pub fn opj_j2k_update_image_dimensions(
     p_image: &mut openjpeg::opj_image,
     p_manager: &mut dyn event::EventReporter,
@@ -9764,7 +9824,9 @@ impl opj_j2k {
                 p_image.x1 = l_image.x1;
                 p_image.y1 = l_image.y1;
 
-                return opj_j2k_update_image_dimensions(p_image, p_manager);
+                let ret = opj_j2k_update_image_dimensions(p_image, p_manager);
+                opj_j2k_p2_reduced_dims(p_image, decoder.m_default_tcp_storage.as_deref());
+                return ret;
             }
 
             if p_start_x < 0 {
@@ -9874,6 +9936,7 @@ impl opj_j2k {
             decoder.m_discard_tiles = true;
 
             let ret = opj_j2k_update_image_dimensions(p_image, p_manager);
+            opj_j2k_p2_reduced_dims(p_image, decoder.m_default_tcp_storage.as_deref());
             if ret {
                 p_manager.emit(event::EventKind::Info, "Setting decoding area");
             }
@@ -10211,10 +10274,18 @@ impl opj_j2k {
             let sso = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
             offset += 2;
             *p_header_size -= 2;
+            // Table A.11: bit 15 SSO, bit 14 TSSO (Annex I.3 / I.4).
             if sso & 0x8000 != 0 {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Single sample overlap transforms (SSO, T.801 Annex I) are not supported",
+                );
+                return 0;
+            }
+            if sso & 0x4000 != 0 {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Tile single sample overlap (TSSO, T.801 I.4) is not supported",
                 );
                 return 0;
             }
@@ -11598,6 +11669,10 @@ impl opj_j2k {
             if !opj_j2k_update_image_dimensions(p_image, p_manager) {
                 return false;
             }
+            opj_j2k_p2_reduced_dims(
+                p_image,
+                p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref(),
+            );
         }
 
         let output = p_j2k
@@ -11697,6 +11772,10 @@ impl opj_j2k {
             ) as u32;
         }
 
+        opj_j2k_p2_reduced_dims(
+            p_image,
+            p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref(),
+        );
         if p_image.numcomps > private_image.numcomps {
             for comp in p_image.comps_storage.iter_mut().skip(numcomps) {
                 comp.data_storage.clear();
