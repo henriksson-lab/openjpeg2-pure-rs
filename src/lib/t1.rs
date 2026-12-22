@@ -2380,8 +2380,8 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
         }
         if let Some((bx, by)) = (*band).p2_buf {
             // T.801 Annex F sub-band layout (p2wave::leaves).
-            x = (*cblk).x0 - (*band).x0 + bx as i32;
-            y = (*cblk).y0 - (*band).y0 + by as i32;
+            x = (*cblk).x0 - (*band).x0 + i64::from(bx);
+            y = (*cblk).y0 - (*band).y0 + i64::from(by);
         }
 
         // T.801 Annex L: s_Min / s_Max of the code-block; it was coded with
@@ -2489,7 +2489,7 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
             // magnitude moves s_Block - s(u, v) bit-planes down.
             for j in 0..cblk_h {
                 for i in 0..cblk_w {
-                    let k = m.at((x + i as i32) as usize, (y + j as i32) as usize) - lo;
+                    let k = m.at((x + i64::from(i)) as usize, (y + i64::from(j)) as usize) - lo;
                     if k > 0 {
                         let p = datap.add((j * cblk_w + i) as usize);
                         let val = *p;
@@ -3089,8 +3089,8 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
         }
         if let Some((bx, by)) = (*band).p2_buf {
             // T.801 Annex F sub-band layout (p2wave::leaves).
-            x = (*cblk).x0 - (*band).x0 + bx as i32;
-            y = (*cblk).y0 - (*band).y0 + by as i32;
+            x = (*cblk).x0 - (*band).x0 + i64::from(bx);
+            y = (*cblk).y0 - (*band).y0 + i64::from(by);
         }
 
         if !t1.allocate_buffers_line_1451(
@@ -4357,8 +4357,8 @@ mod robustness_tests {
         cblksty: u32,
     ) -> Result<(), T1DecodeError> {
         let mut cblk = tcd::opj_tcd_cblk_dec {
-            x1: w,
-            y1: h,
+            x1: i64::from(w),
+            y1: i64::from(h),
             numbps,
             ..Default::default()
         };
@@ -4519,8 +4519,8 @@ mod encode_buffer_tests {
             unsafe { *t1.data.add(i) = v };
         }
         let mut cblk = tcd::opj_tcd_cblk_enc {
-            x1: w as i32,
-            y1: h as i32,
+            x1: i64::from(w),
+            y1: i64::from(h),
             ..Default::default()
         };
         tcd::opj_tcd_code_block_enc_allocate(&mut cblk);

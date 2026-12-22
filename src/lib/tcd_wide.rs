@@ -24,10 +24,10 @@ const J2K_CCP_CBLKSTY_HTMIXED: u32 = 0x80;
 #[derive(Clone, Debug, Default)]
 pub struct WideOutComp {
     pub data: Vec<i64>,
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub resno_decoded: u32,
 }
 
@@ -221,8 +221,8 @@ impl opj_tcd {
                 .iter()
                 .map(|r| {
                     (
-                        i64::from(r.x0),
-                        i64::from(r.y0),
+                        r.x0,
+                        r.y0,
                         (r.x1 - r.x0).max(0) as usize,
                         (r.y1 - r.y0).max(0) as usize,
                     )
@@ -309,13 +309,13 @@ impl opj_tcd {
                             }
                             // Position of the code-block in the sub-band layout
                             // of the tile buffer (as `opj_t1_clbl_decode_processor`).
-                            let mut x = (cblk.x0 - bx0) as i64;
-                            let mut y = (cblk.y0 - by0) as i64;
+                            let mut x = cblk.x0 - bx0;
+                            let mut y = cblk.y0 - by0;
                             if orient & 1 != 0 {
-                                x += i64::from(pw);
+                                x += pw;
                             }
                             if orient & 2 != 0 {
-                                y += i64::from(ph);
+                                y += ph;
                             }
                             let (cw, ch) = (cw as usize, ch as usize);
                             if x < 0 || y < 0 || x as usize + cw > w || y as usize + ch > h {
@@ -448,10 +448,10 @@ impl opj_tcd {
                 (res.x0, res.y0, res.x1, res.y1)
             } else {
                 (
-                    res.win_x0 as i32,
-                    res.win_y0 as i32,
-                    res.win_x1 as i32,
-                    res.win_y1 as i32,
+                    i64::from(res.win_x0),
+                    i64::from(res.win_y0),
+                    i64::from(res.win_x1),
+                    i64::from(res.win_y1),
                 )
             };
             if x0 < res.x0 || y0 < res.y0 || x1 > res.x1 || y1 > res.y1 || x1 < x0 || y1 < y0 {
@@ -581,15 +581,15 @@ pub fn update_image_data_wide(p_tcd: &mut opj_tcd, p_output_image: &mut openjpeg
         let dx0 = (i64::from(dest.x0) + scale - 1) / scale;
         let dy0 = (i64::from(dest.y0) + scale - 1) / scale;
         let (dw, dh) = (i64::from(dest.w), i64::from(dest.h));
-        let x0 = i64::from(src.x0).max(dx0);
-        let y0 = i64::from(src.y0).max(dy0);
-        let x1 = i64::from(src.x1).min(dx0 + dw);
-        let y1 = i64::from(src.y1).min(dy0 + dh);
+        let x0 = src.x0.max(dx0);
+        let y0 = src.y0.max(dy0);
+        let x1 = src.x1.min(dx0 + dw);
+        let y1 = src.y1.min(dy0 + dh);
         if x0 >= x1 || y0 >= y1 {
             continue;
         }
-        let sw = i64::from(src.x1 - src.x0);
-        if src.data.len() as i64 != sw * i64::from(src.y1 - src.y0) {
+        let sw = src.x1 - src.x0;
+        if src.data.len() as i64 != sw * (src.y1 - src.y0) {
             return false;
         }
         let len = (dw * dh) as usize;
@@ -617,7 +617,7 @@ pub fn update_image_data_wide(p_tcd: &mut opj_tcd, p_output_image: &mut openjpeg
         }
         let w = (x1 - x0) as usize;
         for y in y0..y1 {
-            let s = ((y - i64::from(src.y0)) * sw + (x0 - i64::from(src.x0))) as usize;
+            let s = ((y - src.y0) * sw + (x0 - src.x0)) as usize;
             let d = ((y - dy0) * dw + (x0 - dx0)) as usize;
             if wide {
                 dest.data64_storage[d..d + w].copy_from_slice(&src.data[s..s + w]);
@@ -830,10 +830,10 @@ impl opj_tcd {
             let oy = i64::from(image.y0.div_ceil(comp.dy));
             let iw = i64::from(image.x1.div_ceil(comp.dx)) - ox;
             let ih = i64::from(image.y1.div_ceil(comp.dy)) - oy;
-            let (x0, y0) = (i64::from(tilec.x0) - ox, i64::from(tilec.y0) - oy);
+            let (x0, y0) = (tilec.x0 - ox, tilec.y0 - oy);
             let (w, h) = (
-                (i64::from(tilec.x1) - i64::from(tilec.x0)).max(0),
-                (i64::from(tilec.y1) - i64::from(tilec.y0)).max(0),
+                (tilec.x1 - tilec.x0).max(0),
+                (tilec.y1 - tilec.y0).max(0),
             );
             if x0 < 0 || y0 < 0 || x0 + w > iw || y0 + h > ih {
                 return Err(TcdError::InconsistentTileData);
@@ -962,8 +962,8 @@ impl opj_tcd {
                 .iter()
                 .map(|r| {
                     (
-                        i64::from(r.x0),
-                        i64::from(r.y0),
+                        r.x0,
+                        r.y0,
                         (r.x1 - r.x0).max(0) as usize,
                         (r.y1 - r.y0).max(0) as usize,
                     )
@@ -999,13 +999,13 @@ impl opj_tcd {
                             if !t1.allocate_buffers_line_1451(cw, ch) {
                                 return Err(TcdError::T1EncodeFailed);
                             }
-                            let mut x = i64::from(cblk.x0 - bx0);
-                            let mut y = i64::from(cblk.y0 - by0);
+                            let mut x = cblk.x0 - bx0;
+                            let mut y = cblk.y0 - by0;
                             if orient & 1 != 0 {
-                                x += i64::from(pw);
+                                x += pw;
                             }
                             if orient & 2 != 0 {
-                                y += i64::from(ph);
+                                y += ph;
                             }
                             coeffs.clear();
                             if cw > 0 && ch > 0 {

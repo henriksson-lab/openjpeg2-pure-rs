@@ -231,9 +231,9 @@ fn random_wide_configurations_round_trip() {
         let prec = 20 + (rng.next() % 19) as u8;
         let signed = rng.next() & 1 != 0;
         let (w, h) = (1 + (rng.next() % 70) as u32, 1 + (rng.next() % 50) as u32);
-        let ncomp = if rng.next() % 3 == 0 { 3 } else { 1 };
+        let ncomp = if rng.next().is_multiple_of(3) { 3 } else { 1 };
         let span = (prec as u64 - (rng.next() % 6)).max(1) as u8;
-        let extremes = rng.next() % 4 == 0;
+        let extremes = rng.next().is_multiple_of(4);
         let comps: Vec<_> = (0..ncomp).map(|_| comp(w, h, prec, signed, samples(&mut rng, w, h, prec, signed, span, extremes))).collect();
         let img = Image::new(w, h, ColorSpace::Unknown, comps).unwrap();
         let cb = [4u32, 8, 16, 32, 64][(rng.next() % 5) as usize];
@@ -241,10 +241,10 @@ fn random_wide_configurations_round_trip() {
             .resolutions(1 + (rng.next() % 4) as u32)
             .code_block_size(cb, cb)
             .mct(ncomp == 3 && rng.next() & 1 != 0);
-        if rng.next() % 3 == 0 {
+        if rng.next().is_multiple_of(3) {
             enc = enc.tile_size(8 + (rng.next() % 40) as u32, 8 + (rng.next() % 40) as u32);
         }
-        if rng.next() % 3 == 0 {
+        if rng.next().is_multiple_of(3) {
             enc = enc.quality_layers(&[40.0, 10.0, 0.0]);
         }
         let Ok(bytes) = enc.encode(&img) else { continue };

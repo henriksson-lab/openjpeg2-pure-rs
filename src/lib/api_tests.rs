@@ -553,7 +553,7 @@ fn layers_limit_quality() {
             .iter()
             .zip(&image.components)
             .flat_map(|(a, b)| a.data.iter().zip(&b.data))
-            .map(|(a, b)| i64::from((a - b).abs()))
+            .map(|(a, b)| (a - b).abs())
             .sum()
     };
     let one = Decoder::new().layers(1).decode(&bytes).unwrap();

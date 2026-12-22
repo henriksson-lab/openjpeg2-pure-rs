@@ -23,6 +23,19 @@ than 31 bits).
 Helpers: `len`, `is_empty`, `get`, `iter`, `as_i32`, `as_i64`, `as_i32_mut`, `as_i64_mut`, `to_i64`,
 `From<Vec<i32>>`, `From<Vec<i64>>`.
 
+### Added: full reference-grid coordinate range
+
+- Image and tile offsets and sizes up to 2^32 - 1 (T.800 Table A.9: `Xsiz`, `XOsiz`, `XTsiz`,
+  `XTOsiz` ... are 32-bit unsigned), decode and encode. Tile geometry, code-block and precinct
+  bounds, packet iteration, decode windows and the image update use 64-bit coordinates; upstream
+  (and this crate before) rejected coordinates of 2^31 and above. A region of an image declared
+  2^32 - 1 samples wide decodes only the tiles it touches, within `Decoder::max_memory`.
+- `Encoder::encode` accepts image areas ending anywhere up to 2^32 - 1 (previously 2^31 - 2^15).
+- Remaining limit: a single tile-component may be at most 2^31 - 1 samples wide and tall.
+- `opj_set_decode_area` (and the J2K / JP2 `set_decode_area`) take `i64` coordinates;
+  `opj_cparameters::cp_tx0` / `cp_ty0` are `u32`; the internal tile coder structures use `i64`
+  coordinates.
+
 ### Added: samples up to 38 bits, deep bit-planes
 
 - Decoding and encoding of 1- to 38-bit components (SIZ `Ssiz` up to 37). Tiles that need more than

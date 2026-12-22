@@ -716,8 +716,8 @@ mod tests {
 
     fn cblk(w: u32, h: u32) -> tcd::opj_tcd_cblk_enc {
         let mut c = tcd::opj_tcd_cblk_enc {
-            x1: w as i32,
-            y1: h as i32,
+            x1: i64::from(w),
+            y1: i64::from(h),
             ..Default::default()
         };
         tcd::opj_tcd_code_block_enc_allocate(&mut c);

@@ -2919,10 +2919,10 @@ impl opj_jp2 {
     pub fn set_decode_area(
         &mut self,
         p_image: &mut openjpeg::opj_image,
-        p_start_x: i32,
-        p_start_y: i32,
-        p_end_x: i32,
-        p_end_y: i32,
+        p_start_x: i64,
+        p_start_y: i64,
+        p_end_x: i64,
+        p_end_y: i64,
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_jp2 = self;

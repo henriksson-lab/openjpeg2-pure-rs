@@ -104,17 +104,17 @@ fn init_tilec(args: &Args) -> tcd::opj_tcd_tilecomp {
     for res in &mut resolutions_storage {
         level_no -= 1;
         let scale = 1i64 << level_no;
-        res.x0 = ((i64::from(x0) + scale - 1) >> level_no) as i32;
-        res.y0 = ((i64::from(y0) + scale - 1) >> level_no) as i32;
-        res.x1 = ((i64::from(x1) + scale - 1) >> level_no) as i32;
-        res.y1 = ((i64::from(y1) + scale - 1) >> level_no) as i32;
+        res.x0 = (i64::from(x0) + scale - 1) >> level_no;
+        res.y0 = (i64::from(y0) + scale - 1) >> level_no;
+        res.x1 = (i64::from(x1) + scale - 1) >> level_no;
+        res.y1 = (i64::from(y1) + scale - 1) >> level_no;
     }
 
     let mut tilec = tcd::opj_tcd_tilecomp {
-        x0,
-        y0,
-        x1,
-        y1,
+        x0: i64::from(x0),
+        y0: i64::from(y0),
+        x1: i64::from(x1),
+        y1: i64::from(y1),
         numresolutions: args.num_resolutions,
         minimum_num_resolutions: args.num_resolutions,
         data_storage,

@@ -179,10 +179,10 @@ impl std::error::Error for OpenJpegError {}
 pub struct TileHeader {
     pub tile_index: u32,
     pub data_size: u32,
-    pub tile_x0: Option<i32>,
-    pub tile_y0: Option<i32>,
-    pub tile_x1: Option<i32>,
-    pub tile_y1: Option<i32>,
+    pub tile_x0: Option<i64>,
+    pub tile_y0: Option<i64>,
+    pub tile_x1: Option<i64>,
+    pub tile_y1: Option<i64>,
     pub nb_comps: Option<u32>,
     pub should_go_on: bool,
 }
@@ -232,8 +232,8 @@ pub struct opj_poc {
 /// Encoder configuration translated from OpenJPEG's compression parameters.
 pub struct opj_cparameters {
     pub tile_size_on: bool,
-    pub cp_tx0: i32,
-    pub cp_ty0: i32,
+    pub cp_tx0: u32,
+    pub cp_ty0: u32,
     pub cp_tdx: i32,
     pub cp_tdy: i32,
     pub cp_disto_alloc: bool,
@@ -1004,10 +1004,10 @@ fn decoder_memory_limit_hit(p_codec: &opj_codec_private) -> bool {
 pub fn opj_set_decode_area(
     p_codec: &mut opj_codec_private,
     p_image: &mut opj_image,
-    p_start_x: i32,
-    p_start_y: i32,
-    p_end_x: i32,
-    p_end_y: i32,
+    p_start_x: i64,
+    p_start_y: i64,
+    p_end_x: i64,
+    p_end_y: i64,
 ) -> Result<(), OpenJpegError> {
     let l_codec = p_codec;
 

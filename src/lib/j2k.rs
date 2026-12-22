@@ -4424,19 +4424,18 @@ impl opj_j2k {
                 let l_tcp = &mut p_j2k.m_cp.tcps_storage[(i * tw + j) as usize];
                 let l_offset = l_tp_stride_func(l_tcp) / l_tcp.numlayers as f32;
 
-                let l_x0 = (tx0.wrapping_add(j.wrapping_mul(tdx)) as i32).max(img_x0 as i32);
-                let l_y0 = (ty0.wrapping_add(i.wrapping_mul(tdy)) as i32).max(img_y0 as i32);
-                let l_x1 = (tx0.wrapping_add(j.wrapping_add(1).wrapping_mul(tdx)) as i32)
-                    .min(img_x1 as i32);
-                let l_y1 = (ty0.wrapping_add(i.wrapping_add(1).wrapping_mul(tdy)) as i32)
-                    .min(img_y1 as i32);
+                // Tile area on the reference grid (coordinates below 2^32).
+                let l_x0 = (u64::from(tx0) + u64::from(j) * u64::from(tdx)).max(u64::from(img_x0));
+                let l_y0 = (u64::from(ty0) + u64::from(i) * u64::from(tdy)).max(u64::from(img_y0));
+                let l_x1 = (u64::from(tx0) + u64::from(j + 1) * u64::from(tdx)).min(u64::from(img_x1));
+                let l_y1 = (u64::from(ty0) + u64::from(i + 1) * u64::from(tdy)).min(u64::from(img_y1));
 
                 for k in 0..l_tcp.numlayers as usize {
                     let l_rate = l_tcp.rates[k];
                     if l_rate > 0.0 {
                         l_tcp.rates[k] = ((l_size_pixel as f64
-                            * (l_x1 - l_x0) as u32 as f64
-                            * (l_y1 - l_y0) as u32 as f64)
+                            * l_x1.saturating_sub(l_x0) as u32 as f64
+                            * l_y1.saturating_sub(l_y0) as u32 as f64)
                             // C: `(*l_rates) * (OPJ_FLOAT32)l_bits_empty` is a
                             // float product, widened only for the division.
                             / f64::from(l_rate * l_bits_empty as f32))
@@ -6424,10 +6423,8 @@ impl opj_j2k {
             }
             if image.x0 >= image.x1
                 || image.y0 >= image.y1
-                || parameters.cp_tx0 < 0
-                || parameters.cp_ty0 < 0
-                || parameters.cp_tx0 as u32 > image.x0
-                || parameters.cp_ty0 as u32 > image.y0
+                || parameters.cp_tx0 > image.x0
+                || parameters.cp_ty0 > image.y0
                 || (parameters.tile_size_on && (parameters.cp_tdx <= 0 || parameters.cp_tdy <= 0))
             {
                 p_manager.emit(event::EventKind::Error, "Invalid image area or tile grid");
@@ -6726,8 +6723,8 @@ impl opj_j2k {
 
             cp.tdx = parameters.cp_tdx as u32;
             cp.tdy = parameters.cp_tdy as u32;
-            cp.tx0 = parameters.cp_tx0 as u32;
-            cp.ty0 = parameters.cp_ty0 as u32;
+            cp.tx0 = parameters.cp_tx0;
+            cp.ty0 = parameters.cp_ty0;
 
             // comment_storage keeps the C convention of a NUL-terminated buffer.
             let comment = parameters
@@ -9023,10 +9020,10 @@ pub fn opj_j2k_update_image_data_part2(
         let dx0 = (i64::from(dest.x0) + scale - 1) / scale;
         let dy0 = (i64::from(dest.y0) + scale - 1) / scale;
         let (dw, dh) = (i64::from(dest.w), i64::from(dest.h));
-        let mut x0 = i64::from(src.x0).max(dx0);
-        let mut y0 = i64::from(src.y0).max(dy0);
-        let mut x1 = i64::from(src.x1).min(dx0 + dw);
-        let mut y1 = i64::from(src.y1).min(dy0 + dh);
+        let mut x0 = src.x0.max(dx0);
+        let mut y0 = src.y0.max(dy0);
+        let mut x1 = src.x1.min(dx0 + dw);
+        let mut y1 = src.y1.min(dy0 + dh);
         if let Some(f) = &owned {
             // T.801 I.4.3: only the samples this tile supplies.
             let (ox0, oy0, ox1, oy1) = f(n, dest.dx, dest.dy, dest.factor, dest.factor);
@@ -9035,8 +9032,8 @@ pub fn opj_j2k_update_image_data_part2(
         if x0 >= x1 || y0 >= y1 {
             continue;
         }
-        let sw = i64::from(src.x1 - src.x0);
-        if src.data.len() as i64 != sw * i64::from(src.y1 - src.y0) {
+        let sw = src.x1 - src.x0;
+        if src.data.len() as i64 != sw * (src.y1 - src.y0) {
             return false;
         }
         let len = (dw * dh) as usize;
@@ -9048,7 +9045,7 @@ pub fn opj_j2k_update_image_data_part2(
         }
         let w = (x1 - x0) as usize;
         for y in y0..y1 {
-            let s = ((y - i64::from(src.y0)) * sw + (x0 - i64::from(src.x0))) as usize;
+            let s = ((y - src.y0) * sw + (x0 - src.x0)) as usize;
             let d = ((y - dy0) * dw + (x0 - dx0)) as usize;
             dest.data_storage[d..d + w].copy_from_slice(&src.data[s..s + w]);
         }
@@ -9142,10 +9139,10 @@ pub fn opj_j2k_update_image_data(
             )
         } else {
             (
-                l_res.win_x0 as i32,
-                l_res.win_y0 as i32,
-                l_res.win_x1 as i32,
-                l_res.win_y1 as i32,
+                i64::from(l_res.win_x0),
+                i64::from(l_res.win_y0),
+                i64::from(l_res.win_x1),
+                i64::from(l_res.win_y1),
                 l_res.win_x1.wrapping_sub(l_res.win_x0),
                 l_tilec.data_win.is_null(),
             )
@@ -9165,19 +9162,16 @@ pub fn opj_j2k_update_image_data(
                 .and_then(|tcp| tcp.tccps_storage.get(compno))
                 .map_or((lev, lev), |tccp| p2wave::res_shifts(&tccp.p2, lev));
             let (ox0, oy0, ox1, oy1) = f(compno, l_img_comp_src.dx, l_img_comp_src.dy, lx, ly);
-            let nx0 = i64::from(res_x0).max(ox0);
-            let ny0 = i64::from(res_y0).max(oy0);
-            let nx1 = i64::from(res_x1).min(ox1).max(nx0);
-            let ny1 = i64::from(res_y1).min(oy1).max(ny0);
+            let nx0 = res_x0.max(ox0);
+            let ny0 = res_y0.max(oy0);
+            let nx1 = res_x1.min(ox1).max(nx0);
+            let ny1 = res_y1.min(oy1).max(ny0);
             if nx0 >= nx1 || ny0 >= ny1 {
                 continue;
             }
-            tsso_skip = (nx0 - i64::from(res_x0)) as usize + (ny0 - i64::from(res_y0)) as usize * src_data_stride as usize;
-            (res_x0, res_y0, res_x1, res_y1) = (nx0 as i32, ny0 as i32, nx1 as i32, ny1 as i32);
+            tsso_skip = (nx0 - res_x0) as usize + (ny0 - res_y0) as usize * src_data_stride as usize;
+            (res_x0, res_y0, res_x1, res_y1) = (nx0, ny0, nx1, ny1);
         }
-
-        let l_width_src = res_x1.wrapping_sub(res_x0) as u32;
-        let l_height_src = res_y1.wrapping_sub(res_y0) as u32;
 
         // T.801 F-1: per-axis reduction of a DFS component.
         // SAFETY: `p_tcd.tcp` is the decoded tile's live coding parameters.
@@ -9192,84 +9186,23 @@ pub fn opj_j2k_update_image_data(
         else {
             return false;
         };
-        let l_x0_dest = u64::from(l_img_comp_dest.x0).div_ceil(dest_scale_x) as u32;
-        let l_y0_dest = u64::from(l_img_comp_dest.y0).div_ceil(dest_scale_y) as u32;
-        let l_x1_dest = l_x0_dest.wrapping_add(l_img_comp_dest.w);
-        let l_y1_dest = l_y0_dest.wrapping_add(l_img_comp_dest.h);
-
-        let (l_start_x_dest, l_width_dest, l_offset_x0_src, l_offset_x1_src) =
-            if l_x0_dest < res_x0 as u32 {
-                let l_start_x_dest = (res_x0 as u32).wrapping_sub(l_x0_dest);
-                if l_x1_dest >= res_x1 as u32 {
-                    (l_start_x_dest, l_width_src, 0, 0)
-                } else {
-                    let l_width_dest = l_x1_dest.wrapping_sub(res_x0 as u32);
-                    (
-                        l_start_x_dest,
-                        l_width_dest,
-                        0,
-                        (l_width_src.wrapping_sub(l_width_dest)) as i32,
-                    )
-                }
-            } else {
-                let l_offset_x0_src = (l_x0_dest as i32).wrapping_sub(res_x0);
-                if l_x1_dest >= res_x1 as u32 {
-                    (
-                        0,
-                        l_width_src.wrapping_sub(l_offset_x0_src as u32),
-                        l_offset_x0_src,
-                        0,
-                    )
-                } else {
-                    (
-                        0,
-                        l_img_comp_dest.w,
-                        l_offset_x0_src,
-                        res_x1.wrapping_sub(l_x1_dest as i32),
-                    )
-                }
-            };
-
-        let (l_start_y_dest, l_height_dest, l_offset_y0_src, l_offset_y1_src) =
-            if l_y0_dest < res_y0 as u32 {
-                let l_start_y_dest = (res_y0 as u32).wrapping_sub(l_y0_dest);
-                if l_y1_dest >= res_y1 as u32 {
-                    (l_start_y_dest, l_height_src, 0, 0)
-                } else {
-                    let l_height_dest = l_y1_dest.wrapping_sub(res_y0 as u32);
-                    (
-                        l_start_y_dest,
-                        l_height_dest,
-                        0,
-                        (l_height_src.wrapping_sub(l_height_dest)) as i32,
-                    )
-                }
-            } else {
-                let l_offset_y0_src = (l_y0_dest as i32).wrapping_sub(res_y0);
-                if l_y1_dest >= res_y1 as u32 {
-                    (
-                        0,
-                        l_height_src.wrapping_sub(l_offset_y0_src as u32),
-                        l_offset_y0_src,
-                        0,
-                    )
-                } else {
-                    (
-                        0,
-                        l_img_comp_dest.h,
-                        l_offset_y0_src,
-                        res_y1.wrapping_sub(l_y1_dest as i32),
-                    )
-                }
-            };
-
-        if l_offset_x0_src < 0 || l_offset_y0_src < 0 || l_offset_x1_src < 0 || l_offset_y1_src < 0
-        {
+        // Intersection of the tile-component area with the image component
+        // (all coordinates below 2^32, in i64).
+        let l_x0_dest = u64::from(l_img_comp_dest.x0).div_ceil(dest_scale_x) as i64;
+        let l_y0_dest = u64::from(l_img_comp_dest.y0).div_ceil(dest_scale_y) as i64;
+        let l_x1_dest = l_x0_dest + i64::from(l_img_comp_dest.w);
+        let l_y1_dest = l_y0_dest + i64::from(l_img_comp_dest.h);
+        let (ix0, ix1) = (res_x0.max(l_x0_dest), res_x1.min(l_x1_dest));
+        let (iy0, iy1) = (res_y0.max(l_y0_dest), res_y1.min(l_y1_dest));
+        if ix1 < ix0 || iy1 < iy0 {
             return false;
         }
-        if (l_width_dest as i32) < 0 || (l_height_dest as i32) < 0 {
-            return false;
-        }
+        let l_start_x_dest = (ix0 - l_x0_dest) as u32;
+        let l_start_y_dest = (iy0 - l_y0_dest) as u32;
+        let l_width_dest = (ix1 - ix0) as u32;
+        let l_height_dest = (iy1 - iy0) as u32;
+        let l_offset_x0_src = (ix0 - res_x0) as u64;
+        let l_offset_y0_src = (iy0 - res_y0) as u64;
 
         let dest_w = l_img_comp_dest.w as usize;
         let l_start_offset_src = tsso_skip
@@ -9809,18 +9742,6 @@ pub fn opj_j2k_update_image_dimensions(
     let (x0, y0, x1, y1) = (p_image.x0, p_image.y0, p_image.x1, p_image.y1);
 
     for it_comp in 0..p_image.numcomps as usize {
-        if x0 > i32::MAX as u32
-            || y0 > i32::MAX as u32
-            || x1 > i32::MAX as u32
-            || y1 > i32::MAX as u32
-        {
-            p_manager.emit(
-                event::EventKind::Error,
-                "Image coordinates above INT_MAX are not supported",
-            );
-            return false;
-        }
-
         let Some(l_img_comp) = p_image.comps_storage.get_mut(it_comp) else {
             return false;
         };
@@ -9833,14 +9754,12 @@ pub fn opj_j2k_update_image_dimensions(
         }
         l_img_comp.x0 = x0.div_ceil(l_img_comp.dx);
         l_img_comp.y0 = y0.div_ceil(l_img_comp.dy);
-        let l_comp_x1 =
-            ((i64::from(x1) + i64::from(l_img_comp.dx) - 1) / i64::from(l_img_comp.dx)) as i32;
-        let l_comp_y1 =
-            ((i64::from(y1) + i64::from(l_img_comp.dy) - 1) / i64::from(l_img_comp.dy)) as i32;
+        // Coordinates up to 2^32 - 1 (T.800 Table A.9): i64 arithmetic.
+        let l_comp_x1 = (i64::from(x1) + i64::from(l_img_comp.dx) - 1) / i64::from(l_img_comp.dx);
+        let l_comp_y1 = (i64::from(y1) + i64::from(l_img_comp.dy) - 1) / i64::from(l_img_comp.dy);
 
         let scale = 1i64 << l_img_comp.factor;
-        let l_w = ((i64::from(l_comp_x1) + scale - 1) / scale) as i32
-            - ((i64::from(l_img_comp.x0) + scale - 1) / scale) as i32;
+        let l_w = (l_comp_x1 + scale - 1) / scale - (i64::from(l_img_comp.x0) + scale - 1) / scale;
         if l_w < 0 {
             p_manager.emit(
                 event::EventKind::Error,
@@ -9850,8 +9769,7 @@ pub fn opj_j2k_update_image_dimensions(
         }
         l_img_comp.w = l_w as u32;
 
-        let l_h = ((i64::from(l_comp_y1) + scale - 1) / scale) as i32
-            - ((i64::from(l_img_comp.y0) + scale - 1) / scale) as i32;
+        let l_h = (l_comp_y1 + scale - 1) / scale - (i64::from(l_img_comp.y0) + scale - 1) / scale;
         if l_h < 0 {
             p_manager.emit(
                 event::EventKind::Error,
@@ -9921,10 +9839,10 @@ impl opj_j2k {
     pub fn set_decode_area(
         &mut self,
         p_image: &mut openjpeg::opj_image,
-        p_start_x: i32,
-        p_start_y: i32,
-        p_end_x: i32,
-        p_end_y: i32,
+        p_start_x: i64,
+        p_start_y: i64,
+        p_end_x: i64,
+        p_end_y: i64,
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let p_j2k = self;
@@ -9989,13 +9907,13 @@ impl opj_j2k {
                     "Left position of the decoded area should be >= 0.",
                 );
                 return false;
-            } else if p_start_x as u32 > l_image.x1 {
+            } else if p_start_x > i64::from(l_image.x1) {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Left position of the decoded area is outside the image area.",
                 );
                 return false;
-            } else if (p_start_x as u32) < l_image.x0 {
+            } else if p_start_x < i64::from(l_image.x0) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "Left position of the decoded area is outside the image area.",
@@ -10014,13 +9932,13 @@ impl opj_j2k {
                     "Up position of the decoded area should be >= 0.",
                 );
                 return false;
-            } else if p_start_y as u32 > l_image.y1 {
+            } else if p_start_y > i64::from(l_image.y1) {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Up position of the decoded area is outside the image area.",
                 );
                 return false;
-            } else if (p_start_y as u32) < l_image.y0 {
+            } else if p_start_y < i64::from(l_image.y0) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "Up position of the decoded area is outside the image area.",
@@ -10039,13 +9957,13 @@ impl opj_j2k {
                     "Right position of the decoded area should be > 0.",
                 );
                 return false;
-            } else if (p_end_x as u32) < l_image.x0 {
+            } else if p_end_x < i64::from(l_image.x0) {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Right position of the decoded area is outside the image area.",
                 );
                 return false;
-            } else if p_end_x as u32 > l_image.x1 {
+            } else if p_end_x > i64::from(l_image.x1) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "Right position of the decoded area is outside the image area.",
@@ -10065,7 +9983,7 @@ impl opj_j2k {
                     "Bottom position of the decoded area should be > 0.",
                 );
                 return false;
-            } else if (p_end_y as u32) < l_image.y0 {
+            } else if p_end_y < i64::from(l_image.y0) {
                 p_manager.emit(
                     event::EventKind::Error,
                     "Bottom position of the decoded area is outside the image area.",
@@ -10073,7 +9991,7 @@ impl opj_j2k {
                 return false;
             }
 
-            if p_end_y as u32 > l_image.y1 {
+            if p_end_y > i64::from(l_image.y1) {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "Bottom position of the decoded area is outside the image area.",
@@ -11192,12 +11110,12 @@ pub fn j2k_dump_image_header(
         let _ = writeln!(
             out_stream,
             "{} x0={}, y0={}",
-            tab, img_header.x0 as i32, img_header.y0 as i32
+            tab, img_header.x0, img_header.y0
         );
         let _ = writeln!(
             out_stream,
             "{} x1={}, y1={}",
-            tab, img_header.x1 as i32, img_header.y1 as i32
+            tab, img_header.x1, img_header.y1
         );
         let _ = writeln!(
             out_stream,
@@ -12618,8 +12536,8 @@ fn opj_j2k_prepare_tile_component_data(
             // buffer through its raw `data` pointer, using the tile component
             // geometry, so the buffer must cover that whole area (and the
             // image component's declared w x h).
-            let tile_area = (i64::from(l_tilec.x1) - i64::from(l_tilec.x0)).max(0) as u64
-                * (i64::from(l_tilec.y1) - i64::from(l_tilec.y0)).max(0) as u64;
+            let tile_area = (l_tilec.x1 - l_tilec.x0).max(0) as u64
+                * (l_tilec.y1 - l_tilec.y0).max(0) as u64;
             let comp_area = u64::from(l_img_comp.w) * u64::from(l_img_comp.h);
             if (l_img_comp.data_storage.len() as u64) < tile_area.max(comp_area) {
                 p_manager.emit(

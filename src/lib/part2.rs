@@ -1685,7 +1685,7 @@ impl crate::tcd::opj_tcd {
                         continue;
                     }
                     // T.800 Table E.1: log2 gain 0 (LL), 1 (HL, LH), 2 (HH).
-                    let (bx0, by0) = (band.x0 as i64, band.y0 as i64);
+                    let (bx0, by0) = (band.x0, band.y0);
                     let block = move |x: usize, y: usize| {
                         // +1: the cells before an anchor point have index -1.
                         ((((bx0 + x as i64 - ax) >> xcb) + 1) as usize, (((by0 + y as i64 - ay) >> ycb) + 1) as usize)
@@ -1732,10 +1732,10 @@ impl crate::tcd::opj_tcd {
 #[derive(Clone, Debug, Default)]
 pub struct P2OutComp {
     pub data: Vec<i32>,
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub resno_decoded: u32,
 }
 
@@ -1898,8 +1898,8 @@ impl crate::tcd::opj_tcd {
             h: u32,
             stride: usize,
             win: bool,
-            x0: i32,
-            y0: i32,
+            x0: i64,
+            y0: i64,
             resno: u32,
         }
         let mut srcs: Vec<Option<Src>> = Vec::with_capacity(numcomps);
@@ -1914,7 +1914,7 @@ impl crate::tcd::opj_tcd {
                 .ok_or(TcdError::InconsistentTileData)?;
             let res = &tilec.resolutions_storage[resno as usize];
             let (x0, y0) = if win {
-                (res.win_x0 as i32, res.win_y0 as i32)
+                (i64::from(res.win_x0), i64::from(res.win_y0))
             } else {
                 (res.x0, res.y0)
             };
@@ -2053,8 +2053,8 @@ impl crate::tcd::opj_tcd {
                 data,
                 x0: s.x0,
                 y0: s.y0,
-                x1: s.x0 + s.w as i32,
-                y1: s.y0 + s.h as i32,
+                x1: s.x0 + i64::from(s.w),
+                y1: s.y0 + i64::from(s.h),
                 resno_decoded: s.resno,
             });
         }

@@ -1290,10 +1290,10 @@ pub struct Leaf {
     /// 1 HL / HX, 2 LH / XH, 3 HH.
     pub orient: u32,
     /// Sub-band coordinates (B-15 per split, Table F.2).
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     /// Offset of the sub-band in the tile-component buffer.
     pub bx: u32,
     pub by: u32,
@@ -1306,20 +1306,20 @@ pub struct Leaf {
 }
 
 #[inline]
-fn half_lo(a: i32) -> i32 {
-    ((i64::from(a) + 1) >> 1) as i32
+fn half_lo(a: i64) -> i64 {
+    (a + 1) >> 1
 }
 
 #[inline]
-fn half_hi(a: i32) -> i32 {
-    (i64::from(a) >> 1) as i32
+fn half_hi(a: i64) -> i64 {
+    a >> 1
 }
 
 /// Coordinates and buffer offset of child `j` of a node with region
 /// `(x0, y0, x1, y1)` at buffer `(bx, by)`.
-fn child_geom(split: Split, j: usize, r: (i32, i32, i32, i32), b: (u32, u32)) -> ((i32, i32, i32, i32), (u32, u32)) {
+fn child_geom(split: Split, j: usize, r: (i64, i64, i64, i64), b: (u32, u32)) -> ((i64, i64, i64, i64), (u32, u32)) {
     let (ho, vo) = split.child_orient(j);
-    let axis = |o: u8, a0: i32, a1: i32, ba: u32| match o {
+    let axis = |o: u8, a0: i64, a1: i64, ba: u32| match o {
         0 => (half_lo(a0), half_lo(a1), ba),
         1 => (
             half_hi(a0),
@@ -1335,8 +1335,8 @@ fn child_geom(split: Split, j: usize, r: (i32, i32, i32, i32), b: (u32, u32)) ->
 
 /// The leaf sub-bands of level tree `root` over the resolution region
 /// `r` (coordinates of the resolution being split, at buffer offset 0).
-pub fn leaves(root: &Node, r: (i32, i32, i32, i32)) -> Vec<Leaf> {
-    fn rec(node: &Node, r: (i32, i32, i32, i32), b: (u32, u32), gain: u32, d: (u32, u32), orient: u32, out: &mut Vec<Leaf>) {
+pub fn leaves(root: &Node, r: (i64, i64, i64, i64)) -> Vec<Leaf> {
+    fn rec(node: &Node, r: (i64, i64, i64, i64), b: (u32, u32), gain: u32, d: (u32, u32), orient: u32, out: &mut Vec<Leaf>) {
         let Some(split) = node.split else {
             out.push(Leaf {
                 orient,
@@ -1443,7 +1443,7 @@ impl Xform<'_> {
 
     /// The split of one node: synthesis horizontally then vertically
     /// (T.800 F.3.2), analysis vertically then horizontally (F.4.2).
-    fn split(&mut self, data: &mut [i32], split: Split, r: (i32, i32, i32, i32), b: (u32, u32), depth: (u32, u32)) {
+    fn split(&mut self, data: &mut [i32], split: Split, r: (i64, i64, i64, i64), b: (u32, u32), depth: (u32, u32)) {
         let (w, h) = ((r.2 - r.0) as usize, (r.3 - r.1) as usize);
         if w == 0 || h == 0 {
             return;
@@ -1455,8 +1455,8 @@ impl Xform<'_> {
         let sso = self.sso.unwrap_or_default();
         let (dch, dcv) = (self.dc(sso.xc, depth.0), self.dc(sso.yc, depth.1));
         let stride = self.stride;
-        let hor = |x: &mut Self, data: &mut [i32]| x.run(data, w, sn_h, i64::from(r.0), base0, h, stride, 1, dch);
-        let ver = |x: &mut Self, data: &mut [i32]| x.run(data, h, sn_v, i64::from(r.1), base0, w, 1, stride, dcv);
+        let hor = |x: &mut Self, data: &mut [i32]| x.run(data, w, sn_h, r.0, base0, h, stride, 1, dch);
+        let ver = |x: &mut Self, data: &mut [i32]| x.run(data, h, sn_v, r.1, base0, w, 1, stride, dcv);
         match (self.forward, hs, vs) {
             (false, true, true) => {
                 hor(self, data);
@@ -1473,7 +1473,7 @@ impl Xform<'_> {
     }
 
     /// Synthesis (or analysis) of the sub-tree `node` over region `r`.
-    fn node(&mut self, data: &mut [i32], node: &Node, root: bool, r: (i32, i32, i32, i32), b: (u32, u32), depth: (u32, u32)) {
+    fn node(&mut self, data: &mut [i32], node: &Node, root: bool, r: (i64, i64, i64, i64), b: (u32, u32), depth: (u32, u32)) {
         let Some(split) = node.split else {
             return;
         };
@@ -1522,7 +1522,7 @@ pub fn level_band_count(p2: &Part2Tccp, lev: u32) -> usize {
 
 /// The leaf sub-bands added by resolution `resno >= 1` of a tile-component
 /// (decomposition level `numres - resno`), over resolution region `r`.
-pub fn resolution_leaves(p2: &Part2Tccp, numres: u32, resno: u32, r: (i32, i32, i32, i32)) -> Vec<Leaf> {
+pub fn resolution_leaves(p2: &Part2Tccp, numres: u32, resno: u32, r: (i64, i64, i64, i64)) -> Vec<Leaf> {
     leaves(&level_tree(p2, numres - resno), r)
 }
 
@@ -1569,7 +1569,7 @@ pub fn transform_tilec(
         .ok_or(DwtError::InvalidGeometry)?;
     let stride = dims(stride_res)?.0;
     let total_levels = tilec.numresolutions;
-    let res: Vec<(i32, i32, usize, usize)> = tilec
+    let res: Vec<(i64, i64, usize, usize)> = tilec
         .resolutions_storage
         .get(..numres as usize)
         .ok_or(DwtError::InvalidGeometry)?
@@ -1626,7 +1626,7 @@ pub fn transform_tilec(
 fn run_levels(
     x: &mut Xform,
     data: &mut [i32],
-    res: &[(i32, i32, usize, usize)],
+    res: &[(i64, i64, usize, usize)],
     numres: u32,
     total_levels: u32,
     p2: &Part2Tccp,
@@ -1646,7 +1646,7 @@ fn run_levels(
             return Err(DwtError::InvalidGeometry);
         };
         let (hs, vs) = split.hv();
-        let region = (x0, y0, x0 + w as i32, y0 + h as i32);
+        let region = (x0, y0, x0 + w as i64, y0 + h as i64);
         let sn_h = (half_lo(region.2) - half_lo(x0)) as usize;
         let sn_v = (half_lo(region.3) - half_lo(y0)) as usize;
         let h_ok = if hs {
@@ -1692,7 +1692,7 @@ pub fn roi_map(
             &builtin
         }
     };
-    let res: Vec<(i32, i32, usize, usize)> = tilec
+    let res: Vec<(i64, i64, usize, usize)> = tilec
         .resolutions_storage
         .get(..numres as usize)
         .ok_or(DwtError::InvalidGeometry)?

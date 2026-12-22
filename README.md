@@ -164,8 +164,11 @@ tools/conformance.sh /path/to/openjpeg-data      # uses input/conformance and ba
 - **Part 2 extensions with samples beyond 31 bits** (or deep coefficients needing the wide pipeline),
   custom multiple component transforms of such components, and tile-by-tile encoding
   (`opj_write_tile`) of them are clean errors.
-- **Image and tile coordinates of 2^31 and above** (SIZ allows up to 2^32 - 1) are rejected (as
-  upstream).
+- **Tile-components wider or taller than 2^31 - 1 samples** are rejected (decode and encode).
+  Reference-grid coordinates (image and tile offsets and sizes) may use the full SIZ range up to
+  2^32 - 1 (T.800 Table A.9; upstream rejects coordinates of 2^31 and above); only the extent of a
+  single tile-component is limited, which for tiled images (at most 65,535 tiles) is no practical
+  restriction.
 - **More than 2^22 tiles x components** (e.g. 16,384 components in more than 256 tiles) are rejected
   to bound header-driven allocations.
 

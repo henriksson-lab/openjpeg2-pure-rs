@@ -59,10 +59,6 @@ const MAX_COMPONENTS: usize = 16384;
 /// Highest component precision accepted by the encoder (ITU-T T.800 Table
 /// A.11: Ssiz allows 1 to 38 bits).
 const MAX_ENCODE_PRECISION: u8 = 38;
-/// Largest component-grid end coordinate (`ceil(x1 / dx)`) the encoder
-/// handles: the tile coder rounds it up to the default 2^15 precinct size and
-/// requires the result to fit `i32` (C `opj_tcd_init_tile`).
-const MAX_ENCODE_COMP_COORD: u32 = (1 << 31) - (1 << 15);
 /// Maximum number of quality layers (`opj_cparameters::tcp_rates` capacity).
 const MAX_LAYERS: usize = 100;
 /// Maximum number of worker threads (the codec spawns them all up front).
@@ -896,20 +892,12 @@ impl Image {
         if self.width == 0 || self.height == 0 {
             return bad(format!("empty image area {}x{}", self.width, self.height));
         }
-        // The tile coder works on `i32` reference-grid coordinates (as in C,
-        // `opj_tcd_init_tile` rejects anything larger), so such an image can
-        // never be encoded; fail before any encoder state is built.
-        let x1 = self
-            .x0
-            .checked_add(self.width)
-            .filter(|&v| v <= i32::MAX as u32);
-        let y1 = self
-            .y0
-            .checked_add(self.height)
-            .filter(|&v| v <= i32::MAX as u32);
+        // Reference-grid coordinates are at most 2^32 - 1 (T.800 Table A.9).
+        let x1 = self.x0.checked_add(self.width);
+        let y1 = self.y0.checked_add(self.height);
         let (Some(x1), Some(y1)) = (x1, y1) else {
             return bad(format!(
-                "image area ({}, {}) + {}x{} exceeds the i32 reference grid",
+                "image area ({}, {}) + {}x{} exceeds the reference grid (2^32 - 1)",
                 self.x0, self.y0, self.width, self.height
             ));
         };
@@ -924,19 +912,6 @@ impl Image {
                 return bad(format!(
                     "component {i}: precision {} must be 1..={MAX_ENCODE_PRECISION}",
                     c.precision
-                ));
-            }
-            // The tile coder rounds each component's extent up to the
-            // (default 2^15) precinct grid in `i32` and fails with "Integer
-            // overflow" beyond it, as C does: reject that here, as an image
-            // error, instead of failing mid-encode.
-            if x1.div_ceil(c.dx) > MAX_ENCODE_COMP_COORD
-                || y1.div_ceil(c.dy) > MAX_ENCODE_COMP_COORD
-            {
-                return bad(format!(
-                    "component {i}: image area ({}, {}) + {}x{} at sub-sampling {}x{} ends beyond \
-                     the encodable component grid (2^31 - 2^15)",
-                    self.x0, self.y0, self.width, self.height, c.dx, c.dy
                 ));
             }
             let expect_w = x1.div_ceil(c.dx) - self.x0.div_ceil(c.dx);
@@ -1614,13 +1589,8 @@ impl Decoder {
                         image.x0, image.x1, image.y0, image.y1
                     )));
                 }
-                // All four are <= image.x1/y1 <= i32::MAX (SIZ) or rejected here.
-                let c = |v: u32| {
-                    i32::try_from(v).map_err(|_| {
-                        Error::InvalidParameter(format!("region coordinate {v} exceeds i32"))
-                    })
-                };
-                openjpeg::opj_set_decode_area(&mut codec, &mut image, c(x)?, c(y)?, c(x1)?, c(y1)?)
+                let c = i64::from;
+                openjpeg::opj_set_decode_area(&mut codec, &mut image, c(x), c(y), c(x1), c(y1))
                     .map_err(err)?;
             } else if self.reduce != 0 {
                 // Recompute component bounds from both endpoints. Rounding
@@ -2289,9 +2259,8 @@ impl Encoder {
     /// Encode `image` into a codestream (or JP2 file).
     ///
     /// The image area `x0..x0+width`, `y0..y0+height` must end at most at
-    /// `2^31 - 2^15` on the reference grid (each component's sub-sampled
-    /// grid, `ceil(x1 / dx)`, must: the tile coder rounds it up to the
-    /// 2^15-sample default precinct in `i32`, as in OpenJPEG); otherwise
+    /// `2^32 - 1` on the reference grid, and a tile-component (the image
+    /// without tiles) at most `2^31 - 1` samples wide and tall; otherwise
     /// [`Error::InvalidImage`]. For [`Format::Jp2`] the image's
     /// [`ICC profile`](Image::icc_profile) is written to the `colr` box and a
     /// single [`ChannelType::Opacity`] component to a `cdef` box (sRGB, sYCC
@@ -2360,8 +2329,8 @@ impl Encoder {
         // sizes its output buffer from that full span: a 16x16 image at
         // x0 = 2^30 would allocate gigabytes. Identical output for
         // x0 == y0 == 0. Both fit `i32` (checked in `validate_for_encode`).
-        params.cp_tx0 = image.x0 as i32;
-        params.cp_ty0 = image.y0 as i32;
+        params.cp_tx0 = image.x0;
+        params.cp_ty0 = image.y0;
         // Validated in `validate` (fit i32).
         if let Some((tw, th)) = self.tile_size {
             params.tile_size_on = true;

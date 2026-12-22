@@ -1551,8 +1551,8 @@ pub fn opj_dwt_encode_procedure(
         let rh = (cur.y1 - cur.y0) as u32;
         let rw1 = (last.x1 - last.x0) as u32;
         let rh1 = (last.y1 - last.y0) as u32;
-        let cas_row = cur.x0 & 1;
-        let cas_col = cur.y0 & 1;
+        let cas_row = (cur.x0 & 1) as i32;
+        let cas_col = (cur.y0 & 1) as i32;
 
         let mut sn = rh1 as i32;
         let mut dn = (rh - rh1) as i32;
@@ -1940,7 +1940,7 @@ pub fn opj_dwt_decode_tile(
         rw = (tr.x1 - tr.x0) as u32;
         rh = (tr.y1 - tr.y0) as u32;
         h.dn = (rw - h.sn as u32) as i32;
-        h.cas = tr.x0 % 2;
+        h.cas = (tr.x0 & 1) as i32;
 
         if num_threads <= 1 || rh <= 1 {
             // SAFETY: `check_levels` + `extent <= data_len` guarantee the buffer
@@ -1996,7 +1996,7 @@ pub fn opj_dwt_decode_tile(
         }
 
         v.dn = (rh - v.sn as u32) as i32;
-        v.cas = tr.y0 % 2;
+        v.cas = (tr.y0 & 1) as i32;
         if num_threads <= 1 || rw <= 1 {
             // C shares one scratch between both passes (`v.mem = h.mem`).
             core::mem::swap(&mut h.mem_storage, &mut v.mem_storage);
@@ -2810,9 +2810,9 @@ pub fn opj_dwt_decode_partial_tile(
         rw = (tr.x1 - tr.x0) as u32;
         rh = (tr.y1 - tr.y0) as u32;
         h.dn = (rw - h.sn as u32) as i32;
-        h.cas = tr.x0 % 2;
+        h.cas = (tr.x0 & 1) as i32;
         v.dn = (rh - v.sn as u32) as i32;
-        v.cas = tr.y0 % 2;
+        v.cas = (tr.y0 & 1) as i32;
 
         let win = opj_dwt_partial_windows(
             tilec,
@@ -3470,7 +3470,7 @@ pub fn opj_dwt_decode_tile_97(
         let rw_us = rw as usize;
 
         h.dn = (rw - h.sn as u32) as i32;
-        h.cas = res.x0 % 2;
+        h.cas = (res.x0 & 1) as i32;
         h.win_l_x0 = 0;
         h.win_l_x1 = h.sn as u32;
         h.win_h_x0 = 0;
@@ -3559,7 +3559,7 @@ pub fn opj_dwt_decode_tile_97(
         }
 
         v.dn = (rh - v.sn as u32) as i32;
-        v.cas = res.y0 % 2;
+        v.cas = (res.y0 & 1) as i32;
         v.win_l_x0 = 0;
         v.win_l_x1 = v.sn as u32;
         v.win_h_x0 = 0;
@@ -3703,9 +3703,9 @@ pub fn opj_dwt_decode_partial_97(
         rw = (tr.x1 - tr.x0) as u32;
         rh = (tr.y1 - tr.y0) as u32;
         h.dn = (rw - h.sn as u32) as i32;
-        h.cas = tr.x0 % 2;
+        h.cas = (tr.x0 & 1) as i32;
         v.dn = (rh - v.sn as u32) as i32;
-        v.cas = tr.y0 % 2;
+        v.cas = (tr.y0 & 1) as i32;
 
         let win = opj_dwt_partial_windows(
             tilec,
@@ -5316,7 +5316,7 @@ mod hardening_tests {
         let mut resolutions_storage = vec![tcd::opj_tcd_resolution::default(); numres as usize];
         for (i, res) in resolutions_storage.iter_mut().enumerate() {
             let l = numres - 1 - i as u32;
-            let cd = |v: i32| ((i64::from(v) + (1i64 << l) - 1) >> l) as i32;
+            let cd = |v: i32| (i64::from(v) + (1i64 << l) - 1) >> l;
             res.x0 = cd(x0);
             res.y0 = cd(y0);
             res.x1 = cd(x1);
@@ -5324,10 +5324,10 @@ mod hardening_tests {
         }
         let mut s = seed;
         let mut t = tcd::opj_tcd_tilecomp {
-            x0,
-            y0,
-            x1,
-            y1,
+            x0: i64::from(x0),
+            y0: i64::from(y0),
+            x1: i64::from(x1),
+            y1: i64::from(y1),
             numresolutions: numres,
             minimum_num_resolutions: numres,
             data_storage: (0..(w * h) as usize)

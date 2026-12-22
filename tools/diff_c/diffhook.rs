@@ -37,8 +37,8 @@ pub fn encode_spec(spec: &str, samples: &[u8]) -> Result<Vec<u8>, String> {
             }
             "jp2" => jp2 = val.trim() == "1",
             "threads" => threads = val.trim().parse().unwrap(),
-            "tiles" => { let v = ints(); p.tile_size_on = true; p.cp_tx0 = v[0] as i32; p.cp_ty0 = v[1] as i32; p.cp_tdx = v[2] as i32; p.cp_tdy = v[3] as i32; }
-            "tileorigin" => { let v = ints(); p.cp_tx0 = v[0] as i32; p.cp_ty0 = v[1] as i32; }
+            "tiles" => { let v = ints(); p.tile_size_on = true; p.cp_tx0 = v[0] as u32; p.cp_ty0 = v[1] as u32; p.cp_tdx = v[2] as i32; p.cp_tdy = v[3] as i32; }
+            "tileorigin" => { let v = ints(); p.cp_tx0 = v[0] as u32; p.cp_ty0 = v[1] as u32; }
             "rates" => { let v = list_f(); p.tcp_numlayers = v.len() as i32; p.tcp_rates[..v.len()].copy_from_slice(&v); p.cp_disto_alloc = true; }
             "quality" => { let v = list_f(); p.tcp_numlayers = v.len() as i32; p.tcp_distoratio[..v.len()].copy_from_slice(&v); p.cp_fixed_quality = true; }
             "csty" => p.csty = val.trim().parse().unwrap(),

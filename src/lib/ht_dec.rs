@@ -994,8 +994,8 @@ pub fn opj_t1_ht_decode_cblk(
         if (*cblk).mb == 0 {
             return true;
         }
-        let width: i32 = (*cblk).x1.wrapping_sub((*cblk).x0);
-        let height: i32 = (*cblk).y1.wrapping_sub((*cblk).y0);
+        let width: i32 = (*cblk).x1.wrapping_sub((*cblk).x0) as i32;
+        let height: i32 = (*cblk).y1.wrapping_sub((*cblk).y0) as i32;
         // Empty code-block: nothing to decode. (The C cleanup pass would still
         // run its first-row loop and store into row 0 when `width > 0`, which
         // is out of bounds for a zero-height block.)
@@ -2271,8 +2271,8 @@ mod robustness_tests {
         let mut cblk = tcd::opj_tcd_cblk_dec {
             x0: 0,
             y0: 0,
-            x1: w,
-            y1: h,
+            x1: i64::from(w),
+            y1: i64::from(h),
             mb,
             numbps,
             ..Default::default()
@@ -2327,8 +2327,8 @@ mod robustness_tests {
         let mut buf = vec![CANARY; n + 2 * GUARD];
         buf[GUARD..GUARD + n].fill(0);
         let mut cblk = tcd::opj_tcd_cblk_dec {
-            x1: w,
-            y1: h,
+            x1: i64::from(w),
+            y1: i64::from(h),
             mb,
             numbps,
             ..Default::default()

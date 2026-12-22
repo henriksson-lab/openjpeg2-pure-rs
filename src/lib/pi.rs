@@ -640,8 +640,10 @@ pub fn opj_get_all_encoding_parameters(
     }
     let mut max_prec = 0;
     let mut max_res = 0;
-    let mut dx_min = 0x7fffffff;
-    let mut dy_min = 0x7fffffff;
+    // Step of the position loops when no precinct partition is finer: a
+    // power of two, so that the loops visit 2^31 (coordinates reach 2^32).
+    let mut dx_min = 1u32 << 31;
+    let mut dy_min = 1u32 << 31;
 
     let mut compno = 0;
     while compno < p_image.numcomps {
@@ -689,21 +691,22 @@ pub fn opj_get_all_encoding_parameters(
             let l_ry0 = u64::from(l_tcy0).div_ceil(y_scale) as u32;
             let l_rx1 = u64::from(l_tcx1).div_ceil(x_scale) as u32;
             let l_ry1 = u64::from(l_tcy1).div_ceil(y_scale) as u32;
-            let l_px0 = (l_rx0 >> l_pdx) << l_pdx;
-            let l_py0 = (l_ry0 >> l_pdy) << l_pdy;
+            // Precinct grid in u64: the end can reach 2^32 + 2^15.
+            let l_px0 = (u64::from(l_rx0) >> l_pdx) << l_pdx;
+            let l_py0 = (u64::from(l_ry0) >> l_pdy) << l_pdy;
             let precinct_width_scale = 1u64 << l_pdx;
             let precinct_height_scale = 1u64 << l_pdy;
-            let l_px1 = (u64::from(l_rx1).div_ceil(precinct_width_scale) as u32) << l_pdx;
-            let py1 = (u64::from(l_ry1).div_ceil(precinct_height_scale) as u32) << l_pdy;
+            let l_px1 = u64::from(l_rx1).div_ceil(precinct_width_scale) << l_pdx;
+            let py1 = u64::from(l_ry1).div_ceil(precinct_height_scale) << l_pdy;
             let mut l_pw = if l_rx0 == l_rx1 {
                 0
             } else {
-                l_px1.wrapping_sub(l_px0) >> l_pdx
+                ((l_px1 - l_px0) >> l_pdx) as u32
             };
             let mut l_ph = if l_ry0 == l_ry1 {
                 0
             } else {
-                py1.wrapping_sub(l_py0) >> l_pdy
+                ((py1 - l_py0) >> l_pdy) as u32
             };
             // T.801 I.2.1: precincts anchored at (zx, zy).
             let (zx, zy) = p2wave::cbap(tcp.csty);

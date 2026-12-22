@@ -80,10 +80,10 @@ pub struct opj_tcd_cblk_enc {
     pub data_storage: Vec<u8>,
     pub layers_storage: Vec<opj_tcd_layer>,
     pub passes_storage: Vec<opj_tcd_pass>,
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub numbps: u32,
     pub numlenbits: u32,
     pub data_size: u32,
@@ -167,10 +167,10 @@ pub struct opj_tcd_seg {
 pub struct opj_tcd_cblk_dec {
     pub segs_storage: Vec<opj_tcd_seg>,
     pub chunks_storage: Vec<opj_tcd_seg_data_chunk>,
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub mb: u32,
     pub numbps: u32,
     pub numlenbits: u32,
@@ -204,10 +204,10 @@ pub enum TcdCblks {
 /// Precinct bounds, code-blocks, and tag trees for inclusion/MSB coding.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_precinct {
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub cw: u32,
     pub ch: u32,
     pub cblks: TcdCblks,
@@ -224,10 +224,10 @@ pub struct opj_tcd_precinct {
 /// Subband bounds, quantization step, and precinct table.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_band {
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub bandno: u32,
     pub precincts_storage: Vec<opj_tcd_precinct>,
     pub precincts_data_size: u32,
@@ -248,10 +248,10 @@ pub struct opj_tcd_band {
 /// Resolution level geometry and subband array for one tile component.
 #[derive(Clone, Debug)]
 pub struct opj_tcd_resolution {
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub pw: u32,
     pub ph: u32,
     pub numbands: u32,
@@ -287,10 +287,10 @@ impl Default for opj_tcd_resolution {
 /// Tile-component sample buffer and resolution hierarchy.
 #[derive(Clone, Debug, Default)]
 pub struct opj_tcd_tilecomp {
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub compno: u32,
     pub numresolutions: u32,
     pub minimum_num_resolutions: u32,
@@ -319,10 +319,10 @@ pub struct opj_tcd_tilecomp {
 /// Tile coder representation of one tile and its components.
 #[derive(Clone, Debug)]
 pub struct opj_tcd_tile {
-    pub x0: i32,
-    pub y0: i32,
-    pub x1: i32,
-    pub y1: i32,
+    pub x0: i64,
+    pub y0: i64,
+    pub x1: i64,
+    pub y1: i64,
     pub numcomps: u32,
     pub comps: Vec<opj_tcd_tilecomp>,
     pub numpix: usize,
@@ -1235,12 +1235,12 @@ impl opj_tcd {
                 manager.emit(event::EventKind::Error, "Tile coordinates overflow");
                 return false;
             };
-            (*l_tile).x0 = l_tx0.max((*l_image).x0) as i32;
-            (*l_tile).x1 = l_tx0.saturating_add((*l_cp).tdx).min((*l_image).x1) as i32;
+            (*l_tile).x0 = i64::from(l_tx0.max((*l_image).x0));
+            (*l_tile).x1 = i64::from(l_tx0.saturating_add((*l_cp).tdx).min((*l_image).x1));
             if let Some((h, _)) = (*l_cp).p2.tsso {
                 // T.801 I-46 / I-48: overlapping tiles.
                 let (a, b) = crate::p2wave::tile_axis((*l_cp).tx0, (*l_cp).tdx, p, (*l_image).x0, (*l_image).x1, Some(h));
-                ((*l_tile).x0, (*l_tile).x1) = (a as i32, b as i32);
+                ((*l_tile).x0, (*l_tile).x1) = (i64::from(a), i64::from(b));
             }
             if (*l_tile).x0 < 0 || (*l_tile).x1 <= (*l_tile).x0 {
                 manager.emit(
@@ -1250,12 +1250,12 @@ impl opj_tcd {
                 return false;
             }
 
-            (*l_tile).y0 = l_ty0.max((*l_image).y0) as i32;
-            (*l_tile).y1 = l_ty0.saturating_add((*l_cp).tdy).min((*l_image).y1) as i32;
+            (*l_tile).y0 = i64::from(l_ty0.max((*l_image).y0));
+            (*l_tile).y1 = i64::from(l_ty0.saturating_add((*l_cp).tdy).min((*l_image).y1));
             if let Some((_, v)) = (*l_cp).p2.tsso {
                 // T.801 I-47 / I-49.
                 let (a, b) = crate::p2wave::tile_axis((*l_cp).ty0, (*l_cp).tdy, q, (*l_image).y0, (*l_image).y1, Some(v));
-                ((*l_tile).y0, (*l_tile).y1) = (a as i32, b as i32);
+                ((*l_tile).y0, (*l_tile).y1) = (i64::from(a), i64::from(b));
             }
             if (*l_tile).y0 < 0 || (*l_tile).y1 <= (*l_tile).y0 {
                 manager.emit(
@@ -1327,14 +1327,26 @@ impl opj_tcd {
                     }
                 }
                 (*l_image_comp).resno_decoded = 0;
-                (*l_tilec).x0 = ((i64::from((*l_tile).x0) + i64::from((*l_image_comp).dx) - 1)
-                    / i64::from((*l_image_comp).dx)) as i32;
-                (*l_tilec).y0 = ((i64::from((*l_tile).y0) + i64::from((*l_image_comp).dy) - 1)
-                    / i64::from((*l_image_comp).dy)) as i32;
-                (*l_tilec).x1 = ((i64::from((*l_tile).x1) + i64::from((*l_image_comp).dx) - 1)
-                    / i64::from((*l_image_comp).dx)) as i32;
-                (*l_tilec).y1 = ((i64::from((*l_tile).y1) + i64::from((*l_image_comp).dy) - 1)
-                    / i64::from((*l_image_comp).dy)) as i32;
+                (*l_tilec).x0 = ((*l_tile).x0 + i64::from((*l_image_comp).dx) - 1)
+                    / i64::from((*l_image_comp).dx);
+                (*l_tilec).y0 = ((*l_tile).y0 + i64::from((*l_image_comp).dy) - 1)
+                    / i64::from((*l_image_comp).dy);
+                (*l_tilec).x1 = ((*l_tile).x1 + i64::from((*l_image_comp).dx) - 1)
+                    / i64::from((*l_image_comp).dx);
+                (*l_tilec).y1 = ((*l_tile).y1 + i64::from((*l_image_comp).dy) - 1)
+                    / i64::from((*l_image_comp).dy);
+                // Tile-component extents beyond 2^31 - 1 samples (a tile
+                // wider than half the reference grid) do not fit the DWT's
+                // i32 lengths; absolute coordinates can reach 2^32 - 1.
+                if (*l_tilec).x1 - (*l_tilec).x0 > i64::from(i32::MAX)
+                    || (*l_tilec).y1 - (*l_tilec).y0 > i64::from(i32::MAX)
+                {
+                    manager.emit(
+                        event::EventKind::Error,
+                        "Tile-components wider or taller than 2^31 - 1 samples are not supported",
+                    );
+                    return false;
+                }
                 (*l_tilec).compno = compno;
                 (*l_tilec).numresolutions = (*l_tccp).numresolutions;
 
@@ -1410,50 +1422,45 @@ impl opj_tcd {
                     // Equation F-1 (B-14 for Part 1): per-axis resolution shifts.
                     let (l_xs, l_ys) = p2wave::res_shifts(&l_p2, l_level_no);
                     let (x_scale, y_scale) = (1i64 << l_xs, 1i64 << l_ys);
-                    (*l_res).x0 = ((i64::from((*l_tilec).x0) + x_scale - 1) >> l_xs) as i32;
-                    (*l_res).y0 = ((i64::from((*l_tilec).y0) + y_scale - 1) >> l_ys) as i32;
-                    (*l_res).x1 = ((i64::from((*l_tilec).x1) + x_scale - 1) >> l_xs) as i32;
-                    (*l_res).y1 = ((i64::from((*l_tilec).y1) + y_scale - 1) >> l_ys) as i32;
+                    (*l_res).x0 = ((*l_tilec).x0 + x_scale - 1) >> l_xs;
+                    (*l_res).y0 = ((*l_tilec).y0 + y_scale - 1) >> l_ys;
+                    (*l_res).x1 = ((*l_tilec).x1 + x_scale - 1) >> l_xs;
+                    (*l_res).y1 = ((*l_tilec).y1 + y_scale - 1) >> l_ys;
 
                     let l_pdx = (&(*l_tccp).prcw_storage)[resno as usize];
                     let l_pdy = (&(*l_tccp).prch_storage)[resno as usize];
                     let mut l_tl_prc_x_start = ((*l_res).x0 >> l_pdx) << l_pdx;
                     let mut l_tl_prc_y_start = ((*l_res).y0 >> l_pdy) << l_pdy;
+                    // Coordinates are below 2^32 (SIZ), so i64 holds every
+                    // intermediate value.
                     let precinct_scale_x = 1i64 << l_pdx;
-                    let tmp_x = (((i64::from((*l_res).x1) + precinct_scale_x - 1) >> l_pdx) as u32)
-                        << l_pdx;
-                    if tmp_x > i32::MAX as u32 {
-                        manager.emit(event::EventKind::Error, "Integer overflow");
-                        return false;
-                    }
-                    let l_br_prc_x_end = tmp_x as i32;
+                    let l_br_prc_x_end = (((*l_res).x1 + precinct_scale_x - 1) >> l_pdx) << l_pdx;
                     let precinct_scale_y = 1i64 << l_pdy;
-                    let tmp_y = (((i64::from((*l_res).y1) + precinct_scale_y - 1) >> l_pdy) as u32)
-                        << l_pdy;
-                    if tmp_y > i32::MAX as u32 {
+                    let l_br_prc_y_end = (((*l_res).y1 + precinct_scale_y - 1) >> l_pdy) << l_pdy;
+
+                    let (Ok(l_pw), Ok(l_ph)) = (
+                        u32::try_from(if (*l_res).x0 == (*l_res).x1 {
+                            0
+                        } else {
+                            (l_br_prc_x_end - l_tl_prc_x_start) >> l_pdx
+                        }),
+                        u32::try_from(if (*l_res).y0 == (*l_res).y1 {
+                            0
+                        } else {
+                            (l_br_prc_y_end - l_tl_prc_y_start) >> l_pdy
+                        }),
+                    ) else {
                         manager.emit(event::EventKind::Error, "Integer overflow");
                         return false;
-                    }
-                    let l_br_prc_y_end = tmp_y as i32;
-
-                    (*l_res).pw = if (*l_res).x0 == (*l_res).x1 {
-                        0
-                    } else {
-                        ((l_br_prc_x_end - l_tl_prc_x_start) >> l_pdx) as u32
                     };
-                    (*l_res).ph = if (*l_res).y0 == (*l_res).y1 {
-                        0
-                    } else {
-                        ((l_br_prc_y_end - l_tl_prc_y_start) >> l_pdy) as u32
-                    };
+                    (*l_res).pw = l_pw;
+                    (*l_res).ph = l_ph;
                     // T.801 I.2.1: precinct partition anchored at (zx, zy).
                     let (l_zx, l_zy) = p2wave::cbap((*l_tcp).csty);
                     if l_zx != 0 || l_zy != 0 {
-                        let (sx, nx) = p2wave::prc_grid(i64::from((*l_res).x0), i64::from((*l_res).x1), l_pdx, l_zx);
-                        let (sy, ny) = p2wave::prc_grid(i64::from((*l_res).y0), i64::from((*l_res).y1), l_pdy, l_zy);
-                        let (Ok(sx), Ok(sy), Ok(nx), Ok(ny)) =
-                            (i32::try_from(sx), i32::try_from(sy), u32::try_from(nx), u32::try_from(ny))
-                        else {
+                        let (sx, nx) = p2wave::prc_grid((*l_res).x0, (*l_res).x1, l_pdx, l_zx);
+                        let (sy, ny) = p2wave::prc_grid((*l_res).y0, (*l_res).y1, l_pdy, l_zy);
+                        let (Ok(nx), Ok(ny)) = (u32::try_from(nx), u32::try_from(ny)) else {
                             manager.emit(event::EventKind::Error, "Integer overflow");
                             return false;
                         };
@@ -1515,12 +1522,12 @@ impl opj_tcd {
                         // Table F.2: a direction that is not split keeps the
                         // precinct size of the resolution.
                         let (gx, ex) = if l_hsplit {
-                            (((i64::from(l_tl_prc_x_start) + 1) >> 1) as i32, l_pdx - 1)
+                            ((l_tl_prc_x_start + 1) >> 1, l_pdx - 1)
                         } else {
                             (l_tl_prc_x_start, l_pdx)
                         };
                         let (gy, ey) = if l_vsplit {
-                            (((i64::from(l_tl_prc_y_start) + 1) >> 1) as i32, l_pdy - 1)
+                            ((l_tl_prc_y_start + 1) >> 1, l_pdy - 1)
                         } else {
                             (l_tl_prc_y_start, l_pdy)
                         };
@@ -1572,9 +1579,7 @@ impl opj_tcd {
                                         );
                                         return false;
                                     }
-                                    let ceil_shift = |a: i32, d: u32| {
-                                        ((i64::from(a) + (1i64 << d) - 1) >> d) as i32
-                                    };
+                                    let ceil_shift = |a: i64, d: u32| (a + (1i64 << d) - 1) >> d;
                                     let (ex, ey) = (l_pdx - leaf.dh, l_pdy - leaf.dv);
                                     (
                                         ceil_shift(l_tl_prc_x_start, leaf.dh),
@@ -1617,12 +1622,12 @@ impl opj_tcd {
                                 None => bandno + 1,
                             };
                             let (sx, sy) = if resno == 0 { (false, false) } else { (l_hsplit, l_vsplit) };
-                            let axis = |start: i32, z: i64, split: bool, high: bool| -> (i32, i32) {
+                            let axis = |start: i64, z: i64, split: bool, high: bool| -> (i64, i32) {
                                 if !split {
                                     return (start, z as i32);
                                 }
                                 let a = if high { 0 } else { z as i32 };
-                                (((i64::from(start) - z) >> 1) as i32 + a, a)
+                                (((start - z) >> 1) + i64::from(a), a)
                             };
                             let (gx, ax) = axis(l_tl_prc_x_start, l_zx, sx, orient & 1 == 1);
                             let (gy, ay) = axis(l_tl_prc_y_start, l_zy, sy, orient & 2 == 2);
@@ -1651,22 +1656,22 @@ impl opj_tcd {
                             l_y0b = ((*l_band).bandno >> 1) as i32;
                             let band_shift = l_level_no + 1;
                             let band_scale = 1i64 << band_shift;
-                            (*l_band).x0 = (((*l_tilec).x0 as i64 - ((l_x0b as i64) << l_level_no)
+                            (*l_band).x0 = ((*l_tilec).x0 - ((l_x0b as i64) << l_level_no)
                                 + band_scale
                                 - 1)
-                                >> band_shift) as i32;
-                            (*l_band).y0 = (((*l_tilec).y0 as i64 - ((l_y0b as i64) << l_level_no)
+                                >> band_shift;
+                            (*l_band).y0 = ((*l_tilec).y0 - ((l_y0b as i64) << l_level_no)
                                 + band_scale
                                 - 1)
-                                >> band_shift) as i32;
-                            (*l_band).x1 = (((*l_tilec).x1 as i64 - ((l_x0b as i64) << l_level_no)
+                                >> band_shift;
+                            (*l_band).x1 = ((*l_tilec).x1 - ((l_x0b as i64) << l_level_no)
                                 + band_scale
                                 - 1)
-                                >> band_shift) as i32;
-                            (*l_band).y1 = (((*l_tilec).y1 as i64 - ((l_y0b as i64) << l_level_no)
+                                >> band_shift;
+                            (*l_band).y1 = ((*l_tilec).y1 - ((l_y0b as i64) << l_level_no)
                                 + band_scale
                                 - 1)
-                                >> band_shift) as i32;
+                                >> band_shift;
                         }
 
                         if is_encoder && opj_tcd_is_band_empty(&*l_band) {
@@ -1796,18 +1801,18 @@ impl opj_tcd {
                                 (*l_current_precinct).p2_quant = Some((step, numbps));
                             }
                             let cbgxstart =
-                                tlcbgxstart + (precno % (*l_res).pw) as i32 * (1 << cbgwidthexpn);
+                                tlcbgxstart + i64::from(precno % (*l_res).pw) * (1i64 << cbgwidthexpn);
                             let cbgystart =
-                                tlcbgystart + (precno / (*l_res).pw) as i32 * (1 << cbgheightexpn);
-                            let cbgxend = cbgxstart + (1 << cbgwidthexpn);
-                            let cbgyend = cbgystart + (1 << cbgheightexpn);
+                                tlcbgystart + i64::from(precno / (*l_res).pw) * (1i64 << cbgheightexpn);
+                            let cbgxend = cbgxstart + (1i64 << cbgwidthexpn);
+                            let cbgyend = cbgystart + (1i64 << cbgheightexpn);
 
                             (*l_current_precinct).x0 = cbgxstart.max((*l_band).x0);
                             (*l_current_precinct).y0 = cbgystart.max((*l_band).y0);
                             (*l_current_precinct).x1 = cbgxend.min((*l_band).x1);
                             (*l_current_precinct).y1 = cbgyend.min((*l_band).y1);
 
-                            let (ax, ay) = l_cb_anchor;
+                            let (ax, ay) = (i64::from(l_cb_anchor.0), i64::from(l_cb_anchor.1));
                             let tlcblkxstart =
                                 (((*l_current_precinct).x0 - ax) >> cblkwidthexpn << cblkwidthexpn) + ax;
                             let tlcblkystart =
@@ -1815,12 +1820,12 @@ impl opj_tcd {
                             let cblk_width_scale = 1i64 << cblkwidthexpn;
                             let cblk_height_scale = 1i64 << cblkheightexpn;
                             let brcblkxend =
-                                ((((i64::from((*l_current_precinct).x1 - ax) + cblk_width_scale - 1)
-                                    >> cblkwidthexpn) as i32)
+                                ((((*l_current_precinct).x1 - ax + cblk_width_scale - 1)
+                                    >> cblkwidthexpn)
                                     << cblkwidthexpn) + ax;
                             let brcblkyend =
-                                ((((i64::from((*l_current_precinct).y1 - ay) + cblk_height_scale - 1)
-                                    >> cblkheightexpn) as i32)
+                                ((((*l_current_precinct).y1 - ay + cblk_height_scale - 1)
+                                    >> cblkheightexpn)
                                     << cblkheightexpn) + ay;
 
                             (*l_current_precinct).cw =
@@ -1942,13 +1947,13 @@ impl opj_tcd {
                             let mut cblkno = 0;
                             while cblkno < l_nb_code_blocks {
                                 let cblkxstart = tlcblkxstart
-                                    + (cblkno % (*l_current_precinct).cw) as i32
-                                        * (1 << cblkwidthexpn);
+                                    + i64::from(cblkno % (*l_current_precinct).cw)
+                                        * (1i64 << cblkwidthexpn);
                                 let cblkystart = tlcblkystart
-                                    + (cblkno / (*l_current_precinct).cw) as i32
-                                        * (1 << cblkheightexpn);
-                                let cblkxend = cblkxstart + (1 << cblkwidthexpn);
-                                let cblkyend = cblkystart + (1 << cblkheightexpn);
+                                    + i64::from(cblkno / (*l_current_precinct).cw)
+                                        * (1i64 << cblkheightexpn);
+                                let cblkxend = cblkxstart + (1i64 << cblkwidthexpn);
+                                let cblkyend = cblkystart + (1i64 << cblkheightexpn);
 
                                 if is_encoder {
                                     let l_code_block = match (*l_current_precinct).cblks {
@@ -3987,10 +3992,10 @@ mod hardening_tests {
         t.resolutions_storage = res
             .iter()
             .map(|&(x0, y0, x1, y1)| opj_tcd_resolution {
-                x0,
-                y0,
-                x1,
-                y1,
+                x0: i64::from(x0),
+                y0: i64::from(y0),
+                x1: i64::from(x1),
+                y1: i64::from(y1),
                 win_x0: 1,
                 win_y0: 1,
                 win_x1: 3,

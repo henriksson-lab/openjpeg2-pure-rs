@@ -50,7 +50,7 @@ fn facade_lossless_roundtrip_gray() {
     assert_eq!(decoded.components.len(), 1);
     let got = &decoded.components[0].data;
     assert_eq!(got.len(), orig.len());
-    let diff = orig.iter().zip(got).filter(|(a, b)| i64::from(*a) != *b).count();
+    let diff = orig.iter().zip(got).filter(|(a, b)| (*a) != *b).count();
     assert_eq!(diff, 0, "{diff} lossless mismatches through the facade");
 }
 
@@ -612,23 +612,17 @@ fn encode_with_large_image_offset() {
         assert_eq!((decoded.x0, decoded.y0), (image.x0, image.y0));
         assert_eq!(decoded.components[0].data, image.components[0].data);
     }
-    // Beyond i32 coordinates the tile coder cannot work at all.
-    let mut image = make_image(16, 8, 1, 8);
-    image.x0 = i32::MAX as u32 - 4;
-    assert!(matches!(
-        Encoder::new().encode(&image),
-        Err(Error::InvalidImage(_))
-    ));
-    // The last encodable end coordinate is 2^31 - 2^15 (the 2^15 precinct
-    // grid must fit i32); one past it is an image error, not a failed encode.
-    let lim = (1u32 << 31) - (1 << 15);
-    let image = make_image(16, 8, 1, 8).with_origin(lim - 16, lim - 8);
-    let bytes = Encoder::new().encode(&image).unwrap();
-    assert_eq!(
-        Decoder::new().decode(&bytes).unwrap().components,
-        image.components
-    );
-    let image = make_image(16, 8, 1, 8).with_origin(lim - 15, 0);
+    // Coordinates up to 2^32 - 1 (T.800 Table A.9) encode; one past the
+    // end of the grid is an image error.
+    for (x0, y0) in [(i32::MAX as u32 - 4, 0), (u32::MAX - 16, u32::MAX - 8)] {
+        let image = make_image(16, 8, 1, 8).with_origin(x0, y0);
+        let bytes = Encoder::new().encode(&image).unwrap();
+        assert_eq!(
+            Decoder::new().decode(&bytes).unwrap().components,
+            image.components
+        );
+    }
+    let image = make_image(16, 8, 1, 8).with_origin(u32::MAX - 15, 0);
     let r = Encoder::new().encode(&image);
     assert!(matches!(r, Err(Error::InvalidImage(_))), "{r:?}");
 }
