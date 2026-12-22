@@ -97,6 +97,7 @@ pub struct Part2 {
     pub(crate) nlt: Option<Nonlinearity>,
     pub(crate) mct: Option<ComponentTransform>,
     pub(crate) quant: Option<Quantization>,
+    pub(crate) tsso: Option<(bool, bool)>,
     /// Reconstructed component depths (CBD), set by [`forward_image`].
     pub(crate) recon: Vec<(u32, bool)>,
 }
@@ -188,6 +189,19 @@ impl Part2 {
     /// whole-sample symmetric kernel.
     pub fn single_sample_overlap(mut self, xc: u8, yc: u8) -> Self {
         self.sso = Some((xc, yc));
+        self
+    }
+
+    /// Overlapping tiles (TSSO, Annex I.4): every tile is one sample wider
+    /// and higher, overlapping its right (`h_overlap`, Hovlp = 1) or left
+    /// neighbour, and its bottom (`v_overlap`) or top one; a shared sample
+    /// is taken from the tile Hovlp / Vovlp selects (I.4.3). Needs
+    /// [`crate::Encoder::tile_size`] with sizes that are multiples of
+    /// `2^NL` times the sub-sampling (I-50) and an image origin with
+    /// `x0 mod (2^NL Rx) = 1 - Hovlp` (I-51, the tile origin is the image
+    /// origin), so `h_overlap = false` needs `x0 > 0`.
+    pub fn tile_overlap(mut self, h_overlap: bool, v_overlap: bool) -> Self {
+        self.tsso = Some((h_overlap, v_overlap));
         self
     }
 
@@ -503,7 +517,7 @@ impl EncState {
                 r |= 0x0080;
             }
         }
-        if self.opts.sso.is_some() {
+        if self.opts.sso.is_some() || self.opts.tsso.is_some() {
             r |= 0x0010;
         }
         if !self.opts.rois.is_empty() {
@@ -694,6 +708,41 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
             }
         }
     }
+    if let Some((h, v)) = opts.tsso {
+        // I-50 / I-51 with Rx, Ry the lcm of the sub-sampling factors.
+        let lcm = |a: u64, b: u64| {
+            let (mut x, mut y) = (a, b);
+            while y != 0 {
+                (x, y) = (y, x % y);
+            }
+            a / x.max(1) * b
+        };
+        let comps = &image.comps_storage[..numcomps.min(image.comps_storage.len())];
+        let rx = comps.iter().fold(1u64, |a, c| lcm(a, u64::from(c.dx.max(1))));
+        let ry = comps.iter().fold(1u64, |a, c| lcm(a, u64::from(c.dy.max(1))));
+        let nl = cp
+            .tcps_storage
+            .iter()
+            .flat_map(|t| t.tccps_storage.iter().take(numcomps))
+            .map(|t| t.numresolutions.saturating_sub(1))
+            .max()
+            .unwrap_or(0);
+        let (mx, my) = (rx << nl, ry << nl);
+        let ok = u64::from(cp.tdx) % mx == 0
+            && u64::from(cp.tdy) % my == 0
+            && u64::from(cp.tx0) % mx == u64::from(!h)
+            && u64::from(cp.ty0) % my == u64::from(!v);
+        if !ok {
+            return Err(format!(
+                "tile_overlap: tile sizes must be multiples of {mx} x {my} and the origin {} mod {mx} = {}, {} mod {my} = {} (T.801 I-50 / I-51)",
+                cp.tx0,
+                u8::from(!h),
+                cp.ty0,
+                u8::from(!v)
+            ));
+        }
+        cp.p2.tsso = Some((u8::from(h), u8::from(v)));
+    }
     cp.rsiz = st.rsiz();
     cp.p2enc = Some(Box::new(st));
     Ok(())
@@ -852,7 +901,9 @@ fn num_bands(tccp: &opj_tccp) -> usize {
 }
 
 /// SPcod / SPcoc (Table A.7) of a tile-component, levels byte given.
-fn spcod(tccp: &opj_tccp, levels: u8, sso: bool) -> Vec<u8> {
+/// `sso`: write the SSO field (Rsiz SSO capability) with the TSSO bits
+/// given (Table A.11: bit 14 TSSO, 13 Vovlp, 12 Hovlp).
+fn spcod(tccp: &opj_tccp, levels: u8, sso: Option<u32>) -> Vec<u8> {
     let mut v = vec![
         levels,
         (tccp.cblkw - 2) as u8,
@@ -860,9 +911,9 @@ fn spcod(tccp: &opj_tccp, levels: u8, sso: bool) -> Vec<u8> {
         tccp.cblksty as u8,
         if tccp.p2.atk_index != 0 { tccp.p2.atk_index } else { tccp.qmfbid as u8 },
     ];
-    if sso {
+    if let Some(tsso) = sso {
         let s = tccp.p2.sso.unwrap_or_default();
-        let field = if tccp.p2.sso.is_some() { 0x8000u32 } else { 0 } | (u32::from(s.yc) << 4) | u32::from(s.xc);
+        let field = if tccp.p2.sso.is_some() { 0x8000u32 } else { 0 } | tsso | (u32::from(s.yc) << 4) | u32::from(s.xc);
         put16(&mut v, field);
     }
     if tccp.csty & 1 != 0 {
@@ -871,6 +922,11 @@ fn spcod(tccp: &opj_tccp, levels: u8, sso: bool) -> Vec<u8> {
         }
     }
     v
+}
+
+/// TSSO bits of the SSO field (Table A.11).
+fn tsso_bits(cp: &opj_cp) -> u32 {
+    cp.p2.tsso.map_or(0, |(h, v)| 0x4000 | (u32::from(v) << 13) | (u32::from(h) << 12))
 }
 
 /// The 16-bit deadzone adjustment (Table A.13: nz times 2^15).
@@ -916,7 +972,7 @@ fn comp_index(v: &mut Vec<u8>, compno: usize, numcomps: usize) {
 pub(crate) fn main_header(cp: &opj_cp, numcomps: usize) -> Result<Vec<u8>, String> {
     let st = cp.p2enc.as_deref().ok_or("no Part 2 state")?;
     let tcp: &opj_tcp = cp.tcps_storage.first().ok_or("no tile")?;
-    let sso = cp.rsiz & 0x0010 != 0;
+    let sso = (cp.rsiz & 0x0010 != 0).then_some(tsso_bits(cp));
     let mut out = Vec::new();
     if let Some(k) = &st.kernel {
         segment(&mut out, 0xFF79, &atk_body(k))?;
@@ -1281,7 +1337,7 @@ pub(crate) fn tile_header(cp: &opj_cp, tileno: usize, numcomps: usize) -> Result
         return Ok(out);
     }
     let tcp = cp.tcps_storage.get(tileno).ok_or("tile index")?;
-    let sso = cp.rsiz & 0x0010 != 0;
+    let sso = (cp.rsiz & 0x0010 != 0).then_some(tsso_bits(cp));
     for compno in 0..numcomps {
         let t = &tcp.tccps_storage[compno];
         let mut b = Vec::new();

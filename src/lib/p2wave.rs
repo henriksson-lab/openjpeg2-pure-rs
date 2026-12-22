@@ -355,6 +355,56 @@ pub struct Part2Cp {
     /// RGN markers with Srgn 1 / 2 of the main header (component, None:
     /// all components).
     pub rgn: Vec<(Option<u16>, RoiShape)>,
+    /// TSSO (T.801 I.4, Table A.11 bits 14 / 12 / 13) of the main header
+    /// COD: `(Hovlp, Vovlp)`.
+    pub tsso: Option<(u8, u8)>,
+}
+
+/// TSSO (T.801 I.4.3): the part of tile `tileno` whose samples it
+/// supplies to the image, on the grid of a component with sub-sampling
+/// `(dx, dy)` reduced by `(lx, ly)` levels: the Part 1 tile (a sample
+/// shared with the tile to the left / top comes from that tile when
+/// Hovlp / Vovlp = 0, and from this one, its right / bottom neighbour's
+/// left / top tile, when 1). Returns `(x0, y0, x1, y1)`.
+#[allow(clippy::too_many_arguments)]
+pub fn tsso_owned(
+    t: (u32, u32, u32, u32, u32),
+    img: (u32, u32, u32, u32),
+    tileno: u32,
+    dx: u32,
+    dy: u32,
+    lx: u32,
+    ly: u32,
+) -> (i64, i64, i64, i64) {
+    let (tx0, ty0, tdx, tdy, tw) = t;
+    let tw = tw.max(1);
+    let (x0, x1) = tile_axis(tx0, tdx, tileno % tw, img.0, img.2, None);
+    let (y0, y1) = tile_axis(ty0, tdy, tileno / tw, img.1, img.3, None);
+    let c = |v: u32, d: u32, l: u32| -> i64 {
+        let v = u64::from(v).div_ceil(u64::from(d.max(1)));
+        if l >= 63 {
+            i64::from(v > 0)
+        } else {
+            v.div_ceil(1u64 << l) as i64
+        }
+    };
+    (c(x0, dx, lx), c(y0, dy, ly), c(x1, dx, lx), c(y1, dy, ly))
+}
+
+/// One axis of a tile on the reference grid: `[t0, t1)` for tile index
+/// `p` with origin `to`, size `ts` and image extent `[i0, i1)`. With TSSO
+/// overlap `ovl` (Hovlp / Vovlp) the tile is one sample larger (T.801
+/// I-46 to I-49); otherwise T.800 B-7 to B-10. Saturating arithmetic.
+pub fn tile_axis(to: u32, ts: u32, p: u32, i0: u32, i1: u32, ovl: Option<u8>) -> (u32, u32) {
+    let s = to.saturating_add(p.saturating_mul(ts));
+    let e = s.saturating_add(ts);
+    match ovl {
+        None => (s.max(i0), e.min(i1)),
+        Some(o) => (
+            s.saturating_sub(1 - u32::from(o.min(1))).max(i0),
+            e.saturating_add(u32::from(o.min(1))).min(i1),
+        ),
+    }
 }
 
 /// Horizontal / vertical resolution shifts of resolution level `levelno`

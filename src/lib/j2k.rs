@@ -674,6 +674,12 @@ fn estimate_tile_decode_memory(
     let ty0 = (cp.ty0 as u64 + q * cp.tdy as u64).max(image.y0 as u64);
     let tx1 = (cp.tx0 as u64 + (p + 1) * cp.tdx as u64).min(image.x1 as u64);
     let ty1 = (cp.ty0 as u64 + (q + 1) * cp.tdy as u64).min(image.y1 as u64);
+    // T.801 TSSO tiles are one sample larger (I-46 to I-49).
+    let (tx1, ty1) = if cp.p2.tsso.is_some() {
+        ((tx1 + 1).min(image.x1 as u64), (ty1 + 1).min(image.y1 as u64))
+    } else {
+        (tx1, ty1)
+    };
     let ceil_shr = |v: u64, s: u32| if s >= 64 { (v > 0) as u64 } else { v.div_ceil(1u64 << s) };
     let floor_shr = |v: u64, s: u32| if s >= 64 { 0 } else { v >> s };
     let res_sz = size_of::<tcd::opj_tcd_resolution>() as u64;
@@ -8974,10 +8980,12 @@ pub fn opj_j2k_update_image_data_part2(
     p_output_image: &mut openjpeg::opj_image,
 ) -> bool {
     let numcomps = (p_output_image.numcomps as usize).min(p_output_image.comps_storage.len());
-    for (src, dest) in p_tcd
+    let owned = tsso_owned_fn(p_tcd);
+    for (n, (src, dest)) in p_tcd
         .part2_out
         .iter()
         .zip(p_output_image.comps_storage[..numcomps].iter_mut())
+        .enumerate()
     {
         dest.resno_decoded = src.resno_decoded;
         let Some(scale) = 1i64.checked_shl(dest.factor) else {
@@ -8986,10 +8994,15 @@ pub fn opj_j2k_update_image_data_part2(
         let dx0 = (i64::from(dest.x0) + scale - 1) / scale;
         let dy0 = (i64::from(dest.y0) + scale - 1) / scale;
         let (dw, dh) = (i64::from(dest.w), i64::from(dest.h));
-        let x0 = i64::from(src.x0).max(dx0);
-        let y0 = i64::from(src.y0).max(dy0);
-        let x1 = i64::from(src.x1).min(dx0 + dw);
-        let y1 = i64::from(src.y1).min(dy0 + dh);
+        let mut x0 = i64::from(src.x0).max(dx0);
+        let mut y0 = i64::from(src.y0).max(dy0);
+        let mut x1 = i64::from(src.x1).min(dx0 + dw);
+        let mut y1 = i64::from(src.y1).min(dy0 + dh);
+        if let Some(f) = &owned {
+            // T.801 I.4.3: only the samples this tile supplies.
+            let (ox0, oy0, ox1, oy1) = f(n, dest.dx, dest.dy, dest.factor, dest.factor);
+            (x0, y0, x1, y1) = (x0.max(ox0), y0.max(oy0), x1.min(ox1), y1.min(oy1));
+        }
         if x0 >= x1 || y0 >= y1 {
             continue;
         }
@@ -9015,12 +9028,28 @@ pub fn opj_j2k_update_image_data_part2(
     true
 }
 
+/// TSSO (T.801 I.4.3): a function giving, for component `n` with
+/// sub-sampling `(dx, dy)` reduced by `(lx, ly)` levels, the rectangle of
+/// samples the current tile supplies to the image (None without TSSO).
+#[allow(clippy::type_complexity)]
+fn tsso_owned_fn(p_tcd: &tcd::opj_tcd) -> Option<Box<dyn Fn(usize, u32, u32, u32, u32) -> (i64, i64, i64, i64)>> {
+    // SAFETY: cp / image are the codec's live coding parameters and
+    // private image while the tcd decodes a tile.
+    let (cp, img) = unsafe { (p_tcd.cp.as_ref()?, p_tcd.image.as_ref()?) };
+    cp.p2.tsso?;
+    let t = (cp.tx0, cp.ty0, cp.tdx, cp.tdy, cp.tw);
+    let im = (img.x0, img.y0, img.x1, img.y1);
+    let tileno = p_tcd.tcd_tileno;
+    Some(Box::new(move |_n, dx, dy, lx, ly| p2wave::tsso_owned(t, im, tileno, dx, dy, lx, ly)))
+}
+
 /// Original C function: `opj_j2k_update_image_data` (openjpeg/src/lib/openjp2/j2k.c:10213).
 pub fn opj_j2k_update_image_data(
     p_tcd: &mut tcd::opj_tcd,
     p_output_image: &mut openjpeg::opj_image,
 ) -> bool {
     let whole_tile_decoding = p_tcd.whole_tile_decoding;
+    let tsso_owned = tsso_owned_fn(p_tcd);
     // SAFETY: `p_tcd.image` points at the codec's private image, which outlives
     // the tcd and is distinct from `p_output_image` (the codec output image).
     let Some(l_image_src) = (unsafe { p_tcd.image.as_ref() }) else {
@@ -9095,6 +9124,27 @@ pub fn opj_j2k_update_image_data(
 
         if src_is_null {
             continue;
+        }
+        // T.801 I.4.3 (TSSO): copy only the samples this tile supplies,
+        // skipping `tsso_skip` source samples.
+        let (mut res_x0, mut res_y0, mut res_x1, mut res_y1) = (res_x0, res_y0, res_x1, res_y1);
+        let mut tsso_skip = 0usize;
+        if let Some(f) = &tsso_owned {
+            let lev = l_tilec.numresolutions.saturating_sub(1 + l_img_comp_src.resno_decoded);
+            // SAFETY: `p_tcd.tcp` is the decoded tile's live coding parameters.
+            let (lx, ly) = unsafe { p_tcd_tcp.as_ref() }
+                .and_then(|tcp| tcp.tccps_storage.get(compno))
+                .map_or((lev, lev), |tccp| p2wave::res_shifts(&tccp.p2, lev));
+            let (ox0, oy0, ox1, oy1) = f(compno, l_img_comp_src.dx, l_img_comp_src.dy, lx, ly);
+            let nx0 = i64::from(res_x0).max(ox0);
+            let ny0 = i64::from(res_y0).max(oy0);
+            let nx1 = i64::from(res_x1).min(ox1).max(nx0);
+            let ny1 = i64::from(res_y1).min(oy1).max(ny0);
+            if nx0 >= nx1 || ny0 >= ny1 {
+                continue;
+            }
+            tsso_skip = (nx0 - i64::from(res_x0)) as usize + (ny0 - i64::from(res_y0)) as usize * src_data_stride as usize;
+            (res_x0, res_y0, res_x1, res_y1) = (nx0 as i32, ny0 as i32, nx1 as i32, ny1 as i32);
         }
 
         let l_width_src = res_x1.wrapping_sub(res_x0) as u32;
@@ -9193,8 +9243,9 @@ pub fn opj_j2k_update_image_data(
         }
 
         let dest_w = l_img_comp_dest.w as usize;
-        let l_start_offset_src =
-            l_offset_x0_src as usize + (l_offset_y0_src as usize) * (src_data_stride as usize);
+        let l_start_offset_src = tsso_skip
+            + l_offset_x0_src as usize
+            + (l_offset_y0_src as usize) * (src_data_stride as usize);
         let l_start_offset_dest = l_start_x_dest as usize + (l_start_y_dest as usize) * dest_w;
 
         if l_img_comp_dest.data_storage.is_empty()
@@ -10388,13 +10439,30 @@ impl opj_j2k {
             let sso = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
             offset += 2;
             *p_header_size -= 2;
-            // Table A.11: bit 15 SSO, bit 14 TSSO (Annex I.3 / I.4), bit 11
-            // TBDWT, bits 0-3 / 4-7 the cell exponents of XC / YC.
+            // Table A.11: bit 15 SSO, bit 14 TSSO (Annex I.3 / I.4), bits
+            // 13 / 12 Vovlp / Hovlp, bit 11 TBDWT, bits 0-3 / 4-7 the cell
+            // exponents of XC / YC.
             l_tccp.p2.sso = None;
             if sso & 0x0800 != 0 {
+                // Only the signalling exists in T.801 (08/2002): Table A.11
+                // and O.2 name TBDWT but no clause defines the transform.
                 p_manager.emit(
                     event::EventKind::Error,
-                    "Tile-based DWT (TBDWT, T.801 I.4) is not supported",
+                    "Tile-based DWT (TBDWT): T.801 (08/2002) defines no procedure for it",
+                );
+                return 0;
+            }
+            // TSSO is the same in every COD / COC (Table A.11, I.4.2): taken
+            // from the main header COD, checked against the others.
+            let tsso = (sso & 0x4000 != 0).then_some((((sso >> 12) & 1) as u8, ((sso >> 13) & 1) as u8));
+            let main_cod = !p_j2k.m_specific_param.m_decoder.m_p2_in_coc
+                && p_j2k.m_specific_param.m_decoder.m_state != J2K_STATE_TPH;
+            if main_cod {
+                p_j2k.m_cp.p2.tsso = tsso;
+            } else if tsso != p_j2k.m_cp.p2.tsso {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "TSSO / Hovlp / Vovlp differ between COD and COC marker segments (T.801 Table A.11)",
                 );
                 return 0;
             }
@@ -10403,13 +10471,6 @@ impl opj_j2k {
                     xc: (sso & 0xf) as u8,
                     yc: ((sso >> 4) & 0xf) as u8,
                 });
-            }
-            if sso & 0x4000 != 0 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "Tile single sample overlap (TSSO, T.801 I.4) is not supported",
-                );
-                return 0;
             }
         }
 

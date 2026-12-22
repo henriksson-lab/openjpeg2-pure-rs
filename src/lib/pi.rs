@@ -628,11 +628,16 @@ pub fn opj_get_all_encoding_parameters(
     let q = tileno / tw;
     // C relies on unsigned wrap-around here ("can't be greater than x1").
     let l_tx0 = p_cp.tx0.wrapping_add(p.wrapping_mul(p_cp.tdx));
-    let tx0 = l_tx0.max(p_image.x0);
-    let tx1 = l_tx0.saturating_add(p_cp.tdx).min(p_image.x1);
+    let mut tx0 = l_tx0.max(p_image.x0);
+    let mut tx1 = l_tx0.saturating_add(p_cp.tdx).min(p_image.x1);
     let l_ty0 = p_cp.ty0.wrapping_add(q.wrapping_mul(p_cp.tdy));
-    let ty0 = l_ty0.max(p_image.y0);
-    let ty1 = l_ty0.saturating_add(p_cp.tdy).min(p_image.y1);
+    let mut ty0 = l_ty0.max(p_image.y0);
+    let mut ty1 = l_ty0.saturating_add(p_cp.tdy).min(p_image.y1);
+    if let Some((h, v)) = p_cp.p2.tsso {
+        // T.801 I-46 to I-49: overlapping tiles.
+        (tx0, tx1) = crate::p2wave::tile_axis(p_cp.tx0, p_cp.tdx, p, p_image.x0, p_image.x1, Some(h));
+        (ty0, ty1) = crate::p2wave::tile_axis(p_cp.ty0, p_cp.tdy, q, p_image.y0, p_image.y1, Some(v));
+    }
     let mut max_prec = 0;
     let mut max_res = 0;
     let mut dx_min = 0x7fffffff;

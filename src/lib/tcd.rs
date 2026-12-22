@@ -1230,6 +1230,11 @@ impl opj_tcd {
             };
             (*l_tile).x0 = l_tx0.max((*l_image).x0) as i32;
             (*l_tile).x1 = l_tx0.saturating_add((*l_cp).tdx).min((*l_image).x1) as i32;
+            if let Some((h, _)) = (*l_cp).p2.tsso {
+                // T.801 I-46 / I-48: overlapping tiles.
+                let (a, b) = crate::p2wave::tile_axis((*l_cp).tx0, (*l_cp).tdx, p, (*l_image).x0, (*l_image).x1, Some(h));
+                ((*l_tile).x0, (*l_tile).x1) = (a as i32, b as i32);
+            }
             if (*l_tile).x0 < 0 || (*l_tile).x1 <= (*l_tile).x0 {
                 manager.emit(
                     event::EventKind::Error,
@@ -1240,6 +1245,11 @@ impl opj_tcd {
 
             (*l_tile).y0 = l_ty0.max((*l_image).y0) as i32;
             (*l_tile).y1 = l_ty0.saturating_add((*l_cp).tdy).min((*l_image).y1) as i32;
+            if let Some((_, v)) = (*l_cp).p2.tsso {
+                // T.801 I-47 / I-49.
+                let (a, b) = crate::p2wave::tile_axis((*l_cp).ty0, (*l_cp).tdy, q, (*l_image).y0, (*l_image).y1, Some(v));
+                ((*l_tile).y0, (*l_tile).y1) = (a as i32, b as i32);
+            }
             if (*l_tile).y0 < 0 || (*l_tile).y1 <= (*l_tile).y0 {
                 manager.emit(
                     event::EventKind::Error,
