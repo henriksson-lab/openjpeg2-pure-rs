@@ -912,6 +912,8 @@ pub struct opj_j2k_dec {
 
 const COMP_MARKER_COC: u8 = 1;
 const COMP_MARKER_QCC: u8 = 2;
+/// A QCD was read in the header (set for every component).
+const COMP_MARKER_QCD: u8 = 4;
 
 impl opj_j2k {
     /// Key of the header (main or current tile) a marker read now belongs to.
@@ -2649,6 +2651,10 @@ pub fn opj_j2k_read_qcd(
     if ok == 0 {
         p_manager.emit(event::EventKind::Error, "Error reading QCD marker");
         return 0;
+    }
+    let numcomps = p_j2k.m_private_image_storage.as_deref().map_or(0, |i| i.numcomps);
+    for compno in 0..numcomps {
+        p_j2k.mark_comp_marker(compno, COMP_MARKER_QCD);
     }
 
     if p_header_size != 0 {
@@ -5075,26 +5081,57 @@ pub fn opj_j2k_read_nlt(
 }
 
 /// QPD / QPC marker segments (T.801 A.3.11, A.3.12): precinct-dependent
-/// quantization is not supported. With the capability signalled in Rsiz the
-/// codestream cannot be decoded without it (Table A.2 note a).
+/// quantization, stored for the header they appear in. Without the
+/// capability signalled in Rsiz they are ignored.
 pub fn opj_j2k_read_qpx(
     p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
+    is_qpc: bool,
 ) -> i32 {
-    let _ = p_header_data;
-    if p_j2k.m_cp.rsiz & part2::RSIZ_PART2 != 0 && p_j2k.m_cp.rsiz & part2::RSIZ_PPQ != 0 {
+    if p_j2k.m_cp.rsiz & part2::RSIZ_PART2 == 0 || p_j2k.m_cp.rsiz & part2::RSIZ_PPQ == 0 {
         p_manager.emit(
-            event::EventKind::Error,
-            "Precinct-dependent quantization (QPD/QPC, ISO/IEC 15444-2 A.3.11) is not supported",
+            event::EventKind::Warning,
+            "QPD/QPC marker segment without the precinct-dependent quantization capability: ignored",
         );
-        return 0;
+        return 1;
     }
-    p_manager.emit(
-        event::EventKind::Warning,
-        "QPD/QPC marker segment without the precinct-dependent quantization capability: ignored",
-    );
+    let numcomps = p_j2k.m_private_image_storage.as_deref().map_or(0, |i| i.numcomps);
+    let qp = match p2wave::parse_qp(p_header_data, is_qpc.then_some(numcomps)) {
+        Ok(q) => q,
+        Err(e) => {
+            p_manager.emit(event::EventKind::Error, &e);
+            return 0;
+        }
+    };
+    let list = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+        match p_j2k.m_cp.tcps_storage.get_mut(p_j2k.m_current_tile_number as usize) {
+            Some(tcp) => &mut tcp.p2.qp,
+            None => return 0,
+        }
+    } else {
+        &mut p_j2k.m_cp.p2.qp
+    };
+    // A later marker segment for the same scope replaces an earlier one.
+    list.retain(|q| (q.comp, q.lev, q.prec) != (qp.comp, qp.lev, qp.prec));
+    list.push(qp);
     1
+}
+
+pub fn opj_j2k_read_qpd(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    opj_j2k_read_qpx(p_j2k, p_header_data, p_manager, false)
+}
+
+pub fn opj_j2k_read_qpc(
+    p_j2k: &mut opj_j2k,
+    p_header_data: &mut [u8],
+    p_manager: &mut dyn event::EventReporter,
+) -> i32 {
+    opj_j2k_read_qpx(p_j2k, p_header_data, p_manager, true)
 }
 
 /// Shared body of the Part 2 marker segment readers: select the main header
@@ -7960,7 +7997,8 @@ fn opj_j2k_get_marker_handler(p_id: u32) -> MarkerHandler {
         J2K_MS_DCO => (MH_TPH, Some(opj_j2k_read_dco)),
         J2K_MS_VMS => (MH_TPH, Some(opj_j2k_read_vms)),
         J2K_MS_NLT => (MH_TPH, Some(opj_j2k_read_nlt)),
-        J2K_MS_QPD | J2K_MS_QPC => (MH_TPH, Some(opj_j2k_read_qpx)),
+        J2K_MS_QPD => (MH_TPH, Some(opj_j2k_read_qpd)),
+        J2K_MS_QPC => (MH_TPH, Some(opj_j2k_read_qpc)),
         // Unknown marker: the `J2K_MS_UNK` fallback entry.
         _ => {
             return MarkerHandler {
@@ -8520,6 +8558,35 @@ impl opj_j2k {
         p_j2k.m_cp.tcps_storage[p_j2k.m_current_tile_number as usize].p2.ads = tile_ads;
         if !resolved {
             return Err(());
+        }
+        // T.801 A.3.11 / A.3.12 precedence: tile QPC > tile QPD > tile QCC /
+        // QCD > main QPC > main QPD > main QCC / QCD.
+        {
+            let tile = p_j2k.m_current_tile_number as usize;
+            let tile_q: Vec<bool> = p_j2k
+                .m_specific_param
+                .m_decoder
+                .m_comp_markers_seen
+                .get(&(tile as u32))
+                .map_or_else(Vec::new, |f| f.iter().map(|&f| f & (COMP_MARKER_QCC | COMP_MARKER_QCD) != 0).collect());
+            let numcomps = p_j2k.m_private_image_storage.as_deref().map_or(0, |i| i.numcomps as usize);
+            let main_qp = &p_j2k.m_cp.p2.qp;
+            let tcp = &mut p_j2k.m_cp.tcps_storage[tile];
+            let mut eff = Vec::new();
+            if !main_qp.is_empty() || !tcp.p2.qp.is_empty() {
+                for compno in 0..numcomps {
+                    let c = Some(compno as u16);
+                    let mut list: Vec<p2wave::Qp> = Vec::new();
+                    list.extend(tcp.p2.qp.iter().filter(|q| q.comp == c).cloned());
+                    list.extend(tcp.p2.qp.iter().filter(|q| q.comp.is_none()).cloned());
+                    if !tile_q.get(compno).copied().unwrap_or(false) {
+                        list.extend(main_qp.iter().filter(|q| q.comp == c).cloned());
+                        list.extend(main_qp.iter().filter(|q| q.comp.is_none()).cloned());
+                    }
+                    eff.push(list);
+                }
+            }
+            tcp.p2.qp_eff = eff;
         }
 
         let current_tile_number = p_j2k.m_current_tile_number;

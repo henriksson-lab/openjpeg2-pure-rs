@@ -2286,6 +2286,9 @@ pub struct T1CblkDecodeProcessingJob {
     /// Part 2 extended dequantization of this band (T.801 Annexes C, D):
     /// deadzone adjustment nz and TCQ flag. None for Part 1 dequantization.
     pub p2q: Option<(f32, bool)>,
+    /// Quantization step size of the code-block: the band's, or its
+    /// precinct's with T.801 QPD / QPC.
+    pub stepsize: f32,
 }
 
 /// Original C function: `opj_t1_clbl_decode_processor` (openjpeg/src/lib/openjp2/t1.c:1610).
@@ -2471,7 +2474,7 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
                     && (*cblk).numbps > 0
                     && passes >= 3 * (*cblk).numbps - 2;
                 let data = core::slice::from_raw_parts_mut(datap, (cblk_w * cblk_h) as usize);
-                crate::part2::dequant_cblk(data, cblk_w as usize, nz, tcq, full, (*band).stepsize);
+                crate::part2::dequant_cblk(data, cblk_w as usize, nz, tcq, full, job.stepsize);
                 true
             }
             _ => false,
@@ -2486,7 +2489,7 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
                     i += 1;
                 }
             } else if !p2_dequantized {
-                let stepsize = 0.5f32 * (*band).stepsize;
+                let stepsize = 0.5f32 * job.stepsize;
                 // Contiguous `decoded_data` block: dequantize in place, storing
                 // each `(sample as f32) * stepsize` as its f32 bit pattern back
                 // into the i32 buffer. Matches the C SSE2 path in
@@ -2516,7 +2519,7 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
                 j += 1;
             }
         } else {
-            let stepsize = 0.5f32 * (*band).stepsize;
+            let stepsize = 0.5f32 * job.stepsize;
             let mut tiledp = (*tilec).data.add(
                 (y as usize)
                     .wrapping_mul(tile_w as usize)
@@ -2693,6 +2696,7 @@ pub fn opj_t1_decode_cblks(
                             roishift,
                             qmfbid,
                             p2q: band_p2q,
+                            stepsize: (*precinct).p2_quant.map_or((*band).stepsize, |q| q.0),
                             mustuse_cblkdatabuffer: thread::opj_thread_pool_get_thread_count(
                                 tp.map(|tp| tp.as_ref()),
                             ) > 1,

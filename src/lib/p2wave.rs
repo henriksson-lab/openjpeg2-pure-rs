@@ -142,7 +142,80 @@ pub struct Part2Tcp {
     pub cod_nl_from_dfs: u8,
     /// ADS markers of the tile's first tile-part header.
     pub ads: Vec<Ads>,
+    /// QPD / QPC markers of the tile's headers.
+    pub qp: Vec<Qp>,
+    /// Per component, the QPD / QPC entries that apply to the tile in
+    /// precedence order (A.3.11 / A.3.12), set at the end of its header.
+    pub qp_eff: Vec<Vec<Qp>>,
 }
+
+/// One QPD (`comp` None) or QPC marker segment (T.801 A.3.11 / A.3.12):
+/// the quantization of the sub-bands of resolution level `lev` within
+/// precinct `prec`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Qp {
+    pub comp: Option<u16>,
+    pub lev: u8,
+    pub prec: u16,
+    /// Table A.12 style (0 none, 1 scalar derived, 2 scalar expounded).
+    pub qntsty: u8,
+    pub numgbits: u8,
+    /// (exponent, mantissa) per sub-band of the resolution level.
+    pub steps: Vec<(i32, i32)>,
+}
+
+/// Parses a QPD (`numcomps` None) or QPC marker segment body.
+pub fn parse_qp(d: &[u8], numcomps: Option<u32>) -> Result<Qp, String> {
+    fn take(r: &mut &[u8], n: usize) -> Result<u32, String> {
+        if r.len() < n {
+            return Err("QPD/QPC marker segment too short".into());
+        }
+        let (b, rest) = r.split_at(n);
+        *r = rest;
+        Ok(b.iter().fold(0u32, |a, &x| a << 8 | u32::from(x)))
+    }
+    let mut r = d;
+    let comp = match numcomps {
+        Some(nc) => {
+            let c = take(&mut r, if nc > 256 { 2 } else { 1 })?;
+            if c >= nc {
+                return Err("QPC marker segment for a component that does not exist".into());
+            }
+            Some(c as u16)
+        }
+        None => None,
+    };
+    let pl = take(&mut r, 1)?;
+    let lev = (pl & 0x7f) as u8;
+    if lev > 32 {
+        return Err("QPD/QPC resolution level out of range (Table A.47)".into());
+    }
+    let prec = take(&mut r, if pl & 0x80 != 0 { 2 } else { 1 })? as u16;
+    let s = take(&mut r, 1)?;
+    let qntsty = (s & 0x1f) as u8;
+    let numgbits = (s >> 5) as u8;
+    if qntsty > 2 {
+        return Err("QPD/QPC with an extended quantization style (deadzone, TCQ) is not supported".into());
+    }
+    let mut steps = Vec::new();
+    while !r.is_empty() {
+        if qntsty == 0 {
+            let v = take(&mut r, 1)?;
+            steps.push(((v >> 3) as i32, 0));
+        } else {
+            let v = take(&mut r, 2)?;
+            steps.push(((v >> 11) as i32, (v & 0x7ff) as i32));
+            if qntsty == 1 {
+                break;
+            }
+        }
+    }
+    if !r.is_empty() || steps.is_empty() {
+        return Err("Error reading QPD/QPC marker segment".into());
+    }
+    Ok(Qp { comp, lev, prec, qntsty, numgbits, steps })
+}
+
 
 /// Part 2 main-header state (stored in `opj_cp`).
 #[derive(Clone, Debug, Default)]
@@ -155,6 +228,8 @@ pub struct Part2Cp {
     pub atks: Vec<Arc<AtkKernel>>,
     /// ADS markers of the main header.
     pub ads: Vec<Ads>,
+    /// QPD / QPC markers of the main header.
+    pub qp: Vec<Qp>,
 }
 
 /// Horizontal / vertical resolution shifts of resolution level `levelno`

@@ -216,6 +216,9 @@ pub struct opj_tcd_precinct {
     pub block_size: u32,
     pub incltree: Option<Box<tgt::TgtTree>>,
     pub imsbtree: Option<Box<tgt::TgtTree>>,
+    /// T.801 QPD / QPC: step size and M_b of the band within this precinct
+    /// when they differ from the band's.
+    pub p2_quant: Option<(f32, i32)>,
 }
 
 /// Subband bounds, quantization step, and precinct table.
@@ -1718,9 +1721,56 @@ impl opj_tcd {
                                 .wrapping_mul(size_of::<opj_tcd_precinct>())
                                 as u32;
                         }
+                        // T.801 A.3.11 / A.3.12: the first QPD / QPC entry (in
+                        // precedence order) for this resolution and a precinct.
+                        let l_qp_list: &[p2wave::Qp] = if is_encoder {
+                            &[]
+                        } else {
+                            <[_]>::get(&(*l_tcp).p2.qp_eff, compno as usize).map_or(&[], |v| &v[..])
+                        };
                         let mut l_current_precinct = (*l_band).precincts_storage.as_mut_ptr();
                         let mut precno = 0;
                         while precno < l_nb_precincts {
+                            (*l_current_precinct).p2_quant = None;
+                            if let Some(q) = l_qp_list
+                                .iter()
+                                .find(|q| u32::from(q.lev) == resno && u32::from(q.prec) == precno)
+                            {
+                                let (mant, expn2) = if q.qntsty == 1 {
+                                    // Derived (E-5) from the signalled NLLL value.
+                                    let (e0, m0) = q.steps[0];
+                                    let (dh, dv) = match p2_leaf {
+                                        Some(leaf) => {
+                                            let (h, v) = l_p2.depths(l_level_no);
+                                            (h + leaf.dh, v + leaf.dv)
+                                        }
+                                        None if p2_active => l_p2.depths(l_level_no),
+                                        None => {
+                                            let n = if resno == 0 { l_level_no } else { l_level_no + 1 };
+                                            (n, n)
+                                        }
+                                    };
+                                    let nl = (*l_tccp).numresolutions as i32 - 1;
+                                    (m0, 2 * (e0 - nl) + (dh + dv) as i32)
+                                } else {
+                                    let Some(&(e, m)) = q.steps.get(bandno as usize) else {
+                                        manager.emit(
+                                            event::EventKind::Error,
+                                            "QPD/QPC marker segment with fewer step sizes than sub-bands",
+                                        );
+                                        return false;
+                                    };
+                                    (m, 2 * e)
+                                };
+                                let step = if expn2 % 2 == 0 {
+                                    ((1.0 + mant as f64 / 2048.0) * 2.0f64.powi(rb - expn2 / 2)) as f32
+                                } else {
+                                    crate::part2::half_exp_stepsize(mant, rb, expn2)
+                                };
+                                let numbps =
+                                    expn2.div_euclid(2) + expn2.rem_euclid(2) + i32::from(q.numgbits) - 1;
+                                (*l_current_precinct).p2_quant = Some((step, numbps));
+                            }
                             let cbgxstart =
                                 tlcbgxstart + (precno % (*l_res).pw) as i32 * (1 << cbgwidthexpn);
                             let cbgystart =

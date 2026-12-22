@@ -1181,11 +1181,15 @@ impl T2<'_> {
                 if tcd::opj_tcd_is_band_empty(l_band) {
                     continue;
                 }
-                let band_numbps = l_band.numbps;
+                let mut band_numbps = l_band.numbps;
                 let Some(l_prc) = l_band.precincts_storage.get_mut(precno) else {
                     emit(event::EventKind::Error, "Invalid precinct");
                     return Err(T2Error::PacketHeader);
                 };
+                // T.801 QPD / QPC: M_b of the band within this precinct.
+                if let Some((_, numbps)) = l_prc.p2_quant {
+                    band_numbps = numbps;
+                }
                 let tcd::opj_tcd_precinct {
                     cw,
                     ch,
