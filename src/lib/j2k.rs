@@ -89,6 +89,11 @@ const OPJ_J2K_MAXRLVLS: u32 = 33;
 const OPJ_J2K_MAXBANDS: u32 = 97;
 const OPJ_J2K_DEFAULT_HEADER_SIZE: usize = 1000;
 const J2K_MAX_POCS: u32 = 32;
+/// Decoder bound on a tile's progression order changes (main header or the
+/// tile's own tile-part headers): 65,535, about seven maximal POC segments.
+/// Each change costs one packet iterator, counted in the `max_memory`
+/// estimate.
+const OPJ_J2K_MAX_POCS_PER_TILE: u32 = 65_535;
 /// Upper bound on (number of tiles x number of components) accepted from a
 /// SIZ marker; see `opj_j2k_read_siz`.
 const OPJ_J2K_MAX_TILE_COMPONENTS: u64 = 1 << 22;
@@ -180,12 +185,16 @@ pub struct opj_stepsize {
     pub mant: i32,
 }
 
-/// The `J2K_MAX_POCS` progression-order records of a tile, allocated on
-/// first write. C embeds the 32-entry array (4.5 KB) in every tile's
-/// parameters; most tiles never use it, and a header may declare 65,535
-/// tiles. Reads of an unallocated table see default records.
+/// The progression-order records of a tile, allocated on first write. C
+/// embeds a fixed 32-entry array (4.5 KB) in every tile's parameters and
+/// rejects more than 31 changes; most tiles never use it, a header may declare
+/// 65,535 tiles, and ISO/IEC 15444-1 A.6.6 bounds the count only by the
+/// marker length (and allows a POC in every tile-part header). The table
+/// reports at least `J2K_MAX_POCS` entries (the encoder's limit); reads past
+/// the stored records see default records, and writes grow it (callers
+/// reserve with [`PocTable::try_reserve_total`] first).
 #[derive(Clone, Debug, Default)]
-pub struct PocTable(Option<Box<[openjpeg::opj_poc; J2K_MAX_POCS as usize]>>);
+pub struct PocTable(Vec<openjpeg::opj_poc>);
 
 static DEFAULT_POC: openjpeg::opj_poc = openjpeg::opj_poc {
     resno0: 0,
@@ -227,19 +236,24 @@ static DEFAULT_POC: openjpeg::opj_poc = openjpeg::opj_poc {
 };
 
 impl PocTable {
-    pub const fn len(&self) -> usize {
-        J2K_MAX_POCS as usize
+    pub fn len(&self) -> usize {
+        self.0.len().max(J2K_MAX_POCS as usize)
     }
     pub fn get(&self, i: usize) -> Option<&openjpeg::opj_poc> {
         (i < self.len()).then(|| &self[i])
+    }
+    /// Make room for `total` records without aborting on allocation
+    /// failure (the count comes from the codestream).
+    pub fn try_reserve_total(&mut self, total: usize) -> bool {
+        total <= self.0.len() || self.0.try_reserve_exact(total - self.0.len()).is_ok()
     }
 }
 
 impl core::ops::Index<usize> for PocTable {
     type Output = openjpeg::opj_poc;
     fn index(&self, i: usize) -> &openjpeg::opj_poc {
-        match &self.0 {
-            Some(t) => &t[i],
+        match self.0.get(i) {
+            Some(p) => p,
             None => {
                 assert!(i < self.len(), "POC index {i} out of range");
                 &DEFAULT_POC
@@ -250,9 +264,13 @@ impl core::ops::Index<usize> for PocTable {
 
 impl core::ops::IndexMut<usize> for PocTable {
     fn index_mut(&mut self, i: usize) -> &mut openjpeg::opj_poc {
-        &mut self
-            .0
-            .get_or_insert_with(|| Box::new([openjpeg::opj_poc::default(); J2K_MAX_POCS as usize]))[i]
+        if i >= self.0.len() {
+            // The first write creates the C table size at once, as the fixed
+            // array did; larger tables grow to exactly what is written.
+            let n = (i + 1).max(J2K_MAX_POCS as usize);
+            self.0.resize(n, openjpeg::opj_poc::default());
+        }
+        &mut self.0[i]
     }
 }
 
@@ -638,6 +656,19 @@ fn estimate_tile_decode_memory(
     // the tile decodes.
     let mut total: u64 = tcp.m_data_storage.capacity() as u64;
     let mut samples: u64 = 0;
+    // One packet iterator per progression (order change), each with its own
+    // per-component resolution table (`pi::opj_pi_create`).
+    let pi_per_poc = size_of::<pi::PiIterator<'static>>() as u64
+        + tcp
+            .tccps_storage
+            .iter()
+            .take(image.numcomps as usize)
+            .map(|t| {
+                size_of::<pi::PiComp>() as u64
+                    + u64::from(t.numresolutions.min(33)) * size_of::<pi::PiResolution>() as u64
+            })
+            .sum::<u64>();
+    total = total.saturating_add(pi_per_poc.saturating_mul(u64::from(tcp.numpocs) + 1));
     for (compno, (comp, tccp)) in image
         .comps_storage
         .iter()
@@ -2829,7 +2860,13 @@ pub fn opj_j2k_read_poc(
     };
     l_current_poc_nb = l_current_poc_nb.wrapping_add(l_old_poc_nb);
 
-    if l_current_poc_nb >= J2K_MAX_POCS {
+    // ISO/IEC 15444-1 A.6.6 limits the number of progression order changes
+    // only through Lpoc (up to 9,361 per marker), and the tile-part headers
+    // of a tile may each add more; C stops at 31. Bound the total so the
+    // packet iterators (one per change) stay reasonable; reserve fallibly.
+    if l_current_poc_nb > OPJ_J2K_MAX_POCS_PER_TILE
+        || !l_tcp.pocs.try_reserve_total(l_current_poc_nb as usize)
+    {
         p_manager.emit(event::EventKind::Error, "Too many POCs");
         return 0;
     }
@@ -9232,7 +9269,7 @@ pub fn opj_j2k_update_image_dimensions(
         let Some(l_img_comp) = p_image.comps_storage.get_mut(it_comp) else {
             return false;
         };
-        if l_img_comp.dx == 0 || l_img_comp.dy == 0 || l_img_comp.factor >= 32 {
+        if l_img_comp.dx == 0 || l_img_comp.dy == 0 || l_img_comp.factor >= OPJ_J2K_MAXRLVLS {
             p_manager.emit(
                 event::EventKind::Error,
                 "Invalid component sub-sampling or reduction factor",
@@ -11210,7 +11247,7 @@ impl opj_j2k {
             .zip(&private_image.comps_storage[..numcomps])
         {
             l_img_comp.factor = private_comp.factor;
-            if l_img_comp.dx == 0 || l_img_comp.dy == 0 || l_img_comp.factor >= 32 {
+            if l_img_comp.dx == 0 || l_img_comp.dy == 0 || l_img_comp.factor >= OPJ_J2K_MAXRLVLS {
                 p_manager.emit(event::EventKind::Error, "Invalid image component parameters");
                 return false;
             }
