@@ -228,3 +228,16 @@ fn atk_dfs_fixtures_reduce_geometry() {
         assert_eq!((img.components[1].width, img.components[1].height), dims[1]);
     }
 }
+
+/// Small enough for Miri (`cargo +nightly miri test --test part2_wavelet small`).
+#[test]
+fn small_part2_streams() {
+    for irreversible in [false, true] {
+        let orig = encode(&make_image(13, 11, 1), irreversible);
+        let a = decode(&orig, 0, Some((2, 3, 7, 5)));
+        for p2 in [to_atk(&orig), to_dfs(&orig, 0x40)] {
+            let b = decode(&p2, 0, Some((2, 3, 7, 5)));
+            assert!(peak(&a, &b) <= 1);
+        }
+    }
+}
