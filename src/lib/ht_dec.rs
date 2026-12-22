@@ -936,7 +936,8 @@ pub fn opj_t1_ht_decode_cblk(
     //     the main loop (`y - 8..y - 4` with `y <= height + 1`) lie wholly
     //     inside the block.
     //   - The sigma/mbr word walks read index `<= width / 8 + 1 <= 129`.
-    //   - Shifts: `p` (= numbps) is in `1..=31` (`zero_bplanes <= mb <= 30`),
+    //   - Shifts: `p` (= numbps minus the skipped HT sets, i.e.
+    //     `mb + 1 - zero_bplanes`) is in `1..=31` (`zero_bplanes <= mb <= 30`),
     //     and `p >= 2` whenever `num_passes > 1`, so `p - 1` / `p - 2` shifts
     //     are in range; `U_q <= zero_bplanes + 1 <= 31` bounds `m_n`.
     // * The C `assert(dp[..] != 0)` / `assert(dp[..] == 0)` sanity checks of
@@ -1061,7 +1062,61 @@ pub fn opj_t1_ht_decode_cblk(
             // Single chunk: read it in place (only read, never written).
             chunks[0].data
         };
-        let coded_data: *mut u8 = cblkdata;
+        // Select the HT set to decode (ITU-T T.814 | ISO/IEC 15444-15, Annex
+        // B and 7.1.1). t2 lays the segments out as: segment 0 = 3*P0
+        // placeholder passes + the first HT cleanup pass, then for each
+        // further HT set a refinement segment (odd index: SigProp, MagRef)
+        // and a cleanup segment (even index). Only one HT set is decoded; we
+        // take the last one with a non-empty cleanup segment, which carries
+        // the most precision (HT sets with a zero-length cleanup segment
+        // only skip bit-planes, B.3 NOTE 2; Z_blk = 1 lets an encoder send
+        // further cleanup passes without refinement bytes, B.3 NOTE 3).
+        // Z_blk is 1 + the refinement passes if the set's refinement segment
+        // is non-empty, else 1, and S_blk = P + P0 + S_skip, where S_skip is
+        // the number of HT sets before the selected one (B.3): each skipped
+        // placeholder or HT set lowers the cleanup bit-plane by one.
+        // (OpenJPH applies the same P0 adjustment; Grok decodes the first
+        // non-empty HT set instead of the last.)
+        let mut set_skip: u32 = 0;
+        let mut set_cleanup: usize = 0;
+        if numsegs > 0 {
+            if segs[0].len == 0 {
+                // Only placeholder passes so far: no HT set, Z_blk = 0.
+                return true;
+            }
+            set_skip = (segs[0].real_num_passes.max(1) - 1) / 3;
+            let mut idx = 2usize;
+            while idx < numsegs {
+                if segs[idx].len != 0 {
+                    set_cleanup = idx;
+                }
+                idx += 2;
+            }
+            set_skip = set_skip.saturating_add((set_cleanup / 2) as u32);
+        }
+        // Byte offset of the selected cleanup segment: the code-block data is
+        // the concatenation of all segments, in order.
+        let set_offset: u32 = match segs[..set_cleanup]
+            .iter()
+            .try_fold(0u32, |acc, seg| acc.checked_add(seg.len))
+        {
+            Some(off) if off <= cblk_len => off,
+            _ => {
+                let _manager_guard = thread::lock_manager(p_manager_mutex);
+                (*p_manager.as_ptr()).emit(
+                    event::EventKind::Error,
+                    "Malformed HT codeblock. Invalid codeblock length values.\n",
+                );
+                return false;
+            }
+        };
+        let cblk_len: u32 = cblk_len - set_offset;
+        let coded_data: *mut u8 = cblkdata.wrapping_add(set_offset as usize);
+        // S_blk adjustment: the cleanup bit-plane `p` drops and the planes
+        // above it grow by one per skipped placeholder or HT set. Overflow
+        // (corrupt pass counts) fails the `zero_bplanes > mb` check below.
+        let zero_bplanes: u32 = zero_bplanes.saturating_add(set_skip);
+        let numbps: u32 = (*cblk).numbps.wrapping_sub(set_skip);
         // For sub-tile (region) decoding the samples go straight into the
         // code-block's own zeroed `width * height` buffer, which is what the
         // caller reads them from (as `opj_t1_decode_cblk` does for classic
@@ -1072,22 +1127,21 @@ pub fn opj_t1_ht_decode_cblk(
         } else {
             (*cblk).decoded_data as *mut u32
         };
+        // The selected set's cleanup pass, plus the passes of its refinement
+        // segment if one has been received.
+        let refinement = segs.get(set_cleanup + 1);
         let mut num_passes: u32 = if numsegs > 0 {
-            segs[0].real_num_passes
+            1 + refinement.map_or(0, |seg| seg.real_num_passes)
         } else {
             0
         };
-        num_passes = num_passes.wrapping_add(if numsegs > 1 {
-            segs[1].real_num_passes
+        let lengths1: u32 = if num_passes > 0 {
+            segs[set_cleanup].len
         } else {
             0
-        });
-        // `num_passes > 0` implies `numsegs > 0`. `num_passes > 1` with
-        // `numsegs == 1` is possible for a corrupt stream; like the C code
-        // read `segs[1]` from the allocated table, but bounds-checked.
-        let lengths1: u32 = if num_passes > 0 { segs[0].len } else { 0 };
+        };
         let lengths2: u32 = if num_passes > 1 {
-            segs_all.get(1).map_or(0, |seg| seg.len)
+            refinement.map_or(0, |seg| seg.len)
         } else {
             0
         };
@@ -1143,7 +1197,7 @@ pub fn opj_t1_ht_decode_cblk(
             }
             num_passes = 1;
         }
-        let p: u32 = (*cblk).numbps;
+        let p: u32 = numbps;
         let zero_bplanes_p1: u32 = zero_bplanes.wrapping_add(1);
         // `checked_add`: a wrapping sum would pass this check and later yield
         // an inverted slice range.

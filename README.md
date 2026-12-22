@@ -161,6 +161,9 @@ not reproduced. Deliberate differences:
 - **Layered HTJ2K**: refinement (SigProp/MagRef) passes that arrive in a later quality layer than the
   cleanup pass start their own codeword segment, as ISO 15444-15 requires; upstream appends them to the
   cleanup segment and misparses the packet header.
+- **HTJ2K placeholder passes and multiple HT sets** (ISO 15444-15 Annex B, e.g. quality-layered
+  streams transcoded by Kakadu) are decoded, using the last non-empty HT set; upstream fails ("more
+  than 3 coding passes") or misparses the packet headers.
 - **HT MEL stuffing check** always covers the first 4 MEL bytes; upstream checks 1–4 bytes depending on
   the buffer's memory alignment, so it accepts or rejects some malformed HT code-blocks unpredictably.
 - **PPM packet headers** are assigned to tiles by tile-part, so region decodes of multi-tile images,

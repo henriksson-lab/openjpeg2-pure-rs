@@ -101,6 +101,13 @@ Other behaviour changes:
   built), failing with `ResourceExhausted` before allocating. Off by default;
   recommended for untrusted input, since a header of a few hundred bytes can
   declare a multi-gigapixel image.
+- HTJ2K placeholder passes and multiple HT sets per code-block (ISO/IEC
+  15444-15 Annex B): packet headers group the placeholder passes with the
+  first cleanup pass, across quality layers; the decoder uses the last
+  non-empty HT set with S_blk = P + P0 + S_skip. Kakadu-transcoded,
+  quality-layered conformance streams (`ds0_ht_02/04/05/07/08/10/16`,
+  `ds1_ht_01/02/03`) now decode; upstream rejects them ("more than 3 coding
+  passes", misparsed headers).
 - `openjp2::Result<T>` alias.
 - This changelog.
 

@@ -1123,6 +1123,11 @@ impl T2<'_> {
                     let l_increment = l_bio.getcommacode().map_err(hb)?;
                     l_cblk.numlenbits = l_cblk.numlenbits.saturating_add(l_increment);
 
+                    if (cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
+                        opj_t2_read_ht_lengths(&mut l_bio, l_cblk, cblksty, &emit)?;
+                        continue;
+                    }
+
                     let mut l_segno = 0u32;
                     if l_cblk.numsegs == 0 {
                         opj_t2_init_seg(l_cblk, l_segno, cblksty, true)?;
@@ -1145,15 +1150,7 @@ impl T2<'_> {
                             .segs_storage
                             .get_mut(l_segno as usize)
                             .ok_or(T2Error::PacketHeader)?;
-                        let newpasses = if (cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
-                            if l_segno == 0 {
-                                1
-                            } else {
-                                n
-                            }
-                        } else {
-                            (seg.maxpasses.wrapping_sub(seg.numpasses) as i32).min(n)
-                        };
+                        let newpasses = (seg.maxpasses.wrapping_sub(seg.numpasses) as i32).min(n);
                         if newpasses <= 0 {
                             // C would loop forever allocating segments here.
                             emit(
@@ -1434,6 +1431,142 @@ impl T2<'_> {
     }
 }
 
+/// `maxpasses` of HT segment 0 while it still collects placeholder passes
+/// (never equal to a pass count, so the segment stays open).
+const HT_SEG0_OPEN: u32 = u32::MAX;
+
+/// Reads the codeword-segment lengths of one HT code-block contribution
+/// (`l_cblk.numnewpasses` passes, already read) and assigns its passes to HT
+/// segments, per ITU-T T.814 | ISO/IEC 15444-15 Annex B:
+///
+/// * B.1/B.2: the code-block starts with 3*P0 placeholder passes, which carry
+///   no bytes and share HT segment 0 with the first HT cleanup pass; after it
+///   refinement (SigProp + MagRef) and cleanup segments alternate.
+/// * B.3: each codeword segment in a packet ends at a segment boundary of
+///   B.2 or at the last pass of the contribution; its length field has
+///   `Lblock + floor(log2(passes in the codeword segment))` bits (T.800
+///   B.10.7.1). The packet holding the first cleanup pass holds only one
+///   cleanup pass, whose segment length is greater than 1. Later cleanup
+///   segments are 0 (an HT set skipping a bit-plane) or longer than 1.
+///
+/// While P0 is unknown, a contribution of `n` passes starting at pass `s`
+/// either ends with the first cleanup pass followed by `r = (s + n - 1) mod 3`
+/// refinement passes, so its first codeword segment has `n - r` passes, or
+/// consists of placeholder passes only, one zero-length codeword segment of
+/// `n` passes (B.3 NOTE 4). The first `Lblock + floor(log2(n - r))` bits
+/// tell them apart: non-zero means the cleanup pass is present; zero means
+/// placeholders only, and the field continues to its full width (its
+/// remaining bits must be zero too). This matches OpenJPH
+/// (`ojph_precinct.cpp`, single contribution: `(num_passes - 1) / 3`
+/// placeholder sets, `Lblock + floor(log2(3 * P0 + 1))` length bits) and Grok
+/// (`CodeblockDecompressImpl.h`, `readHTPacketHeader`, also across layers).
+fn opj_t2_read_ht_lengths(
+    l_bio: &mut HeaderBits<'_>,
+    l_cblk: &mut tcd::opj_tcd_cblk_dec,
+    cblksty: u32,
+    emit: &dyn Fn(event::EventKind, &str),
+) -> Result<(), T2Error> {
+    let hb = |_| T2Error::PacketHeader;
+    let mut l_segno = if l_cblk.numsegs == 0 {
+        opj_t2_init_seg(l_cblk, 0, cblksty, true)?;
+        0
+    } else {
+        let last = l_cblk.numsegs - 1;
+        let seg = l_cblk
+            .segs_storage
+            .get(last as usize)
+            .ok_or(T2Error::PacketHeader)?;
+        if seg.numpasses == seg.maxpasses {
+            opj_t2_init_seg(l_cblk, last + 1, cblksty, false)?;
+            last + 1
+        } else {
+            last
+        }
+    };
+    let numlenbits = l_cblk.numlenbits;
+    let len_bits = |passes: u32| -> Result<u32, T2Error> {
+        let bits = u64::from(numlenbits) + u64::from(passes.checked_ilog2().unwrap_or(0));
+        if bits > 32 {
+            emit(
+                event::EventKind::Error,
+                "Invalid bit number in opj_t2_read_packet_header()",
+            );
+            return Err(T2Error::PacketHeader);
+        }
+        Ok(bits as u32)
+    };
+    let mut n = l_cblk.numnewpasses;
+    while n > 0 {
+        let seg = l_cblk
+            .segs_storage
+            .get_mut(l_segno as usize)
+            .ok_or(T2Error::PacketHeader)?;
+        let (newpasses, newlen) = if seg.maxpasses == HT_SEG0_OPEN {
+            // Segment 0 before the first cleanup pass: every pass so far is a
+            // placeholder pass.
+            let s = seg.numpasses;
+            let refinement = s.checked_add(n - 1).ok_or(T2Error::PacketHeader)? % 3;
+            let with_cleanup = n - refinement.min(n);
+            let mut bits = 0;
+            let mut len = 0;
+            if with_cleanup > 0 {
+                bits = len_bits(with_cleanup)?;
+                len = l_bio.read(bits).map_err(hb)?;
+            }
+            if len != 0 {
+                if len < 2 {
+                    emit(
+                        event::EventKind::Error,
+                        "HT code-block: first HT cleanup segment shorter than 2 bytes",
+                    );
+                    return Err(T2Error::PacketHeader);
+                }
+                seg.maxpasses = s + with_cleanup;
+                (with_cleanup, len)
+            } else {
+                // Placeholder passes only: one zero-length codeword segment
+                // spanning the whole contribution.
+                let rest = len_bits(n)? - bits;
+                if l_bio.read(rest).map_err(hb)? != 0 {
+                    emit(
+                        event::EventKind::Error,
+                        "HT code-block: placeholder passes with non-zero length",
+                    );
+                    return Err(T2Error::PacketHeader);
+                }
+                (n, 0)
+            }
+        } else {
+            let newpasses = seg.maxpasses.saturating_sub(seg.numpasses).min(n);
+            if newpasses == 0 {
+                emit(
+                    event::EventKind::Error,
+                    "Invalid number of passes in opj_t2_read_packet_header()",
+                );
+                return Err(T2Error::PacketHeader);
+            }
+            let len = l_bio.read(len_bits(newpasses)?).map_err(hb)?;
+            // Even segments after segment 0 are cleanup segments.
+            if l_segno % 2 == 0 && len == 1 {
+                emit(
+                    event::EventKind::Error,
+                    "HT code-block: HT cleanup segment of length 1",
+                );
+                return Err(T2Error::PacketHeader);
+            }
+            (newpasses, len)
+        };
+        seg.numnewpasses = newpasses;
+        seg.newlen = newlen;
+        n -= newpasses;
+        if n > 0 {
+            l_segno += 1;
+            opj_t2_init_seg(l_cblk, l_segno, cblksty, false)?;
+        }
+    }
+    Ok(())
+}
+
 /// Original C function: `opj_t2_init_seg` (openjpeg/src/lib/openjp2/t2.c:1659).
 pub fn opj_t2_init_seg(
     cblk: &mut tcd::opj_tcd_cblk_dec,
@@ -1462,13 +1595,25 @@ pub fn opj_t2_init_seg(
     let seg = &mut cblk.segs_storage[index as usize];
     tcd::opj_tcd_reinit_segment(seg);
 
-    if (cblksty & J2K_CCP_CBLKSTY_HT) != 0 && index == 0 {
-        // HT (ISO 15444-15): the cleanup pass is a codeword segment of its
-        // own; SigProp/MagRef form the next one. C gives segment 0 the
-        // non-HT maxpasses (109, or 10 with LAZY), so when a later layer adds
-        // the refinement passes of a code-block whose cleanup pass came in an
-        // earlier layer, C stays on segment 0 and misreads the lengths.
-        seg.maxpasses = 1;
+    if (cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
+        // HT code-block (ITU-T T.814 | ISO/IEC 15444-15, B.2): the HT segment
+        // boundaries are T = { 3*P0 + ceil(3k/2) : k = 0, 1, ... } (0-based
+        // pass indices), i.e. segment 0 holds the 3*P0 placeholder passes and
+        // the first HT cleanup pass, then refinement segments (SigProp +
+        // MagRef, 2 passes) and cleanup segments (1 pass) alternate. P0 is
+        // only known once the first non-empty cleanup pass has been seen
+        // (`opj_t2_read_ht_lengths` closes segment 0 then); until then
+        // segment 0 stays open. The LAZY/TERMALL bits are reserved for HT
+        // code-blocks (T.814 Tables A.3/A.4) and do not affect segmentation.
+        // C gives every HT segment the non-HT limits (109, or 10 with LAZY),
+        // so it misreads the lengths of layered or multi-set HT code-blocks.
+        seg.maxpasses = if index == 0 {
+            HT_SEG0_OPEN
+        } else if index % 2 == 1 {
+            2
+        } else {
+            1
+        };
     } else if (cblksty & J2K_CCP_CBLKSTY_TERMALL) != 0 {
         seg.maxpasses = 1;
     } else if (cblksty & J2K_CCP_CBLKSTY_LAZY) != 0 {
@@ -1579,11 +1724,11 @@ mod tests {
         assert!(opj_t2_init_seg(&mut cblk, T2_MAX_SEGS_PER_CBLK, 0, false).is_err());
     }
 
-    /// One HT code-block whose cleanup pass is in layer 0 and whose
-    /// SigProp + MagRef passes are in layer 1: the second contribution is one
-    /// 2-pass codeword segment (segment 1) with an `Lblock + 1`-bit length.
-    #[test]
-    fn ht_refinement_passes_in_later_layer_start_segment_1() {
+    /// Runs `f` on a one-precinct, one-code-block HT tile (4x4 band,
+    /// `numbps` 8) with a T2 packet decoder for it.
+    fn with_ht_cblk(
+        f: impl FnOnce(&mut T2<'_>, &mut tcd::opj_tcd_tile, &mut j2k::opj_tcp, &mut pi::PiIterator<'_>),
+    ) {
         let mut image = openjpeg::opj_image {
             numcomps: 1,
             ..Default::default()
@@ -1665,35 +1810,98 @@ mod tests {
             image: &mut image,
             cp: &mut cp,
         };
-        // Layer 0: present, included, 0 missing MSBs, 1 pass, Lblock += 0,
-        // length 5 in 3 bits: 1 1 1 0 0 101.
-        let mut l0 = vec![0xe5u8];
-        l0.extend_from_slice(&[0x11; 5]);
-        assert_eq!(t2.decode_packet(&mut tile, &mut tcp, &mut it, &l0), Ok(6));
-        // Layer 1: present, included, 2 passes, Lblock += 0, length 6 in
-        // 3 + floor(log2 2) = 4 bits: 1 1 10 0 0110 (pad).
-        it.layno = 1;
-        let mut l1 = vec![0xe3u8, 0x00];
-        l1.extend_from_slice(&[0x22; 6]);
-        assert_eq!(t2.decode_packet(&mut tile, &mut tcp, &mut it, &l1), Ok(8));
-        let cblk = &tile.comps[0].resolutions_storage[0].bands[0].precincts_storage[0]
-            .cblks_dec_storage[0];
-        assert_eq!(cblk.numsegs, 2);
-        assert_eq!(
-            (
-                cblk.segs_storage[0].len,
-                cblk.segs_storage[0].real_num_passes
-            ),
-            (5, 1)
-        );
-        assert_eq!(
-            (
-                cblk.segs_storage[1].len,
-                cblk.segs_storage[1].real_num_passes
-            ),
-            (6, 2)
-        );
-        assert_eq!(cblk.numchunks, 2);
+        f(&mut t2, &mut tile, &mut tcp, &mut it);
+    }
+
+    fn ht_cblk(tile: &tcd::opj_tcd_tile) -> &tcd::opj_tcd_cblk_dec {
+        &tile.comps[0].resolutions_storage[0].bands[0].precincts_storage[0].cblks_dec_storage[0]
+    }
+
+    /// One HT code-block whose cleanup pass is in layer 0 and whose
+    /// SigProp + MagRef passes are in layer 1: the second contribution is one
+    /// 2-pass codeword segment (segment 1) with an `Lblock + 1`-bit length.
+    #[test]
+    fn ht_refinement_passes_in_later_layer_start_segment_1() {
+        with_ht_cblk(|t2, tile, tcp, it| {
+            // Layer 0: present, included, 0 missing MSBs, 1 pass, Lblock += 0,
+            // length 5 in 3 bits: 1 1 1 0 0 101.
+            let mut l0 = vec![0xe5u8];
+            l0.extend_from_slice(&[0x11; 5]);
+            assert_eq!(t2.decode_packet(tile, tcp, it, &l0), Ok(6));
+            // Layer 1: present, included, 2 passes, Lblock += 0, length 6 in
+            // 3 + floor(log2 2) = 4 bits: 1 1 10 0 0110 (pad).
+            it.layno = 1;
+            let mut l1 = vec![0xe3u8, 0x00];
+            l1.extend_from_slice(&[0x22; 6]);
+            assert_eq!(t2.decode_packet(tile, tcp, it, &l1), Ok(8));
+            let cblk = ht_cblk(tile);
+            assert_eq!(cblk.numsegs, 2);
+            assert_eq!(
+                (
+                    cblk.segs_storage[0].len,
+                    cblk.segs_storage[0].real_num_passes
+                ),
+                (5, 1)
+            );
+            assert_eq!(
+                (
+                    cblk.segs_storage[1].len,
+                    cblk.segs_storage[1].real_num_passes
+                ),
+                (6, 2)
+            );
+            assert_eq!(cblk.numchunks, 2);
+        });
+    }
+
+    /// Placeholder passes across layers (T.814 B.1-B.3): layer 0 has two
+    /// placeholder passes (one zero-length codeword segment, `Lblock + 1`
+    /// bits), layer 1 the third placeholder pass, the cleanup pass (closing
+    /// segment 0 after 4 passes, `Lblock + 1` bits) and SigProp (segment 1),
+    /// layer 2 MagRef (segment 1 continues).
+    #[test]
+    fn ht_placeholder_passes_across_layers() {
+        with_ht_cblk(|t2, tile, tcp, it| {
+            // 1 1 1 10 0 000+0: present, included, P = 0, 2 passes, Lblock 3,
+            // zero length over 3 + 1 bits.
+            assert_eq!(t2.decode_packet(tile, tcp, it, &[0xf0, 0x00]), Ok(2));
+            assert_eq!(ht_cblk(tile).segs_storage[0].maxpasses, HT_SEG0_OPEN);
+            // 1 1 1100 0 0101 011: 3 passes, cleanup segment 5 bytes in
+            // 3 + 1 bits, refinement 3 bytes in 3 bits.
+            it.layno = 1;
+            let mut l1 = vec![0xf0u8, 0xac];
+            l1.extend_from_slice(&[0x11; 8]);
+            assert_eq!(t2.decode_packet(tile, tcp, it, &l1), Ok(10));
+            // 1 1 0 0 010: 1 pass, 2 bytes in 3 bits.
+            it.layno = 2;
+            let l2 = [0xc4u8, 0x22, 0x22];
+            assert_eq!(t2.decode_packet(tile, tcp, it, &l2), Ok(3));
+            let cblk = ht_cblk(tile);
+            assert_eq!(cblk.numsegs, 2);
+            let seg = |i: usize| {
+                let s = &cblk.segs_storage[i];
+                (s.len, s.real_num_passes, s.maxpasses)
+            };
+            assert_eq!(seg(0), (5, 4, 4));
+            assert_eq!(seg(1), (5, 2, 2));
+            assert_eq!(cblk.numchunks, 4);
+        });
+    }
+
+    /// Malformed placeholder contributions are packet-header errors.
+    #[test]
+    fn ht_placeholder_malformed_lengths() {
+        // Placeholder-only contribution (2 passes) with a non-zero length:
+        // 1 1 1 10 0 000+1.
+        with_ht_cblk(|t2, tile, tcp, it| {
+            let r = t2.decode_packet(tile, tcp, it, &[0xf0, 0x40, 0, 0]);
+            assert_eq!(r, Err(T2Error::PacketHeader));
+        });
+        // First cleanup segment of length 1: 1 1 1 0 0 001 (0xe1).
+        with_ht_cblk(|t2, tile, tcp, it| {
+            let r = t2.decode_packet(tile, tcp, it, &[0xe1, 0x00, 0]);
+            assert_eq!(r, Err(T2Error::PacketHeader));
+        });
     }
 
     #[test]
