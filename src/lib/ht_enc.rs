@@ -492,55 +492,70 @@ pub(crate) fn encode_refinement(
     new_sig: &mut [bool],
     out: &mut Vec<u8>,
 ) -> Result<usize, HtEncodeError> {
-    debug_assert!(p >= 1 && p < 31 && new_sig.len() >= w * h);
+    debug_assert!((1..31).contains(&p) && new_sig.len() >= w * h);
     let mag = |x: usize, y: usize| samples[y * w + x] & !HT_SIGN;
-    // Cleanup significance, padded by one column on each side.
+    // Padded (one sample on every side) cleanup significance `sigma`,
+    // SigProp result `r`, and `nbr`: whether any sample of the propagation
+    // neighbourhood is significant after the cleanup pass. In vertically
+    // causal mode (bit 3 of SPcod/SPcoc) the neighbourhood excludes the next
+    // stripe.
     let pw = w + 2;
-    let mut sigma = vec![false; pw * h];
+    let idx = |x: usize, y: usize| (y + 1) * pw + x + 1;
+    let mut sigma = vec![0u8; pw * (h + 2)];
     for y in 0..h {
         for x in 0..w {
-            sigma[y * pw + x + 1] = (mag(x, y) >> p) != 0;
+            sigma[idx(x, y)] = u8::from((mag(x, y) >> p) != 0);
         }
     }
-    let sig = |x: usize, y: usize| sigma[y * pw + x + 1];
-    new_sig[..w * h].iter_mut().for_each(|r| *r = false);
+    let mut hor = vec![0u8; pw * (h + 2)];
+    for y in 0..h {
+        for x in 0..w {
+            let i = idx(x, y);
+            hor[i] = sigma[i - 1] | sigma[i] | sigma[i + 1];
+        }
+    }
+    let mut nbr = vec![0u8; w * h];
+    for y in 0..h {
+        let below = !(vsc && (y + 1) % 4 == 0);
+        for x in 0..w {
+            let i = idx(x, y);
+            nbr[y * w + x] = hor[i - pw] | hor[i] | if below { hor[i + pw] } else { 0 };
+        }
+    }
+    let mut r = vec![0u8; pw * (h + 2)];
+    new_sig[..w * h].iter_mut().for_each(|v| *v = false);
     let mut sp = Fwd::new();
     let mut mr = Rev::new();
 
     let mut y0 = 0;
     while y0 < h {
         let rows = (h - y0).min(4);
-        // Last row of the propagation neighbourhood: the next stripe is
-        // excluded in vertically causal mode (bit 3 of SPcod/SPcoc).
-        let ylim = if vsc { y0 + rows } else { (y0 + rows + 1).min(h) };
         let mut x0 = 0;
         while x0 < w {
             let cols = (w - x0).min(4);
             // Magnitude step for a column-group (decodeSigPropMag).
             for x in x0..x0 + cols {
                 for y in y0..y0 + rows {
-                    if sig(x, y) {
+                    let i = idx(x, y);
+                    if sigma[i] != 0 {
                         continue;
                     }
-                    let mut mbr = false;
-                    let ya = y.saturating_sub(1);
-                    let yb = (y + 2).min(ylim);
-                    'n: for ny in ya..yb {
-                        for nx in x.saturating_sub(1)..(x + 2).min(w) {
-                            if (nx, ny) == (x, y) {
-                                continue;
-                            }
-                            // Samples not yet scanned still have r = 0, so
-                            // the whole neighbourhood can be tested for r.
-                            if sig(nx, ny) || new_sig[ny * w + nx] {
-                                mbr = true;
-                                break 'n;
-                            }
-                        }
-                    }
-                    if mbr {
+                    // Samples not yet scanned still have r = 0, so the whole
+                    // neighbourhood can be tested for r (the scan-causal
+                    // part is what matters).
+                    let mbr = nbr[y * w + x]
+                        | r[i - pw - 1]
+                        | r[i - pw]
+                        | r[i - pw + 1]
+                        | r[i - 1]
+                        | r[i + 1]
+                        | r[i + pw - 1]
+                        | r[i + pw]
+                        | r[i + pw + 1];
+                    if mbr != 0 {
                         let bit = (mag(x, y) >> (p - 1)) & 1;
                         sp.emit(u64::from(bit), 1);
+                        r[i] = bit as u8;
                         new_sig[y * w + x] = bit != 0;
                     }
                 }
@@ -558,7 +573,7 @@ pub(crate) fn encode_refinement(
         // MagRef (decodeMagRefValue) for the stripe.
         for x in 0..w {
             for y in y0..y0 + rows {
-                if sig(x, y) {
+                if sigma[idx(x, y)] != 0 {
                     mr.emit((mag(x, y) >> (p - 1)) & 1);
                 }
             }
@@ -659,6 +674,93 @@ mod tests {
             assert_eq!(pfx + s + 4 * e, u, "u = {u}");
             assert!(s < (1 << sl.max(1)) && (el == 0 || e < 16));
         }
+    }
+
+    fn test_image(w: u32, h: u32, nc: usize, seed: u64) -> crate::api::Image {
+        let mut st = seed | 1;
+        let comps = (0..nc)
+            .map(|c| {
+                let data = (0..w * h)
+                    .map(|i| {
+                        st ^= st << 13;
+                        st ^= st >> 7;
+                        st ^= st << 17;
+                        let (x, y) = (i % w, i / w);
+                        ((x * 5 + y * 3 + c as u32 * 40) % 200 + (st % 48) as u32) as i32
+                    })
+                    .collect();
+                crate::api::ImageComponent::new(w, h, 8, false, data).unwrap()
+            })
+            .collect();
+        crate::api::Image::new(w, h, crate::api::ColorSpace::Unknown, comps).unwrap()
+    }
+
+    fn psnr(a: &crate::api::Image, b: &crate::api::Image) -> f64 {
+        let mut se = 0.0;
+        let mut n = 0.0;
+        for (ca, cb) in a.components.iter().zip(&b.components) {
+            for (x, y) in ca.data.iter().zip(&cb.data) {
+                se += f64::from(x - y).powi(2);
+                n += 1.0;
+            }
+        }
+        10.0 * (255.0f64 * 255.0 / (se / n).max(1e-12)).log10()
+    }
+
+    /// Vertically causal context (bit 3) and HT|MIXED (bit 7) code-block
+    /// styles, lossless and lossy, with one and several layers.
+    #[test]
+    fn causal_and_mixed_styles_round_trip() {
+        use crate::api::{Decoder, Encoder};
+        let img = test_image(70, 45, 2, 9);
+        for bits in [0x08, 0x80, 0x88] {
+            for layers in [&[0.0f32][..], &[30.0, 0.0]] {
+                let cs = Encoder::new()
+                    .high_throughput(true)
+                    .mode_bits(bits)
+                    .quality_layers(layers)
+                    .code_block_size(16, 8)
+                    .encode(&img)
+                    .unwrap();
+                // COD SPcod code-block style.
+                let cod = cs.windows(2).position(|w| w == [0xFF, 0x52]).unwrap();
+                assert_eq!(u32::from(cs[cod + 12]), 0x40 | bits as u32);
+                let dec = Decoder::new().decode(&cs).unwrap();
+                assert!(dec == img, "bits {bits:#x} layers {layers:?}");
+            }
+            // Lossy, with SigProp / MagRef passes: as good as without the
+            // extra style bits.
+            let lossy = |bits| {
+                let cs = Encoder::new()
+                    .high_throughput(true)
+                    .mode_bits(bits)
+                    .irreversible(true)
+                    .quality_layers(&[5.0])
+                    .encode(&img)
+                    .unwrap();
+                psnr(&img, &Decoder::new().decode(&cs).unwrap())
+            };
+            let (q0, q) = (lossy(0), lossy(bits));
+            assert!(q > 24.0 && (q - q0).abs() < 0.5, "bits {bits:#x}: {q:.2} dB, {q0:.2} dB");
+        }
+        // Ccap15 bits 14-15 = 11 for HT|MIXED (T.814 Table A.2).
+        let cs = Encoder::new().high_throughput(true).mode_bits(0x80).encode(&img).unwrap();
+        let cap = cs.windows(2).position(|w| w == [0xFF, 0x50]).unwrap();
+        assert_eq!(cs[cap + 8] & 0xC0, 0xC0);
+    }
+
+    #[test]
+    fn code_block_style_validation() {
+        use crate::api::{Decoder, Encoder};
+        let img = test_image(16, 16, 1, 1);
+        // Bit 7 without bit 6 is not a valid style.
+        assert!(Encoder::new().mode_bits(0x80).encode(&img).is_err());
+        // Part 1 style bits are dropped for HT code-blocks (reserved in
+        // T.814 Table A.3).
+        let cs = Encoder::new().high_throughput(true).mode_bits(0x3F).encode(&img).unwrap();
+        let cod = cs.windows(2).position(|w| w == [0xFF, 0x52]).unwrap();
+        assert_eq!(cs[cod + 12], 0x48);
+        assert!(Decoder::new().decode(&cs).unwrap() == img);
     }
 
     #[test]

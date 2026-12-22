@@ -1542,6 +1542,12 @@ impl opj_jp2 {
         jp2.minversion = 0;
         jp2.numcl = 1;
         jp2.cl_storage = vec![JP2_JP2];
+        // An HTJ2K codestream (HT code-blocks) makes a JPH file: brand and
+        // compatibility 'jph ' (ITU-T T.814 D.3).
+        if (parameters.mode & 0x40) != 0 {
+            jp2.brand = 0x6a70_6820;
+            jp2.cl_storage = vec![0x6a70_6820];
+        }
 
         jp2.numcomps = image.numcomps;
         jp2.comps_storage

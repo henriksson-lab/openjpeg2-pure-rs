@@ -1772,6 +1772,8 @@ pub struct Encoder {
     progression: Progression,
     tile_size: Option<(u32, u32)>,
     high_throughput: bool,
+    /// Extra code-block style bits (crate-internal tests).
+    mode_bits: i32,
 }
 
 impl Default for Encoder {
@@ -1787,6 +1789,7 @@ impl Default for Encoder {
             progression: Progression::Lrcp,
             tile_size: None,
             high_throughput: false,
+            mode_bits: 0,
         }
     }
 }
@@ -1875,6 +1878,7 @@ impl Encoder {
     /// ISO/IEC 15444-15) instead of the Part 1 one (default `false`): much
     /// faster block coding at a slightly larger size. The codestream gets
     /// Rsiz bit 14 and a CAP marker; every code-block is an HT code-block.
+    /// [`Format::Jp2`] then writes a JPH file (File Type brand `jph `).
     /// Lossless and lossy encoding, quality layers and rate targets all
     /// work; each quality layer of an HT code-block carries a complete
     /// (more precise) HT set, so several layers cost more bytes than one.
@@ -1882,6 +1886,14 @@ impl Encoder {
     /// the result.
     pub fn high_throughput(mut self, high_throughput: bool) -> Self {
         self.high_throughput = high_throughput;
+        self
+    }
+
+    /// Extra code-block style bits (SPcod), e.g. 0x08 (vertically causal
+    /// context) or 0x80 (HT|MIXED); crate-internal.
+    #[cfg(test)]
+    pub(crate) fn mode_bits(mut self, bits: i32) -> Self {
+        self.mode_bits = bits;
         self
     }
 
@@ -1966,6 +1978,7 @@ impl Encoder {
         if self.high_throughput {
             params.mode = 0x40;
         }
+        params.mode |= self.mode_bits;
         params.irreversible = self.irreversible;
         params.tcp_mct = i8::from(self.mct);
         params.numresolution = match self.resolutions {

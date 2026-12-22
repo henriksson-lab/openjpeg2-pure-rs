@@ -955,7 +955,7 @@ fn opj_t2_put_ht_lengths(
     let a = cblk.numpasses;
     let b = a + layer.numpasses;
     let j = (b - 1) / 3;
-    let full = (b - 1) % 3 != 0;
+    let full = !(b - 1).is_multiple_of(3);
     let cont = a > 0 && (a - 1) / 3 == j;
     let set = cblk.ht_sets.get(j as usize).copied().unwrap_or_default();
     // (passes, length) per codeword segment; at most 2 per HT set.
@@ -969,7 +969,7 @@ fn opj_t2_put_ht_lengths(
     }
     while i < b {
         let s = i / 3;
-        if i % 3 == 0 {
+        if i.is_multiple_of(3) {
             let len = if s == j && !cont { set.cup_len } else { 0 };
             segs.push((1, len));
             i += 1;

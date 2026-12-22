@@ -3858,7 +3858,9 @@ impl opj_j2k {
                 {
                     for (tilec, tccp) in tile.comps.iter().zip(&tcp.tccps_storage) {
                         let roishift = i64::from(tccp.roishift.max(0));
+                        let ht = (tccp.cblksty & J2K_CCP_CBLKSTY_HT) != 0;
                         let mut too_deep = false;
+                        let mut too_deep_ht = false;
                         let mut too_few_guard_bits = false;
                         let nres = tilec.numresolutions as usize;
                         for res in tilec.resolutions_storage.iter().take(nres) {
@@ -3879,6 +3881,12 @@ impl opj_j2k {
                                     // few guard bits): the zero bit-plane count
                                     // would be negative.
                                     too_few_guard_bits |= numbps > band.numbps;
+                                    // HT decoders (C's, ours) handle at most
+                                    // 30 bit-planes in a sub-band (Mb, plus
+                                    // the ROI shift), whatever the block holds.
+                                    too_deep_ht |= ht
+                                        && numbps > 0
+                                        && i64::from(band.numbps) + roishift > 30;
                                 }
                             }
                         }
@@ -3886,6 +3894,8 @@ impl opj_j2k {
                             "ROI shift too large: bit-planes + shift exceed 30"
                         } else if too_few_guard_bits {
                             "Not enough guard bits: coefficients exceed the signalled bit-planes"
+                        } else if too_deep_ht {
+                            "HT code-blocks: a sub-band has more than 30 bit-planes (too high precision for the 9/7 wavelet)"
                         } else {
                             continue;
                         };

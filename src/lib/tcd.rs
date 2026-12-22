@@ -129,7 +129,7 @@ pub fn ht_layer_contribution(cblk: &opj_tcd_cblk_enc, prev: u32, n: u32) -> (u32
         n = (n + 1).min(cblk.totalpasses);
     }
     let j = ((n - 1) / 3) as usize;
-    let full = (n - 1) % 3 != 0;
+    let full = !(n - 1).is_multiple_of(3);
     let Some(set) = cblk.ht_sets.get(j) else {
         return (n, 0, 0);
     };

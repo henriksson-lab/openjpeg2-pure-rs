@@ -11,9 +11,6 @@ impl Rng {
         self.0 ^= self.0 << 17;
         self.0
     }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
 }
 
 /// A smooth gradient with `noise_bits` of noise, clamped to `prec` bits.
@@ -60,7 +57,9 @@ fn ht() -> Encoder {
 #[test]
 fn lossless_round_trips() {
     let mut rng = Rng(0x1234_5678);
-    let cases: &[(u32, u32, usize, u8, bool, (u32, u32), u32, Option<(u32, u32)>)] = &[
+    // (width, height, components, precision, signed, code-block, resolutions, tiles)
+    type Case = (u32, u32, usize, u8, bool, (u32, u32), u32, Option<(u32, u32)>);
+    let cases: &[Case] = &[
         (1, 1, 1, 8, false, (64, 64), 1, None),
         (2, 3, 1, 1, false, (4, 4), 1, None),
         (17, 9, 3, 8, false, (4, 1024), 3, None),
@@ -188,4 +187,7 @@ fn jp2_container() {
     img.color_space = ColorSpace::Srgb;
     let jp2 = ht().format(Format::Jp2).encode(&img).unwrap();
     assert!(Decoder::new().decode(&jp2).unwrap() == img);
+    // A JPH file (T.814 D.3): File Type box brand and compatibility 'jph '.
+    assert_eq!(&jp2[16..28], b"ftypjph \0\0\0\0");
+    assert_eq!(&jp2[28..32], b"jph ");
 }
