@@ -82,7 +82,10 @@ const J2K_CP_CSTY_PRT: u32 = 0x01;
 const J2K_CP_CSTY_SOP: u32 = 0x02;
 const J2K_CP_CSTY_EPH: u32 = 0x04;
 const J2K_CCP_CSTY_PRT: u32 = 0x01;
+const J2K_CCP_CBLKSTY_HT: u32 = 0x40;
 const J2K_CCP_CBLKSTY_HTMIXED: u32 = 0x80;
+/// Rsiz bit 14: HTJ2K codestream (ITU-T T.814 A.2).
+const OPJ_PROFILE_PART15: u16 = 0x4000;
 const J2K_CCP_QNTSTY_NOQNT: u32 = 0;
 const J2K_CCP_QNTSTY_SIQNT: u32 = 1;
 const OPJ_J2K_MAXRLVLS: u32 = 33;
@@ -1140,6 +1143,7 @@ j2k_procedure!(J2kEncodingValidation, method encoding_validation);
 j2k_procedure!(J2kInitInfo, method init_info);
 j2k_procedure!(J2kWriteSoc, method write_soc);
 j2k_procedure!(J2kWriteSiz, method write_siz);
+j2k_procedure!(J2kWriteCap, method write_cap);
 j2k_procedure!(J2kWriteCod, method write_cod);
 j2k_procedure!(J2kWriteQcd, method write_qcd);
 j2k_procedure!(J2kWriteAllCoc, method write_all_coc);
@@ -1611,6 +1615,91 @@ impl opj_j2k {
         opj_j2k_add_mhmarker(cstr_index, J2K_MS_SOC, main_head_start, 2);
 
         true
+    }
+}
+
+impl opj_j2k {
+    /// The Ccap15 field of the CAP marker (ITU-T T.814 Table A.2) for the
+    /// coding parameters of all tiles.
+    fn ccap15(&self) -> u16 {
+        let cp = &self.m_cp;
+        let numcomps = self.m_private_image_storage.as_deref().map_or(0, |i| i.numcomps) as usize;
+        let ntiles = (cp.tw as usize).saturating_mul(cp.th as usize);
+        let (mut all_ht, mut mixed, mut multi, mut rgn, mut hetero, mut irrev) =
+            (true, false, false, false, false, false);
+        // Bound B on the HT cleanup magnitudes (8.7.3).
+        let mut b_needed = 0i64;
+        for tcp in cp.tcps_storage.iter().take(ntiles) {
+            hetero |= tcp.poc;
+            for tccp in tcp.tccps_storage.iter().take(numcomps) {
+                rgn |= tccp.roishift != 0;
+                if (tccp.cblksty & J2K_CCP_CBLKSTY_HT) == 0 {
+                    all_ht = false;
+                    continue;
+                }
+                mixed |= (tccp.cblksty & J2K_CCP_CBLKSTY_HTMIXED) != 0;
+                multi |= tcp.numlayers > 1;
+                irrev |= tccp.qmfbid == 0;
+                let numres = tccp.numresolutions.max(1) as usize;
+                for (bandno, ss) in tccp.stepsizes_storage.iter().take(3 * numres - 2).enumerate() {
+                    // Decomposition level of the sub-band.
+                    let nb = if bandno == 0 {
+                        numres as i64 - 1
+                    } else {
+                        numres as i64 - 1 - (bandno as i64 - 1) / 3
+                    };
+                    let mb = i64::from(ss.expn) + i64::from(tccp.numgbits) - 1
+                        + i64::from(tccp.roishift.max(0));
+                    let b = if tccp.qmfbid == 0 { mb - nb + 1 } else { mb };
+                    b_needed = b_needed.max(b);
+                }
+            }
+        }
+        let p = if b_needed <= 8 {
+            0
+        } else if b_needed <= 27 {
+            b_needed - 8
+        } else if b_needed <= 71 {
+            19 + (b_needed - 27 + 3) / 4
+        } else {
+            31
+        } as u16;
+        let mut ccap = p;
+        if mixed {
+            ccap |= 0xC000;
+        } else if !all_ht {
+            ccap |= 0x8000;
+        }
+        if multi {
+            ccap |= 0x2000;
+        }
+        if rgn {
+            ccap |= 0x1000;
+        }
+        if hetero {
+            ccap |= 0x0800;
+        }
+        if irrev {
+            ccap |= 0x0020;
+        }
+        ccap
+    }
+
+    /// Writes the CAP marker segment of an HTJ2K codestream (ITU-T T.800
+    /// A.5.2 as extended by T.814 A.3): Pcap15 = 1 and the Ccap15 field.
+    pub fn write_cap(
+        &mut self,
+        p_stream: &mut dyn cio::CodecStream,
+        _p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
+        let ccap15 = self.ccap15();
+        let mut seg = [0u8; 10];
+        cio::opj_write_bytes_be_buf(&mut seg[0..], J2K_MS_CAP, 2);
+        cio::opj_write_bytes_be_buf(&mut seg[2..], 8, 2);
+        // Pcap: bit 15 counted from the MSB of the 32-bit field.
+        cio::opj_write_bytes_be_buf(&mut seg[4..], 1 << (32 - 15), 4);
+        cio::opj_write_bytes_be_buf(&mut seg[8..], u32::from(ccap15), 2);
+        p_stream.write_all(&seg).is_ok()
     }
 }
 
@@ -6127,6 +6216,31 @@ impl opj_j2k {
                 return false;
             }
 
+            // Code-block style. Bit 6 selects HT code-blocks (ITU-T T.814
+            // A.4), coded by `t1::encode_cblk_ht` (C writes Part 1 MQ data
+            // flagged as HT instead); bit 7 (HT|MIXED) needs bit 6. For HT
+            // code-blocks only bit 3 (vertically causal context) has a
+            // meaning; the others are reserved (Table A.3) or concern Part 1
+            // code-blocks, which this encoder does not produce in HT mode
+            // (Table A.4), and are cleared.
+            if !(0..=0xFF).contains(&parameters.mode)
+                || (parameters.mode as u32 & (J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED))
+                    == J2K_CCP_CBLKSTY_HTMIXED
+            {
+                p_manager.emit(event::EventKind::Error, "Invalid code-block style (mode)");
+                return false;
+            }
+            if (parameters.mode as u32 & J2K_CCP_CBLKSTY_HT) != 0 {
+                let kept = parameters.mode as u32 & (J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED | 0x08);
+                if kept != parameters.mode as u32 {
+                    p_manager.emit(
+                        event::EventKind::Warning,
+                        "HT code-blocks: code-block style bits other than 3, 6 and 7 are ignored",
+                    );
+                }
+                parameters.mode = kept as i32;
+            }
+
             let cblkw = parameters.cblockw_init.checked_ilog2().unwrap_or(0);
             let cblkh = parameters.cblockh_init.checked_ilog2().unwrap_or(0);
             if parameters.cblockw_init != (1 << cblkw) {
@@ -6463,6 +6577,10 @@ impl opj_j2k {
 
             cp.m_specific_param.m_enc.m_max_comp_size = parameters.max_comp_size as u32;
             cp.rsiz = parameters.rsiz;
+            // HTJ2K codestreams set Rsiz bit 14 (ITU-T T.814 A.2).
+            if (parameters.mode as u32 & J2K_CCP_CBLKSTY_HT) != 0 {
+                cp.rsiz |= OPJ_PROFILE_PART15;
+            }
             if parameters.cp_fixed_alloc {
                 cp.m_specific_param.m_enc.m_quality_layer_alloc_strategy =
                     QualityLayerAllocationStrategy::FixedLayer;
@@ -12137,6 +12255,10 @@ impl opj_j2k {
         p_j2k.m_procedure_list.as_mut().unwrap().add(J2kInitInfo);
         p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteSoc);
         p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteSiz);
+        // HTJ2K codestreams carry a CAP marker right after SIZ (T.814 A.3).
+        if (p_j2k.m_cp.rsiz & OPJ_PROFILE_PART15) != 0 {
+            p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteCap);
+        }
         p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteCod);
         p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteQcd);
         p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteAllCoc);

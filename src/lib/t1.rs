@@ -2,7 +2,7 @@
 //!
 //! Translated from the OpenJPEG core module `t1`.
 
-use super::{dwt, event, ht_dec, j2k, mqc, opj_includes, tcd, thread};
+use super::{dwt, event, ht_dec, ht_enc, j2k, mqc, opj_includes, tcd, thread};
 use core::mem::size_of;
 use core::ptr;
 use core::ptr::NonNull;
@@ -2257,6 +2257,9 @@ pub struct T1CblkEncodeProcessingJob {
     pub cblksty: u32,
     pub mct_norms: *const f64,
     pub mct_numcomps: u32,
+    /// HT code-blocks: code every HT set (needed when rate allocation may
+    /// truncate), instead of only the full-precision one.
+    pub ht_all_sets: bool,
     pub pret: NonNull<bool>,
     pub mutex: thread::MutexHandle,
 }
@@ -3057,18 +3060,40 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
         } else {
             core::slice::from_raw_parts(job.mct_norms, job.mct_numcomps as usize)
         };
-        let cumwmsedec = t1.encode_cblk(
-            &mut *cblk,
-            (*band).bandno,
-            job.compno,
-            (*tilec).numresolutions - 1 - resno,
-            job.qmfbid,
-            (*band).stepsize as f64,
-            job.cblksty,
-            job.tile_numcomps,
-            mct_norms,
-            job.mct_numcomps,
-        );
+        let cumwmsedec = if (job.cblksty & J2K_CCP_CBLKSTY_HT) != 0 {
+            match t1.encode_cblk_ht(
+                &mut *cblk,
+                (*band).bandno,
+                job.compno,
+                (*tilec).numresolutions - 1 - resno,
+                job.qmfbid,
+                (*band).stepsize as f64,
+                job.cblksty,
+                job.tile_numcomps,
+                mct_norms,
+                job.mct_numcomps,
+                job.ht_all_sets,
+            ) {
+                Some(d) => d,
+                None => {
+                    pret.store(false, Ordering::Relaxed);
+                    return;
+                }
+            }
+        } else {
+            t1.encode_cblk(
+                &mut *cblk,
+                (*band).bandno,
+                job.compno,
+                (*tilec).numresolutions - 1 - resno,
+                job.qmfbid,
+                (*band).stepsize as f64,
+                job.cblksty,
+                job.tile_numcomps,
+                mct_norms,
+                job.mct_numcomps,
+            )
+        };
         let _distortion_guard = thread::lock_manager(job.mutex);
         *job.tile_distortion.as_ptr() += cumwmsedec;
     }
@@ -3081,6 +3106,7 @@ pub fn opj_t1_encode_cblks(
     tcp: &j2k::opj_tcp,
     mct_norms: &[f64],
     mct_numcomps: u32,
+    ht_all_sets: bool,
 ) -> bool {
     // `mct_norms` is stored in the (thread-shared) job as a raw ptr + count and
     // reconstructed at the processor; it outlives the pool wait below.
@@ -3170,6 +3196,7 @@ pub fn opj_t1_encode_cblks(
                                 // The job rebuilds a slice of this length from
                                 // the raw pointer: never exceed the real slice.
                                 mct_numcomps: mct_numcomps.min(mct_norms.len() as u32),
+                                ht_all_sets,
                                 pret: pret_handle,
                                 mutex: mutex_handle,
                             });
@@ -3457,6 +3484,146 @@ impl T1 {
 
             cumwmsedec
         }
+    }
+}
+
+impl T1 {
+    /// HT block encoder (ITU-T T.814 | ISO/IEC 15444-15) for the code-block
+    /// whose quantized samples (with `T1_NMSEDEC_FRACBITS` fraction bits, in
+    /// the stripe layout of the Part 1 encoder) are in `self.data`.
+    ///
+    /// With `K = numbps` magnitude bit-planes, HT set `j` (`0 <= j < K`) is a
+    /// cleanup pass at bit-plane `K - 1 - j` followed, for `j < K - 1`, by the
+    /// SigProp and MagRef passes of bit-plane `K - 2 - j`; the coding passes
+    /// are numbered as in Part 1 (`3K - 2` in all), so that the passes of the
+    /// HT sets before the one a layer selects are placeholder passes or
+    /// skipped HT sets (T.814 B.1 / B.3: `S_blk = P + P0 + S_skip` with
+    /// `P = Mb - K`). With `all_sets == false` only the last HT set (the
+    /// full-precision cleanup pass at bit-plane 0) is coded. Returns the
+    /// weighted distortion decrease of the whole code-block, or `None` if a
+    /// segment exceeds the T.814 7.1.1 limits.
+    pub fn encode_cblk_ht(
+        &mut self,
+        cblk: &mut tcd::opj_tcd_cblk_enc,
+        orient: u32,
+        compno: u32,
+        level: u32,
+        qmfbid: u32,
+        stepsize: f64,
+        cblksty: u32,
+        numcomps: u32,
+        mct_norms: &[f64],
+        mct_numcomps: u32,
+        all_sets: bool,
+    ) -> Option<f64> {
+        let w = self.w as usize;
+        let h = self.h as usize;
+        cblk.ht_sets.clear();
+        cblk.totalpasses = 0;
+        cblk.numbps = 0;
+        if w == 0 || h == 0 {
+            return Some(0.0);
+        }
+        // SAFETY: `allocate_buffers_line_1451` sized `data` for `w * h` samples.
+        let data = unsafe { core::slice::from_raw_parts(self.data, w * h) };
+        let mut samples = vec![0u32; w * h];
+        let mut mags = vec![0f64; w * h];
+        let full = h & !3;
+        let mut maxq = 0u32;
+        for y in 0..h {
+            for x in 0..w {
+                let off = if y < full {
+                    (y & !3) * w + x * 4 + (y & 3)
+                } else {
+                    full * w + x * (h - full) + (y - full)
+                };
+                let v = data[off];
+                let a = v.unsigned_abs();
+                let q = a >> T1_NMSEDEC_FRACBITS;
+                maxq = maxq.max(q);
+                samples[y * w + x] = q | if v < 0 { ht_enc::HT_SIGN } else { 0 };
+                mags[y * w + x] = f64::from(a) / f64::from(1u32 << T1_NMSEDEC_FRACBITS);
+            }
+        }
+        let k = 32 - maxq.leading_zeros();
+        if k == 0 {
+            return Some(0.0);
+        }
+        let npasses = 3 * k - 2;
+        if npasses as usize > cblk.passes_storage.len() {
+            return None;
+        }
+        let vsc = (cblksty & J2K_CCP_CBLKSTY_VSC) != 0;
+        let mut bytes = Vec::new();
+        let mut sets = vec![tcd::HtSetInfo::default(); k as usize];
+        let mut dists = vec![(0.0f64, 0.0f64); k as usize];
+        let mut new_sig = vec![false; w * h];
+        let first = if all_sets { 0 } else { k - 1 };
+        for j in first..k {
+            let p = k - 1 - j;
+            let cup_off = bytes.len() as u32;
+            let cup_len = ht_enc::encode_cleanup(&samples, w, h, p, &mut bytes).ok()?;
+            let ref_len = if p > 0 {
+                ht_enc::encode_refinement(&samples, w, h, p, vsc, &mut new_sig, &mut bytes).ok()?
+            } else {
+                0
+            };
+            sets[j as usize] = tcd::HtSetInfo {
+                cup_off,
+                cup_len: cup_len as u32,
+                ref_len: ref_len as u32,
+            };
+            dists[j as usize] =
+                ht_enc::set_distortion(&samples, &mags, p, (p > 0).then_some(&new_sig[..]));
+        }
+        // Distortion weight of one squared quantization step.
+        let unit = opj_t1_getwmsedec(
+            1 << 13,
+            compno,
+            level,
+            orient,
+            0,
+            qmfbid,
+            stepsize,
+            numcomps,
+            mct_norms,
+            mct_numcomps,
+        );
+        // Truncation points for rate allocation: the rate of pass `i` is
+        // the size of its HT set up to that pass (made non-decreasing, as
+        // the allocator expects; the real contribution sizes come from
+        // `tcd::ht_layer_contribution`).
+        let mut rate = 0u32;
+        let mut dist = 0.0f64;
+        for i in 0..npasses {
+            let s = sets[(i / 3) as usize];
+            let (d_cup, d_full) = dists[(i / 3) as usize];
+            let (r, d) = if i % 3 == 0 {
+                (s.cup_len, d_cup)
+            } else {
+                (s.cup_len + s.ref_len, d_full)
+            };
+            let prev_rate = rate;
+            rate = rate.max(r);
+            dist = dist.max(d * unit);
+            let pass = &mut cblk.passes_storage[i as usize];
+            pass.rate = rate;
+            pass.distortiondec = dist;
+            pass.len = rate - prev_rate;
+            pass.term = 1;
+        }
+        // Store the coded bytes behind the leading reserved byte
+        // (`data == data_storage.as_mut_ptr() + 1`, see tcd).
+        if bytes.len() + 1 > cblk.data_storage.len() {
+            cblk.data_storage = vec![0; bytes.len() + 1];
+            cblk.data_size = bytes.len() as u32;
+        }
+        cblk.data_storage[1..1 + bytes.len()].copy_from_slice(&bytes);
+        cblk.data = unsafe { cblk.data_storage.as_mut_ptr().add(1) };
+        cblk.ht_sets = sets;
+        cblk.numbps = k;
+        cblk.totalpasses = npasses;
+        Some(dist)
     }
 }
 

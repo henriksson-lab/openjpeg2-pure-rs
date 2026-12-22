@@ -684,6 +684,17 @@ pub fn opj_t2_encode_packet(
         c += 6;
     }
 
+    // HT code-blocks follow the T.814 B.2 / B.3 segment rules.
+    let ht_cblksty = tcp
+        .tccps_storage
+        .get(compno as usize)
+        .map_or(0, |tccp| tccp.cblksty)
+        & (J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED);
+    let ht_cblksty = if ht_cblksty & J2K_CCP_CBLKSTY_HT != 0 {
+        ht_cblksty
+    } else {
+        0
+    };
     let res = tile_res_mut(tile, compno, resno)?;
     let numbands = (res.numbands as usize).min(res.bands.len());
     // C checks `precno < pw * ph` before touching a precinct.
@@ -712,7 +723,17 @@ pub fn opj_t2_encode_packet(
             for (cblkno, cblk) in cblks.iter_mut().enumerate() {
                 cblk.numpasses = 0;
                 if let Some(t) = prc.imsbtree.as_mut() {
-                    t.setvalue(cblkno as u32, band_numbps - cblk.numbps as i32);
+                    // HT: the HT sets before the first one sent are folded
+                    // into the zero bit-planes P rather than signalled as
+                    // placeholder passes (T.814 B.3, S_blk = P + P0 +
+                    // S_skip), which decoders without placeholder support
+                    // (OpenJPEG, Grok) can read.
+                    let skip = if ht_cblksty != 0 {
+                        ht_first_set(cblk, tcp.numlayers) as i32
+                    } else {
+                        0
+                    };
+                    t.setvalue(cblkno as u32, band_numbps - cblk.numbps as i32 + skip);
                 }
             }
         }
@@ -786,7 +807,16 @@ pub fn opj_t2_encode_packet(
                 imsbtree.encode(&mut bio, cblkno, 999).map_err(hdr)?;
             }
 
-            opj_t2_putnumpasses(&mut bio, layer.numpasses).map_err(hdr)?;
+            let skipped = if ht_cblksty != 0 && cblk.numpasses == 0 {
+                3 * ht_first_set(cblk, tcp.numlayers)
+            } else {
+                0
+            };
+            opj_t2_putnumpasses(&mut bio, layer.numpasses - skipped).map_err(hdr)?;
+            if ht_cblksty != 0 && !cblk.ht_sets.is_empty() {
+                opj_t2_put_ht_lengths(&mut bio, cblk, layer, ht_cblksty).map_err(hdr)?;
+                continue;
+            }
             let first_pass = cblk.numpasses as usize;
             let passes = first_pass
                 .checked_add(layer.numpasses as usize)
@@ -903,6 +933,89 @@ pub fn opj_t2_encode_packet(
     }
 
     Ok(c as u32)
+}
+
+/// Writes the Lblock increment and the codeword segment lengths of an HT
+/// code-block's contribution `layer` (whose passes follow the
+/// `cblk.numpasses` passes of earlier layers), see
+/// `tcd::ht_layer_contribution` for the pass layout.
+///
+/// ITU-T T.814 B.2: HT segments end at the cleanup pass of each HT set and
+/// at the MagRef pass after it; the first contribution of a code-block puts
+/// the placeholder passes before its (only, B.3) cleanup pass into that
+/// cleanup pass's segment. Cleanup and refinement segments of HT sets that
+/// the contribution skips have length 0. With HT|MIXED (A.4) the first
+/// codeword segment length starts with a 0 bit and Lblock exceeds 3.
+fn opj_t2_put_ht_lengths(
+    bio: &mut bio::Bio<'_>,
+    cblk: &mut tcd::opj_tcd_cblk_enc,
+    layer: tcd::opj_tcd_layer,
+    cblksty: u32,
+) -> Result<(), bio::BioError> {
+    let a = cblk.numpasses;
+    let b = a + layer.numpasses;
+    let j = (b - 1) / 3;
+    let full = (b - 1) % 3 != 0;
+    let cont = a > 0 && (a - 1) / 3 == j;
+    let set = cblk.ht_sets.get(j as usize).copied().unwrap_or_default();
+    // (passes, length) per codeword segment; at most 2 per HT set.
+    let mut segs: Vec<(u32, u32)> = Vec::with_capacity(4);
+    let mut i = a;
+    if a == 0 {
+        // The HT sets before set `j` are folded into P (see the imsbtree
+        // value): the contribution starts with set `j`'s cleanup pass.
+        segs.push((1, set.cup_len));
+        i = 3 * j + 1;
+    }
+    while i < b {
+        let s = i / 3;
+        if i % 3 == 0 {
+            let len = if s == j && !cont { set.cup_len } else { 0 };
+            segs.push((1, len));
+            i += 1;
+        } else {
+            let end = (3 * s + 3).min(b);
+            let len = if s == j && full { set.ref_len } else { 0 };
+            segs.push((end - i, len));
+            i = end;
+        }
+    }
+    debug_assert_eq!(segs.iter().map(|s| s.1).sum::<u32>(), layer.len);
+
+    let mut increment = 0i32;
+    for &(nump, len) in &segs {
+        increment = increment.max(
+            opj_int_floorlog2(len as i32) + 1
+                - (cblk.numlenbits as i32 + opj_int_floorlog2(nump as i32)),
+        );
+    }
+    if a == 0 && (cblksty & J2K_CCP_CBLKSTY_HTMIXED) != 0 {
+        let (nump, len) = segs[0];
+        increment = increment
+            .max(4 - cblk.numlenbits as i32)
+            .max(opj_int_floorlog2(len as i32) + 2
+                - (cblk.numlenbits as i32 + opj_int_floorlog2(nump as i32)));
+    }
+    opj_t2_putcommacode(bio, increment)?;
+    cblk.numlenbits = cblk.numlenbits.wrapping_add(increment as u32);
+    for &(nump, len) in &segs {
+        let nbits = cblk.numlenbits + opj_int_floorlog2(nump as i32) as u32;
+        bio.write(len, nbits)?;
+    }
+    Ok(())
+}
+
+/// Index of the HT set that starts the first contribution of an HT
+/// code-block (its first layer with coding passes), 0 if it has none.
+fn ht_first_set(cblk: &tcd::opj_tcd_cblk_enc, numlayers: u32) -> u32 {
+    if cblk.ht_sets.is_empty() {
+        return 0;
+    }
+    cblk.layers_storage
+        .iter()
+        .take(numlayers as usize)
+        .find(|l| l.numpasses != 0)
+        .map_or(0, |l| (l.numpasses - 1) / 3)
 }
 
 /// C `opj_int_floorlog2`: 0 for `a <= 1`.

@@ -83,6 +83,8 @@ pub(crate) mod event;
 pub(crate) mod function_list;
 #[path = "lib/ht_dec.rs"]
 pub(crate) mod ht_dec;
+#[path = "lib/ht_enc.rs"]
+pub(crate) mod ht_enc;
 #[path = "lib/image.rs"]
 pub(crate) mod image;
 #[path = "lib/invert.rs"]

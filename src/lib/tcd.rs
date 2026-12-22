@@ -90,6 +90,56 @@ pub struct opj_tcd_cblk_enc {
     pub numpasses: u32,
     pub numpassesinlayers: u32,
     pub totalpasses: u32,
+    /// HT code-blocks (ITU-T T.814): the coded HT sets, indexed like the
+    /// Part 1 coding passes (set `j` = passes `3j` (cleanup at bit-plane
+    /// `numbps - 1 - j`), `3j + 1` (SigProp), `3j + 2` (MagRef)). Empty for
+    /// Part 1 code-blocks.
+    pub ht_sets: Vec<HtSetInfo>,
+}
+
+/// Coded bytes of one HT set of an encoded HT code-block: the cleanup
+/// segment at `cup_off..cup_off + cup_len` of the code-block data, followed
+/// directly by the refinement segment (`ref_len` bytes, SigProp + MagRef).
+/// `cup_len == 0` marks a set that was not coded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HtSetInfo {
+    pub cup_off: u32,
+    pub cup_len: u32,
+    pub ref_len: u32,
+}
+
+/// Layer contribution of an HT code-block whose previous layers hold
+/// `prev` coding passes, when the rate allocator asks for `n >= prev`
+/// passes: returns the adjusted pass count and the contribution's
+/// `(length, offset)` into the code-block data.
+///
+/// Truncation points of HT code-blocks are an HT cleanup pass alone or a
+/// whole HT set (T.814 B.1): a request ending on a SigProp pass is extended
+/// by the MagRef pass, which is coded in the same HT refinement segment
+/// (and adds no bytes here). A contribution that continues the HT set of the
+/// previous layer carries its refinement segment; otherwise it carries the
+/// selected set's cleanup (and refinement) segment, and the HT sets it skips
+/// are signalled with zero-length segments (B.3 NOTE 2).
+pub fn ht_layer_contribution(cblk: &opj_tcd_cblk_enc, prev: u32, n: u32) -> (u32, u32, usize) {
+    let mut n = n.min(cblk.totalpasses);
+    if n <= prev {
+        return (prev, 0, 0);
+    }
+    if n % 3 == 2 {
+        n = (n + 1).min(cblk.totalpasses);
+    }
+    let j = ((n - 1) / 3) as usize;
+    let full = (n - 1) % 3 != 0;
+    let Some(set) = cblk.ht_sets.get(j) else {
+        return (n, 0, 0);
+    };
+    if prev > 0 && (prev - 1) / 3 == j as u32 {
+        // The previous layer ended on this set's cleanup pass.
+        (n, set.ref_len, (set.cup_off + set.cup_len) as usize)
+    } else {
+        let len = set.cup_len + if full { set.ref_len } else { 0 };
+        (n, len, set.cup_off as usize)
+    }
 }
 
 /// Borrowed chunk of compressed segment data for decoder-side code-block assembly.
@@ -474,6 +524,14 @@ impl opj_tcd {
                             }
 
                             let numpassesinlayers = cblk.numpassesinlayers;
+                            let ht = if cblk.ht_sets.is_empty() {
+                                None
+                            } else {
+                                let (adj, len, off) =
+                                    ht_layer_contribution(cblk, numpassesinlayers, n);
+                                n = adj;
+                                Some((len, off))
+                            };
                             let new_numpasses = n - numpassesinlayers;
                             if cblk.layers_storage[layno].numpasses != new_numpasses {
                                 layer_allocation_is_same = false;
@@ -504,6 +562,11 @@ impl opj_tcd {
                                 layer.len = rate - prev_rate;
                                 layer.data_off = prev_rate as usize;
                                 layer.disto = disto - prev_disto;
+                            }
+                            if let Some((len, off)) = ht {
+                                let layer = &mut cblk.layers_storage[layno];
+                                layer.len = len;
+                                layer.data_off = off;
                             }
 
                             distolayer_acc += cblk.layers_storage[layno].disto;
@@ -645,6 +708,12 @@ impl opj_tcd {
                             // garbage lengths).
                             let n = n.min(cblk.totalpasses as u64) as u32;
                             let n = n.max(prev_passes);
+                            let (n, ht) = if cblk.ht_sets.is_empty() {
+                                (n, None)
+                            } else {
+                                let (adj, len, off) = ht_layer_contribution(cblk, prev_passes, n);
+                                (adj, Some((len, off)))
+                            };
 
                             let numpasses = n - prev_passes;
                             let Some(layer) = cblk.layers_storage.get_mut(layno_u) else {
@@ -673,6 +742,10 @@ impl opj_tcd {
                                     layer.len = pass.rate.wrapping_sub(prev.rate);
                                     layer.data_off = prev.rate as usize;
                                 }
+                            }
+                            if let Some((len, off)) = ht {
+                                layer.len = len;
+                                layer.data_off = off;
                             }
 
                             if final_ {
@@ -2947,7 +3020,16 @@ impl opj_tcd {
         // Safety: tcp_ptr is the borrowed cp tcp (disjoint from the tile taken from
         // tcd_image_storage).
         let tcp = unsafe { &*tcp_ptr };
-        let ok = t1::opj_t1_encode_cblks(tp, tile, tcp, l_mct_norms, l_mct_numcomps);
+        // HT code-blocks code every HT set only when rate allocation can
+        // truncate them (several layers, a rate or distortion target, or the
+        // fixed layer allocation); otherwise only the full-precision one.
+        let fixed_alloc = unsafe {
+            (*self.cp).m_specific_param.m_enc.m_quality_layer_alloc_strategy
+                == j2k::QualityLayerAllocationStrategy::FixedLayer
+        };
+        let ht_all_sets =
+            tcp.numlayers > 1 || tcp.rates[0] > 0.0 || tcp.distoratio[0] > 0.0 || fixed_alloc;
+        let ok = t1::opj_t1_encode_cblks(tp, tile, tcp, l_mct_norms, l_mct_numcomps, ht_all_sets);
         if ok {
             Ok(())
         } else {

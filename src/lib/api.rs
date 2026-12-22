@@ -1771,6 +1771,7 @@ pub struct Encoder {
     code_block: (u32, u32),
     progression: Progression,
     tile_size: Option<(u32, u32)>,
+    high_throughput: bool,
 }
 
 impl Default for Encoder {
@@ -1785,6 +1786,7 @@ impl Default for Encoder {
             code_block: (64, 64),
             progression: Progression::Lrcp,
             tile_size: None,
+            high_throughput: false,
         }
     }
 }
@@ -1869,6 +1871,20 @@ impl Encoder {
         self
     }
 
+    /// Use the HTJ2K block coder (JPEG 2000 Part 15, ITU-T T.814 |
+    /// ISO/IEC 15444-15) instead of the Part 1 one (default `false`): much
+    /// faster block coding at a slightly larger size. The codestream gets
+    /// Rsiz bit 14 and a CAP marker; every code-block is an HT code-block.
+    /// Lossless and lossy encoding, quality layers and rate targets all
+    /// work; each quality layer of an HT code-block carries a complete
+    /// (more precise) HT set, so several layers cost more bytes than one.
+    /// Decoders without Part 15 support (OpenJPEG before 2.5) cannot read
+    /// the result.
+    pub fn high_throughput(mut self, high_throughput: bool) -> Self {
+        self.high_throughput = high_throughput;
+        self
+    }
+
     /// Encode `image` into a codestream (or JP2 file).
     ///
     /// The image area `x0..x0+width`, `y0..y0+height` must end at most at
@@ -1947,6 +1963,9 @@ impl Encoder {
         params.cblockw_init = self.code_block.0 as i32;
         params.cblockh_init = self.code_block.1 as i32;
         params.prog_order = self.progression.into();
+        if self.high_throughput {
+            params.mode = 0x40;
+        }
         params.irreversible = self.irreversible;
         params.tcp_mct = i8::from(self.mct);
         params.numresolution = match self.resolutions {
