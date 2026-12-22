@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Added: ISO/IEC 15444-2 wavelet, ROI and quantization extensions (decoder)
+
+- ADS arbitrary decompositions (A.3.4, Annex F), SSO single sample overlap (Annex I.3), CBAP
+  code-block anchor points (Annex I.2), a COD naming a DFS (level count from the precinct sizes or
+  the DFS), derived quantization with half-integer exponents (Table F.2).
+- Arbitrary-shape regions of interest (RGN Srgn 1/2, Annex L) and precinct-dependent quantization
+  (QPD/QPC, A.3.11/A.3.12); they were reported as unsupported.
+- JPX: `Decoder::codestream(index)` (several codestreams), `Decoder::data_reference(index, path)`
+  (fragments in caller-supplied local files), `ImageInfo::reader_requirements` (rreq box) and
+  `ImageInfo::chroma_key`; Opacity and Channel Definition boxes of the first compositing layer.
+- Still rejected: TSSO (I.4), TBDWT.
+
+### Added: ISO/IEC 15444-2 encoding
+
+- `Encoder::part2(Option<Part2>)` with `Part2` options: ATK kernels (`WaveletKernel`,
+  `LiftingKernel`), DFS / ADS decompositions, SSO, CBAP, precincts, derived quantization, arbitrary
+  ROI (`RoiRegion`), DCO, NLT (`Nonlinearity`), array-based MCT (`ComponentTransform`), deadzone and
+  trellis coded quantization (`Quantization`).
+
 ### Added: ISO/IEC 15444-2 component and sample extensions (decoder)
 
 - Multiple component transforms (T.801 Annex J): MCT/MCC/MCO/CBD marker segments, array-based
@@ -13,7 +32,7 @@
   3, 4, 5, 9, 10.
 - Visual masking compensation (Annex E).
 - JPX: codestreams split into fragments by a Fragment Table box; `colr` method 3 (any ICC).
-- Arbitrary ROI (RGN Srgn 1/2) and QPD/QPC are reported as unsupported.
+- Arbitrary ROI (RGN Srgn 1/2) and QPD/QPC were reported as unsupported (now decoded, see above).
 
 ### Changed
 

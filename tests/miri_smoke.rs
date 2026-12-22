@@ -142,3 +142,19 @@ fn multi_tile_region_reduce() {
     assert_eq!(subset.components[0].data, img.components[2].data);
     assert_eq!(subset.components[1].data, img.components[0].data);
 }
+
+/// Part 2 encode and decode through the unsafe tier-1 paths: trellis coded
+/// quantization and an Annex L region of interest, two threads.
+#[test]
+fn part2_tcq_and_roi() {
+    use openjp2::{Part2, Quantization, RoiRegion};
+    let img = grey(12, 10);
+    let p2 = Part2::new()
+        .quantization(Quantization::Trellis)
+        .region_of_interest(3, RoiRegion::Rectangle { x: 2, y: 2, width: 5, height: 4 });
+    let bytes = Encoder::new().resolutions(2).irreversible(true).threads(2).part2(Some(p2)).encode(&img).unwrap();
+    let out = Decoder::new().threads(2).decode(&bytes).unwrap();
+    for (a, b) in img.components[0].data.iter().zip(&out.components[0].data) {
+        assert!((a - b).abs() <= 3);
+    }
+}
