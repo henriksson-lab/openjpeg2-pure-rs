@@ -352,9 +352,15 @@ pub struct ImageInfo {
     /// JPX Reader Requirements box (T.801 M.11.1), if the file has one.
     pub reader_requirements: Option<crate::jp2::ReaderRequirements>,
     /// JPX Opacity box with a chroma key (M.11.7.6, Otyp 2): samples equal
-    /// to these values in every channel are transparent. Reported only, not
-    /// applied to the decoded samples.
+    /// to these values in every channel are transparent. Decoding applies
+    /// it as an extra opacity component unless
+    /// [`Decoder::apply_chroma_key`] turns that off.
     pub chroma_key: Option<Vec<i64>>,
+    /// JPX file structure (T.801 Annex M): codestreams, compositing layers
+    /// and composition / animation instructions, for files with more than
+    /// a single codestream rendered alone (any Compositing Layer Header,
+    /// Composition or Reader Requirements box, or several codestreams).
+    pub jpx: Option<Box<crate::jpx::JpxInfo>>,
 }
 
 impl ImageInfo {
@@ -399,6 +405,7 @@ impl ImageInfo {
             icc_profile: icc_of(image),
             reader_requirements: openjpeg::opj_jpx_state(codec).and_then(|j| j.rreq.clone()),
             chroma_key: openjpeg::opj_jpx_state(codec).and_then(|j| j.chroma_key.clone()),
+            jpx: None,
         })
     }
 }
@@ -1066,6 +1073,7 @@ pub struct Decoder {
     max_memory: Option<u64>,
     codestream: u32,
     data_refs: Vec<(u16, std::path::PathBuf)>,
+    ignore_chroma_key: bool,
 }
 
 /// One decode in progress: codec with the header read and every request
@@ -1201,12 +1209,41 @@ impl Decoder {
         self
     }
 
+    /// JPX chroma key (T.801 M.11.7.6, Opacity box with Otyp 2): by
+    /// default (`true`) the decoded image gets one more component, an
+    /// [`ChannelType::Opacity`] plane with the precision of the first
+    /// channel, 0 where every channel equals the key and the maximum value
+    /// elsewhere (also seen by the packed outputs, e.g. as the alpha of
+    /// [`OutputFormat::Rgba8`] with [`AlphaMode::FromComponent`]). Not applied with [`Decoder::components`]
+    /// or when the channels differ in size. `false` leaves the channels as
+    /// they are; [`ImageInfo::chroma_key`] reports the key either way.
+    pub fn apply_chroma_key(mut self, apply: bool) -> Self {
+        self.ignore_chroma_key = !apply;
+        self
+    }
+
+    /// The chroma key to apply to this decode's output, if any.
+    fn chroma_key(&self, codec: &opj_codec_private) -> Option<Vec<i64>> {
+        if self.ignore_chroma_key || self.components.is_some() {
+            return None;
+        }
+        openjpeg::opj_jpx_state(codec).and_then(|j| j.chroma_key.clone())
+    }
+
     /// Read the header only and report the image properties, without
     /// decoding pixel data. Uses only [`Decoder::format`] and
     /// [`Decoder::threads`]; the other settings do not affect the result.
     pub fn inspect(&self, data: &[u8]) -> Result<ImageInfo> {
         let mut s = self.open(data, false)?;
-        ImageInfo::from_header(&mut s.codec, &s.image)
+        let mut info = ImageInfo::from_header(&mut s.codec, &s.image)?;
+        // The codestream decoder tolerates some malformed trailing boxes;
+        // so does this report (no `jpx` then).
+        if let Some(j) = crate::jpx::JpxInfo::parse(data).ok().filter(|_| data.get(4..8) == Some(b"jP  ")) {
+            if j.codestreams > 1 || j.explicit_layers || j.composition.is_some() || j.reader_requirements.is_some() {
+                info.jpx = Some(Box::new(j));
+            }
+        }
+        Ok(info)
     }
 
     /// Decode into component planes.
@@ -1454,7 +1491,11 @@ impl Decoder {
         let err = |e| from_codec(e, Stage::Decode, &s.diag);
         openjpeg::opj_decode(&mut s.codec, &mut s.stream, &mut s.image).map_err(err)?;
         openjpeg::opj_end_decompress(&mut s.codec, &mut s.stream).map_err(err)?;
+        let key = self.chroma_key(&s.codec);
         let mut image = s.image;
+        if let Some(key) = key {
+            apply_chroma_key(&mut image, &key)?;
+        }
         let reduce = |v: u32| reduce_coord(v, self.reduce);
         image.x0 = reduce(image.x0);
         image.y0 = reduce(image.y0);
@@ -1494,12 +1535,19 @@ impl Decoder {
             .components
             .clone()
             .or_else(|| openjpeg::opj_palette_component_map(&s.codec));
-        match map {
+        let mut out: Vec<CompGeom> = match map {
             Some(map) if map.iter().all(|&cmp| usize::from(cmp) < header.len()) => {
                 map.iter().map(|&cmp| header[usize::from(cmp)]).collect()
             }
             _ => header,
+        };
+        // The chroma key's opacity plane (when the channels share a grid).
+        if self.chroma_key(&s.codec).is_some_and(|k| k.len() == out.len()) && out.windows(2).all(|w| w[0] == w[1]) {
+            if let Some(&g) = out.first() {
+                out.push(g);
+            }
         }
+        out
     }
 
     fn check_expected(&self, width: u32, height: u32, ncomps: usize) -> Result<()> {
@@ -1528,6 +1576,41 @@ impl Decoder {
         let len = packed_len(width, height, output.channels())?;
         Ok((width, height, len))
     }
+}
+
+/// T.801 M.11.7.6: append an opacity plane, transparent (0) where every
+/// channel equals the chroma key. Skipped unless the key has one value
+/// per channel and the channels share their size.
+fn apply_chroma_key(image: &mut opj_image, key: &[i64]) -> Result<()> {
+    let n = (image.numcomps as usize).min(image.comps_storage.len());
+    let comps = &image.comps_storage[..n];
+    let Some(c0) = comps.first() else {
+        return Ok(());
+    };
+    if key.len() != n || comps.iter().any(|c| (c.w, c.h, c.dx, c.dy) != (c0.w, c0.h, c0.dx, c0.dy)) {
+        return Ok(());
+    }
+    let len = c0.data_storage.len();
+    if comps.iter().any(|c| c.data_storage.len() != len) {
+        return Ok(());
+    }
+    let prec = c0.prec.clamp(1, 31);
+    let opaque = ((1u64 << prec) - 1) as i32;
+    let mut data = Vec::new();
+    data.try_reserve_exact(len)
+        .map_err(|_| Error::ResourceExhausted("cannot allocate the chroma-key opacity plane".into()))?;
+    data.extend((0..len).map(|i| {
+        if comps.iter().zip(key).all(|(c, &k)| i64::from(c.data_storage[i]) == k) {
+            0
+        } else {
+            opaque
+        }
+    }));
+    let alpha = opj_image_comp { data_storage: data, prec, bpp: prec, sgnd: 0, alpha: 1, ..c0.clone() };
+    image.comps_storage.truncate(n);
+    image.comps_storage.push(alpha);
+    image.numcomps = n as u32 + 1;
+    Ok(())
 }
 
 /// `ceil(v / 2^reduce)` (`reduce <= 32`).

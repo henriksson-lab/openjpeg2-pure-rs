@@ -3,7 +3,7 @@
 //! Requirements box and the Opacity / Channel Definition boxes of a
 //! Compositing Layer Header box. The files are assembled from JP2 output.
 
-use openjp2::{ChannelType, ColorSpace, Decoder, Encoder, Format, Image, ImageComponent};
+use openjp2::{AlphaMode, ChannelType, ColorSpace, Decoder, Encoder, Format, Image, ImageComponent, LayerOpacity, OutputFormat};
 
 fn image(w: u32, h: u32, n: u32, seed: i32) -> Image {
     let comps = (0..n)
@@ -164,4 +164,83 @@ fn opacity_box_sets_channel_types() {
     let f = jpx(&fa, &[], &[bx(b"jplh", &bx(b"cdef", &cdef)), bx(b"jp2c", &codestream(&fa))]);
     let out = Decoder::new().decode(&f).unwrap();
     assert_eq!(out.components[3].channel_type, ChannelType::Opacity);
+}
+
+#[test]
+fn chroma_key_becomes_opacity() {
+    let a = image(24, 16, 3, 3);
+    let fa = jp2(&a);
+    let key: Vec<u8> = (0..3).map(|c| a.components[c].data[5] as u8).collect();
+    let jplh = bx(b"jplh", &bx(b"opct", &[&[2u8, 3][..], &key].concat()));
+    let f = jpx(&fa, &[], &[jplh, bx(b"jp2c", &codestream(&fa))]);
+    let out = Decoder::new().decode(&f).unwrap();
+    assert_eq!(out.components.len(), 4);
+    assert_eq!(out.components[..3], a.components[..]);
+    assert_eq!(out.components[3].channel_type, ChannelType::Opacity);
+    let alpha = &out.components[3].data;
+    for (i, &v) in alpha.iter().enumerate() {
+        let keyed = (0..3).all(|c| a.components[c].data[i] == i32::from(key[c]));
+        assert_eq!(v, if keyed { 0 } else { 255 }, "{i}");
+    }
+    assert_eq!(alpha[5], 0);
+    // Packed RGBA takes the key as alpha.
+    let px = Decoder::new().decode_to_u8(&f, OutputFormat::Rgba8 { alpha: AlphaMode::FromComponent(3) }).unwrap();
+    assert_eq!(px.pixels[5 * 4 + 3], 0);
+    assert_eq!(px.pixels[6 * 4 + 3], 255);
+    // Turned off: the channels only.
+    let out = Decoder::new().apply_chroma_key(false).decode(&f).unwrap();
+    assert_eq!(out.components, a.components);
+    let info = Decoder::new().inspect(&f).unwrap();
+    assert_eq!(info.chroma_key, Some(key.iter().map(|&v| i64::from(v)).collect()));
+    let j = info.jpx.unwrap();
+    assert!(j.explicit_layers);
+    assert_eq!(j.layers[0].opacity, Some(LayerOpacity::ChromaKey(key.iter().map(|&v| vec![v]).collect())));
+}
+
+#[test]
+fn compositing_layers_and_instructions() {
+    let (a, b) = (image(24, 16, 1, 1), image(24, 16, 1, 2));
+    let (fa, fb) = (jp2(&a), jp2(&b));
+    // Layer 0: codestream 1; layer 1: codestreams 0 and 1 registered on a
+    // 2 x 2 grid.
+    let creg0 = [&1u16.to_be_bytes()[..], &1u16.to_be_bytes(), &1u16.to_be_bytes(), &[1, 1, 0, 0]].concat();
+    let creg1 = [&2u16.to_be_bytes()[..], &2u16.to_be_bytes(), &0u16.to_be_bytes(), &[2, 2, 0, 0], &1u16.to_be_bytes(), &[2, 2, 1, 1]].concat();
+    let copt = [&100u32.to_be_bytes()[..], &200u32.to_be_bytes(), &[255]].concat();
+    // Ityp 0x05: XO/YO plus LIFE/PERSIST/NEXT-USE; REPT 1, TICK 40.
+    let inst = |xo: u32, persist_life: u32, next: u32| [xo.to_be_bytes(), 7u32.to_be_bytes(), persist_life.to_be_bytes(), next.to_be_bytes()].concat();
+    let iset = [&5u16.to_be_bytes()[..], &1u16.to_be_bytes(), &40u32.to_be_bytes(), &inst(3, 0x8000_0002, 2), &inst(9, 1, 0)].concat();
+    let comp = bx(b"comp", &[bx(b"copt", &copt), bx(b"inst", &iset)].concat());
+    let f = jpx(
+        &fa,
+        &[],
+        &[bx(b"jplh", &[bx(b"lbl ", b"top"), bx(b"creg", &creg0)].concat()), bx(b"jplh", &bx(b"creg", &creg1)), comp, bx(b"jp2c", &codestream(&fa)), bx(b"jp2c", &codestream(&fb))],
+    );
+    let j = Decoder::new().inspect(&f).unwrap().jpx.unwrap();
+    assert_eq!(j.codestreams, 2);
+    assert_eq!(j.layers.len(), 2);
+    assert_eq!(j.layers[0].label.as_deref(), Some("top"));
+    assert_eq!(j.layers[0].codestreams[0].codestream, 1);
+    assert_eq!(j.layers[1].grid, (2, 2));
+    assert_eq!(j.layers[1].codestreams.iter().map(|c| (c.codestream, c.offset)).collect::<Vec<_>>(), vec![(0, (0, 0)), (1, (1, 1))]);
+    let c = j.composition.as_ref().unwrap();
+    assert_eq!((c.width, c.height, c.loop_count), (200, 100, 255));
+    assert_eq!(c.sets[0].instructions.len(), 2);
+    let i0 = &c.sets[0].instructions[0];
+    assert_eq!((i0.offset, i0.persist, i0.life, i0.next_use), ((3, 7), true, 2, 2));
+    assert!(!c.sets[0].instructions[1].persist);
+    // Four instructions (REPT 1). M.5.3.2.2: instruction 0 takes layer 0
+    // and hands it to instruction 2; instruction 1 takes layer 1;
+    // instruction 2 reuses layer 0 and hands it on again; instruction 3
+    // has none left: the sequence ends there.
+    let sched: Vec<usize> = c.schedule(j.layers.len()).iter().map(|s| s.1).collect();
+    assert_eq!(sched, vec![0, 1, 0]);
+    // Each layer's codestreams decode by index.
+    assert_eq!(Decoder::new().codestream(usize::from(j.layers[0].codestreams[0].codestream) as u32).decode(&f).unwrap().components, b.components);
+    // A plain JP2 file has no JPX report.
+    assert!(Decoder::new().inspect(&fa).unwrap().jpx.is_none());
+    // Malformed composition boxes.
+    for comp in [bx(b"comp", &bx(b"inst", &iset)), bx(b"comp", &[bx(b"copt", &copt[..5]), bx(b"inst", &iset)].concat())] {
+        let f = jpx(&fa, &[], &[comp, bx(b"jp2c", &codestream(&fa))]);
+        assert!(openjp2::JpxInfo::parse(&f).is_err());
+    }
 }

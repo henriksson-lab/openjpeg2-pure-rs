@@ -68,6 +68,7 @@ pub use api::{
     Progression, Result, TileGrid, Upsampling,
 };
 pub use jp2::ReaderRequirements;
+pub use jpx::{Composition, CompositingLayer, Instruction, InstructionSet, JpxInfo, LayerCodestream, LayerOpacity};
 pub use p2enc::{
     ComponentTransform, DecompositionSplit, LiftingKernel, LiftingStep, Nonlinearity, Part2, Quantization, RoiRegion, VisualMasking,
     WaveletKernel,
@@ -106,6 +107,8 @@ pub(crate) mod mqc;
 pub(crate) mod openjpeg;
 #[path = "lib/opj_includes.rs"]
 pub(crate) mod opj_includes;
+#[path = "lib/jpx.rs"]
+mod jpx;
 #[path = "lib/p2wave.rs"]
 pub(crate) mod p2wave;
 #[path = "lib/p2enc.rs"]
