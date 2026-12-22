@@ -5,8 +5,7 @@
 use openjp2::{AlphaMode, Decoder, Format, OutputFormat};
 use std::num::NonZeroUsize;
 
-#[path = "common.rs"]
-mod common;
+use crate::common;
 
 pub fn run(input: &[u8]) {
     if input.len() < 4 {

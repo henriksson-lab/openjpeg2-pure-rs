@@ -1372,10 +1372,12 @@ impl opj_j2k {
 pub fn opj_j2k_read_int16_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
     assert!(p_src_data.len() >= p_dest_data.len() * core::mem::size_of::<i16>());
     for (src, dest) in p_src_data
-        .chunks_exact(core::mem::size_of::<i16>())
+        .as_chunks::<2>()
+        .0
+        .iter()
         .zip(p_dest_data)
     {
-        *dest = cio::opj_read_bytes_be_buf(src, 2) as f32;
+        *dest = f32::from(u16::from_be_bytes(*src));
     }
 }
 
@@ -1383,10 +1385,12 @@ pub fn opj_j2k_read_int16_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
 pub fn opj_j2k_read_int32_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
     assert!(p_src_data.len() >= p_dest_data.len() * core::mem::size_of::<i32>());
     for (src, dest) in p_src_data
-        .chunks_exact(core::mem::size_of::<i32>())
+        .as_chunks::<4>()
+        .0
+        .iter()
         .zip(p_dest_data)
     {
-        *dest = cio::opj_read_bytes_be_buf(src, 4) as f32;
+        *dest = u32::from_be_bytes(*src) as f32;
     }
 }
 
@@ -1394,10 +1398,12 @@ pub fn opj_j2k_read_int32_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
 pub fn opj_j2k_read_float32_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
     assert!(p_src_data.len() >= std::mem::size_of_val(p_dest_data));
     for (src, dest) in p_src_data
-        .chunks_exact(core::mem::size_of::<f32>())
+        .as_chunks::<4>()
+        .0
+        .iter()
         .zip(p_dest_data)
     {
-        *dest = f32::from_be_bytes(src.try_into().unwrap());
+        *dest = f32::from_be_bytes(*src);
     }
 }
 
@@ -1405,10 +1411,12 @@ pub fn opj_j2k_read_float32_to_float(p_src_data: &[u8], p_dest_data: &mut [f32])
 pub fn opj_j2k_read_float64_to_float(p_src_data: &[u8], p_dest_data: &mut [f32]) {
     assert!(p_src_data.len() >= p_dest_data.len() * core::mem::size_of::<f64>());
     for (src, dest) in p_src_data
-        .chunks_exact(core::mem::size_of::<f64>())
+        .as_chunks::<8>()
+        .0
+        .iter()
         .zip(p_dest_data)
     {
-        *dest = f64::from_be_bytes(src.try_into().unwrap()) as f32;
+        *dest = f64::from_be_bytes(*src) as f32;
     }
 }
 
@@ -1416,10 +1424,12 @@ pub fn opj_j2k_read_float64_to_float(p_src_data: &[u8], p_dest_data: &mut [f32])
 pub fn opj_j2k_read_int16_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32]) {
     assert!(p_src_data.len() >= p_dest_data.len() * core::mem::size_of::<i16>());
     for (src, dest) in p_src_data
-        .chunks_exact(core::mem::size_of::<i16>())
+        .as_chunks::<2>()
+        .0
+        .iter()
         .zip(p_dest_data)
     {
-        *dest = cio::opj_read_bytes_be_buf(src, 2) as i32;
+        *dest = i32::from(u16::from_be_bytes(*src));
     }
 }
 
@@ -1427,10 +1437,12 @@ pub fn opj_j2k_read_int16_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32]) {
 pub fn opj_j2k_read_int32_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32]) {
     assert!(p_src_data.len() >= std::mem::size_of_val(p_dest_data));
     for (src, dest) in p_src_data
-        .chunks_exact(core::mem::size_of::<i32>())
+        .as_chunks::<4>()
+        .0
+        .iter()
         .zip(p_dest_data)
     {
-        *dest = cio::opj_read_bytes_be_buf(src, 4) as i32;
+        *dest = u32::from_be_bytes(*src) as i32;
     }
 }
 
@@ -1438,10 +1450,12 @@ pub fn opj_j2k_read_int32_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32]) {
 pub fn opj_j2k_read_float32_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32]) {
     assert!(p_src_data.len() >= p_dest_data.len() * core::mem::size_of::<f32>());
     for (src, dest) in p_src_data
-        .chunks_exact(core::mem::size_of::<f32>())
+        .as_chunks::<4>()
+        .0
+        .iter()
         .zip(p_dest_data)
     {
-        *dest = f32::from_be_bytes(src.try_into().unwrap()) as i32;
+        *dest = f32::from_be_bytes(*src) as i32;
     }
 }
 
@@ -1449,10 +1463,12 @@ pub fn opj_j2k_read_float32_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32])
 pub fn opj_j2k_read_float64_to_int32(p_src_data: &[u8], p_dest_data: &mut [i32]) {
     assert!(p_src_data.len() >= p_dest_data.len() * core::mem::size_of::<f64>());
     for (src, dest) in p_src_data
-        .chunks_exact(core::mem::size_of::<f64>())
+        .as_chunks::<8>()
+        .0
+        .iter()
         .zip(p_dest_data)
     {
-        *dest = f64::from_be_bytes(src.try_into().unwrap()) as i32;
+        *dest = f64::from_be_bytes(*src) as i32;
     }
 }
 
@@ -1461,9 +1477,10 @@ pub fn opj_j2k_write_float_to_int16(p_src_data: &[f32], p_dest_data: &mut [u8]) 
     assert!(p_dest_data.len() >= p_src_data.len() * core::mem::size_of::<i16>());
     for (src, dest) in p_src_data
         .iter()
-        .zip(p_dest_data.chunks_exact_mut(core::mem::size_of::<i16>()))
+        .zip(p_dest_data.as_chunks_mut::<2>().0)
     {
-        cio::opj_write_bytes_be_buf(dest, *src as u32, 2);
+        // Low 16 bits of the saturating conversion, as C's opj_write_bytes.
+        *dest = (*src as u32 as u16).to_be_bytes();
     }
 }
 
@@ -1472,9 +1489,9 @@ pub fn opj_j2k_write_float_to_int32(p_src_data: &[f32], p_dest_data: &mut [u8]) 
     assert!(p_dest_data.len() >= p_src_data.len() * core::mem::size_of::<i32>());
     for (src, dest) in p_src_data
         .iter()
-        .zip(p_dest_data.chunks_exact_mut(core::mem::size_of::<i32>()))
+        .zip(p_dest_data.as_chunks_mut::<4>().0)
     {
-        cio::opj_write_bytes_be_buf(dest, *src as u32, 4);
+        *dest = (*src as u32).to_be_bytes();
     }
 }
 
@@ -1483,9 +1500,9 @@ pub fn opj_j2k_write_float_to_float(p_src_data: &[f32], p_dest_data: &mut [u8]) 
     assert!(p_dest_data.len() >= std::mem::size_of_val(p_src_data));
     for (src, dest) in p_src_data
         .iter()
-        .zip(p_dest_data.chunks_exact_mut(core::mem::size_of::<f32>()))
+        .zip(p_dest_data.as_chunks_mut::<4>().0)
     {
-        dest.copy_from_slice(&src.to_be_bytes());
+        *dest = src.to_be_bytes();
     }
 }
 
@@ -1494,9 +1511,9 @@ pub fn opj_j2k_write_float_to_float64(p_src_data: &[f32], p_dest_data: &mut [u8]
     assert!(p_dest_data.len() >= p_src_data.len() * core::mem::size_of::<f64>());
     for (src, dest) in p_src_data
         .iter()
-        .zip(p_dest_data.chunks_exact_mut(core::mem::size_of::<f64>()))
+        .zip(p_dest_data.as_chunks_mut::<8>().0)
     {
-        dest.copy_from_slice(&(*src as f64).to_be_bytes());
+        *dest = f64::from(*src).to_be_bytes();
     }
 }
 
@@ -5770,15 +5787,14 @@ pub fn opj_j2k_is_cinema_compliant(
                 return false;
             }
         }
-        OPJ_PROFILE_CINEMA_4K => {
-            if (first_comp.w > 4096) | (first_comp.h > 2160) {
+        OPJ_PROFILE_CINEMA_4K
+            if (first_comp.w > 4096) | (first_comp.h > 2160) => {
                 p_manager.emit(
                     event::EventKind::Warning,
                     "JPEG 2000 cinema 4K profile requires width <= 4096 and height <= 2160.",
                 );
                 return false;
             }
-        }
         _ => {}
     }
 
@@ -7991,8 +8007,10 @@ impl opj_j2k {
     fn alloc_tile_tcps(&mut self) -> bool {
         let l_nb_tiles = self.m_cp.tw.wrapping_mul(self.m_cp.th) as usize;
         if self.m_cp.tcps_storage.len() < l_nb_tiles {
-            let mut l_empty = opj_tcp::default();
-            l_empty.m_current_tile_part_number = -1;
+            let l_empty = opj_tcp {
+                m_current_tile_part_number: -1,
+                ..Default::default()
+            };
             if self
                 .m_cp
                 .tcps_storage
@@ -13868,7 +13886,7 @@ mod hardening_tests {
         openjpeg::opj_end_compress(&mut codec, &mut stream).unwrap();
         let out = decode(&stream.into_inner()).unwrap();
         for (c, e) in out.components.iter().zip(&expect) {
-            assert_eq!(&c.data.as_i32().unwrap()[..], &e[..]);
+            assert_eq!(c.data.as_i32().unwrap(), &e[..]);
         }
     }
 
@@ -14059,8 +14077,10 @@ mod hardening_tests {
     fn cinema_rate_rounds_like_c() {
         // C evaluates numcomps * w * h * prec in OPJ_UINT32 and rounds to
         // float once; a float product chain rounds twice and differs here.
-        let mut image = openjpeg::opj_image::default();
-        image.numcomps = 3;
+        let mut image = openjpeg::opj_image {
+            numcomps: 3,
+            ..Default::default()
+        };
         image.comps_storage = (0..3)
             .map(|_| openjpeg::opj_image_comp {
                 w: 4095,

@@ -13,8 +13,7 @@ use arbitrary::Unstructured;
 use openjp2::{ChannelType, ColorSpace, Decoder, Encoder, Format, Image, ImageComponent, Samples, OutputFormat, Progression};
 use std::num::NonZeroUsize;
 
-#[path = "check.rs"]
-mod check;
+use crate::check;
 
 #[derive(Debug)]
 pub struct Case {
@@ -92,7 +91,7 @@ fn gen(u: &mut Unstructured) -> arbitrary::Result<Case> {
                         s ^= s << 5;
                         lo + (s as i64).rem_euclid(hi - lo + 1)
                     }
-                    3 => if (i / cw.max(1) as usize + i % cw.max(1) as usize) % 7 == 0 { hi } else { lo },
+                    3 => if (i / cw.max(1) as usize + i % cw.max(1) as usize).is_multiple_of(7) { hi } else { lo },
                     _ => match u.arbitrary::<u8>() {
                         Ok(b) => lo + (b as i64 * (hi - lo) / 255),
                         Err(_) => lo,

@@ -11,10 +11,8 @@
 use openjp2::{AlphaMode, Decoder, Error, ExpectedImage, Format, OutputFormat, Upsampling};
 use std::num::NonZeroUsize;
 
-#[path = "check.rs"]
-mod check;
-#[path = "common.rs"]
-mod common;
+use crate::check;
+use crate::common;
 
 pub const CFG: usize = 16;
 
@@ -120,7 +118,7 @@ pub fn run(input: &[u8]) {
         d = d.upsampling(Upsampling::Nearest);
     }
     let sel = comps.clone().filter(|s| !s.is_empty());
-    let sel_valid = sel.as_ref().map_or(true, |s| {
+    let sel_valid = sel.as_ref().is_none_or(|s| {
         s.iter().all(|&k| (k as usize) < ncomp)
             && s.iter().enumerate().all(|(i, k)| !s[..i].contains(k))
     });
@@ -130,7 +128,7 @@ pub fn run(input: &[u8]) {
         Some((x, y, rw, rh)) => (x, y, x.wrapping_add(rw), y.wrapping_add(rh)),
         None => (ix0, iy0, ix1, iy1),
     };
-    let region_valid = region.map_or(true, |(x, y, rw, rh)| {
+    let region_valid = region.is_none_or(|(x, y, rw, rh)| {
         rw > 0
             && rh > 0
             && x >= ix0
@@ -187,9 +185,9 @@ pub fn run(input: &[u8]) {
                         d2 = d2.components(s);
                     }
                     if let Ok(img) = d2.decode(data) {
-                        let ok = e.width.map_or(true, |v| v == img.width)
-                            && e.height.map_or(true, |v| v == img.height)
-                            && e.components.map_or(true, |v| v as usize == img.components.len());
+                        let ok = e.width.is_none_or(|v| v == img.width)
+                            && e.height.is_none_or(|v| v == img.height)
+                            && e.components.is_none_or(|v| v as usize == img.components.len());
                         assert!(!ok, "UnexpectedImage ({m}) but the image matches {e:?}");
                     }
                     return;
@@ -201,9 +199,9 @@ pub fn run(input: &[u8]) {
             assert!(reduce == 0 || reduce < info.num_resolutions, "decode accepted reduce {reduce} >= num_resolutions {}", info.num_resolutions);
             check::image_geometry(&img, area, reduce);
             if let Some(e) = expected {
-                assert!(e.width.map_or(true, |v| v == img.width), "expect_image width {e:?} accepted for {}", img.width);
-                assert!(e.height.map_or(true, |v| v == img.height), "expect_image height {e:?} accepted for {}", img.height);
-                assert!(e.components.map_or(true, |v| v as usize == img.components.len()), "expect_image comps {e:?} accepted");
+                assert!(e.width.is_none_or(|v| v == img.width), "expect_image width {e:?} accepted for {}", img.width);
+                assert!(e.height.is_none_or(|v| v == img.height), "expect_image height {e:?} accepted for {}", img.height);
+                assert!(e.components.is_none_or(|v| v as usize == img.components.len()), "expect_image comps {e:?} accepted");
             }
             match &sel {
                 Some(s) => {

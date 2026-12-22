@@ -3366,7 +3366,7 @@ mod hardening_tests {
 
         // Columns wider than 38 bits are rejected (I.5.3.4).
         let mut bad = opj_jp2::default();
-        assert!(!opj_jp2_read_pclr(&mut bad, &mut vec![0, 1, 1, 38, 0, 0, 0, 0, 0], &mut ev));
+        assert!(!opj_jp2_read_pclr(&mut bad, &mut [0, 1, 1, 38, 0, 0, 0, 0, 0], &mut ev));
     }
 
     #[test]

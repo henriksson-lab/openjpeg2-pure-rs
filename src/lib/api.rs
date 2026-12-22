@@ -2455,7 +2455,7 @@ pub mod convert {
             .min(pixels.len());
         match transform {
             YCbCrTransform::Bt601OpenSlideRounding => {
-                for p in pixels[..n].chunks_exact_mut(3) {
+                for p in pixels[..n].as_chunks_mut::<3>().0 {
                     let y = p[0] as i32;
                     let cb = p[1] as i32;
                     let cr = p[2] as i32;

@@ -10,6 +10,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "../../fuzz_targets/logic/check.rs"]
+mod check;
+#[path = "../../fuzz_targets/logic/common.rs"]
+mod common;
 #[path = "../../fuzz_targets/logic/decode.rs"]
 mod decode;
 #[path = "../../fuzz_targets/logic/encode.rs"]

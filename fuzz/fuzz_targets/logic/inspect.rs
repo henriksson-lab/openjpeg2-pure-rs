@@ -4,8 +4,7 @@
 //! Format::Auto must agree with the detected explicit format.
 use openjp2::{Decoder, ExpectedImage, Format, Upsampling};
 
-#[path = "check.rs"]
-mod check;
+use crate::check;
 
 pub fn run(data: &[u8]) {
     let detected = Format::detect(data);

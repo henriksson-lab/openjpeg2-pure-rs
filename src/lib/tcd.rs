@@ -465,8 +465,10 @@ pub fn tcd_dump(tcd: &opj_tcd, img: &openjpeg::opj_image) {
 impl opj_tcd {
     /// Original C function: `opj_tcd_create` (openjpeg/src/lib/openjp2/tcd.c:208).
     pub fn create(p_is_decoder: bool) -> Box<opj_tcd> {
-        let mut tcd = opj_tcd::default();
-        tcd.m_is_decoder = p_is_decoder;
+        let mut tcd = opj_tcd {
+            m_is_decoder: p_is_decoder,
+            ..Default::default()
+        };
         let storage = RawOwned::new(opj_tcd_image::default());
         tcd.tcd_image = storage.as_ptr();
         tcd.tcd_image_storage = Some(storage);
@@ -946,7 +948,6 @@ impl opj_tcd {
             } else {
                 dest.len() as u32
             };
-            let goodthresh;
             let mut stable_thresh = 0.0f64;
             let distotile = self
                 .tcd_image_storage
@@ -969,7 +970,7 @@ impl opj_tcd {
             let is_rd = alloc_strategy == j2k::QualityLayerAllocationStrategy::RateDistortionRatio;
             let is_fd = alloc_strategy == j2k::QualityLayerAllocationStrategy::FixedDistortionRatio;
 
-            if (is_rd && rates[layno as usize] > 0.0) || (is_fd && distoratio[layno as usize] > 0.0)
+            let goodthresh = if (is_rd && rates[layno as usize] > 0.0) || (is_fd && distoratio[layno as usize] > 0.0)
             {
                 // t2 borrows the source image / cp pointees (separate allocations
                 // from the self struct), so the safe makelayer(self) calls below do
@@ -1081,14 +1082,14 @@ impl opj_tcd {
                     i += 1;
                 }
 
-                goodthresh = if stable_thresh == 0.0 {
+                if stable_thresh == 0.0 {
                     thresh
                 } else {
                     stable_thresh
-                };
+                }
             } else {
-                goodthresh = -1.0;
-            }
+                -1.0
+            };
 
             if let Some(cstr_info) = cstr_info.as_deref_mut().filter(|c| !c.tile.is_null()) {
                 unsafe {
@@ -3546,25 +3547,24 @@ impl opj_tcd {
                     let src = &p_src[src_offset..src_offset + l_nb_elem * size_of::<i16>()];
                     if l_img_comp.sgnd != 0 {
                         for (sample, dest_sample) in
-                            src.chunks_exact(size_of::<i16>()).zip(dest.iter_mut())
+                            src.as_chunks::<2>().0.iter().zip(dest.iter_mut())
                         {
-                            *dest_sample = i16::from_ne_bytes([sample[0], sample[1]]) as i32;
+                            *dest_sample = i32::from(i16::from_ne_bytes(*sample));
                         }
                     } else {
                         for (sample, dest_sample) in
-                            src.chunks_exact(size_of::<u16>()).zip(dest.iter_mut())
+                            src.as_chunks::<2>().0.iter().zip(dest.iter_mut())
                         {
-                            *dest_sample = u16::from_ne_bytes([sample[0], sample[1]]) as i32;
+                            *dest_sample = i32::from(u16::from_ne_bytes(*sample));
                         }
                     }
                     src_offset += l_nb_elem * size_of::<i16>();
                 } else if l_size_comp == 4 {
                     let src = &p_src[src_offset..src_offset + l_nb_elem * size_of::<i32>()];
                     for (sample, dest_sample) in
-                        src.chunks_exact(size_of::<i32>()).zip(dest.iter_mut())
+                        src.as_chunks::<4>().0.iter().zip(dest.iter_mut())
                     {
-                        *dest_sample =
-                            i32::from_ne_bytes([sample[0], sample[1], sample[2], sample[3]]);
+                        *dest_sample = i32::from_ne_bytes(*sample);
                     }
                     src_offset += l_nb_elem * size_of::<i32>();
                 }
@@ -3986,9 +3986,11 @@ mod hardening_tests {
     }
 
     fn tilec_with_res(res: &[(i32, i32, i32, i32)], min_res: u32) -> opj_tcd_tilecomp {
-        let mut t = opj_tcd_tilecomp::default();
-        t.numresolutions = res.len() as u32;
-        t.minimum_num_resolutions = min_res;
+        let mut t = opj_tcd_tilecomp {
+            numresolutions: res.len() as u32,
+            minimum_num_resolutions: min_res,
+            ..Default::default()
+        };
         t.resolutions_storage = res
             .iter()
             .map(|&(x0, y0, x1, y1)| opj_tcd_resolution {

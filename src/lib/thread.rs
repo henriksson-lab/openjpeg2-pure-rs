@@ -219,16 +219,12 @@ fn opj_worker_thread_function(shared: Arc<PoolShared>, worker_threads_count: usi
     let mut job_finished = false;
     let mut marked_as_waiting = false;
 
-    loop {
-        let Some(job) = opj_thread_pool_get_next_job(
-            &shared,
-            worker_threads_count,
-            &mut marked_as_waiting,
-            job_finished,
-        ) else {
-            break;
-        };
-        let WorkerThreadJob { job_fn, payload } = job;
+    while let Some(WorkerThreadJob { job_fn, payload }) = opj_thread_pool_get_next_job(
+        &shared,
+        worker_threads_count,
+        &mut marked_as_waiting,
+        job_finished,
+    ) {
         // Catch panics so a single faulty job cannot kill the worker and leave
         // `pending_jobs_count` permanently non-zero (deadlocking the producer).
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
