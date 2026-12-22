@@ -128,6 +128,25 @@ fn to_dfs(src: &[u8], ddfs: u8) -> Vec<u8> {
     out
 }
 
+/// Part 1 stream -> the COD itself names DFS 1 (Idfs = NL elements, all
+/// splitting both ways), placed after the COD.
+fn to_cod_dfs(src: &[u8]) -> Vec<u8> {
+    let mut d = src.to_vec();
+    let (segs, main_end) = segments(&d);
+    let siz = segs.iter().find(|s| s.0 == 0xff51).unwrap();
+    set_rsiz(&mut d, siz.1, 0x8020);
+    let cod = segs.iter().find(|s| s.0 == 0xff52).unwrap();
+    let nl = d[cod.1 + 4 + 5];
+    assert!(nl <= 4);
+    d[cod.1 + 4 + 5] = 0x81;
+    // NL two-bit elements of value 1.
+    let packed = (0..4).fold(0u8, |acc, i| acc | if i < nl { 1 << (6 - 2 * i) } else { 0 });
+    let mut out = d[..main_end].to_vec();
+    out.extend(marker(0xff72, &[0, 1, nl, packed]));
+    out.extend_from_slice(&d[main_end..]);
+    out
+}
+
 fn decode(d: &[u8], reduce: u32, region: Option<(u32, u32, u32, u32)>) -> Image {
     let mut dec = Decoder::new().format(Format::J2k).reduce(reduce);
     if let Some((x, y, w, h)) = region {
@@ -180,6 +199,14 @@ fn dyadic_dfs_decodes_like_part1() {
     for irreversible in [false, true] {
         let orig = encode(&make_image(61, 43, 3), irreversible);
         check_equivalent(&orig, &to_dfs(&orig, 0x40), 0);
+    }
+}
+
+#[test]
+fn cod_naming_dfs_takes_levels_from_dfs() {
+    for irreversible in [false, true] {
+        let orig = encode(&make_image(61, 43, 3), irreversible);
+        check_equivalent(&orig, &to_cod_dfs(&orig), 0);
     }
 }
 

@@ -372,14 +372,18 @@ fn level_geometry(resolutions: &[tcd::opj_tcd_resolution]) -> Vec<tcd::opj_tcd_r
             pw: r.pw,
             ph: r.ph,
             numbands: r.numbands,
-            bands: core::array::from_fn(|b| tcd::opj_tcd_band {
-                x0: r.bands[b].x0,
-                y0: r.bands[b].y0,
-                x1: r.bands[b].x1,
-                y1: r.bands[b].y1,
-                bandno: r.bands[b].bandno,
-                ..Default::default()
-            }),
+            bands: r
+                .bands
+                .iter()
+                .map(|b| tcd::opj_tcd_band {
+                    x0: b.x0,
+                    y0: b.y0,
+                    x1: b.x1,
+                    y1: b.y1,
+                    bandno: b.bandno,
+                    ..Default::default()
+                })
+                .collect(),
             win_x0: r.win_x0,
             win_y0: r.win_y0,
             win_x1: r.win_x1,

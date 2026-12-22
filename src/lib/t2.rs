@@ -1921,13 +1921,13 @@ mod tests {
             numbands: 1,
             ..Default::default()
         };
-        res.bands[0] = tcd::opj_tcd_band {
+        res.bands = vec![tcd::opj_tcd_band {
             x1: 4,
             y1: 4,
             numbps: 8,
             precincts_storage: vec![prc],
             ..Default::default()
-        };
+        }];
         let mut tile = tcd::opj_tcd_tile {
             numcomps: 1,
             comps: vec![tcd::opj_tcd_tilecomp {

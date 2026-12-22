@@ -2401,6 +2401,11 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
             let pres = &(&(*tilec).resolutions_storage)[resno as usize - 1];
             y += pres.y1 - pres.y0;
         }
+        if let Some((bx, by)) = (*band).p2_buf {
+            // T.801 Annex F sub-band layout (p2wave::leaves).
+            x = (*cblk).x0 - (*band).x0 + bx as i32;
+            y = (*cblk).y0 - (*band).y0 + by as i32;
+        }
 
         let mut datap = if !(*cblk).decoded_data.is_null() {
             (*cblk).decoded_data
@@ -2992,6 +2997,11 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
             // Shared borrow only: other jobs read the same resolutions.
             let pres = &(&(*tilec).resolutions_storage)[resno as usize - 1];
             y += pres.y1 - pres.y0;
+        }
+        if let Some((bx, by)) = (*band).p2_buf {
+            // T.801 Annex F sub-band layout (p2wave::leaves).
+            x = (*cblk).x0 - (*band).x0 + bx as i32;
+            y = (*cblk).y0 - (*band).y0 + by as i32;
         }
 
         if !t1.allocate_buffers_line_1451(

@@ -24,6 +24,9 @@ use std::sync::Arc;
 
 /// Rsiz bits (Table A.2).
 pub const RSIZ_PART2: u16 = 0x8000;
+/// Rsiz: Part 2 with the arbitrary decomposition style capability (T.801
+/// Table A.2).
+pub const RSIZ_PART2_ADS: u16 = 0x8020;
 pub const RSIZ_DCO: u16 = 0x0001;
 pub const RSIZ_VSQ: u16 = 0x0002;
 pub const RSIZ_TCQ: u16 = 0x0004;
@@ -1234,6 +1237,14 @@ pub fn round_clip(x: f64, lo: f64, hi: f64) -> i32 {
 // ---------------------------------------------------------------------------
 // Extended dequantization (Annexes C and D).
 // ---------------------------------------------------------------------------
+
+/// Step size (T.800 E-3) for a half-integer exponent: `exp2` is twice
+/// epsilon_b, odd when derived quantization (E-5) meets a sub-band with an
+/// odd number of single-direction decomposition levels (T.801 Table F.2,
+/// `n_b = n + 1/2`).
+pub(crate) fn half_exp_stepsize(mant: i32, rb: i32, exp2: i32) -> f32 {
+    ((1.0 + f64::from(mant) / 2048.0) * 2.0f64.powf(f64::from(rb) - f64::from(exp2) / 2.0)) as f32
+}
 
 /// Dequantize one decoded code-block of an irreversible sub-band with the
 /// Part 2 quantization extensions, in place: `data` holds the tier-1 output

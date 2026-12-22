@@ -230,10 +230,14 @@ pub struct opj_tcd_band {
     pub precincts_data_size: u32,
     pub numbps: i32,
     pub stepsize: f32,
+    /// Part 2 tile-components: offset of the sub-band in the tile-component
+    /// buffer (T.801 Annex F layouts, see `p2wave::leaves`); None for the
+    /// Part 1 layout.
+    pub p2_buf: Option<(u32, u32)>,
 }
 
 /// Resolution level geometry and subband array for one tile component.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct opj_tcd_resolution {
     pub x0: i32,
     pub y0: i32,
@@ -242,11 +246,33 @@ pub struct opj_tcd_resolution {
     pub pw: u32,
     pub ph: u32,
     pub numbands: u32,
-    pub bands: [opj_tcd_band; 3],
+    /// At least 3 entries once initialised; Part 2 arbitrary decompositions
+    /// (T.801 ADS) may have more.
+    pub bands: Vec<opj_tcd_band>,
     pub win_x0: u32,
     pub win_y0: u32,
     pub win_x1: u32,
     pub win_y1: u32,
+}
+
+impl Default for opj_tcd_resolution {
+    /// Three (Part 1) sub-bands, all empty.
+    fn default() -> Self {
+        Self {
+            x0: 0,
+            y0: 0,
+            x1: 0,
+            y1: 0,
+            pw: 0,
+            ph: 0,
+            numbands: 0,
+            bands: vec![opj_tcd_band::default(); 3],
+            win_x0: 0,
+            win_y0: 0,
+            win_x1: 0,
+            win_y1: 0,
+        }
+    }
 }
 
 /// Tile-component sample buffer and resolution hierarchy.
@@ -1342,10 +1368,13 @@ impl opj_tcd {
                 // geometry, an ATK the sub-band gains (the Part 2 inverse
                 // transform is normalised as in the standard).
                 let l_p2 = (*l_tccp).p2.clone();
-                let p2_active = !is_encoder && l_p2.is_active();
+                let p2_active = l_p2.is_active();
                 // Bounds of stepsizes/prcw/prch (>= 3*numres-2 / numres entries)
                 // were validated above.
                 let mut l_step_size = (*l_tccp).stepsizes_storage.as_ptr();
+                // Index of `l_step_size` (Part 2 decompositions may have more
+                // sub-bands than step sizes: checked where it is read).
+                let mut l_step_idx = 0usize;
 
                 let mut resno = 0;
                 while resno < (*l_tilec).numresolutions {
@@ -1362,8 +1391,8 @@ impl opj_tcd {
 
                     let l_pdx = (&(*l_tccp).prcw_storage)[resno as usize];
                     let l_pdy = (&(*l_tccp).prch_storage)[resno as usize];
-                    let l_tl_prc_x_start = ((*l_res).x0 >> l_pdx) << l_pdx;
-                    let l_tl_prc_y_start = ((*l_res).y0 >> l_pdy) << l_pdy;
+                    let mut l_tl_prc_x_start = ((*l_res).x0 >> l_pdx) << l_pdx;
+                    let mut l_tl_prc_y_start = ((*l_res).y0 >> l_pdy) << l_pdy;
                     let precinct_scale_x = 1i64 << l_pdx;
                     let tmp_x = (((i64::from((*l_res).x1) + precinct_scale_x - 1) >> l_pdx) as u32)
                         << l_pdx;
@@ -1391,6 +1420,29 @@ impl opj_tcd {
                     } else {
                         ((l_br_prc_y_end - l_tl_prc_y_start) >> l_pdy) as u32
                     };
+                    // T.801 I.2.1: precinct partition anchored at (zx, zy).
+                    let (l_zx, l_zy) = p2wave::cbap((*l_tcp).csty);
+                    if l_zx != 0 || l_zy != 0 {
+                        let (sx, nx) = p2wave::prc_grid(i64::from((*l_res).x0), i64::from((*l_res).x1), l_pdx, l_zx);
+                        let (sy, ny) = p2wave::prc_grid(i64::from((*l_res).y0), i64::from((*l_res).y1), l_pdy, l_zy);
+                        let (Ok(sx), Ok(sy), Ok(nx), Ok(ny)) =
+                            (i32::try_from(sx), i32::try_from(sy), u32::try_from(nx), u32::try_from(ny))
+                        else {
+                            manager.emit(event::EventKind::Error, "Integer overflow");
+                            return false;
+                        };
+                        if resno > 0 && (l_pdx == 0 || l_pdy == 0) {
+                            manager.emit(
+                                event::EventKind::Error,
+                                "Code-block anchor points need precinct sizes of at least 2 (T.801 I.2.1)",
+                            );
+                            return false;
+                        }
+                        l_tl_prc_x_start = sx;
+                        l_tl_prc_y_start = sy;
+                        (*l_res).pw = nx;
+                        (*l_res).ph = ny;
+                    }
 
                     if (*l_res).pw != 0 && u32::MAX / (*l_res).pw < (*l_res).ph {
                         manager.emit(
@@ -1449,39 +1501,124 @@ impl opj_tcd {
                         (gx, gy, ex, ey)
                     };
 
+                    // T.801 F.2.4: the leaf sub-bands of this level (DFS
+                    // splits and ADS sub-levels), in packet order.
+                    let p2_leaves = if p2_active && resno > 0 {
+                        let leaves = p2wave::resolution_leaves(
+                            &l_p2,
+                            (*l_tilec).numresolutions,
+                            resno,
+                            ((*l_res).x0, (*l_res).y0, (*l_res).x1, (*l_res).y1),
+                        );
+                        if leaves.is_empty() {
+                            manager.emit(
+                                event::EventKind::Error,
+                                "Decomposition level without sub-bands",
+                            );
+                            return false;
+                        }
+                        (*l_res).numbands = leaves.len() as u32;
+                        leaves
+                    } else {
+                        Vec::new()
+                    };
+                    let nbands_alloc = ((*l_res).numbands as usize).max(3);
+                    if (*l_res).bands.len() < nbands_alloc {
+                        (*l_res).bands.resize(nbands_alloc, opj_tcd_band::default());
+                    }
                     let cblkwidthexpn = (*l_tccp).cblkw.min(cbgwidthexpn);
                     let cblkheightexpn = (*l_tccp).cblkh.min(cbgheightexpn);
                     let mut l_band = (*l_res).bands.as_mut_ptr();
 
                     let mut bandno = 0;
                     while bandno < (*l_res).numbands {
+                        let p2_leaf = p2_leaves.get(bandno as usize).copied();
+                        (*l_band).p2_buf = p2_leaf.map(|leaf| (leaf.bx, leaf.by));
+                        // Table F.2: precinct and code-block partitions of a
+                        // sub-band `dh` / `dv` splits below its resolution.
+                        let (tlcbgxstart, tlcbgystart, cbgwidthexpn, cbgheightexpn, cblkwidthexpn, cblkheightexpn) =
+                            match p2_leaf {
+                                Some(leaf) => {
+                                    if leaf.dh > l_pdx || leaf.dv > l_pdy {
+                                        manager.emit(
+                                            event::EventKind::Error,
+                                            "Precinct size smaller than the sub-level depth of a sub-band",
+                                        );
+                                        return false;
+                                    }
+                                    let ceil_shift = |a: i32, d: u32| {
+                                        ((i64::from(a) + (1i64 << d) - 1) >> d) as i32
+                                    };
+                                    let (ex, ey) = (l_pdx - leaf.dh, l_pdy - leaf.dv);
+                                    (
+                                        ceil_shift(l_tl_prc_x_start, leaf.dh),
+                                        ceil_shift(l_tl_prc_y_start, leaf.dv),
+                                        ex,
+                                        ey,
+                                        (*l_tccp).cblkw.min(ex),
+                                        (*l_tccp).cblkh.min(ey),
+                                    )
+                                }
+                                None => (
+                                    tlcbgxstart,
+                                    tlcbgystart,
+                                    cbgwidthexpn,
+                                    cbgheightexpn,
+                                    cblkwidthexpn,
+                                    cblkheightexpn,
+                                ),
+                            };
+                        // T.801 I.2.1 (I-3..I-6) and I.2.2: with code-block
+                        // anchor points a precinct starting at `p` of a split
+                        // direction starts at (p - z) / 2 + z in a low-pass
+                        // and at (p - z) / 2 in a high-pass sub-band (I-3 read
+                        // with p relative to the anchor), and code-blocks are
+                        // aligned to that precinct partition.
+                        let (l_zx, l_zy) = p2wave::cbap((*l_tcp).csty);
+                        let (mut tlcbgxstart, mut tlcbgystart) = (tlcbgxstart, tlcbgystart);
+                        let mut l_cb_anchor = (0i32, 0i32);
+                        if l_zx != 0 || l_zy != 0 {
+                            if l_p2.trees.is_some() {
+                                manager.emit(
+                                    event::EventKind::Error,
+                                    "Code-block anchor points with arbitrary decomposition styles (ADS) are not supported",
+                                );
+                                return false;
+                            }
+                            let orient = match p2_leaf {
+                                Some(leaf) => leaf.orient,
+                                None if resno == 0 => 0,
+                                None => bandno + 1,
+                            };
+                            let (sx, sy) = if resno == 0 { (false, false) } else { (l_hsplit, l_vsplit) };
+                            let axis = |start: i32, z: i64, split: bool, high: bool| -> (i32, i32) {
+                                if !split {
+                                    return (start, z as i32);
+                                }
+                                let a = if high { 0 } else { z as i32 };
+                                (((i64::from(start) - z) >> 1) as i32 + a, a)
+                            };
+                            let (gx, ax) = axis(l_tl_prc_x_start, l_zx, sx, orient & 1 == 1);
+                            let (gy, ay) = axis(l_tl_prc_y_start, l_zy, sy, orient & 2 == 2);
+                            tlcbgxstart = gx;
+                            tlcbgystart = gy;
+                            l_cb_anchor = (ax, ay);
+                        }
                         if resno == 0 {
                             (*l_band).bandno = 0;
                             (*l_band).x0 = (*l_res).x0;
                             (*l_band).y0 = (*l_res).y0;
                             (*l_band).x1 = (*l_res).x1;
                             (*l_band).y1 = (*l_res).y1;
-                        } else if p2_active {
-                            // B-15 per axis (T.801 F.2.4, Table F.2): HX is
-                            // high-pass horizontally (orientation as HL), XH
-                            // vertically (as LH).
-                            (*l_band).bandno = l_band_orients[bandno as usize];
-                            let (dh, dv) = l_p2.depths(l_lev);
-                            let xo = if (*l_band).bandno & 1 != 0 {
-                                1i64 << (dh - 1)
-                            } else {
-                                0
-                            };
-                            let yo = if (*l_band).bandno & 2 != 0 {
-                                1i64 << (dv - 1)
-                            } else {
-                                0
-                            };
-                            let (sx, sy) = (1i64 << dh, 1i64 << dv);
-                            (*l_band).x0 = ((i64::from((*l_tilec).x0) - xo + sx - 1) >> dh) as i32;
-                            (*l_band).y0 = ((i64::from((*l_tilec).y0) - yo + sy - 1) >> dv) as i32;
-                            (*l_band).x1 = ((i64::from((*l_tilec).x1) - xo + sx - 1) >> dh) as i32;
-                            (*l_band).y1 = ((i64::from((*l_tilec).y1) - yo + sy - 1) >> dv) as i32;
+                        } else if let Some(leaf) = p2_leaf {
+                            // B-15 per split (T.801 F.2.4, Table F.2), the
+                            // orientation for the contexts by Table F.1: HX as
+                            // HL, XH as LH.
+                            (*l_band).bandno = leaf.orient;
+                            (*l_band).x0 = leaf.x0;
+                            (*l_band).y0 = leaf.y0;
+                            (*l_band).x1 = leaf.x1;
+                            (*l_band).y1 = leaf.y1;
                         } else {
                             (*l_band).bandno = bandno + 1;
                             l_x0b = ((*l_band).bandno & 1) as i32;
@@ -1508,12 +1645,15 @@ impl opj_tcd {
 
                         if is_encoder && opj_tcd_is_band_empty(&*l_band) {
                             l_band = l_band.add(1);
-                            l_step_size = l_step_size.add(1);
+                            l_step_size = l_step_size.wrapping_add(1);
+                            l_step_idx += 1;
                             bandno += 1;
                             continue;
                         }
 
-                        let log2_gain = if !is_encoder && (*l_tccp).qmfbid == 0 && !p2_active {
+                        let log2_gain = if let Some(leaf) = p2_leaf {
+                            leaf.log2_gain as i32
+                        } else if !is_encoder && (*l_tccp).qmfbid == 0 && !p2_active {
                             0
                         } else if (*l_band).bandno == 0 {
                             0
@@ -1524,30 +1664,45 @@ impl opj_tcd {
                         };
                         let rb = (*l_image_comp).prec as i32 + log2_gain;
                         // qntsty 1: J2K_CCP_QNTSTY_SIQNT (derived quantization).
-                        let (l_mant, l_expn) = if p2_active && (*l_tccp).qntsty == 1 {
-                            // E-5 with n_b of Table F.2: epsilon_0 - NL + n_b.
+                        // Twice the exponent epsilon_b (half-integer with
+                        // single-direction levels).
+                        let (l_mant, l_expn2) = if p2_active && (*l_tccp).qntsty == 1 {
+                            // E-5 with n_b of Table F.2: epsilon_0 - NL + n_b,
+                            // n_b = (horizontal + vertical splits) / 2.
                             let s0 = &(&(*l_tccp).stepsizes_storage)[0];
-                            let lev = if resno == 0 {
-                                l_level_no
-                            } else {
-                                l_level_no + 1
+                            let (dh, dv) = match p2_leaf {
+                                Some(leaf) => {
+                                    let (h, v) = l_p2.depths(l_level_no);
+                                    (h + leaf.dh, v + leaf.dv)
+                                }
+                                None => l_p2.depths(l_level_no),
                             };
-                            let (dh, dv) = l_p2.depths(lev);
-                            if (dh + dv) % 2 != 0 {
+                            let nl = (*l_tccp).numresolutions as i32 - 1;
+                            (s0.mant, 2 * (s0.expn - nl) + (dh + dv) as i32)
+                        } else if p2_active {
+                            // More sub-bands than a Part 1 decomposition (ADS):
+                            // the step size index is checked.
+                            let Some(st) = <[_]>::get(&(*l_tccp).stepsizes_storage, l_step_idx) else {
                                 manager.emit(
                                     event::EventKind::Error,
-                                    "Derived quantization of a sub-band with a fractional number of decomposition levels is not supported",
+                                    "Fewer quantization step sizes than sub-bands",
                                 );
                                 return false;
-                            }
-                            let nl = (*l_tccp).numresolutions as i32 - 1;
-                            (s0.mant, s0.expn - nl + ((dh + dv) / 2) as i32)
+                            };
+                            (st.mant, 2 * st.expn)
                         } else {
-                            ((*l_step_size).mant, (*l_step_size).expn)
+                            ((*l_step_size).mant, 2 * (*l_step_size).expn)
                         };
-                        (*l_band).stepsize =
-                            ((1.0 + l_mant as f64 / 2048.0) * 2.0f64.powi(rb - l_expn)) as f32;
-                        (*l_band).numbps = l_expn + (*l_tccp).numgbits as i32 - 1;
+                        (*l_band).stepsize = if l_expn2 % 2 == 0 {
+                            ((1.0 + l_mant as f64 / 2048.0) * 2.0f64.powi(rb - l_expn2 / 2)) as f32
+                        } else {
+                            crate::part2::half_exp_stepsize(l_mant, rb, l_expn2)
+                        };
+                        // E-2 with a half-integer epsilon_b: rounded up, so
+                        // that M_b still bounds the magnitude bit-planes.
+                        (*l_band).numbps = l_expn2.div_euclid(2) + l_expn2.rem_euclid(2)
+                            + (*l_tccp).numgbits as i32
+                            - 1;
 
                         if (*l_band).precincts_storage.len() < l_nb_precincts as usize {
                             if try_grow(&mut (*l_band).precincts_storage, l_nb_precincts as usize)
@@ -1578,20 +1733,21 @@ impl opj_tcd {
                             (*l_current_precinct).x1 = cbgxend.min((*l_band).x1);
                             (*l_current_precinct).y1 = cbgyend.min((*l_band).y1);
 
+                            let (ax, ay) = l_cb_anchor;
                             let tlcblkxstart =
-                                ((*l_current_precinct).x0 >> cblkwidthexpn) << cblkwidthexpn;
+                                (((*l_current_precinct).x0 - ax) >> cblkwidthexpn << cblkwidthexpn) + ax;
                             let tlcblkystart =
-                                ((*l_current_precinct).y0 >> cblkheightexpn) << cblkheightexpn;
+                                (((*l_current_precinct).y0 - ay) >> cblkheightexpn << cblkheightexpn) + ay;
                             let cblk_width_scale = 1i64 << cblkwidthexpn;
                             let cblk_height_scale = 1i64 << cblkheightexpn;
                             let brcblkxend =
-                                (((i64::from((*l_current_precinct).x1) + cblk_width_scale - 1)
+                                ((((i64::from((*l_current_precinct).x1 - ax) + cblk_width_scale - 1)
                                     >> cblkwidthexpn) as i32)
-                                    << cblkwidthexpn;
+                                    << cblkwidthexpn) + ax;
                             let brcblkyend =
-                                (((i64::from((*l_current_precinct).y1) + cblk_height_scale - 1)
+                                ((((i64::from((*l_current_precinct).y1 - ay) + cblk_height_scale - 1)
                                     >> cblkheightexpn) as i32)
-                                    << cblkheightexpn;
+                                    << cblkheightexpn) + ay;
 
                             (*l_current_precinct).cw =
                                 ((brcblkxend - tlcblkxstart) >> cblkwidthexpn) as u32;
@@ -1763,7 +1919,8 @@ impl opj_tcd {
                         }
 
                         l_band = l_band.add(1);
-                        l_step_size = l_step_size.add(1);
+                        l_step_size = l_step_size.wrapping_add(1);
+                        l_step_idx += 1;
                         bandno += 1;
                     }
 
@@ -3060,15 +3217,19 @@ impl opj_tcd {
 
         for compno in 0..numcomps {
             // Safety: self.tcp is a borrowed view into the live cp's tcps.
-            let Some(qmfbid) = (unsafe { &*tcp_ptr })
+            let Some((qmfbid, p2)) = (unsafe { &*tcp_ptr })
                 .tccps_storage
                 .get(compno)
-                .map(|c| c.qmfbid)
+                .map(|c| (c.qmfbid, c.p2.is_active().then_some(&c.p2)))
             else {
                 return Err(TcdError::DwtEncodeFailed);
             };
             let tilec = &mut tile.comps[compno];
-            let res = if qmfbid == 1 {
+            let res = if let Some(p2) = p2 {
+                // T.801 kernels / decompositions (p2wave).
+                let numres = tilec.numresolutions;
+                p2wave::transform_tilec(tilec, numres, p2, qmfbid == 1, true)
+            } else if qmfbid == 1 {
                 dwt::opj_dwt_encode(tp, tilec)
             } else if qmfbid == 0 {
                 dwt::opj_dwt_encode_real(tp, tilec)
@@ -3306,7 +3467,7 @@ fn tilecomp_sample_count(tilec: &opj_tcd_tilecomp) -> usize {
 /// On the encode path `data` either points into `data_storage` (owned) or
 /// aliases the caller's image component buffer for single-tile images, so it
 /// cannot always be expressed as an owned slice.
-fn tilecomp_encode_samples(tilec: &mut opj_tcd_tilecomp) -> Result<&mut [i32], TcdError> {
+pub(crate) fn tilecomp_encode_samples(tilec: &mut opj_tcd_tilecomp) -> Result<&mut [i32], TcdError> {
     let n = tilecomp_sample_count(tilec);
     if n == 0 {
         return Ok(&mut []);
@@ -3860,12 +4021,12 @@ mod hardening_tests {
             numbands: 1,
             ..Default::default()
         };
-        res.bands[0] = opj_tcd_band {
+        res.bands = vec![opj_tcd_band {
             x1: 4,
             y1: 4,
             precincts_storage: vec![prc],
             ..Default::default()
-        };
+        }];
         {
             let tile = tcd
                 .tcd_image_storage

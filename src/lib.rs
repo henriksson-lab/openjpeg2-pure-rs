@@ -67,6 +67,7 @@ pub use api::{
     Encoder, Error, ExpectedImage, Format, Image, ImageComponent, ImageInfo, OutputFormat,
     Progression, Result, TileGrid, Upsampling,
 };
+pub use p2enc::{DecompositionSplit, LiftingKernel, LiftingStep, Part2, WaveletKernel};
 
 #[cfg(feature = "internal-benches")]
 #[path = "lib/bench_dwt.rs"]
@@ -103,6 +104,8 @@ pub(crate) mod openjpeg;
 pub(crate) mod opj_includes;
 #[path = "lib/p2wave.rs"]
 pub(crate) mod p2wave;
+#[path = "lib/p2enc.rs"]
+pub(crate) mod p2enc;
 #[path = "lib/part2.rs"]
 pub(crate) mod part2;
 #[path = "lib/pi.rs"]

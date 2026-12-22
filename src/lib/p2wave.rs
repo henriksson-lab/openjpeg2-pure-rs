@@ -79,13 +79,29 @@ pub struct Part2Tccp {
     pub atk_index: u8,
     /// The resolved kernel of `atk_index`.
     pub kernel: Option<Arc<AtkKernel>>,
+    /// Non-zero: the number of decomposition levels is the element count
+    /// Idfs of this DFS marker, resolved at the end of the main header (a
+    /// COD naming a DFS marker without precinct sizes, see
+    /// `read_sp_cod_sp_coc`).
+    pub nl_from_dfs: u8,
+    /// ADS marker index named by a tile-part COD/COC (0: none, A.3.4).
+    pub ads_index: u8,
+    /// Split trees of decomposition levels `1..=NL` resolved from the ADS
+    /// marker (with the DFS); None without ADS (simple splits per level).
+    pub trees: Option<Arc<Vec<Node>>>,
+    /// Single sample overlap (COD/COC SSO field, Annex I.3).
+    pub sso: Option<Sso>,
 }
 
 impl Part2Tccp {
     /// Whether the tile-component uses a Part 2 decomposition or kernel
     /// (and so the Part 2 geometry and inverse transform).
     pub fn is_active(&self) -> bool {
-        self.kernel.is_some() || self.no_hsplit != 0 || self.no_vsplit != 0
+        self.kernel.is_some()
+            || self.no_hsplit != 0
+            || self.no_vsplit != 0
+            || self.trees.is_some()
+            || self.sso.is_some()
     }
 
     /// Splits (horizontal, vertical) of decomposition level `lev` (1-based).
@@ -121,6 +137,11 @@ pub struct Part2Tcp {
     /// Number of resolutions (NL + 1) signalled by the COD of this header,
     /// 0 before a COD was read. A COC naming a DFS marker takes NL from it.
     pub cod_numres: u32,
+    /// The COD of this header named DFS marker `cod_nl_from_dfs` without
+    /// precinct sizes: its NL is resolved at the end of the main header.
+    pub cod_nl_from_dfs: u8,
+    /// ADS markers of the tile's first tile-part header.
+    pub ads: Vec<Ads>,
 }
 
 /// Part 2 main-header state (stored in `opj_cp`).
@@ -132,6 +153,8 @@ pub struct Part2Cp {
     /// DFS markers: (Sdfs index, Ddfs split values).
     pub dfs: Vec<(u8, Vec<u8>)>,
     pub atks: Vec<Arc<AtkKernel>>,
+    /// ADS markers of the main header.
+    pub ads: Vec<Ads>,
 }
 
 /// Horizontal / vertical resolution shifts of resolution level `levelno`
@@ -482,62 +505,233 @@ impl<T: Copy + Default> Line<T> {
     }
 }
 
-/// 1D_SR_ARB for a reversible kernel on `line.buf[margin..margin + n]`,
-/// whose first sample has absolute index parity `i0_odd`.
-fn synth_rev(kernel: &AtkKernel, line: &mut Line<i64>, n: usize, i0_odd: bool) {
+/// Maps index `a` into the closed interval `[lo, hi]` by whole-sample
+/// symmetric extension (PSE_O, T.800 F-4, used per SSO interval: T.801 I-11).
+#[inline]
+fn pse_in(a: i64, lo: i64, hi: i64) -> i64 {
+    if hi <= lo {
+        return lo;
+    }
+    let period = 2 * (hi - lo);
+    let mut p = (a - lo).rem_euclid(period);
+    if p > hi - lo {
+        p = period - p;
+    }
+    lo + p
+}
+
+/// The SSO interval `[n_p, n_p+1]` (T.801 I-10) holding absolute index
+/// `abs` of a signal `i0..i0 + n`, or `None` for an interval end point
+/// that is a multiple of `dc` (left unmodified, or scaled, by the lifting).
+#[inline]
+fn sso_interval(abs: i64, i0: i64, n: usize, dc: i64) -> Option<(i64, i64)> {
+    // dC is a power of two, so for dC >= 2 the end points are even; odd
+    // samples are always lifted (Equations I-18 / I-19 carry no dC
+    // condition), also when dC = 1, within their two even neighbours.
+    let dc = if abs & 1 == 1 { dc.max(2) } else { dc };
+    if abs.rem_euclid(dc) == 0 {
+        return None;
+    }
+    let k = abs.div_euclid(dc) * dc;
+    Some((k.max(i0), (k + dc).min(i0 + n as i64 - 1)))
+}
+
+/// One-dimensional lifting of a reversible kernel on
+/// `line.buf[margin..margin + n]`, the signal's first sample having absolute
+/// index `i0`: synthesis (1D_SR_ARB, H.2; steps in marker order, updates
+/// subtracted) or, with `forward`, the exact inverse analysis (1D_SD_ARB,
+/// H.3, informative). `sso`: the SSO interval length dC (Annex I.3,
+/// Equations I-12 / I-15): samples at multiples of dC stay unmodified and
+/// the others only see samples of their own interval.
+fn lift_rev(kernel: &AtkKernel, line: &mut Line<i64>, n: usize, i0: i64, sso: Option<i64>, forward: bool) {
     let m = line.margin;
+    let i0_odd = i0 & 1 == 1;
     if n == 1 {
         if i0_odd {
-            line.buf[m] /= 2;
+            if forward {
+                line.buf[m] *= 2;
+            } else {
+                line.buf[m] /= 2;
+            }
         }
         return;
     }
-    for step in &kernel.steps {
-        line.fill_margins(n, kernel.symmetric_extension);
+    let nsteps = kernel.steps.len();
+    for si in 0..nsteps {
+        let step = &kernel.steps[if forward { nsteps - 1 - si } else { si }];
+        if sso.is_none() {
+            line.fill_margins(n, kernel.symmetric_extension);
+        }
         let first = usize::from((step.parity == 1) != i0_odd);
         let base = 1 - 2 * i64::from(step.parity) + 2 * i64::from(step.off);
         let mut j = first;
         while j < n {
-            let start = (m + j) as i64 + base;
             let mut acc = step.beta;
-            for (k, &a) in step.coef_i.iter().enumerate() {
-                acc += a * line.buf[(start + 2 * k as i64) as usize];
+            match sso {
+                None => {
+                    let start = (m + j) as i64 + base;
+                    for (k, &a) in step.coef_i.iter().enumerate() {
+                        acc += a * line.buf[(start + 2 * k as i64) as usize];
+                    }
+                }
+                Some(dc) => {
+                    let abs = i0 + j as i64;
+                    let Some((lo, hi)) = sso_interval(abs, i0, n, dc) else {
+                        j += 2;
+                        continue;
+                    };
+                    for (k, &a) in step.coef_i.iter().enumerate() {
+                        let t = pse_in(abs + base + 2 * k as i64, lo, hi);
+                        acc += a * line.buf[m + (t - i0) as usize];
+                    }
+                }
             }
-            line.buf[m + j] -= acc >> step.eps;
+            let d = acc >> step.eps;
+            if forward {
+                line.buf[m + j] += d;
+            } else {
+                line.buf[m + j] -= d;
+            }
             j += 2;
         }
     }
 }
 
-/// 1D_SR_ARB for an irreversible kernel (1D_SCALER then the lifting steps).
-fn synth_irr(kernel: &AtkKernel, line: &mut Line<f64>, n: usize, i0_odd: bool) {
+/// Per lifting step (marker order) the factor by which an SSO interval end
+/// point of the updated parity is scaled in analysis (T.801 I-13 / I-16):
+/// `B_t / B_(t-2)` with the B of Equation G-1 computed in analysis order,
+/// so that such a sample ends with the kernel's DC gain, which does not
+/// depend on the neighbouring SSO block. End points are even (see
+/// `sso_interval`), so only the steps updating even samples have a ratio
+/// (1 for the others). `None` if one of those is zero or not finite.
+pub fn sso_ratios(kernel: &AtkKernel) -> Option<Vec<f64>> {
+    let n = kernel.steps.len();
+    let mut ratios = vec![1.0; n];
+    let (mut b2, mut b1) = (1.0f64, 1.0f64);
+    for t in 0..n {
+        let s = n - 1 - t;
+        let d: f64 = kernel.steps[s].coef_f.iter().sum();
+        let b = d * b1 + b2;
+        if kernel.steps[s].parity == 0 {
+            let r = b / b2;
+            if r == 0.0 || !r.is_finite() {
+                return None;
+            }
+            ratios[s] = r;
+        }
+        b2 = b1;
+        b1 = b;
+    }
+    Some(ratios)
+}
+
+/// One-dimensional transform of an irreversible kernel (see `lift_rev`):
+/// synthesis is 1D_SCALER then the lifting steps, analysis the lifting
+/// steps in reverse order then 1D_SCALED. With SSO (`sso`: dC and the
+/// `sso_ratios`), interval end points at multiples of dC are scaled
+/// instead of lifted (I-13 / I-16).
+fn lift_irr(
+    kernel: &AtkKernel,
+    line: &mut Line<f64>,
+    n: usize,
+    i0: i64,
+    sso: Option<(i64, &[f64])>,
+    forward: bool,
+) {
     let m = line.margin;
+    let i0_odd = i0 & 1 == 1;
     if n == 1 {
         if i0_odd {
-            line.buf[m] *= 0.5;
+            line.buf[m] *= if forward { 2.0 } else { 0.5 };
         }
         return;
     }
     let (low_scale, high_scale) = (kernel.k, kernel.high_scale());
-    for j in 0..n {
-        let odd = (j & 1 == 1) != i0_odd;
-        line.buf[m + j] *= if odd { high_scale } else { low_scale };
+    if !forward {
+        for j in 0..n {
+            let odd = (j & 1 == 1) != i0_odd;
+            line.buf[m + j] *= if odd { high_scale } else { low_scale };
+        }
     }
-    for step in &kernel.steps {
-        line.fill_margins(n, kernel.symmetric_extension);
+    let nsteps = kernel.steps.len();
+    for si in 0..nsteps {
+        let s = if forward { nsteps - 1 - si } else { si };
+        let step = &kernel.steps[s];
+        if sso.is_none() {
+            line.fill_margins(n, kernel.symmetric_extension);
+        }
         let first = usize::from((step.parity == 1) != i0_odd);
         let base = 1 - 2 * i64::from(step.parity) + 2 * i64::from(step.off);
         let mut j = first;
         while j < n {
-            let start = (m + j) as i64 + base;
             let mut acc = 0.0;
-            for (k, &a) in step.coef_f.iter().enumerate() {
-                acc += a * line.buf[(start + 2 * k as i64) as usize];
+            match sso {
+                None => {
+                    let start = (m + j) as i64 + base;
+                    for (k, &a) in step.coef_f.iter().enumerate() {
+                        acc += a * line.buf[(start + 2 * k as i64) as usize];
+                    }
+                }
+                Some((dc, ratios)) => {
+                    let abs = i0 + j as i64;
+                    let Some((lo, hi)) = sso_interval(abs, i0, n, dc) else {
+                        if forward {
+                            line.buf[m + j] *= ratios[s];
+                        } else {
+                            line.buf[m + j] /= ratios[s];
+                        }
+                        j += 2;
+                        continue;
+                    };
+                    for (k, &a) in step.coef_f.iter().enumerate() {
+                        let t = pse_in(abs + base + 2 * k as i64, lo, hi);
+                        acc += a * line.buf[m + (t - i0) as usize];
+                    }
+                }
             }
-            line.buf[m + j] -= acc;
+            if forward {
+                line.buf[m + j] += acc;
+            } else {
+                line.buf[m + j] -= acc;
+            }
             j += 2;
         }
     }
+    if forward {
+        let (low_scale, high_scale) = (1.0 / low_scale, 1.0 / high_scale);
+        for j in 0..n {
+            let odd = (j & 1 == 1) != i0_odd;
+            line.buf[m + j] *= if odd { high_scale } else { low_scale };
+        }
+    }
+}
+
+/// Irreversible synthesis of one line `v` (first sample at index 0), for
+/// the encoder's sub-band norms.
+pub fn synth_f64(kernel: &AtkKernel, v: &mut [f64]) {
+    let n = v.len();
+    let mut line = Line::<f64>::new(n, kernel.reach());
+    line.buf[line.margin..line.margin + n].copy_from_slice(v);
+    lift_irr(kernel, &mut line, n, 0, None, false);
+    v.copy_from_slice(&line.buf[line.margin..line.margin + n]);
+}
+
+/// Code-block anchor point (T.801 I.2, Table A.5): `(zx, zy)` from the
+/// Scod bits 3 and 4.
+pub fn cbap(csty: u32) -> (i64, i64) {
+    (i64::from(csty >> 3 & 1), i64::from(csty >> 4 & 1))
+}
+
+/// Precinct partition of the interval `[r0, r1)` with precincts of
+/// `2^p` anchored at `z` (T.801 I.2.1, Equations I-1 / I-2): the first
+/// precinct's start and the precinct count. With `z = 0` this is the
+/// Part 1 partition (T.800 B-16).
+pub fn prc_grid(r0: i64, r1: i64, p: u32, z: i64) -> (i64, u64) {
+    let p = p.min(62);
+    let start = z + ((r0 - z) >> p << p);
+    let end = z + (((r1 - z) + (1i64 << p) - 1) >> p << p);
+    let count = if r0 >= r1 { 0 } else { ((end - start) >> p) as u64 };
+    (start, count)
 }
 
 /// Sample access for the two buffer kinds (integer for reversible kernels,
@@ -565,52 +759,492 @@ impl Sample for f64 {
     }
 }
 
-/// One horizontal (`stride_step == 1`) or vertical synthesis pass over
-/// `count` lines of length `n` starting at `data[start]`: the low-pass
-/// samples (`sn` of them) are stored first, then the high-pass ones;
-/// the output is interleaved in place.
+/// One horizontal (`sample_step == 1`) or vertical pass over `count` lines
+/// of length `n` starting at `data[base0]`, the signal starting at
+/// absolute index `i0`. Synthesis reads the low-pass samples (`sn` of them)
+/// first, then the high-pass ones, and writes the interleaved signal;
+/// analysis (`forward`) the reverse.
 #[allow(clippy::too_many_arguments)]
 fn pass<T: Sample>(
     data: &mut [i32],
     line: &mut Line<T>,
-    synth: &dyn Fn(&mut Line<T>, usize, bool),
+    xform: &dyn Fn(&mut Line<T>, usize, i64),
+    forward: bool,
     n: usize,
     sn: usize,
-    i0_odd: bool,
+    i0: i64,
+    base0: usize,
     count: usize,
     line_step: usize,
     sample_step: usize,
 ) {
     let m = line.margin;
+    let i0_odd = i0 & 1 == 1;
     for c in 0..count {
-        let base = c * line_step;
-        let (mut lo, mut hi) = (0usize, sn);
-        for j in 0..n {
+        let base = base0 + c * line_step;
+        let slot = |j: usize, lo: &mut usize, hi: &mut usize| {
             let odd = (j & 1 == 1) != i0_odd;
-            let src = if odd {
-                hi += 1;
-                hi - 1
+            if odd {
+                *hi += 1;
+                *hi - 1
             } else {
-                lo += 1;
-                lo - 1
-            };
-            line.buf[m + j] = T::load(data[base + src * sample_step]);
-        }
-        synth(line, n, i0_odd);
-        for j in 0..n {
-            data[base + j * sample_step] = line.buf[m + j].store();
+                *lo += 1;
+                *lo - 1
+            }
+        };
+        let (mut lo, mut hi) = (0usize, sn);
+        if forward {
+            for j in 0..n {
+                line.buf[m + j] = T::load(data[base + j * sample_step]);
+            }
+            xform(line, n, i0);
+            for j in 0..n {
+                let dst = slot(j, &mut lo, &mut hi);
+                data[base + dst * sample_step] = line.buf[m + j].store();
+            }
+        } else {
+            for j in 0..n {
+                let src = slot(j, &mut lo, &mut hi);
+                line.buf[m + j] = T::load(data[base + src * sample_step]);
+            }
+            xform(line, n, i0);
+            for j in 0..n {
+                data[base + j * sample_step] = line.buf[m + j].store();
+            }
         }
     }
 }
 
-/// Inverse DWT of a whole tile-component with a Part 2 decomposition and/or
-/// kernel (MOD_IDWT, F.3.1, with the H.2 one-dimensional reconstruction):
-/// reconstructs resolutions `1..numres` in place in `tilec.data`.
-pub fn decode_tilec(
+/// One way a (sub-)band is split (Tables F.3 / F.4; DFS / ADS values 1..3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Split {
+    /// Horizontally and vertically: LL, HL, LH, HH.
+    Both,
+    /// Horizontally only: LX, HX.
+    Hor,
+    /// Vertically only: XL, XH.
+    Ver,
+}
+
+impl Split {
+    /// The split of a DFS / ADS two-bit value (0: none).
+    pub fn from_code(d: u8) -> Option<Split> {
+        match d {
+            1 => Some(Split::Both),
+            2 => Some(Split::Hor),
+            3 => Some(Split::Ver),
+            _ => None,
+        }
+    }
+
+    /// The two-bit DFS / ADS value.
+    pub fn code(self) -> u8 {
+        match self {
+            Split::Both => 1,
+            Split::Hor => 2,
+            Split::Ver => 3,
+        }
+    }
+
+    /// (horizontal, vertical) filtering.
+    pub fn hv(self) -> (bool, bool) {
+        match self {
+            Split::Both => (true, true),
+            Split::Hor => (true, false),
+            Split::Ver => (false, true),
+        }
+    }
+
+    /// J(ab), the number of sub-bands the split produces.
+    pub fn children(self) -> usize {
+        if self == Split::Both {
+            4
+        } else {
+            2
+        }
+    }
+
+    /// Horizontal / vertical filter (0: L, 1: H, 2: X) of child `j`.
+    fn child_orient(self, j: usize) -> (u8, u8) {
+        match self {
+            Split::Both => ((j & 1) as u8, (j >> 1) as u8),
+            Split::Hor => (j as u8, 2),
+            Split::Ver => (2, j as u8),
+        }
+    }
+}
+
+/// A node of the split tree of one decomposition level (T.801 F.2.5, the
+/// LUT S()): the root is the resolution split per the DFS (Table F.4);
+/// further nodes are the sub-level splits of the ADS (Table F.3). Children
+/// are in S() order (`j = 0..J`); the root's child 0 is the next lower
+/// resolution and is never split here.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Node {
+    pub split: Option<Split>,
+    pub children: Vec<Node>,
+}
+
+impl Node {
+    fn leaf() -> Node {
+        Node::default()
+    }
+
+    /// A level root with leaf children (DFS-only and Part 1 levels).
+    pub fn simple(split: Split) -> Node {
+        Node {
+            split: Some(split),
+            children: vec![Node::leaf(); split.children()],
+        }
+    }
+}
+
+/// An ADS marker (A.3.4): index, IOads elements dθ (maximum sub-levels per
+/// level) and ISads elements dS (sub-level splits, 0: none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ads {
+    pub index: u8,
+    pub theta: Vec<u8>,
+    pub ds: Vec<u8>,
+}
+
+/// Parses an ADS marker segment body (after Lads), A.3.4 / Table A.26.
+pub fn parse_ads(data: &[u8]) -> Result<Ads, &'static str> {
+    let mut pos = 0usize;
+    let index = take(data, &mut pos, 1)? as u8;
+    if !(1..=127).contains(&index) {
+        return Err("ADS marker index out of range");
+    }
+    let mut strings = [Vec::new(), Vec::new()];
+    for s in strings.iter_mut() {
+        let count = take(data, &mut pos, 1)? as usize;
+        let bytes = data
+            .get(pos..pos + count.div_ceil(4))
+            .ok_or("truncated ADS marker segment")?;
+        *s = (0..count)
+            .map(|i| (bytes[i / 4] >> (6 - 2 * (i % 4))) & 3)
+            .collect();
+        pos += count.div_ceil(4);
+    }
+    if pos != data.len() {
+        return Err("ADS marker segment length does not match its element counts");
+    }
+    let [theta, ds] = strings;
+    Ok(Ads { index, theta, ds })
+}
+
+/// The split trees of decomposition levels `1..=nl` (index `lev - 1`) from
+/// the DFS split list `dr` and the ADS strings (INIT_θ, INIT_S_R and LEV_S,
+/// Figures F.9, F.11 and F.13). Lists shorter than needed repeat their last
+/// level's entries (dθ: the last value; dR / dS: the last level's portion).
+/// The "iR >= IR - 1" / "iS >= IS - 1" tests of Figure F.11 are read as
+/// "the list is exhausted" (as printed, the example of Table F.5 would
+/// repeat dR(1) at level 3).
+pub fn build_trees(nl: u32, dr: &[u8], theta: &[u8], ds: &[u8]) -> Result<Vec<Node>, String> {
+    struct St<'a> {
+        dr: &'a [u8],
+        ir: usize,
+        ds: &'a [u8],
+        is: usize,
+    }
+    fn lev_s(st: &mut St, root: bool, cnt: u8, max: u8) -> Result<Node, String> {
+        if cnt == max {
+            return Ok(Node::leaf());
+        }
+        let split = if root {
+            let d = st.dr.get(st.ir).copied().unwrap_or(1);
+            st.ir += 1;
+            Split::from_code(d).ok_or("a decomposition level splits neither way")?
+        } else {
+            let d = *st
+                .ds
+                .get(st.is)
+                .ok_or("ADS marker has too few sub-level elements")?;
+            st.is += 1;
+            match Split::from_code(d) {
+                Some(s) => s,
+                None => return Ok(Node::leaf()),
+            }
+        };
+        let cnt = cnt + 1;
+        let mut children = vec![Node::leaf(); split.children()];
+        for j in (0..split.children()).rev() {
+            if !(j == 0 && cnt == 1) {
+                children[j] = lev_s(st, false, cnt, max)?;
+            }
+        }
+        Ok(Node {
+            split: Some(split),
+            children,
+        })
+    }
+    let mut st = St { dr, ir: 0, ds, is: 0 };
+    let mut trees = Vec::with_capacity(nl as usize);
+    let mut theta_last = 1u8;
+    for lev in 1..=nl {
+        if let Some(&t) = theta.get(lev as usize - 1) {
+            theta_last = t;
+        }
+        if !(1..=3).contains(&theta_last) {
+            return Err(format!("ADS sub-level count {theta_last} at decomposition level {lev}"));
+        }
+        let (last_r, last_s) = (st.ir, st.is);
+        trees.push(lev_s(&mut st, true, 0, theta_last)?);
+        if lev < nl {
+            if st.is >= ds.len() {
+                st.is = last_s;
+            }
+            if st.ir >= dr.len().max(1) && !dr.is_empty() {
+                st.ir = last_r;
+            }
+        }
+    }
+    if st.is != ds.len() {
+        return Err("ADS marker sub-level elements do not match the decomposition".into());
+    }
+    Ok(trees)
+}
+
+/// A leaf sub-band of a decomposition level, in packet order O()
+/// (SET_SUBBAND_INFO, Figure F.5: depth first, children in S() order).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Leaf {
+    /// Orientation for the coding contexts (Table F.1, PrimeOrient):
+    /// 1 HL / HX, 2 LH / XH, 3 HH.
+    pub orient: u32,
+    /// Sub-band coordinates (B-15 per split, Table F.2).
+    pub x0: i32,
+    pub y0: i32,
+    pub x1: i32,
+    pub y1: i32,
+    /// Offset of the sub-band in the tile-component buffer.
+    pub bx: u32,
+    pub by: u32,
+    /// log2 of the sub-band gain (Figure F.7: `gain * 2^ceil(j/2)` per split).
+    pub log2_gain: u32,
+    /// Horizontal / vertical splits from the resolution to the sub-band
+    /// (precinct and code-block partitions, Table F.2).
+    pub dh: u32,
+    pub dv: u32,
+}
+
+#[inline]
+fn half_lo(a: i32) -> i32 {
+    ((i64::from(a) + 1) >> 1) as i32
+}
+
+#[inline]
+fn half_hi(a: i32) -> i32 {
+    (i64::from(a) >> 1) as i32
+}
+
+/// Coordinates and buffer offset of child `j` of a node with region
+/// `(x0, y0, x1, y1)` at buffer `(bx, by)`.
+fn child_geom(split: Split, j: usize, r: (i32, i32, i32, i32), b: (u32, u32)) -> ((i32, i32, i32, i32), (u32, u32)) {
+    let (ho, vo) = split.child_orient(j);
+    let axis = |o: u8, a0: i32, a1: i32, ba: u32| match o {
+        0 => (half_lo(a0), half_lo(a1), ba),
+        1 => (
+            half_hi(a0),
+            half_hi(a1),
+            ba + (half_lo(a1) - half_lo(a0)) as u32,
+        ),
+        _ => (a0, a1, ba),
+    };
+    let (x0, x1, bx) = axis(ho, r.0, r.2, b.0);
+    let (y0, y1, by) = axis(vo, r.1, r.3, b.1);
+    ((x0, y0, x1, y1), (bx, by))
+}
+
+/// The leaf sub-bands of level tree `root` over the resolution region
+/// `r` (coordinates of the resolution being split, at buffer offset 0).
+pub fn leaves(root: &Node, r: (i32, i32, i32, i32)) -> Vec<Leaf> {
+    fn rec(node: &Node, r: (i32, i32, i32, i32), b: (u32, u32), gain: u32, d: (u32, u32), orient: u32, out: &mut Vec<Leaf>) {
+        let Some(split) = node.split else {
+            out.push(Leaf {
+                orient,
+                x0: r.0,
+                y0: r.1,
+                x1: r.2,
+                y1: r.3,
+                bx: b.0,
+                by: b.1,
+                log2_gain: gain,
+                dh: d.0,
+                dv: d.1,
+            });
+            return;
+        };
+        let (h, v) = split.hv();
+        for (j, child) in node.children.iter().enumerate() {
+            let (cr, cb) = child_geom(split, j, r, b);
+            rec(
+                child,
+                cr,
+                cb,
+                gain + (j as u32).div_ceil(2),
+                (d.0 + u32::from(h), d.1 + u32::from(v)),
+                orient,
+                out,
+            );
+        }
+    }
+    let mut out = Vec::new();
+    let Some(split) = root.split else {
+        return out;
+    };
+    let (h, v) = split.hv();
+    for (j, child) in root.children.iter().enumerate().skip(1) {
+        let (ho, vo) = split.child_orient(j);
+        // HL / HX -> 1, LH / XH -> 2, HH -> 3.
+        let orient = u32::from(ho == 1) | (u32::from(vo == 1) << 1);
+        let (cr, cb) = child_geom(split, j, r, (0, 0));
+        rec(
+            child,
+            cr,
+            cb,
+            (j as u32).div_ceil(2),
+            (u32::from(h), u32::from(v)),
+            orient,
+            &mut out,
+        );
+    }
+    out
+}
+
+/// SSO parameters of a tile-component (Annex I.3): the cell width and
+/// height exponents of the COD SSO field (XC = 2^xc, YC = 2^yc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Sso {
+    pub xc: u8,
+    pub yc: u8,
+}
+
+/// Transform context of one tile-component.
+struct Xform<'a> {
+    kernel: &'a AtkKernel,
+    reversible: bool,
+    forward: bool,
+    stride: usize,
+    sso: Option<Sso>,
+    ratios: Vec<f64>,
+    line_i: Line<i64>,
+    line_f: Line<f64>,
+}
+
+impl Xform<'_> {
+    /// dC of a signal reached through `depth` splits in its direction:
+    /// the cell size divided by 2^depth (the SSO blocks of I.3.3 seen in
+    /// the sub-band domain), at least 1. T.801 I.3.1.1 starts the inverse
+    /// at XC / 2^NL, half of what the forward transform (I.3.2.1) uses at
+    /// the same level; the forward value is used for both.
+    fn dc(&self, exp: u8, depth: u32) -> Option<i64> {
+        self.sso
+            .map(|_| 1i64 << u32::from(exp).saturating_sub(depth).min(62))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(&mut self, data: &mut [i32], n: usize, sn: usize, i0: i64, base0: usize, count: usize, line_step: usize, sample_step: usize, dc: Option<i64>) {
+        let kernel = self.kernel;
+        let forward = self.forward;
+        if self.reversible {
+            let f = |l: &mut Line<i64>, n: usize, i0: i64| lift_rev(kernel, l, n, i0, dc, forward);
+            pass(data, &mut self.line_i, &f, forward, n, sn, i0, base0, count, line_step, sample_step);
+        } else {
+            let ratios = &self.ratios[..];
+            let f = |l: &mut Line<f64>, n: usize, i0: i64| {
+                lift_irr(kernel, l, n, i0, dc.map(|d| (d, ratios)), forward)
+            };
+            pass(data, &mut self.line_f, &f, forward, n, sn, i0, base0, count, line_step, sample_step);
+        }
+    }
+
+    /// The split of one node: synthesis horizontally then vertically
+    /// (T.800 F.3.2), analysis vertically then horizontally (F.4.2).
+    fn split(&mut self, data: &mut [i32], split: Split, r: (i32, i32, i32, i32), b: (u32, u32), depth: (u32, u32)) {
+        let (w, h) = ((r.2 - r.0) as usize, (r.3 - r.1) as usize);
+        if w == 0 || h == 0 {
+            return;
+        }
+        let (hs, vs) = split.hv();
+        let base0 = b.1 as usize * self.stride + b.0 as usize;
+        let sn_h = (half_lo(r.2) - half_lo(r.0)) as usize;
+        let sn_v = (half_lo(r.3) - half_lo(r.1)) as usize;
+        let sso = self.sso.unwrap_or_default();
+        let (dch, dcv) = (self.dc(sso.xc, depth.0), self.dc(sso.yc, depth.1));
+        let stride = self.stride;
+        let hor = |x: &mut Self, data: &mut [i32]| x.run(data, w, sn_h, i64::from(r.0), base0, h, stride, 1, dch);
+        let ver = |x: &mut Self, data: &mut [i32]| x.run(data, h, sn_v, i64::from(r.1), base0, w, 1, stride, dcv);
+        match (self.forward, hs, vs) {
+            (false, true, true) => {
+                hor(self, data);
+                ver(self, data);
+            }
+            (true, true, true) => {
+                ver(self, data);
+                hor(self, data);
+            }
+            (_, true, false) => hor(self, data),
+            (_, false, true) => ver(self, data),
+            (_, false, false) => {}
+        }
+    }
+
+    /// Synthesis (or analysis) of the sub-tree `node` over region `r`.
+    fn node(&mut self, data: &mut [i32], node: &Node, root: bool, r: (i32, i32, i32, i32), b: (u32, u32), depth: (u32, u32)) {
+        let Some(split) = node.split else {
+            return;
+        };
+        let (h, v) = split.hv();
+        let child_depth = (depth.0 + u32::from(h), depth.1 + u32::from(v));
+        if self.forward {
+            self.split(data, split, r, b, depth);
+        }
+        for (j, child) in node.children.iter().enumerate() {
+            if root && j == 0 {
+                continue;
+            }
+            let (cr, cb) = child_geom(split, j, r, b);
+            self.node(data, child, false, cr, cb, child_depth);
+        }
+        if !self.forward {
+            self.split(data, split, r, b, depth);
+        }
+    }
+}
+
+/// The split trees of a tile-component's decomposition levels: those of
+/// its ADS, or one simple split per level from the DFS masks.
+fn level_tree(p2: &Part2Tccp, lev: u32) -> Node {
+    if let Some(t) = p2.trees.as_ref().and_then(|t| t.get(lev as usize - 1)) {
+        return t.clone();
+    }
+    let split = match p2.split(lev) {
+        (true, true) => Split::Both,
+        (true, false) => Split::Hor,
+        _ => Split::Ver,
+    };
+    Node::simple(split)
+}
+
+/// The leaf sub-bands added by resolution `resno >= 1` of a tile-component
+/// (decomposition level `numres - resno`), over resolution region `r`.
+pub fn resolution_leaves(p2: &Part2Tccp, numres: u32, resno: u32, r: (i32, i32, i32, i32)) -> Vec<Leaf> {
+    leaves(&level_tree(p2, numres - resno), r)
+}
+
+/// Inverse (or, with `forward`, forward) DWT of a whole tile-component with
+/// a Part 2 decomposition and/or kernel (MOD_IDWT / MOD_FDWT, F.3.1 and
+/// F.4.1, with the H.2 / H.3 one-dimensional transforms and the I.3 SSO
+/// modification): transforms resolutions `1..numres` in place in
+/// `tilec.data`. Sub-bands are laid out recursively, each split putting its
+/// low-pass half first (the Part 1 layout for Part 1 decompositions).
+pub fn transform_tilec(
     tilec: &mut tcd::opj_tcd_tilecomp,
     numres: u32,
     p2: &Part2Tccp,
     reversible: bool,
+    forward: bool,
 ) -> Result<(), DwtError> {
     if numres == 0 || numres > tilec.numresolutions {
         return Err(DwtError::InvalidGeometry);
@@ -641,6 +1275,7 @@ pub fn decode_tilec(
         .and_then(|i| tilec.resolutions_storage.get(i as usize))
         .ok_or(DwtError::InvalidGeometry)?;
     let stride = dims(stride_res)?.0;
+    let total_levels = tilec.numresolutions;
     let res: Vec<(i32, i32, usize, usize)> = tilec
         .resolutions_storage
         .get(..numres as usize)
@@ -659,103 +1294,83 @@ pub fn decode_tilec(
         .checked_mul(stride)
         .and_then(|v| v.checked_add(maxw))
         .ok_or(DwtError::BufferSizeOverflow)?;
-    if tilec.data.is_null()
-        || !core::ptr::eq(tilec.data, tilec.data_storage.as_ptr())
-        || extent > tilec.data_storage.len()
-    {
+    let data: &mut [i32] = if forward {
+        // Encoder: the tile's own buffer or the image component's.
+        tcd::tilecomp_encode_samples(tilec).map_err(|_| DwtError::InvalidGeometry)?
+    } else {
+        if tilec.data.is_null() || !core::ptr::eq(tilec.data, tilec.data_storage.as_ptr()) {
+            return Err(DwtError::InvalidGeometry);
+        }
+        &mut tilec.data_storage[..]
+    };
+    if extent > data.len() {
         return Err(DwtError::InvalidGeometry);
     }
-    let data = &mut tilec.data_storage[..];
+    let ratios = if p2.sso.is_some() && !reversible {
+        sso_ratios(kernel).ok_or(DwtError::InvalidGeometry)?
+    } else {
+        Vec::new()
+    };
     let margin = kernel.reach();
     let maxlen = maxw.max(maxh);
-    let total_levels = tilec.numresolutions;
-    let mut line_i = Line::<i64>::new(if reversible { maxlen } else { 0 }, margin);
-    let mut line_f = Line::<f64>::new(if reversible { 0 } else { maxlen }, margin);
-    let synth_i = |l: &mut Line<i64>, n: usize, odd: bool| synth_rev(kernel, l, n, odd);
-    let synth_f = |l: &mut Line<f64>, n: usize, odd: bool| synth_irr(kernel, l, n, odd);
-
-    for r in 1..numres as usize {
+    let mut x = Xform {
+        kernel,
+        reversible,
+        forward,
+        stride,
+        sso: p2.sso,
+        ratios,
+        line_i: Line::new(if reversible { maxlen } else { 0 }, margin),
+        line_f: Line::new(if reversible { 0 } else { maxlen }, margin),
+    };
+    let levels: Vec<usize> = if forward {
+        (1..numres as usize).rev().collect()
+    } else {
+        (1..numres as usize).collect()
+    };
+    for r in levels {
         let (px0, py0, pw, ph) = res[r - 1];
         let (x0, y0, w, h) = res[r];
         // Resolution r holds the sub-bands of decomposition level NL - r + 1.
         let lev = total_levels - r as u32;
-        let (hs, vs) = p2.split(lev);
-        let half = |a: i32| (a as i64 + 1) >> 1;
-        let sn_h = (half(x0 + w as i32) - half(x0)) as usize;
-        let sn_v = (half(y0 + h as i32) - half(y0)) as usize;
+        let tree = level_tree(p2, lev);
+        let Some(split) = tree.split else {
+            return Err(DwtError::InvalidGeometry);
+        };
+        let (hs, vs) = split.hv();
+        let region = (x0, y0, x0 + w as i32, y0 + h as i32);
+        let sn_h = (half_lo(region.2) - half_lo(x0)) as usize;
+        let sn_v = (half_lo(region.3) - half_lo(y0)) as usize;
         let h_ok = if hs {
-            pw == sn_h && i64::from(px0) == half(x0)
+            pw == sn_h && px0 == half_lo(x0)
         } else {
             pw == w && px0 == x0
         };
         let v_ok = if vs {
-            ph == sn_v && i64::from(py0) == half(y0)
+            ph == sn_v && py0 == half_lo(y0)
         } else {
             ph == h && py0 == y0
         };
-        if !h_ok || !v_ok || (!hs && !vs) {
+        if !h_ok || !v_ok {
             return Err(DwtError::InvalidGeometry);
         }
-        if w == 0 || h == 0 {
-            continue;
-        }
-        if hs {
-            if reversible {
-                pass(
-                    data,
-                    &mut line_i,
-                    &synth_i,
-                    w,
-                    sn_h,
-                    x0 & 1 == 1,
-                    h,
-                    stride,
-                    1,
-                );
-            } else {
-                pass(
-                    data,
-                    &mut line_f,
-                    &synth_f,
-                    w,
-                    sn_h,
-                    x0 & 1 == 1,
-                    h,
-                    stride,
-                    1,
-                );
-            }
-        }
-        if vs {
-            if reversible {
-                pass(
-                    data,
-                    &mut line_i,
-                    &synth_i,
-                    h,
-                    sn_v,
-                    y0 & 1 == 1,
-                    w,
-                    1,
-                    stride,
-                );
-            } else {
-                pass(
-                    data,
-                    &mut line_f,
-                    &synth_f,
-                    h,
-                    sn_v,
-                    y0 & 1 == 1,
-                    w,
-                    1,
-                    stride,
-                );
-            }
-        }
+        let depth = p2.depths(lev - 1);
+        x.node(data, &tree, true, region, (0, 0), depth);
     }
     Ok(())
 }
+
+/// Inverse DWT of a whole tile-component with a Part 2 decomposition and/or
+/// kernel: see `transform_tilec`.
+pub fn decode_tilec(
+    tilec: &mut tcd::opj_tcd_tilecomp,
+    numres: u32,
+    p2: &Part2Tccp,
+    reversible: bool,
+) -> Result<(), DwtError> {
+    transform_tilec(tilec, numres, p2, reversible, false)
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -797,7 +1412,7 @@ mod tests {
         let margin = kernel.reach();
         let mut line = Line::<i64>::new(n, margin);
         line.buf[margin..margin + n].copy_from_slice(v);
-        synth_rev(kernel, &mut line, n, i0_odd);
+        lift_rev(kernel, &mut line, n, i64::from(i0_odd), None, false);
         v.copy_from_slice(&line.buf[margin..margin + n]);
     }
 

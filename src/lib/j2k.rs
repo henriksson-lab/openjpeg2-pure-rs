@@ -832,6 +832,8 @@ pub struct opj_cp {
     pub allow_different_bit_depth_sign: bool,
     /// Part 2 main-header DFS and ATK markers.
     pub p2: p2wave::Part2Cp,
+    /// Encoder: Part 2 options (T.801), see `p2enc`.
+    pub p2enc: Option<Box<crate::p2enc::EncState>>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -1212,6 +1214,7 @@ j2k_procedure!(J2kWritePoc, method write_poc);
 j2k_procedure!(J2kWriteRegions, method write_regions);
 j2k_procedure!(J2kWriteCom, method write_com);
 j2k_procedure!(J2kWriteMctDataGroup, method write_mct_data_group);
+j2k_procedure!(J2kWritePart2Main, method write_part2_main);
 j2k_procedure!(J2kCreateTcd, method create_tcd);
 
 /// No-op decoder construction procedure kept for translated pipeline shape.
@@ -2265,17 +2268,21 @@ pub fn opj_j2k_read_cod(
             let cbap_only = l_tcp.csty
                 & !(J2K_CP_CSTY_PRT | J2K_CP_CSTY_SOP | J2K_CP_CSTY_EPH | 0x18)
                 == 0;
-            let msg = if cbap_only && p_j2k.m_cp.rsiz & 0x8000 != 0 {
-                "Code-block anchor points (CBAP, T.801 I.2: Scod zx / zy = 1) are not supported"
-            } else {
-                "Unknown Scod value in COD marker"
-            };
-            p_manager.emit(event::EventKind::Error, msg);
-            return 0;
+            if !(cbap_only && p_j2k.m_cp.rsiz & 0x8000 != 0) {
+                p_manager.emit(event::EventKind::Error, "Unknown Scod value in COD marker");
+                return 0;
+            }
         }
 
         let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
         offset += 1;
+        if l_tcp.csty & 0x18 != 0 && l_tmp >= 2 {
+            p_manager.emit(
+                event::EventKind::Error,
+                "Code-block anchor points (T.801 I.2) are supported with the LRCP and RLCP progressions only",
+            );
+            return 0;
+        }
         l_tcp.prg = match l_tmp {
             0 => Lrcp,
             1 => Rlcp,
@@ -2348,7 +2355,11 @@ pub fn opj_j2k_read_cod(
         } else {
             p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref_mut().unwrap()
         };
-        l_tcp.p2.cod_numres = numres;
+        // A COD naming a DFS without precinct sizes takes NL from that DFS
+        // marker at the end of the main header (`read_sp_cod_sp_coc`).
+        let pending = l_tcp.tccps_storage[0].p2.nl_from_dfs;
+        l_tcp.p2.cod_nl_from_dfs = pending;
+        l_tcp.p2.cod_numres = if pending != 0 { 0 } else { numres };
     }
 
     if p_header_size != 0 {
@@ -4551,6 +4562,24 @@ impl opj_j2k {
 }
 
 impl opj_j2k {
+    /// Part 2 main-header coding marker segments (`p2enc::main_header`).
+    pub fn write_part2_main(
+        &mut self,
+        p_stream: &mut dyn cio::CodecStream,
+        p_manager: &mut dyn event::EventReporter,
+    ) -> bool {
+        let numcomps = self.m_private_image_storage.as_deref().map_or(0, |i| i.numcomps as usize);
+        match crate::p2enc::main_header(&self.m_cp, numcomps) {
+            Ok(bytes) => p_stream.write_all(&bytes).is_ok(),
+            Err(e) => {
+                p_manager.emit(event::EventKind::Error, &format!("Part 2: {e}"));
+                false
+            }
+        }
+    }
+}
+
+impl opj_j2k {
     /// Original C function: `opj_j2k_write_all_coc` (openjpeg/src/lib/openjp2/j2k.c:5613).
     pub fn write_all_coc(
         &mut self,
@@ -5154,20 +5183,31 @@ pub fn opj_j2k_read_dfs(
     }
 }
 
-/// ADS marker (T.801 A.3.4): checked and skipped; a COD/COC naming one is
-/// rejected (arbitrary sub-band decompositions are not supported).
+/// ADS marker (T.801 A.3.4), main or first tile-part header. A tile-part
+/// ADS overrides a main-header one with the same index for that tile.
 pub fn opj_j2k_read_ads(
-    _p_j2k: &mut opj_j2k,
+    p_j2k: &mut opj_j2k,
     p_header_data: &mut [u8],
     p_manager: &mut dyn event::EventReporter,
 ) -> i32 {
-    match p_header_data.first() {
-        Some(&index) if (1..=127).contains(&index) => 1,
-        _ => {
-            p_manager.emit(event::EventKind::Error, "Error reading ADS marker");
-            0
+    let ads = match p2wave::parse_ads(p_header_data) {
+        Ok(a) => a,
+        Err(e) => {
+            p_manager.emit(event::EventKind::Error, e);
+            return 0;
         }
-    }
+    };
+    let list = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+        match p_j2k.m_cp.tcps_storage.get_mut(p_j2k.m_current_tile_number as usize) {
+            Some(tcp) => &mut tcp.p2.ads,
+            None => return 0,
+        }
+    } else {
+        &mut p_j2k.m_cp.p2.ads
+    };
+    list.retain(|a| a.index != ads.index);
+    list.push(ads);
+    1
 }
 
 /// ATK marker (T.801 A.3.5), main or tile-part header. A tile-part ATK
@@ -5204,10 +5244,36 @@ fn opj_j2k_resolve_part2(
     tccps: &mut [opj_tccp],
     p2: &p2wave::Part2Cp,
     tile_atks: &[std::sync::Arc<p2wave::AtkKernel>],
+    tile_ads: &[p2wave::Ads],
     resolve_dfs: bool,
+    reduce: u32,
     p_manager: &mut dyn event::EventReporter,
 ) -> bool {
     for (compno, tccp) in tccps.iter_mut().enumerate() {
+        if resolve_dfs && tccp.p2.nl_from_dfs != 0 {
+            let index = tccp.p2.nl_from_dfs;
+            let Some((_, splits)) = p2.dfs.iter().find(|(i, _)| *i == index) else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    &format!("Component {compno} names DFS marker {index}, which is not in the main header"),
+                );
+                return false;
+            };
+            let numres = splits.len() as u32 + 1;
+            if numres > OPJ_J2K_MAXRLVLS || reduce >= numres {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    "Error decoding component: reduce is greater or equal than component resolutions",
+                );
+                return false;
+            }
+            tccp.numresolutions = numres;
+            for i in 0..numres as usize {
+                tccp.prcw_storage[i] = 15;
+                tccp.prch_storage[i] = 15;
+            }
+            tccp.p2.nl_from_dfs = 0;
+        }
         if resolve_dfs && tccp.p2.dfs_index != 0 {
             let index = tccp.p2.dfs_index;
             let Some((_, splits)) = p2.dfs.iter().find(|(i, _)| *i == index) else {
@@ -5233,6 +5299,32 @@ fn opj_j2k_resolve_part2(
                 }
             }
         }
+        tccp.p2.trees = None;
+        if tccp.p2.ads_index != 0 {
+            let index = tccp.p2.ads_index;
+            let Some(ads) = tile_ads.iter().chain(p2.ads.iter()).find(|a| a.index == index) else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    &format!("Component {compno} names ADS marker {index}, which is not present"),
+                );
+                return false;
+            };
+            let dr: &[u8] = if tccp.p2.dfs_index != 0 {
+                p2.dfs
+                    .iter()
+                    .find(|(i, _)| *i == tccp.p2.dfs_index)
+                    .map_or(&[], |(_, d)| &d[..])
+            } else {
+                &[]
+            };
+            match p2wave::build_trees(tccp.numresolutions - 1, dr, &ads.theta, &ads.ds) {
+                Ok(trees) => tccp.p2.trees = Some(std::sync::Arc::new(trees)),
+                Err(e) => {
+                    p_manager.emit(event::EventKind::Error, &format!("ADS marker {index}: {e}"));
+                    return false;
+                }
+            }
+        }
         if tccp.p2.atk_index != 0 {
             let index = tccp.p2.atk_index;
             let Some(kernel) = tile_atks
@@ -5248,6 +5340,23 @@ fn opj_j2k_resolve_part2(
             };
             tccp.qmfbid = u32::from(kernel.reversible);
             tccp.p2.kernel = Some(kernel.clone());
+        }
+        // T.801 I.3: SSO uses whole-sample symmetric (WS) kernels only.
+        if tccp.p2.sso.is_some() {
+            let ok = match tccp.p2.kernel.as_deref() {
+                None => true,
+                Some(k) => {
+                    crate::p2enc::ws_form(k).is_some()
+                        && (k.reversible || p2wave::sso_ratios(k).is_some())
+                }
+            };
+            if !ok {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    &format!("Component {compno}: single sample overlap needs a whole-sample symmetric kernel"),
+                );
+                return false;
+            }
         }
     }
     true
@@ -6858,6 +6967,12 @@ impl opj_j2k {
                 parameters.mct_data_storage.clear();
             }
 
+            if let Some(p2) = parameters.part2.as_deref() {
+                if !crate::p2enc::setup(&mut p_j2k.m_cp, image, p2, p_manager) {
+                    return false;
+                }
+            }
+
             p_j2k.m_specific_param.m_encoder.m_setup_geometry = EncoderImageGeometry::of(image);
             p_j2k.m_specific_param.m_encoder.m_phase = EncoderPhase::Setup;
             true
@@ -7598,7 +7713,9 @@ impl opj_j2k {
                     &mut l_default_tcp.tccps_storage,
                     &p_j2k.m_cp.p2,
                     &[],
+                    &[],
                     true,
+                    p_j2k.m_cp.m_specific_param.m_dec.m_reduce,
                     p_manager,
                 ) {
                     return false;
@@ -8388,15 +8505,19 @@ impl opj_j2k {
             return Err(());
         }
         let tile_atks = core::mem::take(&mut current_tcp.p2.atks);
+        let tile_ads = core::mem::take(&mut current_tcp.p2.ads);
         let resolved = opj_j2k_resolve_part2(
             &mut current_tcp.tccps_storage,
             &p_j2k.m_cp.p2,
             &tile_atks,
+            &tile_ads,
             false,
+            0,
             p_manager,
         );
         // Re-borrow: the resolution above needed `m_cp.p2` alongside the tcp.
         p_j2k.m_cp.tcps_storage[p_j2k.m_current_tile_number as usize].p2.atks = tile_atks;
+        p_j2k.m_cp.tcps_storage[p_j2k.m_current_tile_number as usize].p2.ads = tile_ads;
         if !resolved {
             return Err(());
         }
@@ -9955,40 +10076,76 @@ impl opj_j2k {
         // T.801 Table A.9: with Part 2 capabilities, 0x81..0xFF names a DFS
         // marker (main header) or an ADS marker (tile-part header).
         let mut dfs_ref = 0u8;
-        let numresolutions = if is_part2 && levels_byte & 0x80 != 0 {
-            if is_tph {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "Arbitrary decomposition styles (ADS marker, T.801 A.3.4) are not supported",
-                );
+        let mut nl_from_dfs = 0u8;
+        let mut ads_ref = 0u8;
+        let numresolutions = if is_part2 && levels_byte & 0x80 != 0 && is_tph {
+            // Table A.9, tile-part header: an ADS marker index. NL: the number
+            // of precinct sizes when they are signalled, else the tile-
+            // component's current NL (from the main header) is kept.
+            if levels_byte == 0x80 {
+                p_manager.emit(event::EventKind::Error, "Invalid ADS marker index 0");
                 return 0;
             }
+            ads_ref = levels_byte as u8 & 0x7f;
+            let tccp = &p_j2k.m_cp.tcps_storage[p_j2k.m_current_tile_number as usize].tccps_storage
+                [compno as usize];
+            let sso_len = if p_j2k_rsiz_sso { 2 } else { 0 };
+            if tccp.csty & J2K_CCP_CSTY_PRT != 0 {
+                match (*p_header_size).checked_sub(5 + sso_len) {
+                    Some(n) if (1..=OPJ_J2K_MAXRLVLS).contains(&n) => n,
+                    _ => {
+                        p_manager.emit(event::EventKind::Error, "Error reading SPCod SPCoc element");
+                        return 0;
+                    }
+                }
+            } else {
+                tccp.numresolutions
+            }
+        } else if is_part2 && levels_byte & 0x80 != 0 {
             if levels_byte == 0x80 {
                 p_manager.emit(event::EventKind::Error, "Invalid DFS marker index 0");
                 return 0;
             }
-            if !p_j2k.m_specific_param.m_decoder.m_p2_in_coc {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "A COD marker naming a DFS marker leaves the number of decomposition levels undefined",
-                );
-                return 0;
-            }
-            let cod_numres = p_j2k
-                .m_specific_param
-                .m_decoder
-                .m_default_tcp_storage
-                .as_deref()
-                .map_or(0, |tcp| tcp.p2.cod_numres);
-            if cod_numres == 0 {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "A COC marker naming a DFS marker must follow the COD marker",
-                );
-                return 0;
-            }
             dfs_ref = (levels_byte & 0x7f) as u8;
-            cod_numres
+            // Table A.9 does not say where NL comes from when the levels
+            // byte names a DFS marker. Chosen here: the number of precinct
+            // sizes when they are signalled (one per resolution, Table A.7);
+            // otherwise, for a COC, the NL of the COD, and for a COD, the
+            // element count Idfs of its DFS marker (resolved at the end of
+            // the main header, `nl_from_dfs`).
+            let in_coc = p_j2k.m_specific_param.m_decoder.m_p2_in_coc;
+            let default_tcp = p_j2k.m_specific_param.m_decoder.m_default_tcp_storage.as_deref();
+            let prt = default_tcp
+                .and_then(|tcp| tcp.tccps_storage.get(compno as usize))
+                .is_some_and(|tccp| tccp.csty & J2K_CCP_CSTY_PRT != 0);
+            let sso_len = if p_j2k_rsiz_sso { 2 } else { 0 };
+            if prt {
+                match (*p_header_size).checked_sub(5 + sso_len) {
+                    Some(n) if (1..=OPJ_J2K_MAXRLVLS).contains(&n) => n,
+                    _ => {
+                        p_manager.emit(event::EventKind::Error, "Error reading SPCod SPCoc element");
+                        return 0;
+                    }
+                }
+            } else if !in_coc {
+                nl_from_dfs = dfs_ref;
+                1
+            } else {
+                let (cod_numres, cod_pending) =
+                    default_tcp.map_or((0, 0), |tcp| (tcp.p2.cod_numres, tcp.p2.cod_nl_from_dfs));
+                if cod_numres == 0 && cod_pending != 0 {
+                    nl_from_dfs = cod_pending;
+                    1
+                } else if cod_numres == 0 {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        "A COC marker naming a DFS marker must follow the COD marker",
+                    );
+                    return 0;
+                } else {
+                    cod_numres
+                }
+            }
         } else {
             levels_byte + 1
         };
@@ -9996,7 +10153,7 @@ impl opj_j2k {
             p_manager.emit(event::EventKind::Error, "Invalid value for numresolutions");
             return 0;
         }
-        if reduce >= numresolutions {
+        if reduce >= numresolutions && nl_from_dfs == 0 {
             p_manager.emit(
                 event::EventKind::Error,
                 "Error decoding component: reduce is greater or equal than component resolutions",
@@ -10025,9 +10182,13 @@ impl opj_j2k {
             // The DFS of a component is assigned in the main header only; a
             // tile-part COD/COC keeps it (A.3.3).
             l_tccp.p2.dfs_index = dfs_ref;
+            l_tccp.p2.nl_from_dfs = nl_from_dfs;
             l_tccp.p2.no_hsplit = 0;
             l_tccp.p2.no_vsplit = 0;
+        } else {
+            l_tccp.p2.ads_index = ads_ref;
         }
+        l_tccp.p2.trees = None;
         offset += 1;
 
         l_tccp.cblkw = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1) + 2;
@@ -10087,13 +10248,21 @@ impl opj_j2k {
             let sso = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
             offset += 2;
             *p_header_size -= 2;
-            // Table A.11: bit 15 SSO, bit 14 TSSO (Annex I.3 / I.4).
-            if sso & 0x8000 != 0 {
+            // Table A.11: bit 15 SSO, bit 14 TSSO (Annex I.3 / I.4), bit 11
+            // TBDWT, bits 0-3 / 4-7 the cell exponents of XC / YC.
+            l_tccp.p2.sso = None;
+            if sso & 0x0800 != 0 {
                 p_manager.emit(
                     event::EventKind::Error,
-                    "Single sample overlap transforms (SSO, T.801 Annex I) are not supported",
+                    "Tile-based DWT (TBDWT, T.801 I.4) is not supported",
                 );
                 return 0;
+            }
+            if sso & 0x8000 != 0 {
+                l_tccp.p2.sso = Some(p2wave::Sso {
+                    xc: (sso & 0xf) as u8,
+                    yc: ((sso >> 4) & 0xf) as u8,
+                });
             }
             if sso & 0x4000 != 0 {
                 p_manager.emit(
@@ -10169,8 +10338,12 @@ impl opj_j2k {
             l_copied_tccp.qmfbid = l_ref_tccp.qmfbid;
             l_copied_tccp.p2.atk_index = l_ref_tccp.p2.atk_index;
             l_copied_tccp.p2.kernel = l_ref_tccp.p2.kernel.clone();
+            l_copied_tccp.p2.ads_index = l_ref_tccp.p2.ads_index;
+            l_copied_tccp.p2.sso = l_ref_tccp.p2.sso;
+            l_copied_tccp.p2.trees = None;
             if !is_tph {
                 l_copied_tccp.p2.dfs_index = l_ref_tccp.p2.dfs_index;
+                l_copied_tccp.p2.nl_from_dfs = l_ref_tccp.p2.nl_from_dfs;
                 l_copied_tccp.p2.no_hsplit = l_ref_tccp.p2.no_hsplit;
                 l_copied_tccp.p2.no_vsplit = l_ref_tccp.p2.no_vsplit;
             }
@@ -10379,7 +10552,11 @@ impl opj_j2k {
             } else {
                 *p_header_size / 2
             };
-            if l_num_band > OPJ_J2K_MAXBANDS {
+            if l_num_band > OPJ_J2K_MAXBANDS && p_j2k.m_cp.rsiz & part2::RSIZ_PART2_ADS == part2::RSIZ_PART2_ADS {
+                // T.801 Annex F: an arbitrary decomposition may have more
+                // sub-bands than a Part 1 one.
+                l_tccp.stepsizes_storage.resize(l_num_band as usize, opj_stepsize::default());
+            } else if l_num_band > OPJ_J2K_MAXBANDS {
                 p_manager.emit(event::EventKind::Warning, "While reading CCP_QNTSTY element inside QCD or QCC marker segment, number of subbands is greater than OPJ_J2K_MAXBANDS; skipping the rest.");
             }
             l_num_band
@@ -10389,7 +10566,7 @@ impl opj_j2k {
             for l_band_no in 0..l_num_band {
                 let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
                 offset += 1;
-                if l_band_no < OPJ_J2K_MAXBANDS {
+                if (l_band_no as usize) < l_tccp.stepsizes_storage.len() {
                     l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 3) as i32;
                     l_tccp.stepsizes_storage[l_band_no as usize].mant = 0;
                 }
@@ -10403,7 +10580,7 @@ impl opj_j2k {
             for l_band_no in 0..l_num_band {
                 let l_tmp = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 2);
                 offset += 2;
-                if l_band_no < OPJ_J2K_MAXBANDS {
+                if (l_band_no as usize) < l_tccp.stepsizes_storage.len() {
                     l_tccp.stepsizes_storage[l_band_no as usize].expn = (l_tmp >> 11) as i32;
                     l_tccp.stepsizes_storage[l_band_no as usize].mant = (l_tmp & 0x7ff) as i32;
                 }
@@ -10457,7 +10634,12 @@ fn opj_j2k_read_part2_quant(
         _ => (false, 0, 2, size / 2, 0),
     };
     let used = if style == 4 { 2 + 2 * nbands } else { step_stride * nbands };
-    if nbands == 0 || used > size || nbands > OPJ_J2K_MAXBANDS as usize {
+    if nbands > l_tccp.stepsizes_storage.len() && nbands <= 0x8000 {
+        // T.801 Annex F: arbitrary decompositions may have more sub-bands
+        // than OPJ_J2K_MAXBANDS (bounded by the marker length).
+        l_tccp.stepsizes_storage.resize(nbands, opj_stepsize::default());
+    }
+    if nbands == 0 || used > size || nbands > l_tccp.stepsizes_storage.len() {
         p_manager.emit(event::EventKind::Error, "Error reading extended SQcd or SQcc element");
         return 0;
     }
@@ -12546,10 +12728,15 @@ impl opj_j2k {
         if (p_j2k.m_cp.rsiz & OPJ_PROFILE_PART15) != 0 {
             p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteCap);
         }
-        p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteCod);
-        p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteQcd);
-        p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteAllCoc);
-        p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteAllQcc);
+        if p_j2k.m_cp.p2enc.is_some() {
+            // T.801: COD / COC / QCD / QCC with Part 2 fields, ATK, DFS, ADS.
+            p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWritePart2Main);
+        } else {
+            p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteCod);
+            p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteQcd);
+            p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteAllCoc);
+            p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteAllQcc);
+        }
 
         if p_j2k.m_specific_param.m_encoder.m_tlm {
             p_j2k.m_procedure_list.as_mut().unwrap().add(J2kWriteTlm);
@@ -12571,6 +12758,7 @@ impl opj_j2k {
 
         if (p_j2k.m_cp.rsiz & (OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT))
             == (OPJ_PROFILE_PART2 | OPJ_EXTENSION_MCT)
+            && p_j2k.m_cp.p2enc.is_none()
         {
             p_j2k
                 .m_procedure_list
@@ -12641,6 +12829,18 @@ impl opj_j2k {
                         l_nb_bytes_written.wrapping_add(l_current_nb_bytes_written);
                     data_offset += l_current_nb_bytes_written as usize;
                 }
+            }
+            if p_j2k.m_cp.p2enc.is_some() {
+                // T.801: tile-part COC markers naming the ADS marker.
+                let numcomps = p_j2k.m_private_image_storage.as_deref().map_or(0, |i| i.numcomps as usize);
+                let bytes = crate::p2enc::tile_header(&p_j2k.m_cp, p_j2k.m_current_tile_number as usize, numcomps)
+                    .map_err(|_| J2kTilePartError::SotWriteFailed)?;
+                let dst = p_data
+                    .get_mut(data_offset..data_offset + bytes.len())
+                    .ok_or(J2kTilePartError::SotWriteFailed)?;
+                dst.copy_from_slice(&bytes);
+                l_nb_bytes_written = l_nb_bytes_written.wrapping_add(bytes.len() as u32);
+                data_offset += bytes.len();
             }
 
             let mut tcd_storage = p_j2k.m_tcd_storage.take().unwrap();

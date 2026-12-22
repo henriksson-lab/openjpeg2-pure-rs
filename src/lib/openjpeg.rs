@@ -293,6 +293,8 @@ pub struct opj_cparameters {
     pub mct_data_storage: Vec<u8>,
     pub max_cs_size: i32,
     pub rsiz: u16,
+    /// JPEG 2000 Part 2 options (`Encoder::part2`).
+    pub part2: Option<Box<crate::p2enc::Part2>>,
 }
 
 impl Default for opj_cparameters {
@@ -358,6 +360,7 @@ impl Default for opj_cparameters {
             mct_data_storage: Vec::new(),
             max_cs_size: 0,
             rsiz: 0,
+            part2: None,
         }
     }
 }

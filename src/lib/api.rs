@@ -1772,6 +1772,8 @@ pub struct Encoder {
     progression: Progression,
     tile_size: Option<(u32, u32)>,
     high_throughput: bool,
+    /// JPEG 2000 Part 2 options.
+    part2: Option<crate::p2enc::Part2>,
     /// Extra code-block style bits (crate-internal tests).
     mode_bits: i32,
 }
@@ -1789,6 +1791,7 @@ impl Default for Encoder {
             progression: Progression::Lrcp,
             tile_size: None,
             high_throughput: false,
+            part2: None,
             mode_bits: 0,
         }
     }
@@ -1889,6 +1892,16 @@ impl Encoder {
         self
     }
 
+    /// JPEG 2000 Part 2 (ITU-T T.801 | ISO/IEC 15444-2) coding options
+    /// (default: none, a Part 1 codestream). See [`crate::Part2`]: wavelet
+    /// kernels (ATK), decompositions (DFS, ADS), single sample overlap,
+    /// code-block anchor points and quantization extensions. The output
+    /// needs a Part 2 decoder (such as this crate's). `None` resets.
+    pub fn part2(mut self, part2: Option<crate::p2enc::Part2>) -> Self {
+        self.part2 = part2;
+        self
+    }
+
     /// Extra code-block style bits (SPcod), e.g. 0x08 (vertically causal
     /// context) or 0x80 (HT|MIXED); crate-internal.
     #[cfg(test)]
@@ -1979,6 +1992,7 @@ impl Encoder {
             params.mode = 0x40;
         }
         params.mode |= self.mode_bits;
+        params.part2 = self.part2.clone().map(Box::new);
         params.irreversible = self.irreversible;
         params.tcp_mct = i8::from(self.mct);
         params.numresolution = match self.resolutions {
