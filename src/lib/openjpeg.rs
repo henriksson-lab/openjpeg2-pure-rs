@@ -926,6 +926,33 @@ pub fn opj_set_decoder_memory_limit(
     Ok(())
 }
 
+/// JPX requests (before `opj_read_header`): the codestream to decode and
+/// local files for Data Reference box entries. Ignored for J2K input.
+pub fn opj_set_jpx_options(
+    p_codec: &mut opj_codec_private,
+    codestream: u32,
+    data_refs: &[(u16, std::path::PathBuf)],
+    max_bytes: u64,
+) -> Result<(), OpenJpegError> {
+    if !p_codec.is_decompressor {
+        return Err(OpenJpegError::NotADecompressor);
+    }
+    if let CodecPayload::Jp2(jp2) = &mut p_codec.codec {
+        jp2.jpx.codestream = codestream;
+        jp2.jpx.data_refs = data_refs.to_vec();
+        jp2.jpx.max_bytes = max_bytes;
+    }
+    Ok(())
+}
+
+/// JPX information read with the header (None for J2K input).
+pub fn opj_jpx_state(p_codec: &opj_codec_private) -> Option<&crate::jp2::JpxState> {
+    match &p_codec.codec {
+        CodecPayload::Jp2(jp2) => Some(&jp2.jpx),
+        _ => None,
+    }
+}
+
 /// Number of tiles declared by the main header (after `opj_read_header`).
 pub fn opj_tile_count(p_codec: &opj_codec_private) -> Option<u64> {
     let j2k = match &p_codec.codec {

@@ -1,0 +1,167 @@
+//! JPX (ITU-T T.801 Annex M) reading: several codestreams, fragment
+//! tables (in the file and in caller-supplied local files), the Reader
+//! Requirements box and the Opacity / Channel Definition boxes of a
+//! Compositing Layer Header box. The files are assembled from JP2 output.
+
+use openjp2::{ChannelType, ColorSpace, Decoder, Encoder, Format, Image, ImageComponent};
+
+fn image(w: u32, h: u32, n: u32, seed: i32) -> Image {
+    let comps = (0..n)
+        .map(|c| {
+            let data = (0..w * h).map(|i| (i as i32 * 7 + seed * 31 + c as i32 * 50) % 251).collect();
+            ImageComponent::new(w, h, 8, false, data).unwrap()
+        })
+        .collect();
+    Image::new(w, h, if n >= 3 { ColorSpace::Srgb } else { ColorSpace::Greyscale }, comps).unwrap()
+}
+
+fn bx(ty: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut v = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+    v.extend_from_slice(ty);
+    v.extend_from_slice(body);
+    v
+}
+
+/// Top-level boxes of a file: (type, whole box bytes).
+fn boxes(f: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut p = 0;
+    while p + 8 <= f.len() {
+        let mut l = u32::from_be_bytes(f[p..p + 4].try_into().unwrap()) as usize;
+        if l == 0 {
+            l = f.len() - p;
+        }
+        out.push((f[p + 4..p + 8].try_into().unwrap(), f[p..p + l].to_vec()));
+        p += l;
+    }
+    out
+}
+
+fn jp2(img: &Image) -> Vec<u8> {
+    Encoder::new().format(Format::Jp2).resolutions(3).encode(img).unwrap()
+}
+
+/// The codestream inside a JP2 file.
+fn codestream(f: &[u8]) -> Vec<u8> {
+    boxes(f).into_iter().find(|(t, _)| t == b"jp2c").unwrap().1[8..].to_vec()
+}
+
+/// Signature, ftyp (brand jpx) and jp2h of `f`, then `rest`.
+fn jpx(f: &[u8], extra_after_ftyp: &[u8], rest: &[Vec<u8>]) -> Vec<u8> {
+    let b = boxes(f);
+    let mut out = b[0].1.clone();
+    out.extend(bx(b"ftyp", b"jpx \0\0\0\0jpx jp2 "));
+    out.extend_from_slice(extra_after_ftyp);
+    out.extend(b.iter().find(|(t, _)| t == b"jp2h").unwrap().1.clone());
+    for r in rest {
+        out.extend_from_slice(r);
+    }
+    out
+}
+
+#[test]
+fn second_codestream_is_selectable() {
+    let (a, b) = (image(24, 16, 1, 1), image(24, 16, 1, 2));
+    let (fa, fb) = (jp2(&a), jp2(&b));
+    let f = jpx(&fa, &[], &[bx(b"jp2c", &codestream(&fa)), bx(b"jp2c", &codestream(&fb))]);
+    assert_eq!(Decoder::new().decode(&f).unwrap().components, a.components);
+    assert_eq!(Decoder::new().codestream(1).decode(&f).unwrap().components, b.components);
+    let e = Decoder::new().codestream(2).decode(&f).unwrap_err().to_string();
+    assert!(e.contains("2 codestream"), "{e}");
+    // A raw codestream has only codestream 0.
+    assert!(Decoder::new().codestream(1).decode(&codestream(&fa)).is_err());
+}
+
+/// Fragment Table box: `frags` (offset, length, data reference).
+fn ftbl(frags: &[(u64, u32, u16)]) -> Vec<u8> {
+    let mut l = (frags.len() as u16).to_be_bytes().to_vec();
+    for &(o, n, d) in frags {
+        l.extend_from_slice(&o.to_be_bytes());
+        l.extend_from_slice(&n.to_be_bytes());
+        l.extend_from_slice(&d.to_be_bytes());
+    }
+    bx(b"ftbl", &bx(b"flst", &l))
+}
+
+#[test]
+fn fragments_in_the_file_and_in_local_files() {
+    let (a, b) = (image(32, 20, 3, 3), image(32, 20, 3, 4));
+    let (fa, fb) = (jp2(&a), jp2(&b));
+    let (ca, cb) = (codestream(&fa), codestream(&fb));
+    // Codestream 0 contiguous; codestream 1 in three pieces: the first and
+    // last in this file (in a free box), the middle one in another file.
+    let k1 = cb.len() / 3;
+    let k2 = 2 * cb.len() / 3;
+    let head = jpx(&fa, &[], &[bx(b"jp2c", &ca)]);
+    let table_len = ftbl(&[(0, 0, 0); 3]).len();
+    let mut url = vec![0u8; 4];
+    url.extend_from_slice(b"file:part.bin\0");
+    let dtbl = bx(b"dtbl", &[&1u16.to_be_bytes()[..], &bx(b"url ", &url)].concat());
+    let free_at = (head.len() + table_len + dtbl.len() + 8) as u64;
+    let p0 = (free_at, k1 as u32, 0u16);
+    let p2 = (free_at + k1 as u64, (cb.len() - k2) as u32, 0u16);
+    let p1 = (5u64, (k2 - k1) as u32, 1u16);
+    let mut f = head.clone();
+    f.extend(ftbl(&[p0, p1, p2]));
+    f.extend(dtbl);
+    f.extend(bx(b"free", &[&cb[..k1], &cb[k2..]].concat()));
+    let dir = std::env::temp_dir().join(format!("openjp2_jpx_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let part = dir.join("part.bin");
+    std::fs::write(&part, [&[9u8; 5][..], &cb[k1..k2]].concat()).unwrap();
+
+    assert_eq!(Decoder::new().decode(&f).unwrap().components, a.components);
+    let e = Decoder::new().codestream(1).decode(&f).unwrap_err().to_string();
+    assert!(e.contains("data reference 1") && e.contains("file:part.bin"), "{e}");
+    let out = Decoder::new().codestream(1).data_reference(1, &part).decode(&f).unwrap();
+    assert_eq!(out.components, b.components);
+    // A fragment beyond the end of its file.
+    std::fs::write(&part, &cb[k1..k2 - 1]).unwrap();
+    assert!(Decoder::new().codestream(1).data_reference(1, &part).decode(&f).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn reader_requirements_are_reported() {
+    let a = image(16, 16, 1, 5);
+    let fa = jp2(&a);
+    // ML 1, FUAM 0x80, DCM 0x40, NSF 2: (5, 0x80), (12, 0x40), NVF 0.
+    let rreq = bx(b"rreq", &[1, 0x80, 0x40, 0, 2, 0, 5, 0x80, 0, 12, 0x40, 0, 0]);
+    let f = jpx(&fa, &rreq, &[bx(b"jp2c", &codestream(&fa))]);
+    let info = Decoder::new().inspect(&f).unwrap();
+    let r = info.reader_requirements.unwrap();
+    assert_eq!((r.fully_understand_mask, r.decode_completely_mask), (0x80, 0x40));
+    assert_eq!(r.standard_features, vec![(5, 0x80), (12, 0x40)]);
+    // A malformed box is ignored with a warning.
+    let f = jpx(&fa, &bx(b"rreq", &[3, 0]), &[bx(b"jp2c", &codestream(&fa))]);
+    assert!(Decoder::new().inspect(&f).unwrap().reader_requirements.is_none());
+    assert_eq!(Decoder::new().decode(&f).unwrap().components, a.components);
+}
+
+#[test]
+fn opacity_box_sets_channel_types() {
+    let a = image(16, 16, 4, 6);
+    let fa = jp2(&a);
+    for (otyp, want) in [(0u8, ChannelType::Opacity), (1, ChannelType::PremultipliedOpacity)] {
+        let jplh = bx(b"jplh", &bx(b"opct", &[otyp]));
+        let f = jpx(&fa, &[], &[jplh, bx(b"jp2c", &codestream(&fa))]);
+        let out = Decoder::new().decode(&f).unwrap();
+        let types: Vec<_> = out.components.iter().map(|c| c.channel_type).collect();
+        assert_eq!(types, vec![ChannelType::Color, ChannelType::Color, ChannelType::Color, want]);
+    }
+    // Chroma key: four 8-bit values.
+    let jplh = bx(b"jplh", &bx(b"opct", &[2, 4, 1, 2, 3, 4]));
+    let f = jpx(&fa, &[], &[jplh, bx(b"jp2c", &codestream(&fa))]);
+    assert_eq!(Decoder::new().inspect(&f).unwrap().chroma_key, Some(vec![1, 2, 3, 4]));
+    // Malformed opacity boxes.
+    for body in [&[][..], &[3], &[0, 1], &[2, 4, 1, 2, 3]] {
+        let jplh = bx(b"jplh", &bx(b"opct", body));
+        let f = jpx(&fa, &[], &[jplh, bx(b"jp2c", &codestream(&fa))]);
+        assert!(Decoder::new().decode(&f).is_err(), "{body:?}");
+    }
+    // A channel definition in the compositing layer header.
+    let cdef = [&4u16.to_be_bytes()[..], &[0, 0, 0, 0, 0, 1], &[0, 1, 0, 0, 0, 2], &[0, 2, 0, 0, 0, 3], &[0, 3, 0, 1, 0, 0]].concat();
+    let f = jpx(&fa, &[], &[bx(b"jplh", &bx(b"cdef", &cdef)), bx(b"jp2c", &codestream(&fa))]);
+    let out = Decoder::new().decode(&f).unwrap();
+    assert_eq!(out.components[3].channel_type, ChannelType::Opacity);
+}

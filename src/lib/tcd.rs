@@ -2008,7 +2008,8 @@ impl opj_tcd {
                 } else {
                     None
                 };
-                for res in (&mut (*l_tilec).resolutions_storage).iter_mut() {
+                let l_res_all = &mut (*l_tilec).resolutions_storage;
+                for res in l_res_all.iter_mut() {
                     for band in res.bands.iter_mut() {
                         band.p2_roi = l_roi.clone();
                     }

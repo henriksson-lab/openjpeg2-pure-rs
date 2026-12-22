@@ -28,6 +28,14 @@ const JP2_JP2: u32 = 0x6a70_3220;
 /// JPX Fragment Table and Fragment List boxes (T.801 M.11.3, M.11.3.1).
 const JP2_FTBL: u32 = 0x6674_626c;
 const JP2_FLST: u32 = 0x666c_7374;
+/// JPX Reader Requirements (M.11.1), Data Reference (M.11.2), Compositing
+/// Layer Header (M.11.7) and Opacity (M.11.7.6) boxes, and the Data Entry
+/// URL box (T.800 I.7.3.2).
+const JPX_RREQ: u32 = 0x7272_6571;
+const JPX_DTBL: u32 = 0x6474_626c;
+const JPX_JPLH: u32 = 0x6a70_6c68;
+const JPX_OPCT: u32 = 0x6f70_6374;
+const JP2_URL: u32 = 0x7572_6c20;
 const JPIP_IPTR: u32 = 0x6970_7472;
 const JPIP_FIDX: u32 = 0x6669_6478;
 const JPIP_CIDX: u32 = 0x6369_6478;
@@ -149,8 +157,107 @@ pub struct opj_jp2 {
     /// JPX (T.801 M.11.3): fragments (offset, length) of the first
     /// codestream when a Fragment Table box gives it, and the assembled
     /// codestream the J2K decoder then reads instead of the file.
-    pub fragments: Vec<(u64, u32)>,
+    pub fragments: Vec<(u64, u32, u16)>,
     pub fragment_stream: Option<std::io::Cursor<Vec<u8>>>,
+    /// JPX decoding requests and what was read for them.
+    pub jpx: JpxState,
+}
+
+/// JPX (T.801 Annex M) decoding requests and file information.
+#[derive(Clone, Debug, Default)]
+pub struct JpxState {
+    /// Index of the codestream to decode: Contiguous Codestream and
+    /// Fragment Table boxes in file order (M.11.3).
+    pub codestream: u32,
+    /// Local files standing for Data Reference box entries (1-based
+    /// indices), supplied by the caller; URLs in the file are never opened.
+    pub data_refs: Vec<(u16, std::path::PathBuf)>,
+    /// Upper bound on the bytes read from external fragment files (0: none).
+    pub max_bytes: u64,
+    /// The Reader Requirements box (M.11.1), if any.
+    pub rreq: Option<ReaderRequirements>,
+    /// Data Reference box URLs (M.11.2).
+    pub urls: Vec<String>,
+    /// Chroma-key values of an Opacity box with Otyp 2 (M.11.7.6).
+    pub chroma_key: Option<Vec<i64>>,
+}
+
+/// The contents of a JPX Reader Requirements box (T.801 M.11.1).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ReaderRequirements {
+    /// Fully Understand Aspects mask (FUAM).
+    pub fully_understand_mask: u64,
+    /// Decode Completely mask (DCM).
+    pub decode_completely_mask: u64,
+    /// Standard features (SF, Table M.14) with their masks.
+    pub standard_features: Vec<(u16, u64)>,
+    /// Vendor features (UUID) with their masks.
+    pub vendor_features: Vec<([u8; 16], u64)>,
+}
+
+/// Parses a Reader Requirements box body (M.11.1, Figure M.7).
+pub fn parse_rreq(d: &[u8]) -> Option<ReaderRequirements> {
+    let ml = usize::from(*d.first()?);
+    if !matches!(ml, 1 | 2 | 4 | 8) {
+        return None;
+    }
+    let mut pos = 1usize;
+    let mut take = |n: usize| -> Option<&[u8]> {
+        let s = d.get(pos..pos + n)?;
+        pos += n;
+        Some(s)
+    };
+    let be = |s: &[u8]| s.iter().fold(0u64, |a, &b| a << 8 | u64::from(b));
+    let fuam = be(take(ml)?);
+    let dcm = be(take(ml)?);
+    let nsf = be(take(2)?) as usize;
+    let mut sf = Vec::new();
+    for _ in 0..nsf {
+        let f = be(take(2)?) as u16;
+        let m = be(take(ml)?);
+        sf.push((f, m));
+    }
+    let nvf = be(take(2)?) as usize;
+    let mut vf = Vec::new();
+    for _ in 0..nvf {
+        let mut u = [0u8; 16];
+        u.copy_from_slice(take(16)?);
+        let m = be(take(ml)?);
+        vf.push((u, m));
+    }
+    (pos == d.len()).then_some(ReaderRequirements {
+        fully_understand_mask: fuam,
+        decode_completely_mask: dcm,
+        standard_features: sf,
+        vendor_features: vf,
+    })
+}
+
+/// Iterates the boxes `(type, body)` of a superbox body.
+fn sub_boxes(body: &[u8]) -> Vec<(u32, &[u8])> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos + 8 <= body.len() {
+        let len = u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
+        let ty = u32::from_be_bytes([body[pos + 4], body[pos + 5], body[pos + 6], body[pos + 7]]);
+        let (start, end) = match len {
+            0 => (pos + 8, body.len()),
+            1 => {
+                let Some(x) = body.get(pos + 8..pos + 16) else { break };
+                let l = u64::from_be_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]);
+                match usize::try_from(l) {
+                    Ok(l) if l >= 16 && pos + l <= body.len() => (pos + 16, pos + l),
+                    _ => break,
+                }
+            }
+            l if l >= 8 && pos + l <= body.len() => (pos + 8, pos + l),
+            _ => break,
+        };
+        out.push((ty, &body[start..end]));
+        pos = end;
+    }
+    out
 }
 
 macro_rules! jp2_procedure {
@@ -1835,17 +1942,33 @@ impl opj_jp2 {
         let jp2 = self;
         let mut l_last_data_size = 8u32;
         let mut l_current_data = vec![0u8; l_last_data_size as usize];
+        // JPX: codestreams (Contiguous Codestream and Fragment Table boxes)
+        // passed so far, and whether a Compositing Layer Header box was read.
+        let mut cs_seen = 0u32;
+        let mut jplh_seen = false;
+        // Called again by end_decompress for the boxes after the codestream
+        // (JP2_STATE_UNKNOWN sets every state bit, so test it on entry).
+        let before_cs = (jp2.jp2_state & JP2_STATE_CODESTREAM) == 0;
 
         while let Some(box_header) = opj_jp2_read_boxhdr(stream, p_manager) {
             let box_ = box_header.box_;
             let header_bytes_read = box_header.bytes_read;
             if box_.type_ == JP2_JP2C {
                 if (jp2.jp2_state & JP2_STATE_HEADER) != 0 {
-                    jp2.jp2_state |= JP2_STATE_CODESTREAM;
-                    // A Fragment Table box before it gives the first codestream.
+                    // A Fragment Table box before it gives the codestream.
                     if !jp2.fragments.is_empty() {
+                        jp2.jp2_state |= JP2_STATE_CODESTREAM;
                         return jp2.assemble_fragments(stream, p_manager);
                     }
+                    if cs_seen < jp2.jpx.codestream {
+                        // JPX: not the requested codestream (M.11.3 numbering).
+                        cs_seen += 1;
+                        if !opj_jp2_skip(stream, box_.length.saturating_sub(header_bytes_read)) {
+                            break;
+                        }
+                        continue;
+                    }
+                    jp2.jp2_state |= JP2_STATE_CODESTREAM;
                     return true;
                 }
                 p_manager.emit(event::EventKind::Error, "bad placed jpeg codestream");
@@ -1862,17 +1985,53 @@ impl opj_jp2 {
             }
 
             let l_current_data_size = box_.length - header_bytes_read;
-            if box_.type_ == JP2_FTBL
-                && jp2.fragments.is_empty()
+            // (Not after the codestream: end_decompress reads the trailing
+            // boxes with this procedure too.)
+            if matches!(box_.type_, JP2_FTBL | JPX_RREQ | JPX_DTBL | JPX_JPLH)
+                && (box_.type_ != JP2_FTBL || jp2.fragments.is_empty())
                 && (jp2.jp2_state & JP2_STATE_FILE_TYPE) != 0
+                && before_cs
             {
+                let skip = match box_.type_ {
+                    JP2_FTBL => {
+                        cs_seen += 1;
+                        cs_seen <= jp2.jpx.codestream
+                    }
+                    // The first compositing layer goes with codestream 0.
+                    JPX_JPLH => jplh_seen || jp2.jpx.codestream != 0,
+                    _ => false,
+                };
+                if skip {
+                    if !opj_jp2_skip(stream, l_current_data_size) {
+                        break;
+                    }
+                    continue;
+                }
                 if l_current_data_size as i64 > stream.remaining().unwrap_or(0) as i64 {
                     p_manager.emit(event::EventKind::Error, "Invalid box size for remaining stream data");
                     return false;
                 }
                 let mut body = vec![0u8; l_current_data_size as usize];
-                if stream.read_exact(&mut body).is_err() || !jp2.read_ftbl(&body, p_manager) {
+                if stream.read_exact(&mut body).is_err() {
                     return false;
+                }
+                match box_.type_ {
+                    JP2_FTBL => {
+                        if !jp2.read_ftbl(&body, p_manager) {
+                            return false;
+                        }
+                    }
+                    JPX_RREQ => match parse_rreq(&body) {
+                        Some(r) => jp2.jpx.rreq = Some(r),
+                        None => p_manager.emit(event::EventKind::Warning, "Malformed JPX Reader Requirements box: ignored"),
+                    },
+                    JPX_DTBL => jp2.read_dtbl(&body, p_manager),
+                    _ => {
+                        jplh_seen = true;
+                        if !jp2.read_jplh(&body, p_manager) {
+                            return false;
+                        }
+                    }
                 }
                 continue;
             }
@@ -1962,17 +2121,145 @@ impl opj_jp2 {
             }
         }
 
-        if !jp2.fragments.is_empty() && (jp2.jp2_state & JP2_STATE_HEADER) != 0 {
+        if !jp2.fragments.is_empty() && (jp2.jp2_state & JP2_STATE_HEADER) != 0 && before_cs {
             jp2.jp2_state |= JP2_STATE_CODESTREAM;
             return jp2.assemble_fragments(stream, p_manager);
+        }
+        if jp2.jpx.codestream > 0 && before_cs {
+            p_manager.emit(
+                event::EventKind::Error,
+                &format!(
+                    "Codestream {} requested, the file has {cs_seen} codestream(s)",
+                    jp2.jpx.codestream
+                ),
+            );
+            return false;
         }
         true
     }
 
+    /// Data Reference box (T.801 M.11.2): the URLs of its Data Entry URL
+    /// boxes (T.800 I.7.3.2), kept for messages only.
+    fn read_dtbl(&mut self, body: &[u8], p_manager: &mut dyn event::EventReporter) {
+        let Some(n) = body.get(..2).map(|b| usize::from(u16::from_be_bytes([b[0], b[1]]))) else {
+            p_manager.emit(event::EventKind::Warning, "Malformed JPX Data Reference box: ignored");
+            return;
+        };
+        let urls: Vec<String> = sub_boxes(&body[2..])
+            .into_iter()
+            .filter(|(t, d)| *t == JP2_URL && d.len() >= 4)
+            .map(|(_, d)| {
+                let s = &d[4..];
+                let s = s.split(|&b| b == 0).next().unwrap_or(&[]);
+                String::from_utf8_lossy(s).into_owned()
+            })
+            .collect();
+        if urls.len() != n {
+            p_manager.emit(event::EventKind::Warning, "JPX Data Reference box entry count mismatch");
+        }
+        self.jpx.urls = urls;
+    }
+
+    /// Compositing Layer Header box of the first compositing layer (T.801
+    /// M.11.7): its Channel Definition box (M.11.7.5) or Opacity box
+    /// (M.11.7.6) gives the channel roles; they replace those of the JP2
+    /// Header box.
+    fn read_jplh(&mut self, body: &[u8], p_manager: &mut dyn event::EventReporter) -> bool {
+        for (ty, d) in sub_boxes(body) {
+            match ty {
+                JP2_CDEF => {
+                    let saved = self.color.jp2_cdef.take();
+                    let mut d = d.to_vec();
+                    if !opj_jp2_read_cdef(self, &mut d, p_manager) {
+                        self.color.jp2_cdef = saved;
+                        return false;
+                    }
+                }
+                JPX_OPCT => {
+                    let Some(&otyp) = d.first() else {
+                        p_manager.emit(event::EventKind::Error, "Malformed JPX Opacity box");
+                        return false;
+                    };
+                    let nch = match self.color.jp2_pclr.as_ref() {
+                        Some(p) => u32::from(p.nr_channels),
+                        None => self.numcomps,
+                    };
+                    match otyp {
+                        0 | 1 if d.len() == 1 && nch >= 1 => {
+                            // Table M.33: colour channels with association
+                            // i + 1, then an opacity channel (Otyp 0) or a
+                            // premultiplied opacity channel (Otyp 1).
+                            let n = nch as usize;
+                            let mut cdef = Box::new(opj_jp2_cdef::default());
+                            cdef.info_storage = (0..n)
+                                .map(|i| opj_jp2_cdef_info {
+                                    cn: i as u16,
+                                    typ: if i + 1 == n { u16::from(otyp) + 1 } else { 0 },
+                                    asoc: if i + 1 == n { 0 } else { i as u16 + 1 },
+                                })
+                                .collect();
+                            cdef.n = n as u16;
+                            self.color.jp2_cdef = Some(cdef);
+                        }
+                        2 => {
+                            // Chroma key: NCH, then each CV_i padded to whole
+                            // bytes by the channel depth (sign-extended).
+                            let n = usize::from(*d.get(1).unwrap_or(&0));
+                            let mut pos = 2usize;
+                            let mut key = Vec::with_capacity(n);
+                            for i in 0..n {
+                                let (depth, signed) = self.channel_depth(i);
+                                let bytes = depth.div_ceil(8).max(1) as usize;
+                                let Some(b) = d.get(pos..pos + bytes) else {
+                                    p_manager.emit(event::EventKind::Error, "Malformed JPX Opacity box");
+                                    return false;
+                                };
+                                pos += bytes;
+                                let raw = b.iter().fold(0u64, |a, &x| a << 8 | u64::from(x));
+                                let v = if signed && bytes < 8 {
+                                    let sh = 64 - 8 * bytes as u32;
+                                    ((raw << sh) as i64) >> sh
+                                } else {
+                                    raw as i64
+                                };
+                                key.push(v);
+                            }
+                            if n == 0 || n as u32 != nch || pos != d.len() {
+                                p_manager.emit(event::EventKind::Error, "Malformed JPX Opacity box");
+                                return false;
+                            }
+                            self.jpx.chroma_key = Some(key);
+                        }
+                        _ => {
+                            p_manager.emit(event::EventKind::Error, "Malformed JPX Opacity box");
+                            return false;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Bit depth and signedness of output channel `i` (ihdr / bpcc, or the
+    /// palette's columns).
+    fn channel_depth(&self, i: usize) -> (u32, bool) {
+        if let Some(p) = self.color.jp2_pclr.as_ref() {
+            let s = p.channel_size_storage.get(i).copied().unwrap_or(8);
+            let g = p.channel_sign_storage.get(i).copied().unwrap_or(0);
+            return (u32::from(s), g != 0);
+        }
+        let bpcc = self.comps_storage.get(i).map_or(self.bpc, |c| c.bpcc);
+        let bpcc = if bpcc == 255 { self.bpc } else { bpcc };
+        ((bpcc & 0x7f) + 1, bpcc & 0x80 != 0)
+    }
+
     /// Parse a Fragment Table box (T.801 M.11.3): its Fragment List box
     /// (M.11.3.1, Table M.21) gives the fragments of the codestream as
-    /// (offset, length, data reference) triples. Only fragments in the file
-    /// itself (data reference 0) are supported.
+    /// (offset, length, data reference) triples. Fragments in other files
+    /// (data reference > 0) are read only from local files the caller
+    /// supplied for that data reference (`JpxState::data_refs`).
     fn read_ftbl(&mut self, body: &[u8], p_manager: &mut dyn event::EventReporter) -> bool {
         let mut pos = 0usize;
         while pos + 8 <= body.len() {
@@ -1996,14 +2283,7 @@ impl opj_jp2 {
                     let off = u64::from_be_bytes([e[0], e[1], e[2], e[3], e[4], e[5], e[6], e[7]]);
                     let flen = u32::from_be_bytes([e[8], e[9], e[10], e[11]]);
                     let dr = u16::from_be_bytes([e[12], e[13]]);
-                    if dr != 0 {
-                        p_manager.emit(
-                            event::EventKind::Error,
-                            "JPX codestream fragments in other files (data references) are not supported",
-                        );
-                        return false;
-                    }
-                    frags.push((off, flen));
+                    frags.push((off, flen, dr));
                 }
                 self.fragments = frags;
                 return true;
@@ -2022,20 +2302,64 @@ impl opj_jp2 {
         p_manager: &mut dyn event::EventReporter,
     ) -> bool {
         let end = stream.seek(SeekFrom::End(0)).unwrap_or(0);
-        let total: u64 = self.fragments.iter().map(|&(_, l)| u64::from(l)).sum();
+        let total: u64 = self.fragments.iter().map(|&(_, l, _)| u64::from(l)).sum();
+        let local: u64 = self.fragments.iter().filter(|f| f.2 == 0).map(|&(_, l, _)| u64::from(l)).sum();
+        // External files: every data reference used must have been given a
+        // local path by the caller (URLs in the file are never followed).
+        let mut files: Vec<(u16, std::fs::File, u64)> = Vec::new();
+        for &(_, _, dr) in &self.fragments {
+            if dr == 0 || files.iter().any(|f| f.0 == dr) {
+                continue;
+            }
+            let url = self.jpx.urls.get(usize::from(dr) - 1).map_or(String::new(), |u| format!(" ({u})"));
+            let Some((_, path)) = self.jpx.data_refs.iter().find(|(i, _)| *i == dr) else {
+                p_manager.emit(
+                    event::EventKind::Error,
+                    &format!(
+                        "JPX codestream fragments in another file: data reference {dr}{url}; supply a local file for it (Decoder::data_reference)"
+                    ),
+                );
+                return false;
+            };
+            match std::fs::File::open(path).and_then(|f| {
+                let len = f.metadata()?.len();
+                Ok((f, len))
+            }) {
+                Ok((f, len)) => files.push((dr, f, len)),
+                Err(e) => {
+                    p_manager.emit(
+                        event::EventKind::Error,
+                        &format!("Cannot open the file for JPX data reference {dr}: {e}"),
+                    );
+                    return false;
+                }
+            }
+        }
         let mut data = Vec::new();
-        if total > end || data.try_reserve_exact(total as usize).is_err() {
-            p_manager.emit(event::EventKind::Error, "JPX codestream fragments exceed the file");
+        if local > end
+            || (self.jpx.max_bytes != 0 && total > self.jpx.max_bytes)
+            || data.try_reserve_exact(total as usize).is_err()
+        {
+            p_manager.emit(event::EventKind::Error, "JPX codestream fragments exceed the file or the memory limit");
             return false;
         }
-        for &(off, len) in &self.fragments {
+        for &(off, len, dr) in &self.fragments {
             let start = data.len();
             data.resize(start + len as usize, 0);
-            if off.checked_add(u64::from(len)).is_none_or(|e| e > end)
-                || stream.seek(SeekFrom::Start(off)).is_err()
-                || stream.read_exact(&mut data[start..]).is_err()
-            {
-                p_manager.emit(event::EventKind::Error, "JPX codestream fragment outside the file");
+            let ok = if dr == 0 {
+                off.checked_add(u64::from(len)).is_some_and(|e| e <= end)
+                    && stream.seek(SeekFrom::Start(off)).is_ok()
+                    && stream.read_exact(&mut data[start..]).is_ok()
+            } else {
+                let Some((_, f, flen)) = files.iter_mut().find(|f| f.0 == dr) else {
+                    return false;
+                };
+                off.checked_add(u64::from(len)).is_some_and(|e| e <= *flen)
+                    && f.seek(SeekFrom::Start(off)).is_ok()
+                    && f.read_exact(&mut data[start..]).is_ok()
+            };
+            if !ok {
+                p_manager.emit(event::EventKind::Error, "JPX codestream fragment outside its file");
                 return false;
             }
         }

@@ -349,6 +349,12 @@ pub struct ImageInfo {
     pub tiles: TileGrid,
     /// ICC profile from the JP2 `colr` box, if the file carries one.
     pub icc_profile: Option<Vec<u8>>,
+    /// JPX Reader Requirements box (T.801 M.11.1), if the file has one.
+    pub reader_requirements: Option<crate::jp2::ReaderRequirements>,
+    /// JPX Opacity box with a chroma key (M.11.7.6, Otyp 2): samples equal
+    /// to these values in every channel are transparent. Reported only, not
+    /// applied to the decoded samples.
+    pub chroma_key: Option<Vec<i64>>,
 }
 
 impl ImageInfo {
@@ -391,6 +397,8 @@ impl ImageInfo {
                 rows: cstr.th,
             },
             icc_profile: icc_of(image),
+            reader_requirements: openjpeg::opj_jpx_state(codec).and_then(|j| j.rreq.clone()),
+            chroma_key: openjpeg::opj_jpx_state(codec).and_then(|j| j.chroma_key.clone()),
         })
     }
 }
@@ -1056,6 +1064,8 @@ pub struct Decoder {
     upsampling: Upsampling,
     expected: Option<ExpectedImage>,
     max_memory: Option<u64>,
+    codestream: u32,
+    data_refs: Vec<(u16, std::path::PathBuf)>,
 }
 
 /// One decode in progress: codec with the header read and every request
@@ -1170,6 +1180,27 @@ impl Decoder {
         self
     }
 
+    /// JPX files (ITU-T T.801 Annex M): decode codestream `index` (0, the
+    /// default, is the first), numbered over the Contiguous Codestream and
+    /// Fragment Table boxes in file order (M.11.3). The JP2 Header box
+    /// describes it; Codestream Header boxes are not read. A raw codestream
+    /// has only codestream 0.
+    pub fn codestream(mut self, index: u32) -> Self {
+        self.codestream = index;
+        self
+    }
+
+    /// JPX files whose Fragment Table box places codestream fragments in
+    /// other files: read the fragments of data reference `index` (1-based,
+    /// as in the Data Reference box, M.11.2) from the local file `path`.
+    /// URLs in the file are never opened; a fragment in another file
+    /// without a path given here fails with an error naming its URL.
+    pub fn data_reference(mut self, index: u16, path: impl Into<std::path::PathBuf>) -> Self {
+        self.data_refs.retain(|(i, _)| *i != index);
+        self.data_refs.push((index, path.into()));
+        self
+    }
+
     /// Read the header only and report the image properties, without
     /// decoding pixel data. Uses only [`Decoder::format`] and
     /// [`Decoder::threads`]; the other settings do not affect the result.
@@ -1262,6 +1293,14 @@ impl Decoder {
             parameters.cp_layer = self.layers;
         }
         openjpeg::opj_setup_decoder(&mut codec, &parameters).map_err(err)?;
+        if self.codestream != 0 && codec_format == openjpeg::CodecFormat::J2k {
+            return Err(Error::InvalidParameter(format!(
+                "codestream {}: a raw codestream has only codestream 0",
+                self.codestream
+            )));
+        }
+        openjpeg::opj_set_jpx_options(&mut codec, self.codestream, &self.data_refs, self.max_memory.unwrap_or(0))
+            .map_err(err)?;
         // Always set for a decode: the requested count is authoritative. The
         // pool spawns its workers immediately, so a header-only `inspect`
         // (which never uses them) skips it; the count is still validated.
