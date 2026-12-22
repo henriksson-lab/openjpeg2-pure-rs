@@ -228,3 +228,13 @@ fn tlm_variants() {
         }
     }
 }
+
+/// RGN: Srgn 0 (implicit max-shift) is the only Part 1 ROI style (A.6.3);
+/// a reserved style is an error rather than a max-shift misdecode.
+#[test]
+fn rgn_reserved_style_rejected() {
+    let (bytes, data) = base_stream();
+    let rgn = |srgn: u8| insert_main(&bytes, &[0xff, 0x5e, 0x00, 0x05, 0x00, srgn, 0x00]);
+    assert_eq!(Decoder::new().decode(&rgn(0)).unwrap().components[0].data, data);
+    assert!(Decoder::new().decode(&rgn(1)).is_err());
+}

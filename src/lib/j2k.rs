@@ -4060,11 +4060,18 @@ pub fn opj_j2k_read_rgn(
     let mut offset = 0usize;
     let l_comp_no = cio::opj_read_bytes_be_buf(&p_header_data[offset..], l_comp_room);
     offset += l_comp_room as usize;
-    let _l_roi_sty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
+    let l_roi_sty = cio::opj_read_bytes_be_buf(&p_header_data[offset..], 1);
     offset += 1;
 
     if l_comp_no >= l_nb_comp {
         p_manager.emit(event::EventKind::Error, "bad component number in RGN");
+        return 0;
+    }
+    // ISO/IEC 15444-1 A.6.3: Srgn 0 (implicit, max-shift) is the only
+    // Part 1 style; other values are reserved and the max-shift decoding
+    // would misinterpret them (C ignores Srgn).
+    if l_roi_sty != 0 {
+        p_manager.emit(event::EventKind::Error, "Unsupported ROI style in RGN marker");
         return 0;
     }
 
