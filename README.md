@@ -130,6 +130,25 @@ randomized differential runs against OpenJPEG 2.5.4 (`tools/diff_c.sh`; about 23
 random reduce/region/layer/component settings, and 88,000 encoder configurations) found no
 differences on valid input other than those listed below.
 
+ITU-T T.803 | ISO/IEC 15444-4 conformance (the Part 1 codestreams `p0_*`/`p1_*` in classes 0 and 1, the
+JP2 files `file1..9.jp2`, and openjpeg-data's Kakadu/Richter files; all pass, the peak error and MSE are
+printed per component) runs against a local copy of the test data:
+
+```sh
+tools/conformance.sh /path/to/openjpeg-data      # uses input/conformance and baseline/conformance
+```
+
+### ISO/IEC 15444-1 features not supported
+
+- **Sample precision above 31 bits** (SIZ allows up to 38) is rejected, as are palette columns wider
+  than 32 bits. Tier-1 decoding is limited to M_b + ROI shift <= 30 bit-planes per sub-band, so
+  reversible coding of more than about 27-bit samples, or a max-shift ROI on 16-bit samples (shift 14
+  or more, while a proper max-shift is about 18), fails to decode (as upstream).
+- **Image and tile coordinates of 2^31 and above** (SIZ allows up to 2^32 - 1) are rejected (as
+  upstream).
+- **More than 2^22 tiles x components** (e.g. 16,384 components in more than 256 tiles) are rejected
+  to bound header-driven allocations.
+
 ## Known differences from OpenJPEG
 
 Output on valid, conformant input is byte-exact with OpenJPEG wherever OpenJPEG's output is correct
@@ -183,6 +202,10 @@ not reproduced. Deliberate differences:
   upstream lets the later marker win.
 - **A POC in a tile-part header** replaces the main-header POC for that tile; upstream appends to it
   and decodes the tile in the wrong packet order.
+- **More than 31 progression order changes** per tile (up to 65,535; the standard bounds them only by
+  the POC marker length) are decoded; upstream rejects them.
+- **`reduce` 32** (all 32 decomposition levels discarded) is accepted for 33-resolution streams.
+- **An RGN marker with a reserved style** (Srgn != 0) is an error; upstream decodes it as max-shift.
 - **Tile-components without samples** (e.g. a 2-pixel-wide edge tile of a component with `dx = 3`) are
   skipped; upstream fails the whole decode.
 - **A 9/7 tile-component that is empty at the requested reduce level** is skipped; upstream fails the

@@ -116,6 +116,15 @@ Other behaviour changes:
   Part 1 originals where Kakadu reports so, and with Grok on the reversible
   ones); upstream rejects them. A zero-length HT refinement segment
   (Z_blk = 1, legitimate per 15444-15 B.3) no longer warns.
+- ITU-T T.803 | ISO/IEC 15444-4 conformance: `tools/conformance.sh` (crate
+  `tools/conformance`) decodes the Part 1 compliance codestreams in classes 0
+  and 1 and the JP2 compliance files and checks peak error / MSE per
+  component against Annex C / G; all 58 T.803 tests (and 25 further Kakadu /
+  Richter files from openjpeg-data) pass.
+- More than 31 progression order changes per tile (ISO/IEC 15444-1 A.6.6
+  bounds them only by the marker length; tile-part headers may add more), up
+  to 65,535; upstream rejects them ("Too many POCs").
+- `Decoder::reduce(32)` for streams with 33 resolution levels (NL = 32).
 - `openjp2::Result<T>` alias.
 - This changelog.
 
@@ -161,6 +170,8 @@ allocations. In detail:
 
 ### Fixed
 
+- An RGN marker with a reserved ROI style (Srgn != 0) is an error; it was
+  decoded as max-shift (as upstream does).
 - Progression-order changes (POC): every iterator of a tile now shares the
   include table (codestreams with a POC, and Cinema 4K encoding, panicked), and
   loops start at the POC origin (RPCL tiles with `ty0 > 0` failed to decode;
