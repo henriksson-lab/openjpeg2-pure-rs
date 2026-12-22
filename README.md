@@ -11,16 +11,17 @@ Pure Rust translation of OpenJPEG `libopenjp2` for JPEG 2000 / HTJ2K.
 - Decodes and encodes J2K codestreams and JP2/JPH files.
 - Supports reversible 5/3 and irreversible 9/7 DWT, RCT/ICT color transforms, MQ tier-1/tier-2 coding, and HTJ2K (ITU-T T.814 | ISO/IEC 15444-15) block decoding and encoding (`Encoder::high_throughput`).
 - Decodes the JPEG 2000 Part 2 (ITU-T T.801) wavelet extensions ATK (arbitrary kernels), DFS and
-  ADS (arbitrary decompositions), SSO (single sample overlap), CBAP (code-block anchor points),
-  arbitrary-shape regions of interest and precinct-dependent quantization (QPD/QPC); see "Part 2
+  ADS (arbitrary decompositions), SSO and TSSO (single sample and tile overlap), CBAP (code-block
+  anchor points), arbitrary-shape regions of interest and precinct-dependent quantization (QPD/QPC); see "Part 2
   wavelet extensions" below.
 - Decodes the ISO/IEC 15444-2 (T.801) component and sample extensions: multiple component
   transforms (MCT/MCC/MCO/CBD), variable DC offset, non-linear point transforms, variable deadzone
   and trellis coded quantization, visual masking; reads JPX files (several codestreams, fragment
-  tables, reader requirements, opacity). See "Part 2 component and sample extensions" below.
+  tables, reader requirements, opacity and chroma keys, compositing layers and composition
+  instructions). See "Part 2 component and sample extensions" below.
 - Encodes Part 2 codestreams through `Encoder::part2(Some(Part2::new()...))`: ATK kernels, DFS/ADS
-  decompositions, SSO, CBAP, arbitrary ROI, DCO, NLT, array-based MCT, deadzone and TCQ; see
-  "Part 2 encoding" below.
+  decompositions, SSO, TSSO, CBAP, arbitrary ROI, QPD/QPC, DCO, NLT, array-based and wavelet-based
+  MCT, deadzone and TCQ, visual masking; see "Part 2 encoding" below.
 - Provides one clean public API in `openjp2`; translated OpenJPEG internals are not part of the supported public surface.
 - Uses a pure-`std` worker pool for multi-threaded decode/encode.
 - Uses runtime-dispatched SIMD on x86/x86_64 where available, with scalar fallbacks for other targets.
@@ -261,8 +262,13 @@ available; the later editions were not consulted.
 - **SSO** (Annex I.3; COD/COC SPcod bit 15, cells 2^XC x 2^YC): odd samples are always lifted (I-18 and
   I-19 carry no cell condition; a cell size 1 is treated as 2); the samples on the cell grid keep
   their values for reversible kernels, and for irreversible ones are scaled by `B_t / B_(t-2)` in the
-  even-parity steps only. A whole-sample symmetric kernel is required. **TSSO** (overlapping tiles,
-  I.4) and TBDWT (bit 11) are not supported (clean errors).
+  even-parity steps only. A whole-sample symmetric kernel is required.
+- **TSSO** (I.4, SPcod bit 14 with Hovlp/Vovlp bits 12/13; one value per codestream, a differing
+  COD/COC is an error): each tile-component is extended by one sample on the overlapping side
+  (I-46 to I-49) and transformed with the SSO lifting over the extended rectangle; the image samples
+  of a tile are those of its Part 1 rectangle (I.4.3), the extra row/column is decoded and dropped.
+- **TBDWT** (SPcod bit 11) is rejected with a clean error: T.801 (08/2002) defines the bit (Table
+  A.11) but no procedure for it. Later editions could not be obtained.
 - **CBAP** (Annex I.2, Scod bits 3/4): the precinct grid of each resolution is anchored at the
   anchor point; a band's precinct starts at `(p - z)/2 + z` (low-pass) or `(p - z)/2` (high-pass) in a
   split direction (I-3 read with `p` relative to the anchor), code-blocks at the band precinct anchor.
@@ -290,14 +296,16 @@ Upstream (and Grok) reject `COD` multiple component transform values other than 
 decode none of these codestreams (including what `opj_compress -m` writes); upstream's MCO/CBD
 handling only zeroed the DC level shift and overwrote the SIZ precisions. Implemented from T.801
 (08/2002); later editions (2021, 2023) could not be obtained, so features they added (e.g. further
-NLT types) are not supported (unknown `Tnlt` values are ignored). Decoder only; the encoder still
-writes Part 1 codestreams (plus upstream's `-m` style array MCT through the internal API).
+NLT types) are not supported (unknown `Tnlt` values are ignored). The encoder side is described in
+"Part 2 encoding".
 
 - **Multiple component transforms** (Annex J, Rsiz MCT bit, `COD` SGcod 2/4/6): MCT, MCC and MCO
   marker segments in the main and tile-part headers (tile values override), series segments
   (`Zmct`/`Zmcc`), several collections per stage and several stages, array-based decorrelation and
   dependency transforms (reversible and irreversible, all element types, offsets) and wavelet-based
-  transforms with the 5-3 and 9-7 kernels (arbitrary ATK kernels are not supported). A CBD marker
+  transforms (J.3.2, Table A.39) with the 5-3 and 9-7 kernels or any ATK kernel (`Tmcc` kernel
+  index > 1, tile-part ATK before main header ATK; symmetric extension), decomposed `NL` levels
+  along the component axis. A CBD marker
   segment defines the decoded image: its component count and depths, sample grid of the codestream
   component each derives from; `Decoder::components` selects reconstructed components. The
   transform inputs are not clipped to the SIZ depths. The reversible decorrelation follows J-4/J-5
@@ -317,8 +325,7 @@ writes Part 1 codestreams (plus upstream's `-m` style array MCT through the inte
   otherwise.
 - **Visual masking** (Annex E, VMS): applied before the inverse DWT; such tiles are decoded whole (a
   region decode crops the result).
-- **Not supported** (clean errors): wavelet-based multiple component transforms with an ATK kernel.
-  The deadzone and TCQ step-size index of a sub-band follows the DFS band layout. Grok ignores DCO
+- The deadzone and TCQ step-size index of a sub-band follows the DFS band layout. Grok ignores DCO
   and NLT (it decodes them with the Part 1 level shift and no NLT) and rejects `COD` MCT 2 and the
   deadzone / TCQ quantization styles.
 
@@ -333,24 +340,41 @@ all. Options apply to every tile and component.
   DFS; `sub_levels(..)`: ADS (written in each tile-part header). Step sizes are computed from the
   synthesis basis norms of each leaf band (f64); `derived_quantization(true)` signals only the first.
 - `single_sample_overlap(xc, yc)`: SSO (needs a whole-sample symmetric kernel);
+  `tile_overlap(h, v)`: TSSO, which needs the tile size to be a multiple of `R·2^NL` and the tile
+  origin to be `1 - overlap` modulo that (I-50/I-51);
   `code_block_anchor(zx, zy)`: CBAP (LRCP/RLCP only); `precincts(..)`.
 - `region_of_interest(shift, RoiRegion)`: Annex L rectangle / ellipse (RGN Srgn 1/2, all components).
   Coefficients are shifted up by `map - s_Min` per code-block and the rate allocation weighs ROI
   coefficients by `4^map`, so they are coded first. Not with HTJ2K code-blocks.
 - `dc_offsets(&[i16])`: DCO (16-bit), subtracted in place of the DC level shift.
-- `nonlinearity(Nonlinearity)`: NLT gamma or LUT for all components (same depth, at most 16 bits);
-  the encoder applies the inverse of the decoder's (non-decreasing) mapping by search, so steep
-  parts of a curve cannot reach every output value.
+- `nonlinearity(Nonlinearity)`: NLT gamma or LUT for all components, `component_nonlinearity(c,
+  ..)` for one (written as a component NLT, which takes precedence); at most 16 bits, and the
+  components covered by the default must share a depth. The encoder applies the inverse of the
+  decoder's (non-decreasing) mapping by search, so steep parts of a curve cannot reach every output
+  value.
 - `component_transform(ComponentTransform)`: array-based MCT (one MCO stage, one collection over all
   components, CBD with the input depths): irreversible decorrelation (the forward matrix is given,
-  its inverse signalled), irreversible dependency, reversible dependency. The offsets re-add the DC
+  its inverse signalled), irreversible dependency, reversible dependency, reversible decorrelation
+  (`ReversibleDecorrelation`, the J-4 to J-6 lifting matrix; the forward pass is its exact inverse),
+  and wavelet-based (`Wavelet { kernel, levels, offset }`: 5-3, 9-7 or any `WaveletKernel`, written
+  as an ATK marker with index 3). The offsets re-add the DC
   level shift; codestream components are signed with the smallest depth that holds them. Raw
   codestreams only (a JP2 header would describe the codestream components).
 - `quantization(Quantization::Deadzone(nz))`: Annex C, styles 3/4; `Quantization::Trellis`: Annex D,
   styles 9/10, the Viterbi search of Table D.2 with the decoder's reconstruction levels. Irreversible
   kernels only, not with HTJ2K code-blocks.
-- Not written: VMS, QPD/QPC, wavelet-based or reversible decorrelation MCT, NLT per component,
-  TSSO.
+- `visual_masking(VisualMasking)`: Annex E (VMS for all components, irreversible, not with
+  deadzone / TCQ). After the forward DWT the encoder applies E-1/E-2 with the neighbourhood mask the
+  decoder rebuilds from the coded indices (same window, retained bits, minimum level and block
+  boundary rule), coefficients in causal raster order. α < 1 widens the bins of large coefficients
+  (E.2, Figure E.2): smaller streams with larger errors, as intended; α = 1 is close to lossless at
+  full rate.
+- `precinct_quantization(resolution, precinct, scale)` / `component_precinct_quantization(c, ..)`:
+  QPD / QPC (A.3.11/A.3.12, expounded) with the sub-band step sizes of that precinct times `scale`;
+  the encoder quantizes, codes (`M_b`) and rate-allocates those code-blocks with the precinct step
+  sizes. Irreversible, not with deadzone / TCQ.
+- None of the encoder options has an external oracle: Grok, the only other Part 2 decoder at hand,
+  ignores DCO/NLT and rejects MCT 2, styles 3/4/9/10, ADS, SSO and CBAP.
 
 ### JP2 files
 
@@ -362,9 +386,27 @@ all. Options apply to every tile and component.
   opened; an unmapped reference is an error naming its URL). The Reader Requirements box (M.11.1) is
   reported in `ImageInfo::reader_requirements` (malformed: ignored with a warning). In the first
   Compositing Layer Header box (codestream 0 only), an Opacity box (M.11.7.6) with Otyp 0/1 marks the
-  last channel as (premultiplied) opacity, Otyp 2 is reported as `ImageInfo::chroma_key` (not
-  applied), and a Channel Definition box replaces the JP2 header's. `colr` method 3 (any ICC) exposes
-  its profile like method 2. Compositing, animation and cross-reference boxes are ignored.
+  last channel as (premultiplied) opacity, and a Channel Definition box replaces the JP2 header's.
+  Otyp 2 (chroma key) is reported as `ImageInfo::chroma_key` and applied: the decoded image gets an
+  extra `ChannelType::Opacity` component (precision of the first channel; 0 where every channel
+  equals the key, the maximum elsewhere), which the packed outputs see like any component (e.g.
+  `OutputFormat::Rgba8 { alpha: AlphaMode::FromComponent(3) }`). `Decoder::apply_chroma_key(false)`
+  turns this off; it is also skipped with `Decoder::components` or channels of different sizes.
+  `colr` method 3 (any ICC) exposes its profile like method 2.
+- **Compositing and animation**: `Decoder::inspect` fills `ImageInfo::jpx` (`JpxInfo`, also
+  `JpxInfo::parse(&bytes)`) for files with several codestreams or any Compositing Layer Header,
+  Composition or Reader Requirements box: each compositing layer (M.11.7) with its codestreams and
+  registration (creg, M.11.7.7; without one, codestream i for layer i per M.5.1.1), channel
+  definitions, opacity and label; the Composition box (M.11.10) with the render area, loop count
+  and every Instruction Set (Ityp, REPT, TICK, each instruction's offset, size, crop, LIFE,
+  PERSIST, NEXT-USE with the defaults of absent fields). `Composition::schedule(num_layers)` lists
+  the instructions in execution order with the layer each renders (the assignment rule of
+  M.5.3.2.2). Each layer's codestreams decode with `Decoder::codestream`. The library does not
+  render the composition itself: M.5.3 leaves the scaling (resampling) of instructions, colour
+  conversion between layers in different colour spaces and the display timing to the reader, so
+  there is no single specified result to produce. Callers blend with M-1/M-2. Codestream Header
+  boxes, cross-references and Association / Label boxes outside layers are not interpreted. Table
+  M.38 puts the LIFE/PERSIST/NEXT-USE flag at Ityp bit 2 and Table M.40 at bit 3; bit 2 is used.
 
 - **Component mapping (`cmap`)**: every entry is an output channel, so direct-mapped channels (e.g. an
   alpha channel, or a component mapped more than once) after the palette columns are kept; upstream

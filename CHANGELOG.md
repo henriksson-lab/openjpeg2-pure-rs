@@ -12,7 +12,13 @@
 - JPX: `Decoder::codestream(index)` (several codestreams), `Decoder::data_reference(index, path)`
   (fragments in caller-supplied local files), `ImageInfo::reader_requirements` (rreq box) and
   `ImageInfo::chroma_key`; Opacity and Channel Definition boxes of the first compositing layer.
-- Still rejected: TSSO (I.4), TBDWT.
+- TSSO overlapping tiles (I.4). TBDWT is rejected: T.801 (08/2002) signals it but defines no
+  procedure.
+- Wavelet-based multiple component transforms with ATK kernels (J.3.2).
+- JPX: the chroma key (Opacity box Otyp 2) is applied as an extra opacity component
+  (`Decoder::apply_chroma_key`); `ImageInfo::jpx` / `JpxInfo` report the compositing layers
+  (codestreams, registration, channel definitions, opacity, label) and the Composition box
+  (options, instruction sets); `Composition::schedule` assigns layers to instructions (M.5.3.2.2).
 
 ### Added: ISO/IEC 15444-2 encoding
 
@@ -20,6 +26,9 @@
   `LiftingKernel`), DFS / ADS decompositions, SSO, CBAP, precincts, derived quantization, arbitrary
   ROI (`RoiRegion`), DCO, NLT (`Nonlinearity`), array-based MCT (`ComponentTransform`), deadzone and
   trellis coded quantization (`Quantization`).
+- `Part2::tile_overlap` (TSSO), `visual_masking` (`VisualMasking`, Annex E), `precinct_quantization`
+  / `component_precinct_quantization` (QPD/QPC), `component_nonlinearity`, and
+  `ComponentTransform::ReversibleDecorrelation` / `ComponentTransform::Wavelet` (with ATK kernels).
 
 ### Added: ISO/IEC 15444-2 component and sample extensions (decoder)
 
