@@ -135,6 +135,9 @@ pub struct T1 {
     pub flagssize: u32,
     pub encoder: bool,
     pub mustuse_cblkdatabuffer: bool,
+    /// Encoder, T.801 Annex L: the code-block's s_Block (L-4); its coded
+    /// bit-planes start at least that high.
+    pub roi_extra: u32,
     pub cblkdatabuffer: Vec<u8>,
     pub cblkdatabuffersize: u32,
 }
@@ -2358,40 +2361,6 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
         let t1 = thread::opj_tls_get(tls, OPJ_TLS_KEY_T1).expect("T1 TLS was just initialized");
         t1.mustuse_cblkdatabuffer = job.mustuse_cblkdatabuffer;
 
-        // HT|MIXED tile-components hold HT and Part 1 code-blocks; t2 marks
-        // the Part 1 ones (T.814 A.4), decoded without the HT style bits.
-        let is_ht = (job.cblksty & J2K_CCP_CBLKSTY_HT) != 0 && !(*cblk).mixed_part1;
-        let decode_result = if is_ht {
-            if ht_dec::opj_t1_ht_decode_cblk(
-                t1,
-                &mut *cblk,
-                (*band).bandno,
-                job.roishift as u32,
-                job.cblksty,
-                job.p_manager,
-                job.p_manager_mutex,
-                job.check_pterm,
-            ) {
-                Ok(())
-            } else {
-                Err(T1DecodeError::CodeBlockDecodeFailed)
-            }
-        } else {
-            t1.decode_cblk(
-                &mut *cblk,
-                (*band).bandno,
-                job.roishift as u32,
-                job.cblksty & !(J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED),
-                job.p_manager,
-                job.p_manager_mutex,
-                job.check_pterm,
-            )
-        };
-        if decode_result.is_err() {
-            pret.store(false, Ordering::Relaxed);
-            return;
-        }
-
         let mut x = (*cblk).x0 - (*band).x0;
         let mut y = (*cblk).y0 - (*band).y0;
         if ((*band).bandno & 1) != 0 {
@@ -2410,6 +2379,53 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
             y = (*cblk).y0 - (*band).y0 + by as i32;
         }
 
+        // T.801 Annex L: s_Min / s_Max of the code-block; it was coded with
+        // s_Block = s_Max - s_Min more bit-planes (L-4), counted like the
+        // Part 1 max-shift.
+        let roi = (*band).p2_roi.as_deref().map(|m| {
+            let (w, h) = (((*cblk).x1 - (*cblk).x0).max(0) as usize, ((*cblk).y1 - (*cblk).y0).max(0) as usize);
+            let (lo, hi) = m.range(x.max(0) as usize, y.max(0) as usize, w, h);
+            (m, lo, hi)
+        });
+        let roishift = match roi {
+            Some((_, lo, hi)) => hi - lo,
+            None => job.roishift,
+        };
+
+        // HT|MIXED tile-components hold HT and Part 1 code-blocks; t2 marks
+        // the Part 1 ones (T.814 A.4), decoded without the HT style bits.
+        let is_ht = (job.cblksty & J2K_CCP_CBLKSTY_HT) != 0 && !(*cblk).mixed_part1;
+        let decode_result = if is_ht {
+            if ht_dec::opj_t1_ht_decode_cblk(
+                t1,
+                &mut *cblk,
+                (*band).bandno,
+                roishift as u32,
+                job.cblksty,
+                job.p_manager,
+                job.p_manager_mutex,
+                job.check_pterm,
+            ) {
+                Ok(())
+            } else {
+                Err(T1DecodeError::CodeBlockDecodeFailed)
+            }
+        } else {
+            t1.decode_cblk(
+                &mut *cblk,
+                (*band).bandno,
+                roishift as u32,
+                job.cblksty & !(J2K_CCP_CBLKSTY_HT | J2K_CCP_CBLKSTY_HTMIXED),
+                job.p_manager,
+                job.p_manager_mutex,
+                job.check_pterm,
+            )
+        };
+        if decode_result.is_err() {
+            pret.store(false, Ordering::Relaxed);
+            return;
+        }
+
         let mut datap = if !(*cblk).decoded_data.is_null() {
             (*cblk).decoded_data
         } else {
@@ -2418,7 +2434,21 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
         let cblk_w = t1.w;
         let cblk_h = t1.h;
 
-        if job.roishift != 0 {
+        if let Some((m, lo, _)) = roi {
+            // L-2 / L-3 with s(u, v) = s_Max - max_i(s_i M_i(u, v)): the
+            // magnitude moves s_Block - s(u, v) bit-planes down.
+            for j in 0..cblk_h {
+                for i in 0..cblk_w {
+                    let k = m.at((x + i as i32) as usize, (y + j as i32) as usize) - lo;
+                    if k > 0 {
+                        let p = datap.add((j * cblk_w + i) as usize);
+                        let val = *p;
+                        let mag = if k >= 31 { 0 } else { val.wrapping_abs() >> k };
+                        *p = if val < 0 { -mag } else { mag };
+                    }
+                }
+            }
+        } else if job.roishift != 0 {
             if job.roishift >= 31 {
                 let mut j = 0;
                 while j < cblk_h {
@@ -2470,7 +2500,7 @@ pub(crate) unsafe fn opj_t1_clbl_decode_processor(payload: thread::ThreadJobPayl
                     .take((*cblk).real_num_segs as usize)
                     .map(|seg| seg.real_num_passes)
                     .sum();
-                let full = job.roishift == 0
+                let full = roishift == 0
                     && (*cblk).numbps > 0
                     && passes >= 3 * (*cblk).numbps - 2;
                 let data = core::slice::from_raw_parts_mut(datap, (cblk_w * cblk_h) as usize);
@@ -3106,6 +3136,36 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
             }
         }
 
+        // T.801 Annex L (L.2.1, informative): coefficients move
+        // s_Max - s(u, v) = map - s_Min bit-planes up (L-5 / L-7); the
+        // code-block is coded with s_Block more bit-planes and its zero
+        // bit-planes counted from M_b (as the decoder's max-shift).
+        t1.roi_extra = 0;
+        if let Some(m) = (*band).p2_roi.as_deref() {
+            let (lo, hi) = m.range(x as usize, y as usize, cblk_w as usize, cblk_h as usize);
+            t1.roi_extra = (hi - lo) as u32;
+            if hi > lo {
+                let w = cblk_w as usize;
+                let h = cblk_h as usize;
+                let full = h & !3;
+                let data = core::slice::from_raw_parts_mut(t1.data, w * h);
+                for row in 0..h {
+                    for i in 0..w {
+                        let k = m.at(x as usize + i, y as usize + row) - lo;
+                        if k <= 0 {
+                            continue;
+                        }
+                        let idx = if row < full {
+                            (row / 4) * 4 * w + i * 4 + row % 4
+                        } else {
+                            full * w + i * (h - full) + (row - full)
+                        };
+                        data[idx] = data[idx].wrapping_shl(k as u32);
+                    }
+                }
+            }
+        }
+
         // Reconstruct the (thread-shared) mct_norms raw pointer as a slice for
         // the now-safe encode_cblk; empty == the C NULL case.
         let mct_norms: &[f64] = if job.mct_norms.is_null() {
@@ -3147,6 +3207,26 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
                 job.mct_numcomps,
             )
         };
+        if (*cblk).numbps != 0 {
+            // Zero bit-planes are signalled relative to M_b (Annex L).
+            (*cblk).numbps -= t1.roi_extra.min((*cblk).numbps);
+        }
+        // Rate allocation (Annex L.2.1 leaves it to the encoder): the
+        // distortion estimates of a code-block include 4^(map - s_Min)
+        // through the scaling; 4^s_Min more weighs every coefficient by
+        // 4^map, so that ROI coefficients precede the background in all
+        // code-blocks alike.
+        let mut cumwmsedec = cumwmsedec;
+        if let Some(m) = (*band).p2_roi.as_deref() {
+            let (lo, _) = m.range(x as usize, y as usize, cblk_w as usize, cblk_h as usize);
+            if lo > 0 {
+                let f = 4f64.powi(lo.min(500));
+                for p in (*cblk).passes_storage.iter_mut().take((*cblk).totalpasses as usize) {
+                    p.distortiondec *= f;
+                }
+                cumwmsedec *= f;
+            }
+        }
         let _distortion_guard = thread::lock_manager(job.mutex);
         *job.tile_distortion.as_ptr() += cumwmsedec;
     }
@@ -3372,6 +3452,9 @@ impl T1 {
             } else {
                 0
             };
+            if (*cblk).numbps != 0 {
+                (*cblk).numbps = (*cblk).numbps.max(t1.roi_extra);
+            }
             if (*cblk).numbps == 0 {
                 (*cblk).totalpasses = 0;
                 return cumwmsedec;

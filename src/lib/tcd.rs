@@ -237,6 +237,12 @@ pub struct opj_tcd_band {
     /// buffer (T.801 Annex F layouts, see `p2wave::leaves`); None for the
     /// Part 1 layout.
     pub p2_buf: Option<(u32, u32)>,
+    /// T.801 sub-band geometry for later stages (visual masking): log2
+    /// gain, code-block exponents and code-block partition anchor. None
+    /// for Part 1 sub-bands without anchor points.
+    pub p2_geom: Option<(u32, u32, u32, i32, i32)>,
+    /// T.801 Annex L: the tile-component's ROI scaling map (`p2wave::roi_map`).
+    pub p2_roi: Option<std::sync::Arc<p2wave::RoiMap>>,
 }
 
 /// Resolution level geometry and subband array for one tile component.
@@ -1665,6 +1671,10 @@ impl opj_tcd {
                         } else {
                             1
                         };
+                        (*l_band).p2_geom = (p2_leaf.is_some() || l_cb_anchor != (0, 0)).then(|| {
+                            let g = p2_leaf.map_or(log2_gain.max(0) as u32, |l| l.log2_gain);
+                            (g, cblkwidthexpn, cblkheightexpn, l_cb_anchor.0, l_cb_anchor.1)
+                        });
                         let rb = (*l_image_comp).prec as i32 + log2_gain;
                         // qntsty 1: J2K_CCP_QNTSTY_SIQNT (derived quantization).
                         // Twice the exponent epsilon_b (half-integer with
@@ -1976,6 +1986,32 @@ impl opj_tcd {
 
                     l_res = l_res.add(1);
                     resno += 1;
+                }
+
+                // T.801 Annex L: the ROI scaling map of the tile-component,
+                // shared by its sub-bands (used by t1).
+                let l_roi = if !(*l_tccp).p2.rois.is_empty() {
+                    match p2wave::roi_map(
+                        &*l_tilec,
+                        &(*l_tccp).p2,
+                        (*l_tccp).qmfbid == 1,
+                        &(*l_tccp).p2.rois,
+                        (*l_image_comp).dx,
+                        (*l_image_comp).dy,
+                    ) {
+                        Ok(m) => Some(std::sync::Arc::new(m)),
+                        Err(_) => {
+                            manager.emit(event::EventKind::Error, "Cannot build the region of interest mask");
+                            return false;
+                        }
+                    }
+                } else {
+                    None
+                };
+                for res in (&mut (*l_tilec).resolutions_storage).iter_mut() {
+                    for band in res.bands.iter_mut() {
+                        band.p2_roi = l_roi.clone();
+                    }
                 }
 
                 l_tccp = l_tccp.add(1);

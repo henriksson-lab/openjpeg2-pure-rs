@@ -67,6 +67,16 @@ pub struct LiftingStep {
 /// F.4), see [`Part2::decomposition`] and [`Part2::sub_levels`].
 pub use super::p2wave::Split as DecompositionSplit;
 
+/// A region of interest on the reference grid for
+/// [`Part2::region_of_interest`] (T.801 Annex L.3.1 / L.3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoiRegion {
+    /// Samples `x <= X < x + width`, `y <= Y < y + height` (L-9).
+    Rectangle { x: u32, y: u32, width: u32, height: u32 },
+    /// The ellipse with centre `(cx, cy)` and semi-axes `rx`, `ry` (L-10).
+    Ellipse { cx: u32, cy: u32, rx: u32, ry: u32 },
+}
+
 /// JPEG 2000 Part 2 coding options for [`crate::Encoder::part2`].
 ///
 /// Each option writes the corresponding T.801 marker segments and sets
@@ -82,6 +92,7 @@ pub struct Part2 {
     pub(crate) anchor: (bool, bool),
     pub(crate) derived: bool,
     pub(crate) precincts: Vec<(u8, u8)>,
+    pub(crate) rois: Vec<p2wave::RoiShape>,
 }
 
 impl Part2 {
@@ -129,6 +140,20 @@ impl Part2 {
     /// directions.
     pub fn code_block_anchor(mut self, zx: bool, zy: bool) -> Self {
         self.anchor = (zx, zy);
+        self
+    }
+
+    /// Adds a region of interest coded `shift` bit-planes above the
+    /// background (scaling based method, T.801 Annex L; RGN marker with
+    /// Srgn 1 / 2). Several regions may be given; a coefficient takes the
+    /// largest shift of the regions whose masks contain it. Not with
+    /// [`crate::Encoder::high_throughput`].
+    pub fn region_of_interest(mut self, shift: u8, region: RoiRegion) -> Self {
+        let (ellipse, xa, ya, xb, yb) = match region {
+            RoiRegion::Rectangle { x, y, width, height } => (false, x, y, width, height),
+            RoiRegion::Ellipse { cx, cy, rx, ry } => (true, cx, cy, rx, ry),
+        };
+        self.rois.push(p2wave::RoiShape { shift, ellipse, xa, ya, xb, yb });
         self
     }
 
@@ -398,6 +423,9 @@ impl EncState {
         if self.opts.sso.is_some() {
             r |= 0x0010;
         }
+        if !self.opts.rois.is_empty() {
+            r |= 0x0400;
+        }
         r
     }
 }
@@ -521,6 +549,16 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
                 tccp.p2.trees = Some(Arc::new(trees));
             }
             tccp.p2.sso = opts.sso.map(|(xc, yc)| Sso { xc, yc });
+            if !opts.rois.is_empty() {
+                if tccp.cblksty & 0x40 != 0 {
+                    return Err("region_of_interest: not with HTJ2K code-blocks".into());
+                }
+                if opts.rois.len() > 255 {
+                    return Err("region_of_interest: at most 255 regions".into());
+                }
+                tccp.roishift = 0;
+                tccp.p2.rois = opts.rois.clone();
+            }
             stepsizes(tccp, prec)?;
         }
     }
@@ -773,6 +811,15 @@ pub(crate) fn main_header(cp: &opj_cp, numcomps: usize) -> Result<Vec<u8>, Strin
         }
     }
     segment(&mut out, 0xFF5C, &sqcd(t0))?;
+    // RGN with Srgn 1 / 2 (A.2.5, Tables A.16 to A.18), Crgn 65535: all
+    // components.
+    for r in &st.opts.rois {
+        let mut b = vec![0xFF, 0xFF, if r.ellipse { 2 } else { 1 }, r.shift];
+        for v in [r.xa, r.ya, r.xb, r.yb] {
+            b.extend_from_slice(&v.to_be_bytes());
+        }
+        segment(&mut out, 0xFF5E, &b)?;
+    }
     for compno in 1..numcomps {
         let t = &tcp.tccps_storage[compno];
         if sqcd(t) != sqcd(t0) {

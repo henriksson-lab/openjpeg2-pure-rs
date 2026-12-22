@@ -1467,16 +1467,29 @@ impl crate::tcd::opj_tcd {
                 for band in res.bands.iter().take(res.numbands as usize) {
                     let bw = (band.x1 - band.x0).max(0) as usize;
                     let bh = (band.y1 - band.y0).max(0) as usize;
-                    let ox = if band.bandno & 1 != 0 { pw } else { 0 };
-                    let oy = if band.bandno & 2 != 0 { ph } else { 0 };
+                    let (mut ox, mut oy) = (
+                        if band.bandno & 1 != 0 { pw } else { 0 },
+                        if band.bandno & 2 != 0 { ph } else { 0 },
+                    );
+                    // T.801 Annex F / I.2: sub-band position, gain and
+                    // code-block partition from tcd.
+                    let (mut gain, mut xcb, mut ycb, mut ax, mut ay) =
+                        ([1.0, 2.0, 2.0, 4.0][(band.bandno & 3) as usize], xcb, ycb, 0i64, 0i64);
+                    if let Some((bx, by)) = band.p2_buf {
+                        (ox, oy) = (bx as usize, by as usize);
+                    }
+                    if let Some((g, cx, cy, zx, zy)) = band.p2_geom {
+                        gain = f64::from(1u32 << g.min(31));
+                        (xcb, ycb, ax, ay) = (cx.min(31), cy.min(31), i64::from(zx), i64::from(zy));
+                    }
                     if bw == 0 || bh == 0 || oy + bh > total / stride.max(1) || ox + bw > stride {
                         continue;
                     }
                     // T.800 Table E.1: log2 gain 0 (LL), 1 (HL, LH), 2 (HH).
-                    let gain = [1.0, 2.0, 2.0, 4.0][(band.bandno & 3) as usize];
                     let (bx0, by0) = (band.x0 as i64, band.y0 as i64);
                     let block = move |x: usize, y: usize| {
-                        (((bx0 + x as i64) >> xcb) as usize, ((by0 + y as i64) >> ycb) as usize)
+                        // +1: the cells before an anchor point have index -1.
+                        ((((bx0 + x as i64 - ax) >> xcb) + 1) as usize, (((by0 + y as i64 - ay) >> ycb) + 1) as usize)
                     };
                     let mb = band.numbps.max(0) as u32;
                     vms_band(

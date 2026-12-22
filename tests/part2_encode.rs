@@ -189,3 +189,74 @@ fn custom_kernels_round_trip() {
     let p2 = Part2::new().kernel(WaveletKernel::Custom(bad));
     assert!(Encoder::new().part2(Some(p2)).encode(&img).is_err());
 }
+
+#[test]
+fn regions_of_interest_round_trip() {
+    use openjp2::RoiRegion;
+    for (w, h, n) in [(37, 29, 1), (40, 32, 3)] {
+        let img = make_image(w, h, n);
+        for d in [vec![], vec![S::Hor, S::Both]] {
+            for sso in [None, Some((3u8, 3u8))] {
+                let mut p2 = Part2::new()
+                    .decomposition(&d)
+                    .region_of_interest(5, RoiRegion::Rectangle { x: 8, y: 4, width: 12, height: 9 })
+                    .region_of_interest(3, RoiRegion::Ellipse { cx: 25, cy: 20, rx: 6, ry: 4 });
+                if let Some((xc, yc)) = sso {
+                    p2 = p2.single_sample_overlap(xc, yc);
+                }
+                // Lossless: every bit-plane is coded.
+                let (data, out) = roundtrip(
+                    &img,
+                    Encoder::new().resolutions(4).code_block_size(8, 8).part2(Some(p2.clone())),
+                );
+                assert_eq!(u16::from_be_bytes([data[6], data[7]]) & 0x8400, 0x8400);
+                assert_eq!(peak(&img, &out), 0, "{d:?} sso {sso:?}");
+                let (_, out) = roundtrip(
+                    &img,
+                    Encoder::new().irreversible(true).resolutions(4).code_block_size(8, 8).part2(Some(p2)),
+                );
+                assert!(peak(&img, &out) <= 3, "{d:?} sso {sso:?}: {}", peak(&img, &out));
+            }
+        }
+    }
+}
+
+#[test]
+fn region_of_interest_is_coded_first() {
+    use openjp2::RoiRegion;
+    let img = make_image(128, 128, 1);
+    let roi = (32usize, 32usize, 48usize, 48usize);
+    let p2 = Part2::new().region_of_interest(
+        6,
+        RoiRegion::Rectangle { x: roi.0 as u32, y: roi.1 as u32, width: roi.2 as u32, height: roi.3 as u32 },
+    );
+    let enc = |p2: Option<Part2>| {
+        let data = Encoder::new()
+            .irreversible(true)
+            .resolutions(4)
+            .code_block_size(16, 16)
+            .quality_layers(&[20.0])
+            .part2(p2)
+            .encode(&img)
+            .unwrap();
+        Decoder::new().decode(&data).unwrap()
+    };
+    let err = |out: &Image, inside: bool| {
+        let (mut e, mut n) = (0f64, 0f64);
+        for y in 0..128 {
+            for x in 0..128 {
+                let i = (roi.0 + 4..roi.0 + roi.2 - 4).contains(&x) && (roi.1 + 4..roi.1 + roi.3 - 4).contains(&y);
+                if i == inside {
+                    let d = (out.components[0].data[y * 128 + x] - img.components[0].data[y * 128 + x]) as f64;
+                    e += d * d;
+                    n += 1.0;
+                }
+            }
+        }
+        e / n
+    };
+    let with = enc(Some(p2));
+    let without = enc(None);
+    assert!(err(&with, true) < err(&without, true) / 2.0, "{} {}", err(&with, true), err(&without, true));
+    assert!(err(&with, true) < err(&with, false));
+}

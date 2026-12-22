@@ -732,7 +732,14 @@ fn estimate_tile_decode_memory(
                     ceil_shr(ry1, pdy) - floor_shr(ry0, pdy),
                 )
             };
-            let nbands: u64 = if resno == 0 { 1 } else { 3 };
+            let nbands: u64 = if resno == 0 {
+                1
+            } else if tccp.p2.trees.is_some() {
+                // T.801 Annex F: sub-bands of an ADS level.
+                p2wave::level_band_count(&tccp.p2, level + 1) as u64
+            } else {
+                3
+            };
             let (cbgw, cbgh) = if resno == 0 {
                 (pdx, pdy)
             } else {
@@ -758,6 +765,12 @@ fn estimate_tile_decode_memory(
                         .saturating_add(precincts.saturating_mul(32))
                         .saturating_mul(node_sz),
                 );
+        }
+        if !tccp.p2.rois.is_empty() {
+            // T.801 Annex L: the i32 ROI scaling map of the full component.
+            total = total.saturating_add(
+                cx1.saturating_sub(cx0).saturating_mul(cy1.saturating_sub(cy0)).saturating_mul(4),
+            );
         }
         let decoded = decoded_comps.is_empty() || decoded_comps.contains(&(compno as u32));
         if decoded && numres > 0 {
@@ -4258,15 +4271,46 @@ pub fn opj_j2k_read_rgn(
     let l_comp_room = if l_nb_comp <= 256 { 1 } else { 2 };
 
     // T.801 A.2.5, Table A.16: Srgn 1 (rectangle) and 2 (ellipse) are the
-    // arbitrary region of interest of Annex L, not supported.
-    if p_j2k.m_cp.rsiz & part2::RSIZ_PART2 != 0
-        && matches!(p_header_data.get(l_comp_room as usize), Some(1 | 2))
-    {
-        p_manager.emit(
-            event::EventKind::Error,
-            "Arbitrary region of interest (RGN Srgn 1 or 2, ISO/IEC 15444-2 Annex L) is not supported",
-        );
-        return 0;
+    // arbitrary regions of interest of Annex L. Table A.17 gives Crgn 16
+    // bits (65535: all components); an 8-bit Crgn (Csiz < 257, as in Part 1)
+    // is accepted too, told apart by the segment length.
+    if p_j2k.m_cp.rsiz & part2::RSIZ_PART2 != 0 && p_header_data.len() >= 19 {
+        let room = p_header_data.len() - 18;
+        let srgn = p_header_data.get(room).copied();
+        if !(1..=2).contains(&room) || (room == 1 && l_nb_comp > 256) || !matches!(srgn, Some(1 | 2)) {
+            p_manager.emit(event::EventKind::Error, "Error reading RGN marker");
+            return 0;
+        }
+        if p_j2k.m_cp.rsiz & part2::RSIZ_ROI == 0 {
+            p_manager.emit(
+                event::EventKind::Error,
+                "RGN marker with an arbitrary region of interest without the ROI capability (T.801 Table A.2)",
+            );
+            return 0;
+        }
+        let c = cio::opj_read_bytes_be_buf(p_header_data, room as u32);
+        let comp = if room == 2 && c == 65535 {
+            None
+        } else if c < l_nb_comp {
+            Some(c as u16)
+        } else {
+            p_manager.emit(event::EventKind::Error, "bad component number in RGN");
+            return 0;
+        };
+        let Some(shape) = p2wave::parse_roi(srgn == Some(2), &p_header_data[room + 1..]) else {
+            p_manager.emit(event::EventKind::Error, "Error reading RGN marker");
+            return 0;
+        };
+        let list = if p_j2k.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
+            match p_j2k.m_cp.tcps_storage.get_mut(p_j2k.m_current_tile_number as usize) {
+                Some(tcp) => &mut tcp.p2.rgn,
+                None => return 0,
+            }
+        } else {
+            &mut p_j2k.m_cp.p2.rgn
+        };
+        list.push((comp, shape));
+        return 1;
     }
     if p_header_size != 2u32.wrapping_add(l_comp_room) {
         p_manager.emit(event::EventKind::Error, "Error reading RGN marker");
@@ -8587,6 +8631,35 @@ impl opj_j2k {
                 }
             }
             tcp.p2.qp_eff = eff;
+            // T.801 A.2.5: tile RGN (one component) > tile RGN (all) > main
+            // RGN (one component) > main RGN (all), each scope a set of ROIs.
+            let main_rgn = &p_j2k.m_cp.p2.rgn;
+            if !main_rgn.is_empty() || !tcp.p2.rgn.is_empty() {
+                for compno in 0..numcomps {
+                    let c = Some(compno as u16);
+                    let scopes = [
+                        (&tcp.p2.rgn, c),
+                        (&tcp.p2.rgn, None),
+                        (main_rgn, c),
+                        (main_rgn, None),
+                    ];
+                    let rois: Vec<p2wave::RoiShape> = scopes
+                        .iter()
+                        .map(|(l, sc)| l.iter().filter(|(k, _)| k == sc).map(|(_, r)| *r).collect::<Vec<_>>())
+                        .find(|v| !v.is_empty())
+                        .unwrap_or_default();
+                    if let Some(tccp) = tcp.tccps_storage.get_mut(compno) {
+                        if !rois.is_empty() && tccp.roishift != 0 {
+                            p_manager.emit(
+                                event::EventKind::Error,
+                                "Max-shift and arbitrary regions of interest in one component (T.801 L.4.1)",
+                            );
+                            return Err(());
+                        }
+                        tccp.p2.rois = rois;
+                    }
+                }
+            }
         }
 
         let current_tile_number = p_j2k.m_current_tile_number;

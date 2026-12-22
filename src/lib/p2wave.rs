@@ -91,6 +91,126 @@ pub struct Part2Tccp {
     pub trees: Option<Arc<Vec<Node>>>,
     /// Single sample overlap (COD/COC SSO field, Annex I.3).
     pub sso: Option<Sso>,
+    /// Arbitrary regions of interest (RGN Srgn 1 / 2, Annex L) that apply
+    /// to the tile-component.
+    pub rois: Vec<RoiShape>,
+}
+
+/// One region of interest of an RGN marker segment with Srgn 1 or 2
+/// (T.801 A.2.5, Table A.18), on the reference grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoiShape {
+    /// Scaling value s (binary shift).
+    pub shift: u8,
+    /// Ellipse (Srgn 2, L-10) or rectangle (Srgn 1, L-9).
+    pub ellipse: bool,
+    pub xa: u32,
+    pub ya: u32,
+    pub xb: u32,
+    pub yb: u32,
+}
+
+impl RoiShape {
+    /// Whether reference grid point (x, y) is inside (L-9 / L-10).
+    fn contains(&self, x: u64, y: u64) -> bool {
+        let (xa, ya, xb, yb) = (u64::from(self.xa), u64::from(self.ya), u64::from(self.xb), u64::from(self.yb));
+        if self.ellipse {
+            let dx = x as i128 - xa as i128;
+            let dy = y as i128 - ya as i128;
+            let (a, b) = (xb as i128, yb as i128);
+            b * b * dx * dx + a * a * dy * dy <= a * a * b * b
+        } else {
+            x >= xa && x < xa + xb && y >= ya && y < ya + yb
+        }
+    }
+}
+
+/// Parses the SPrgn of Srgn 1 / 2 (Table A.18).
+pub fn parse_roi(ellipse: bool, d: &[u8]) -> Option<RoiShape> {
+    if d.len() != 17 {
+        return None;
+    }
+    let w = |i: usize| u32::from_be_bytes([d[i], d[i + 1], d[i + 2], d[i + 3]]);
+    Some(RoiShape { shift: d[0], ellipse, xa: w(1), ya: w(5), xb: w(9), yb: w(13) })
+}
+
+/// The ROI scaling map of a tile-component (Annex L.3): per coefficient,
+/// at its position in the (full resolution) sub-band buffer layout,
+/// `max_i(s_i * M_i)` with `M_i` the decomposed mask of ROI `i`.
+#[derive(Debug)]
+pub struct RoiMap {
+    pub data: Vec<i32>,
+    pub stride: usize,
+}
+
+impl RoiMap {
+    /// Smallest and largest value over a `w` x `h` window at `(x, y)`.
+    pub fn range(&self, x: usize, y: usize, w: usize, h: usize) -> (i32, i32) {
+        let (mut lo, mut hi) = (i32::MAX, 0);
+        for j in y..y + h {
+            let row = j * self.stride;
+            for &v in self.data.get(row + x..row + x + w).unwrap_or(&[]) {
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+        (if lo == i32::MAX { 0 } else { lo }, hi)
+    }
+
+    /// Value at `(x, y)` (0 outside).
+    #[inline]
+    pub fn at(&self, x: usize, y: usize) -> i32 {
+        self.data.get(y * self.stride + x).copied().unwrap_or(0)
+    }
+}
+
+/// One-dimensional ROI mask decomposition (L.3.4, L-11 / L-12; with SSO
+/// L.3.4.1, L-13 / L-14): the inverse transform's lifting steps in reverse
+/// order; a non-zero target marks the samples its update reads, with the
+/// largest scaling value, after the boundary extension of the kernel.
+fn mask_lift(kernel: &AtkKernel, line: &mut Line<i64>, n: usize, i0: i64, sso: Option<i64>) {
+    let m = line.margin;
+    if n == 1 {
+        return;
+    }
+    let i0_odd = i0 & 1 == 1;
+    let mut prev = vec![0i64; n];
+    for step in kernel.steps.iter().rev() {
+        prev.copy_from_slice(&line.buf[m..m + n]);
+        let first = usize::from((step.parity == 1) != i0_odd);
+        let base = 1 - 2 * i64::from(step.parity) + 2 * i64::from(step.off);
+        let taps = step.coef_i.len().max(step.coef_f.len()) as i64;
+        let mut j = first;
+        while j < n {
+            let v = prev[j];
+            if v != 0 {
+                let abs = i0 + j as i64;
+                let interval = match sso {
+                    None => Some(None),
+                    Some(dc) => sso_interval(abs, i0, n, dc).map(Some),
+                };
+                if let Some(interval) = interval {
+                    for k in 0..taps {
+                        let t = abs + base + 2 * k;
+                        let idx = match interval {
+                            Some((lo, hi)) => (pse_in(t, lo, hi) - i0) as usize,
+                            None => {
+                                let rel = t - i0;
+                                if (0..n as i64).contains(&rel) {
+                                    rel as usize
+                                } else {
+                                    extend(rel, n, kernel.symmetric_extension)
+                                }
+                            }
+                        };
+                        let slot = &mut line.buf[m + idx];
+                        *slot = (*slot).max(v);
+                    }
+                }
+            }
+            j += 2;
+        }
+    }
 }
 
 impl Part2Tccp {
@@ -144,6 +264,8 @@ pub struct Part2Tcp {
     pub ads: Vec<Ads>,
     /// QPD / QPC markers of the tile's headers.
     pub qp: Vec<Qp>,
+    /// RGN markers with Srgn 1 / 2 of the tile's first tile-part header.
+    pub rgn: Vec<(Option<u16>, RoiShape)>,
     /// Per component, the QPD / QPC entries that apply to the tile in
     /// precedence order (A.3.11 / A.3.12), set at the end of its header.
     pub qp_eff: Vec<Vec<Qp>>,
@@ -230,6 +352,9 @@ pub struct Part2Cp {
     pub ads: Vec<Ads>,
     /// QPD / QPC markers of the main header.
     pub qp: Vec<Qp>,
+    /// RGN markers with Srgn 1 / 2 of the main header (component, None:
+    /// all components).
+    pub rgn: Vec<(Option<u16>, RoiShape)>,
 }
 
 /// Horizontal / vertical resolution shifts of resolution level `levelno`
@@ -1205,6 +1330,8 @@ struct Xform<'a> {
     ratios: Vec<f64>,
     line_i: Line<i64>,
     line_f: Line<f64>,
+    /// ROI mask decomposition (`mask_lift`) instead of the transform.
+    mask: bool,
 }
 
 impl Xform<'_> {
@@ -1222,7 +1349,10 @@ impl Xform<'_> {
     fn run(&mut self, data: &mut [i32], n: usize, sn: usize, i0: i64, base0: usize, count: usize, line_step: usize, sample_step: usize, dc: Option<i64>) {
         let kernel = self.kernel;
         let forward = self.forward;
-        if self.reversible {
+        if self.mask {
+            let f = |l: &mut Line<i64>, n: usize, i0: i64| mask_lift(kernel, l, n, i0, dc);
+            pass(data, &mut self.line_i, &f, true, n, sn, i0, base0, count, line_step, sample_step);
+        } else if self.reversible {
             let f = |l: &mut Line<i64>, n: usize, i0: i64| lift_rev(kernel, l, n, i0, dc, forward);
             pass(data, &mut self.line_i, &f, forward, n, sn, i0, base0, count, line_step, sample_step);
         } else {
@@ -1300,6 +1430,17 @@ fn level_tree(p2: &Part2Tccp, lev: u32) -> Node {
         _ => Split::Ver,
     };
     Node::simple(split)
+}
+
+/// Number of sub-bands of decomposition level `lev` (Part 1: 3).
+pub fn level_band_count(p2: &Part2Tccp, lev: u32) -> usize {
+    fn count(n: &Node, root: bool) -> usize {
+        match n.split {
+            None => 1,
+            Some(_) => n.children.iter().enumerate().filter(|(j, _)| !(root && *j == 0)).map(|(_, c)| count(c, false)).sum(),
+        }
+    }
+    count(&level_tree(p2, lev), true)
 }
 
 /// The leaf sub-bands added by resolution `resno >= 1` of a tile-component
@@ -1397,8 +1538,23 @@ pub fn transform_tilec(
         ratios,
         line_i: Line::new(if reversible { maxlen } else { 0 }, margin),
         line_f: Line::new(if reversible { 0 } else { maxlen }, margin),
+        mask: false,
     };
-    let levels: Vec<usize> = if forward {
+    run_levels(&mut x, data, &res, numres, total_levels, p2)
+}
+
+/// The decomposition levels of `transform_tilec` (and `roi_map`): `res`
+/// holds the resolution regions `(x0, y0, w, h)` of resolutions
+/// `0..numres`.
+fn run_levels(
+    x: &mut Xform,
+    data: &mut [i32],
+    res: &[(i32, i32, usize, usize)],
+    numres: u32,
+    total_levels: u32,
+    p2: &Part2Tccp,
+) -> Result<(), DwtError> {
+    let levels: Vec<usize> = if x.forward {
         (1..numres as usize).rev().collect()
     } else {
         (1..numres as usize).collect()
@@ -1433,6 +1589,78 @@ pub fn transform_tilec(
         x.node(data, &tree, true, region, (0, 0), depth);
     }
     Ok(())
+}
+
+/// ROI scaling map of a tile-component (Annex L.3): the reference grid
+/// masks of `rois` sampled at the component's samples (sample `(x, y)` at
+/// reference grid point `(x * dx, y * dy)`, L.4.2), combined as
+/// `max_i(s_i * M_i)` and decomposed like the coefficients (L.3.4, with the
+/// tile-component's kernel, decomposition and SSO), in the sub-band
+/// buffer layout of the full resolution. A max-dilation of the combined
+/// map equals the combination of the per-ROI dilations.
+pub fn roi_map(
+    tilec: &tcd::opj_tcd_tilecomp,
+    p2: &Part2Tccp,
+    reversible: bool,
+    rois: &[RoiShape],
+    dx: u32,
+    dy: u32,
+) -> Result<RoiMap, DwtError> {
+    let numres = tilec.numresolutions;
+    let builtin;
+    let kernel: &AtkKernel = match &p2.kernel {
+        Some(k) => k,
+        None => {
+            builtin = if reversible { kernel_53() } else { kernel_97() };
+            &builtin
+        }
+    };
+    let res: Vec<(i32, i32, usize, usize)> = tilec
+        .resolutions_storage
+        .get(..numres as usize)
+        .ok_or(DwtError::InvalidGeometry)?
+        .iter()
+        .map(|r| {
+            if r.x0 < 0 || r.y0 < 0 || r.x1 < r.x0 || r.y1 < r.y0 {
+                Err(DwtError::InvalidGeometry)
+            } else {
+                Ok((r.x0, r.y0, (r.x1 - r.x0) as usize, (r.y1 - r.y0) as usize))
+            }
+        })
+        .collect::<Result<_, _>>()?;
+    let &(x0, y0, w, h) = res.last().ok_or(DwtError::InvalidGeometry)?;
+    let len = w.checked_mul(h).ok_or(DwtError::BufferSizeOverflow)?;
+    let mut data: Vec<i32> = Vec::new();
+    data.try_reserve_exact(len).map_err(|_| DwtError::BufferSizeOverflow)?;
+    for j in 0..h {
+        let ry = (y0 as u64 + j as u64) * u64::from(dy);
+        for i in 0..w {
+            let rx = (x0 as u64 + i as u64) * u64::from(dx);
+            let s = rois
+                .iter()
+                .filter(|r| r.contains(rx, ry))
+                .map(|r| i32::from(r.shift))
+                .max()
+                .unwrap_or(0);
+            data.push(s);
+        }
+    }
+    if numres > 1 && len > 0 {
+        let maxlen = w.max(h);
+        let mut x = Xform {
+            kernel,
+            reversible,
+            forward: true,
+            stride: w,
+            sso: p2.sso,
+            ratios: Vec::new(),
+            line_i: Line::new(maxlen, kernel.reach()),
+            line_f: Line::new(0, 0),
+            mask: true,
+        };
+        run_levels(&mut x, &mut data, &res, numres, numres, p2)?;
+    }
+    Ok(RoiMap { data, stride: w })
 }
 
 /// Inverse DWT of a whole tile-component with a Part 2 decomposition and/or

@@ -121,3 +121,32 @@ fn malformed_qpd_is_a_clean_error() {
     body[0] = 3;
     assert!(Decoder::new().decode(&insert(&s, 0xFF5B, &body)).is_err());
 }
+
+#[test]
+fn malformed_arbitrary_roi_is_a_clean_error() {
+    use openjp2::RoiRegion;
+    let p2 = Part2::new().region_of_interest(4, RoiRegion::Rectangle { x: 4, y: 4, width: 20, height: 20 });
+    let s = Encoder::new().resolutions(3).part2(Some(p2)).encode(&image(32, 32)).unwrap();
+    assert!(Decoder::new().decode(&s).is_ok());
+    let (pos, body) = find_marker(&s, 0xFF5E).unwrap();
+    assert_eq!(body.len(), 20);
+    // Reserved Srgn.
+    let mut t = s.clone();
+    t[pos + 4 + 2] = 3;
+    assert!(Decoder::new().decode(&t).is_err());
+    // Component index out of range.
+    let mut t = s.clone();
+    t[pos + 4 + 1] = 7;
+    assert!(Decoder::new().decode(&t).is_err());
+    // Without the ROI capability in Rsiz.
+    let mut t = s.clone();
+    t[7] &= !0x04;
+    t[6] &= !0x04;
+    assert!(Decoder::new().decode(&t).is_err());
+    // Truncated segment.
+    let mut t = s[..pos + 2].to_vec();
+    t.extend_from_slice(&21u16.to_be_bytes());
+    t.extend_from_slice(&body[..19]);
+    t.extend_from_slice(&s[pos + 4 + 20..]);
+    assert!(Decoder::new().decode(&t).is_err());
+}

@@ -67,7 +67,7 @@ pub use api::{
     Encoder, Error, ExpectedImage, Format, Image, ImageComponent, ImageInfo, OutputFormat,
     Progression, Result, TileGrid, Upsampling,
 };
-pub use p2enc::{DecompositionSplit, LiftingKernel, LiftingStep, Part2, WaveletKernel};
+pub use p2enc::{DecompositionSplit, LiftingKernel, LiftingStep, Part2, RoiRegion, WaveletKernel};
 
 #[cfg(feature = "internal-benches")]
 #[path = "lib/bench_dwt.rs"]
