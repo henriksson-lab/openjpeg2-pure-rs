@@ -730,39 +730,13 @@ fn wavelet_bands(i0: i64, i1: i64, nl: u32) -> Vec<(i64, usize)> {
     v
 }
 
-/// Inverse multi-level 1-D wavelet transform of one sample vector (J.3.2.1).
-fn idwt_vector_53(c: &[i128], i0: i64, nl: u32) -> Vec<i128> {
+/// Inverse multi-level 1-D wavelet transform of one sample vector
+/// (J.3.2.1), one level of synthesis given by `synth(y, u0)`.
+fn idwt_vector<T: Copy + Default>(c: &[T], i0: i64, nl: u32, synth: &dyn Fn(&[T], i64) -> Vec<T>) -> Vec<T> {
     let n = c.len() as i64;
     let bands = wavelet_bands(i0, i0 + n, nl);
     let mut pos = bands[0].1;
-    let mut ll: Vec<i128> = c[..pos].to_vec();
-    for lev in (1..=nl).rev() {
-        let (hs, hl) = bands[(nl - lev + 1) as usize];
-        let hp = &c[pos..pos + hl];
-        pos += hl;
-        let s = 1u32 << (lev - 1);
-        let u0 = (i0 + s as i64 - 1).div_euclid(s as i64);
-        let u1 = (i0 + n + s as i64 - 1).div_euclid(s as i64);
-        let mut y = vec![0i128; (u1 - u0) as usize];
-        let ll0 = (u0 + 1).div_euclid(2);
-        for (k, v) in y.iter_mut().enumerate() {
-            let u = u0 + k as i64;
-            *v = if u & 1 == 0 {
-                ll[(u / 2 - ll0) as usize]
-            } else {
-                hp[((u - 1) / 2 - hs) as usize]
-            };
-        }
-        ll = if y.is_empty() { y } else { sr53(&y, u0) };
-    }
-    ll
-}
-
-fn idwt_vector_97(c: &[f64], i0: i64, nl: u32) -> Vec<f64> {
-    let n = c.len() as i64;
-    let bands = wavelet_bands(i0, i0 + n, nl);
-    let mut pos = bands[0].1;
-    let mut ll: Vec<f64> = c[..pos].to_vec();
+    let mut ll: Vec<T> = c[..pos].to_vec();
     for lev in (1..=nl).rev() {
         let (hs, hl) = bands[(nl - lev + 1) as usize];
         let hp = &c[pos..pos + hl];
@@ -770,7 +744,7 @@ fn idwt_vector_97(c: &[f64], i0: i64, nl: u32) -> Vec<f64> {
         let s = 1i64 << (lev - 1);
         let u0 = (i0 + s - 1).div_euclid(s);
         let u1 = (i0 + n + s - 1).div_euclid(s);
-        let mut y = vec![0f64; (u1 - u0) as usize];
+        let mut y = vec![T::default(); (u1 - u0) as usize];
         let ll0 = (u0 + 1).div_euclid(2);
         for (k, v) in y.iter_mut().enumerate() {
             let u = u0 + k as i64;
@@ -780,9 +754,83 @@ fn idwt_vector_97(c: &[f64], i0: i64, nl: u32) -> Vec<f64> {
                 hp[((u - 1).div_euclid(2) - hs) as usize]
             };
         }
-        ll = if y.is_empty() { y } else { sr97(&y, u0) };
+        ll = if y.is_empty() { y } else { synth(&y, u0) };
     }
     ll
+}
+
+/// Forward multi-level 1-D wavelet transform of one sample vector, the
+/// inverse of [`idwt_vector`] (J.3.2, informative): `analyse(x, u0)` does
+/// one level in place on the interleaved signal. Output order: NL LL,
+/// NL HP, ..., 1 HP.
+pub(crate) fn fdwt_vector<T: Copy + Default>(x: &[T], i0: i64, nl: u32, analyse: &dyn Fn(&mut [T], i64)) -> Vec<T> {
+    let n = x.len() as i64;
+    let mut cur = x.to_vec();
+    let mut highs: Vec<Vec<T>> = Vec::new();
+    for lev in 1..=nl {
+        let s = 1i64 << (lev - 1);
+        let u0 = (i0 + s - 1).div_euclid(s);
+        if !cur.is_empty() {
+            analyse(&mut cur, u0);
+        }
+        let (mut lo, mut hi) = (Vec::new(), Vec::new());
+        for (k, &v) in cur.iter().enumerate() {
+            if (u0 + k as i64) & 1 == 0 {
+                lo.push(v);
+            } else {
+                hi.push(v);
+            }
+        }
+        highs.push(hi);
+        cur = lo;
+    }
+    let mut out = cur;
+    for h in highs.into_iter().rev() {
+        out.extend(h);
+    }
+    debug_assert_eq!(out.len() as i64, n);
+    out
+}
+
+/// Forward reversible decorrelation (the exact inverse of J-4 to J-6) of
+/// one sample vector `p` in place: `t` is the (N + 1) x N array as
+/// signalled, its scale entries already checked to be powers of 2.
+pub(crate) fn decorr_rev_forward(t: &[i128], p: &mut [i128]) {
+    let n = p.len();
+    let row = &t[n * n..(n + 1) * n];
+    let j = n - 1;
+    let s: i128 = (0..n - 1).map(|i| row[i] * p[i]).sum();
+    let v = if row[j] < 0 { -p[j] } else { p[j] };
+    p[j] = v + round_scaled(s, row[j]);
+    for l in (0..n).rev() {
+        let j = n - 1 - l;
+        let row = &t[l * n..(l + 1) * n];
+        let s: i128 = (0..n).filter(|&i| i != j).map(|i| row[i] * p[i]).sum();
+        p[j] += round_scaled(s, row[j]);
+    }
+}
+
+/// Checks a reversible decorrelation array (J.3.1.1.3): scale factors
+/// at row l, column N-1-l (and N-1 in the last row) powers of 2.
+pub(crate) fn decorr_rev_valid(t: &[i128], n: usize) -> bool {
+    t.len() == (n + 1) * n
+        && (0..=n).all(|l| {
+            let j = if l == n { n - 1 } else { n - 1 - l };
+            let s = t[l * n + j];
+            if l == n {
+                s != 0 && s.unsigned_abs().is_power_of_two()
+            } else {
+                s > 0 && (s as u128).is_power_of_two()
+            }
+        })
+}
+
+fn idwt_vector_53(c: &[i128], i0: i64, nl: u32) -> Vec<i128> {
+    idwt_vector(c, i0, nl, &|y, u0| sr53(y, u0))
+}
+
+fn idwt_vector_97(c: &[f64], i0: i64, nl: u32) -> Vec<f64> {
+    idwt_vector(c, i0, nl, &|y, u0| sr97(y, u0))
 }
 
 /// Find an MCT array by index and type.
@@ -803,6 +851,7 @@ enum Xform {
     DepRev { t: Vec<i128>, o: Vec<i128> },
     Wav53 { nl: u32, off: i64, o: Vec<f64> },
     Wav97 { nl: u32, off: i64, o: Vec<f64> },
+    WavAtk { k: Arc<crate::p2wave::AtkKernel>, nl: u32, off: i64, o: Vec<f64> },
 }
 
 fn ints(v: &[f64], what: &str) -> P2Result<Vec<i128>> {
@@ -817,7 +866,7 @@ fn ints(v: &[f64], what: &str) -> P2Result<Vec<i128>> {
         .collect()
 }
 
-fn resolve(p2: &Part2Tcp, c: &Collection) -> P2Result<Xform> {
+fn resolve(p2: &Part2Tcp, c: &Collection, atks: &[Arc<crate::p2wave::AtkKernel>]) -> P2Result<Xform> {
     let n = c.inputs.len();
     let m = c.outputs.len();
     let offsets = |len: usize| -> P2Result<Vec<f64>> {
@@ -848,9 +897,11 @@ fn resolve(p2: &Part2Tcp, c: &Collection) -> P2Result<Xform> {
         return match c.t & 0xff {
             0 => Ok(Xform::Wav97 { nl, off, o }),
             1 => Ok(Xform::Wav53 { nl, off, o }),
-            k => Err(format!(
-                "wavelet MCC collection with ATK kernel {k} is not supported"
-            )),
+            // An ATK marker (tile-part header first, then main header).
+            k => match atks.iter().find(|a| u32::from(a.index) == k) {
+                Some(a) => Ok(Xform::WavAtk { k: a.clone(), nl, off, o }),
+                None => Err(format!("wavelet MCC collection: ATK marker {k} is missing")),
+            },
         };
     }
     if c.t & 0xfe_0000 != 0 {
@@ -1044,6 +1095,28 @@ fn apply_sample(x: &Xform, c: &[f64], w: &mut [f64], tmp: &mut Vec<i128>) {
                 w[i] = r[i] as f64 + o[i];
             }
         }
+        Xform::WavAtk { k, nl, off, o } => {
+            if k.reversible {
+                let y: Vec<i64> = c.iter().map(|&v| to_int(v) as i64).collect();
+                let r = idwt_vector(&y, *off, *nl, &|y, u0| {
+                    let mut v = y.to_vec();
+                    crate::p2wave::line_lift_rev(k, &mut v, u0, false);
+                    v
+                });
+                for i in 0..m {
+                    w[i] = r[i] as f64 + o[i];
+                }
+            } else {
+                let r = idwt_vector(c, *off, *nl, &|y, u0| {
+                    let mut v = y.to_vec();
+                    crate::p2wave::line_lift_irr(k, &mut v, u0, false);
+                    v
+                });
+                for i in 0..m {
+                    w[i] = r[i] + o[i];
+                }
+            }
+        }
         Xform::Wav97 { nl, off, o } => {
             let r = idwt_vector_97(c, *off, *nl);
             for i in 0..m {
@@ -1060,6 +1133,7 @@ fn apply_sample(x: &Xform, c: &[f64], w: &mut [f64], tmp: &mut Vec<i128>) {
 /// component, identically zero).
 pub fn run_mct(
     p2: &Part2Tcp,
+    atks: &[Arc<crate::p2wave::AtkKernel>],
     inputs: Vec<Option<Comp>>,
     lens: &[usize],
     n_out: usize,
@@ -1098,7 +1172,7 @@ pub fn run_mct(
                     }
                 }
             }
-            let xf = resolve(p2, col)?;
+            let xf = resolve(p2, col, atks)?;
             let n = col.inputs.len();
             let m = col.outputs.len();
             let mut outs: Vec<Vec<f64>> = Vec::new();
@@ -1452,6 +1526,7 @@ pub(crate) fn vms_band(
     mb: u32,
     ri: u32,
     block: &dyn Fn(usize, usize) -> (usize, usize),
+    forward: bool,
 ) -> P2Result<()> {
     if w == 0 || h == 0 {
         return Ok(());
@@ -1486,6 +1561,21 @@ pub(crate) fn vms_band(
                 }
             }
             let mask = if count == 0 { 1.0 } else { 1.0 + a * sum / count as f64 };
+            if forward {
+                // E.2 (encoder): z = sign(x) gain (|x| / gain)^alpha / mask,
+                // then the decoder's mask update from the index the tier-1
+                // coder will produce (T1_NMSEDEC_FRACBITS = 6 fraction bits).
+                let xv = f64::from(band[y * stride + x]);
+                let zm = (xv.abs() / gain).powf(vms.alpha) * gain / mask;
+                let zf = zm as f32;
+                band[y * stride + x] = if xv < 0.0 { -zf } else { zf };
+                let fixed = crate::opj_includes::opj_lrintf(zf * (1.0f32 / delta as f32) * 64.0) as i64;
+                let q = (fixed.max(0) >> 6) as u64;
+                let qhat = if drop >= 64 { 0 } else { (q >> drop) << drop };
+                let xhat = (qhat as f64 * delta / gain * mask).powf(inv_alpha);
+                hat[y * w + x] = xhat.powf(beta);
+                continue;
+            }
             let z = f64::from(band[y * stride + x]);
             // E-5: bits_retained most significant of the Mb magnitude bits.
             let q = (z.abs() / delta).floor();
@@ -1504,7 +1594,8 @@ impl crate::tcd::opj_tcd {
     /// Visual masking compensation between dequantization and the inverse
     /// DWT (E.3) for the components with a VMS marker segment. Runs on the
     /// whole tile-component (visual masking forces whole-tile decoding).
-    pub(crate) fn part2_visual_masking(&mut self) -> Result<(), crate::tcd::TcdError> {
+    /// With `forward`, the encoder's masking (E.2) after the forward DWT.
+    pub(crate) fn part2_visual_masking(&mut self, forward: bool) -> Result<(), crate::tcd::TcdError> {
         use crate::tcd::TcdError;
         // SAFETY: tcp, cp and image are the live views set up by decode_tile;
         // the tile components are owned by self and not otherwise borrowed.
@@ -1535,13 +1626,20 @@ impl crate::tcd::opj_tcd {
             };
             let stride = (top.x1 - top.x0) as usize;
             let total = stride * (top.y1 - top.y0) as usize;
-            if tilec.data_storage.len() < total {
-                return Err(TcdError::InconsistentTileData);
-            }
             // Irreversible coefficients are f32 bit patterns in the buffer.
             let mut buf: Vec<f32> = Vec::new();
             buf.try_reserve_exact(total).map_err(|_| TcdError::OutOfMemory)?;
-            buf.extend(tilec.data_storage[..total].iter().map(|&v| f32::from_bits(v as u32)));
+            {
+                let data: &[i32] = if forward {
+                    crate::tcd::tilecomp_encode_samples(tilec)?
+                } else {
+                    &tilec.data_storage
+                };
+                if data.len() < total {
+                    return Err(TcdError::InconsistentTileData);
+                }
+                buf.extend(data[..total].iter().map(|&v| f32::from_bits(v as u32)));
+            }
             for resno in usize::from(vms.minlevel)..nres {
                 let res = &tilec.resolutions_storage[resno];
                 let (pw, ph) = if resno > 0 {
@@ -1604,11 +1702,17 @@ impl crate::tcd::opj_tcd {
                         mb,
                         ri,
                         &block,
+                        forward,
                     )
                     .map_err(|_| TcdError::InconsistentTileData)?;
                 }
             }
-            for (d, v) in tilec.data_storage[..total].iter_mut().zip(buf) {
+            let data: &mut [i32] = if forward {
+                crate::tcd::tilecomp_encode_samples(tilec)?
+            } else {
+                &mut tilec.data_storage
+            };
+            for (d, v) in data[..total].iter_mut().zip(buf) {
                 *d = v.to_bits() as i32;
             }
         }
@@ -1909,7 +2013,11 @@ impl crate::tcd::opj_tcd {
             inputs.push(Some(Comp { v, geo: c }));
         }
         let recon = if mct_active {
-            match run_mct(p2, inputs, &lens, ncbd) {
+            // ATK markers of the tile, then of the main header.
+            // SAFETY: cp is the codec's live coding parameters (as above).
+            let main_atks = unsafe { &(*self.cp).p2.atks };
+            let atks: Vec<_> = tcp.p2.atks.iter().chain(main_atks.iter()).cloned().collect();
+            match run_mct(p2, &atks, inputs, &lens, ncbd) {
                 Ok(r) => r,
                 Err(e) => {
                     p_manager.emit(

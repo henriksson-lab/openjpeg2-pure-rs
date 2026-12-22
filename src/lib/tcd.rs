@@ -1743,11 +1743,8 @@ impl opj_tcd {
                         }
                         // T.801 A.3.11 / A.3.12: the first QPD / QPC entry (in
                         // precedence order) for this resolution and a precinct.
-                        let l_qp_list: &[p2wave::Qp] = if is_encoder {
-                            &[]
-                        } else {
-                            <[_]>::get(&(*l_tcp).p2.qp_eff, compno as usize).map_or(&[], |v| &v[..])
-                        };
+                        let l_qp_list: &[p2wave::Qp] =
+                            <[_]>::get(&(*l_tcp).p2.qp_eff, compno as usize).map_or(&[], |v| &v[..]);
                         let mut l_current_precinct = (*l_band).precincts_storage.as_mut_ptr();
                         let mut precno = 0;
                         while precno < l_nb_precincts {
@@ -2219,6 +2216,10 @@ impl opj_tcd {
                 if self.dwt_encode().is_err() {
                     return Err(TcdError::DwtEncodeFailed);
                 }
+                // T.801 Annex E: visual masking after the forward DWT.
+                if crate::part2::vms_active((*self.cp).rsiz, (*self.tcp).p2c.as_deref()) {
+                    self.part2_visual_masking(true)?;
+                }
                 if self.t1_encode().is_err() {
                     return Err(TcdError::T1EncodeFailed);
                 }
@@ -2502,7 +2503,7 @@ impl opj_tcd {
 
             // T.801 Annex E: masking compensation before the inverse DWT.
             if crate::part2::vms_active((*self.cp).rsiz, (*self.tcp).p2c.as_deref()) {
-                self.part2_visual_masking()?;
+                self.part2_visual_masking(false)?;
             }
             if self.dwt_decode().is_err() {
                 return Err(TcdError::DwtDecodeFailed);

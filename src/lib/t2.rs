@@ -713,6 +713,8 @@ pub fn opj_t2_encode_packet(
                 .precincts_storage
                 .get_mut(precno as usize)
                 .ok_or(T2Error::InvalidPrecinct)?;
+            // T.801 QPD / QPC: M_b of the precinct's step sizes.
+            let band_numbps = prc.p2_quant.map_or(band_numbps, |q| q.1);
             if let Some(t) = prc.incltree.as_mut() {
                 t.reset();
             }

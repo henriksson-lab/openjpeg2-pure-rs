@@ -4,7 +4,7 @@
 
 use openjp2::{
     ColorSpace, ComponentTransform as Ct, Decoder, Encoder, Format, Image, ImageComponent, Nonlinearity, Part2,
-    Quantization, WaveletKernel,
+    Quantization, VisualMasking, WaveletKernel,
 };
 
 fn make_image(w: u32, h: u32, ncomp: u32) -> Image {
@@ -160,4 +160,105 @@ fn deadzone_and_trellis_quantization() {
     // Reversible kernels have no step sizes.
     assert!(enc().part2(Some(Part2::new().quantization(Quantization::Trellis))).encode(&img).is_err());
     assert!(base.part2(Some(Part2::new().quantization(Quantization::Deadzone(1.0)))).encode(&img).is_err());
+}
+
+#[test]
+fn wavelet_and_reversible_decorrelation_transforms() {
+    let img = make_image(15, 11, 5);
+    // Reversible kernels across the components: lossless.
+    for (kernel, levels, offset) in [
+        (WaveletKernel::Reversible5x3, 2, 1),
+        (WaveletKernel::ReversibleHaar, 2, 0),
+        (WaveletKernel::Reversible13x7, 1, 3),
+    ] {
+        let t = Ct::Wavelet { kernel: kernel.clone(), levels, offset };
+        let (cs, out) = roundtrip(&img, enc().part2(Some(Part2::new().component_transform(t))));
+        assert_eq!(has_marker(&cs, 0xFF79), kernel != WaveletKernel::Reversible5x3, "{kernel:?}");
+        assert_eq!(peak(&img, &out), 0, "{kernel:?}");
+    }
+    for kernel in [WaveletKernel::Irreversible9x7, WaveletKernel::Irreversible5x3] {
+        let t = Ct::Wavelet { kernel: kernel.clone(), levels: 2, offset: 0 };
+        let (_, out) = roundtrip(&img, enc().irreversible(true).part2(Some(Part2::new().component_transform(t))));
+        assert!(peak(&img, &out) <= 3, "{kernel:?}: {}", peak(&img, &out));
+    }
+    // Reversible decorrelation (3 components).
+    let img3 = make_image(15, 11, 3);
+    let t = Ct::ReversibleDecorrelation(vec![1, 1, 2, 1, 2, 1, 4, 1, 1, 1, -1, -2]);
+    let (_, out) = roundtrip(&img3, enc().part2(Some(Part2::new().component_transform(t))));
+    assert_eq!(peak(&img3, &out), 0);
+    let bad = Ct::ReversibleDecorrelation(vec![1, 1, 3, 1, 2, 1, 4, 1, 1, 1, -1, -2]);
+    assert!(enc().part2(Some(Part2::new().component_transform(bad))).encode(&img3).is_err());
+    let bad = Ct::Wavelet { kernel: WaveletKernel::Reversible5x3, levels: 33, offset: 0 };
+    assert!(enc().part2(Some(Part2::new().component_transform(bad))).encode(&img3).is_err());
+}
+
+#[test]
+fn per_component_nonlinearity() {
+    let img = make_image(23, 17, 3);
+    let gamma = Nonlinearity::Gamma { e: 0.4545, s: 4.5, t: 0.081, a: 1.099, b: 0.099 };
+    let id = Nonlinearity::Lookup { dmin: 0.0, dmax: 1.0, bits: 8, values: (0..=255).collect() };
+    let p2 = Part2::new().nonlinearity(gamma.clone()).component_nonlinearity(1, id);
+    let (cs, out) = roundtrip(&img, enc().part2(Some(p2)));
+    assert_eq!(cs.windows(2).filter(|w| *w == [0xFF, 0x76]).count(), 2);
+    // Component 1 has the identity table: exact.
+    assert_eq!(out.components[1].data, img.components[1].data);
+    assert!(peak(&img, &out) <= 2);
+    // Only one component transformed.
+    let (_, out) = roundtrip(&img, enc().part2(Some(Part2::new().component_nonlinearity(2, gamma.clone()))));
+    assert_eq!(out.components[0].data, img.components[0].data);
+    assert!(peak(&img, &out) <= 2);
+    assert!(enc().part2(Some(Part2::new().component_nonlinearity(3, gamma))).encode(&img).is_err());
+}
+
+#[test]
+fn visual_masking_round_trip() {
+    let img = make_image(64, 48, 1);
+    let base = enc().irreversible(true);
+    // alpha = 1: only the neighbourhood mask, which the decoder recomputes
+    // exactly from the coded indices.
+    let mut v = VisualMasking::new(1.0, 0.5);
+    v.respect_block_boundaries = true;
+    v.window = 1;
+    let (cs, out) = roundtrip(&img, base.clone().part2(Some(Part2::new().visual_masking(v))));
+    assert!(has_marker(&cs, 0xFF71));
+    assert!(peak(&img, &out) <= 3, "{}", peak(&img, &out));
+    // alpha < 1: quantization bins grow with the amplitude (E.2, Figure
+    // E.2), so fewer bytes and a larger but bounded error.
+    let plain = base.clone().encode(&img).unwrap();
+    let (cs, out) = roundtrip(&img, base.clone().part2(Some(Part2::new().visual_masking(VisualMasking::new(0.7, 0.5)))));
+    assert!(cs.len() < plain.len());
+    assert!(mse(&img, &out) < 150.0, "{}", mse(&img, &out));
+    // Truncated code-blocks: the decoder's mask follows from the retained
+    // most significant index bits; quality close to the unmasked stream.
+    let (_, lossy) = roundtrip(&img, base.clone().quality_layers(&[4.0]).part2(Some(Part2::new().visual_masking(v))));
+    let (_, lossy0) = roundtrip(&img, base.clone().quality_layers(&[4.0]));
+    assert!(mse(&img, &lossy) < 1.5 * mse(&img, &lossy0) + 5.0);
+    assert!(enc().part2(Some(Part2::new().visual_masking(VisualMasking::new(0.7, 0.5)))).encode(&img).is_err());
+    assert!(base.part2(Some(Part2::new().visual_masking(VisualMasking::new(2.5, 0.5)))).encode(&img).is_err());
+}
+
+#[test]
+fn precinct_quantization_round_trip() {
+    let img = make_image(64, 64, 2);
+    let base = enc().irreversible(true).part2(Some(Part2::new().precincts(&[(5, 5)])));
+    let (_, plain) = roundtrip(&img, base.clone());
+    let p2 = Part2::new().precincts(&[(5, 5)]).precinct_quantization(2, 0, 8.0).component_precinct_quantization(1, 2, 3, 6.0);
+    let (cs, out) = roundtrip(&img, enc().irreversible(true).part2(Some(p2)));
+    assert!(has_marker(&cs, 0xFF5A) && has_marker(&cs, 0xFF5B));
+    assert_eq!(u16::from_be_bytes([cs[6], cs[7]]) & 0x0800, 0x0800);
+    // Coarser steps in precinct 0 (top left 32 x 32 of the full resolution):
+    // larger error there, unchanged elsewhere in component 0.
+    let err = |a: &Image, x0: usize, y0: usize| -> f64 {
+        let mut s = 0.0;
+        for y in y0..y0 + 32 {
+            for x in x0..x0 + 32 {
+                s += f64::from(a.components[0].data[y * 64 + x] - img.components[0].data[y * 64 + x]).powi(2);
+            }
+        }
+        s
+    };
+    assert!(err(&out, 0, 0) > 2.0 * err(&plain, 0, 0) + 1.0, "{} {}", err(&out, 0, 0), err(&plain, 0, 0));
+    assert!(peak(&img, &out) <= 40);
+    assert!(enc().part2(Some(Part2::new().precinct_quantization(1, 0, 2.0))).encode(&img).is_err());
+    assert!(enc().irreversible(true).part2(Some(Part2::new().precinct_quantization(9, 0, 2.0))).encode(&img).is_err());
 }

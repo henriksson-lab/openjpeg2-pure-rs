@@ -69,7 +69,7 @@ pub use api::{
 };
 pub use jp2::ReaderRequirements;
 pub use p2enc::{
-    ComponentTransform, DecompositionSplit, LiftingKernel, LiftingStep, Nonlinearity, Part2, Quantization, RoiRegion,
+    ComponentTransform, DecompositionSplit, LiftingKernel, LiftingStep, Nonlinearity, Part2, Quantization, RoiRegion, VisualMasking,
     WaveletKernel,
 };
 

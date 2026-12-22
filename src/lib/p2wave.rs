@@ -956,6 +956,33 @@ fn lift_irr(
     }
 }
 
+/// One level of reversible lifting of the interleaved signal `v` whose
+/// first sample has index `i0`: synthesis (H.2), or with `forward` the
+/// analysis (H.3). Used across components by wavelet-based multiple
+/// component transforms (T.801 J.3.2) with ATK kernels.
+pub fn line_lift_rev(kernel: &AtkKernel, v: &mut [i64], i0: i64, forward: bool) {
+    let n = v.len();
+    if n == 0 {
+        return;
+    }
+    let mut line = Line::<i64>::new(n, kernel.reach());
+    line.buf[line.margin..line.margin + n].copy_from_slice(v);
+    lift_rev(kernel, &mut line, n, i0, None, forward);
+    v.copy_from_slice(&line.buf[line.margin..line.margin + n]);
+}
+
+/// Irreversible counterpart of [`line_lift_rev`] (Annex H, f64).
+pub fn line_lift_irr(kernel: &AtkKernel, v: &mut [f64], i0: i64, forward: bool) {
+    let n = v.len();
+    if n == 0 {
+        return;
+    }
+    let mut line = Line::<f64>::new(n, kernel.reach());
+    line.buf[line.margin..line.margin + n].copy_from_slice(v);
+    lift_irr(kernel, &mut line, n, i0, None, forward);
+    v.copy_from_slice(&line.buf[line.margin..line.margin + n]);
+}
+
 /// Irreversible synthesis of one line `v` (first sample at index 0), for
 /// the encoder's sub-band norms.
 pub fn synth_f64(kernel: &AtkKernel, v: &mut [f64]) {

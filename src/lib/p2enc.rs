@@ -95,6 +95,10 @@ pub struct Part2 {
     pub(crate) rois: Vec<p2wave::RoiShape>,
     pub(crate) dco: Option<Vec<i16>>,
     pub(crate) nlt: Option<Nonlinearity>,
+    pub(crate) nlt_comp: Vec<(u16, Nonlinearity)>,
+    pub(crate) vms: Option<VisualMasking>,
+    /// QPD (component None) / QPC entries: resolution, precinct, scale.
+    pub(crate) qp: Vec<(Option<u16>, u8, u16, f32)>,
     pub(crate) mct: Option<ComponentTransform>,
     pub(crate) quant: Option<Quantization>,
     pub(crate) tsso: Option<(bool, bool)>,
@@ -139,6 +143,64 @@ pub enum ComponentTransform {
     /// t22, ...`, row i holding the weights `t_i0 .. t_i(i-1)` and the
     /// divisor `t_ii` (a power of 2). Lossless with a reversible kernel.
     ReversibleDependency(Vec<i32>),
+    /// Reversible decorrelation (J.3.1.1.3): the (N + 1) x N array of the
+    /// MCT marker, row-major; row l holds the weights and, at column
+    /// N - 1 - l, the positive power-of-2 divisor of step l, the last row
+    /// the step for component N - 1 (divisor +-2^k at column N - 1, a
+    /// negative one negates). Lossless with a reversible kernel.
+    ReversibleDecorrelation(Vec<i32>),
+    /// Wavelet transform across the components (J.3.2): `levels`
+    /// decomposition levels (0..=32) of the component sequence, whose first
+    /// component has index `offset` (Omcc). The built-in reversible 5-3 and
+    /// irreversible 9-7 kernels are signalled directly, others by an ATK
+    /// marker. Codestream components are in band order (lowest band
+    /// first).
+    Wavelet { kernel: WaveletKernel, levels: u8, offset: u32 },
+}
+
+/// ATK index used for the kernel of a wavelet-based component transform.
+const MCT_ATK_INDEX: u8 = 3;
+
+/// The ATK kernel of a wavelet component transform, or None for the
+/// built-in 5-3 / 9-7 (Tmcc 1 / 0, Table A.39).
+fn mct_atk(t: &ComponentTransform) -> Option<AtkKernel> {
+    match t {
+        ComponentTransform::Wavelet { kernel, .. } => match kernel {
+            WaveletKernel::Reversible5x3 | WaveletKernel::Irreversible9x7 => None,
+            k => {
+                let mut a = kernel_of(k);
+                a.index = MCT_ATK_INDEX;
+                Some(a)
+            }
+        },
+        _ => None,
+    }
+}
+
+/// Visual masking parameters (VMS marker, Table A.22).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct VisualMasking {
+    /// Exponent alpha, coded in 1/128 steps (0 < alpha < 2).
+    pub alpha: f64,
+    /// Exponent beta of the neighbourhood (0 <= beta < 2, 1/128 steps).
+    pub beta: f64,
+    /// First resolution level masked (0..=32).
+    pub min_level: u8,
+    /// Neighbourhood window half-width (0..=8).
+    pub window: u8,
+    /// Most significant magnitude bits of the neighbours used (Rvms).
+    pub bits_retained: u8,
+    /// Neighbourhoods do not cross code-block boundaries.
+    pub respect_block_boundaries: bool,
+}
+
+impl VisualMasking {
+    /// The given exponents, resolution levels from 1, window 2, 2 retained
+    /// bits, neighbourhoods across code-blocks.
+    pub fn new(alpha: f64, beta: f64) -> Self {
+        Self { alpha, beta, min_level: 1, window: 2, bits_retained: 2, respect_block_boundaries: false }
+    }
 }
 
 /// Part 2 quantization of irreversible coefficients (T.801 A.2.4).
@@ -246,6 +308,39 @@ impl Part2 {
     /// Non-linear point transform of the decoded samples (NLT marker).
     pub fn nonlinearity(mut self, nlt: Nonlinearity) -> Self {
         self.nlt = Some(nlt);
+        self
+    }
+
+    /// Non-linear point transform of one (reconstructed) component (NLT
+    /// marker with Cnlt = `component`), taking precedence over
+    /// [`Part2::nonlinearity`] for it.
+    pub fn component_nonlinearity(mut self, component: u16, nlt: Nonlinearity) -> Self {
+        self.nlt_comp.retain(|(c, _)| *c != component);
+        self.nlt_comp.push((component, nlt));
+        self
+    }
+
+    /// Visual masking (VMS marker, A.3.2 and Annex E) of every component:
+    /// irreversible coefficients are coded as `sign(x) g (|x| / g)^alpha`
+    /// divided by a mask grown from the neighbouring, already coded
+    /// coefficients (E.2); the decoder undoes it (E.3).
+    pub fn visual_masking(mut self, vms: VisualMasking) -> Self {
+        self.vms = Some(vms);
+        self
+    }
+
+    /// Precinct-dependent quantization (QPD marker, A.3.11): the sub-bands
+    /// of `resolution` within precinct `precinct` use the default step
+    /// sizes times `scale` (all components; irreversible kernels).
+    pub fn precinct_quantization(mut self, resolution: u8, precinct: u16, scale: f32) -> Self {
+        self.qp.push((None, resolution, precinct, scale));
+        self
+    }
+
+    /// As [`Part2::precinct_quantization`] for one component (QPC marker,
+    /// A.3.12), taking precedence over a QPD entry.
+    pub fn component_precinct_quantization(mut self, component: u16, resolution: u8, precinct: u16, scale: f32) -> Self {
+        self.qp.push((Some(component), resolution, precinct, scale));
         self
     }
 
@@ -517,6 +612,12 @@ impl EncState {
                 r |= 0x0080;
             }
         }
+        if let Some(k) = self.opts.mct.as_ref().and_then(mct_atk) {
+            r |= 0x0040;
+            if ws_form(&k).is_some() {
+                r |= 0x0080;
+            }
+        }
         if self.opts.sso.is_some() || self.opts.tsso.is_some() {
             r |= 0x0010;
         }
@@ -534,8 +635,14 @@ impl EncState {
         if self.opts.mct.is_some() {
             r |= 0x0100;
         }
-        if self.opts.nlt.is_some() {
+        if self.opts.nlt.is_some() || !self.opts.nlt_comp.is_empty() {
             r |= 0x0200;
+        }
+        if self.opts.vms.is_some() {
+            r |= 0x0008;
+        }
+        if !self.opts.qp.is_empty() {
+            r |= 0x0800;
         }
         r
     }
@@ -620,10 +727,46 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
         Some(Quantization::Trellis) => Some(crate::part2::QuantExt { tcq: true, nz: Vec::new() }),
         None => None,
     };
+    let vms = match &opts.vms {
+        Some(v) => {
+            let ok = v.alpha > 0.0
+                && v.alpha < 2.0
+                && (0.0..2.0).contains(&v.beta)
+                && v.min_level <= 32
+                && v.window <= 8
+                && (v.alpha * 128.0).round() >= 1.0;
+            if !ok {
+                return Err("visual_masking: 0 < alpha < 2, 0 <= beta < 2, min_level <= 32, window <= 8".into());
+            }
+            if opts.quant.is_some() {
+                return Err("visual_masking: not with deadzone / trellis quantization".into());
+            }
+            Some(crate::part2::Vms {
+                comp: 65535,
+                minlevel: v.min_level,
+                respect_block_boundaries: v.respect_block_boundaries,
+                win_width: v.window,
+                bits_retained: v.bits_retained,
+                alpha: (v.alpha * 128.0).round() / 128.0,
+                beta: (v.beta * 128.0).round() / 128.0,
+                tag: 0,
+            })
+        }
+        None => None,
+    };
+    if !opts.qp.is_empty() && opts.quant.is_some() {
+        return Err("precinct_quantization: not with deadzone / trellis quantization".into());
+    }
     for tcp in cp.tcps_storage.iter_mut() {
         if opts.mct.is_some() {
             // The Part 2 transform replaces RCT / ICT.
             tcp.mct = 0;
+        }
+        if let Some(v) = &vms {
+            tcp.p2c.get_or_insert_with(Default::default).vms = vec![*v];
+        }
+        if !opts.qp.is_empty() {
+            tcp.p2.qp_eff = vec![Vec::new(); numcomps];
         }
         if opts.anchor != (false, false) {
             let position = |p: openjpeg::opj_prog_order| {
@@ -705,6 +848,26 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
             }
             if let Some(d) = &opts.dco {
                 tccp.m_dc_level_shift = i32::from(d[compno]);
+            }
+            if (vms.is_some() || !opts.qp.is_empty()) && tccp.qmfbid == 1 {
+                return Err("visual_masking / precinct_quantization need an irreversible kernel".into());
+            }
+            if !opts.qp.is_empty() {
+                // QPC entries first: they take precedence (A.3.12).
+                let mut list = Vec::new();
+                for &(comp, r, prec_idx, scale) in opts.qp.iter().filter(|q| q.0.is_some()).chain(opts.qp.iter().filter(|q| q.0.is_none())) {
+                    if comp.is_some_and(|c| usize::from(c) != compno) {
+                        continue;
+                    }
+                    if comp.is_some_and(|c| usize::from(c) >= numcomps) || u32::from(r) >= tccp.numresolutions {
+                        return Err("precinct_quantization: no such component or resolution".into());
+                    }
+                    if !(scale.is_finite() && scale > 0.0) {
+                        return Err("precinct_quantization: scale must be positive".into());
+                    }
+                    list.push(qp_entry(tccp, prec, comp, r, prec_idx, scale)?);
+                }
+                tcp.p2.qp_eff[compno] = list;
             }
         }
     }
@@ -924,6 +1087,34 @@ fn spcod(tccp: &opj_tccp, levels: u8, sso: Option<u32>) -> Vec<u8> {
     v
 }
 
+/// A QPD / QPC entry (expounded style) for resolution `r`, precinct
+/// `prec` of a tile-component: its sub-bands' step sizes times `scale`.
+fn qp_entry(tccp: &opj_tccp, cprec: u32, comp: Option<u16>, r: u8, prec: u16, scale: f32) -> Result<p2wave::Qp, String> {
+    let paths = band_paths(tccp);
+    let nres = tccp.numresolutions;
+    let base: usize = if r == 0 {
+        0
+    } else {
+        1 + (1..u32::from(r)).map(|rr| p2wave::level_band_count(&tccp.p2, nres - rr)).sum::<usize>()
+    };
+    let count = if r == 0 { 1 } else { p2wave::level_band_count(&tccp.p2, nres - u32::from(r)) };
+    let mut steps = Vec::with_capacity(count);
+    for b in base..base + count {
+        let st = tccp.stepsizes_storage.get(b).ok_or("precinct_quantization: band index")?;
+        let gain = paths.get(b).map_or(0, |p| p.0) as i32;
+        let rb = cprec as i32 + gain;
+        let delta = (1.0 + f64::from(st.mant) / 2048.0) * 2f64.powi(rb - st.expn) * f64::from(scale);
+        let s = ((delta * 8192.0).floor() as i64).clamp(1, i32::MAX as i64) as i32;
+        let mut ns = opj_stepsize::default();
+        super::dwt::opj_dwt_encode_stepsize(s, rb, &mut ns);
+        if !(0..=31).contains(&ns.expn) {
+            return Err("precinct_quantization: step size out of range".into());
+        }
+        steps.push((ns.expn, ns.mant));
+    }
+    Ok(p2wave::Qp { comp, lev: r, prec, qntsty: 2, numgbits: tccp.numgbits as u8, steps })
+}
+
 /// TSSO bits of the SSO field (Table A.11).
 fn tsso_bits(cp: &opj_cp) -> u32 {
     cp.p2.tsso.map_or(0, |(h, v)| 0x4000 | (u32::from(v) << 13) | (u32::from(h) << 12))
@@ -976,6 +1167,9 @@ pub(crate) fn main_header(cp: &opj_cp, numcomps: usize) -> Result<Vec<u8>, Strin
     let mut out = Vec::new();
     if let Some(k) = &st.kernel {
         segment(&mut out, 0xFF79, &atk_body(k))?;
+    }
+    if let Some(k) = st.opts.mct.as_ref().and_then(mct_atk) {
+        segment(&mut out, 0xFF79, &atk_body(&k))?;
     }
     if !st.dfs.is_empty() {
         let mut b = Vec::new();
@@ -1034,7 +1228,55 @@ pub(crate) fn main_header(cp: &opj_cp, numcomps: usize) -> Result<Vec<u8>, Strin
         }
     }
     component_markers(&st.opts, numcomps, &mut out)?;
+    qp_markers(tcp, numcomps, &mut out)?;
     Ok(out)
+}
+
+/// QPD (A.3.11) and QPC (A.3.12) marker segments, expounded style. A
+/// QPD entry whose step sizes differ between components is written as
+/// one QPC per component.
+fn qp_markers(tcp: &opj_tcp, numcomps: usize, out: &mut Vec<u8>) -> Result<(), String> {
+    let body = |q: &p2wave::Qp, comp: Option<usize>| -> Vec<u8> {
+        let mut b = Vec::new();
+        if let Some(c) = comp {
+            comp_index(&mut b, c, numcomps);
+        }
+        let wide = q.prec > 255;
+        b.push(q.lev | if wide { 0x80 } else { 0 });
+        if wide {
+            put16(&mut b, u32::from(q.prec));
+        } else {
+            b.push(q.prec as u8);
+        }
+        b.push(2 | (q.numgbits << 5));
+        for &(e, m) in &q.steps {
+            put16(&mut b, ((e as u32) << 11) | m as u32);
+        }
+        b
+    };
+    let Some(first) = tcp.p2.qp_eff.first() else {
+        return Ok(());
+    };
+    for q in first.iter().filter(|q| q.comp.is_none()) {
+        let per: Vec<Option<&p2wave::Qp>> = (0..numcomps)
+            .map(|c| tcp.p2.qp_eff.get(c).and_then(|l| l.iter().find(|e| e.comp.is_none() && e.lev == q.lev && e.prec == q.prec)))
+            .collect();
+        if per.iter().all(|e| e.is_some_and(|e| e.steps == q.steps && e.numgbits == q.numgbits)) {
+            segment(out, 0xFF5A, &body(q, None))?;
+        } else {
+            for (c, e) in per.iter().enumerate() {
+                if let Some(e) = e {
+                    segment(out, 0xFF5B, &body(e, Some(c)))?;
+                }
+            }
+        }
+    }
+    for (c, l) in tcp.p2.qp_eff.iter().enumerate() {
+        for q in l.iter().filter(|q| q.comp.is_some()) {
+            segment(out, 0xFF5B, &body(q, Some(c)))?;
+        }
+    }
+    Ok(())
 }
 
 /// DCO (A.3.1), NLT (A.3.10), CBD (A.3.6), MCT / MCC / MCO (A.3.7 to
@@ -1049,8 +1291,30 @@ fn component_markers(o: &Part2, numcomps: usize, out: &mut Vec<u8>) -> Result<()
         segment(out, 0xFF70, &b)?;
     }
     if let Some(nl) = &o.nlt {
-        let &(p, s) = o.recon.first().ok_or("nonlinearity: no component depth")?;
-        segment(out, 0xFF76, &nlt_body(nl, bd_byte(p, s))?)?;
+        // Default (Cnlt 65535): the depth of the components it applies to.
+        let &(p, s) = (0..o.recon.len())
+            .find(|&c| !o.nlt_comp.iter().any(|(k, _)| usize::from(*k) == c))
+            .and_then(|c| o.recon.get(c))
+            .or(o.recon.first())
+            .ok_or("nonlinearity: no component depth")?;
+        segment(out, 0xFF76, &nlt_body(nl, 0xFFFF, bd_byte(p, s))?)?;
+    }
+    for (c, nl) in &o.nlt_comp {
+        let &(p, s) = o.recon.get(usize::from(*c)).ok_or("component_nonlinearity: no such component")?;
+        segment(out, 0xFF76, &nlt_body(nl, *c, bd_byte(p, s))?)?;
+    }
+    if let Some(v) = &o.vms {
+        // Table A.22: Cvms 65535 (all), Svms, Wvms, Rvms, Avms, Bvms.
+        let b = [
+            0xFF,
+            0xFF,
+            v.min_level | if v.respect_block_boundaries { 0x80 } else { 0 },
+            v.window,
+            v.bits_retained,
+            (v.alpha * 128.0).round() as u8,
+            (v.beta * 128.0).round() as u8,
+        ];
+        segment(out, 0xFF71, &b)?;
     }
     let Some(t) = &o.mct else {
         return Ok(());
@@ -1068,6 +1332,8 @@ fn component_markers(o: &Part2, numcomps: usize, out: &mut Vec<u8>) -> Result<()
         ComponentTransform::Decorrelation(f) => (1, false, invert(f, n)?, 3),
         ComponentTransform::Dependency(w) => (0, false, w.clone(), 3),
         ComponentTransform::ReversibleDependency(w) => (0, true, w.iter().map(|&v| f64::from(v)).collect(), 1),
+        ComponentTransform::ReversibleDecorrelation(w) => (1, true, w.iter().map(|&v| f64::from(v)).collect(), 1),
+        ComponentTransform::Wavelet { kernel, .. } => (3, kernel_of(kernel).reversible, Vec::new(), 1),
     };
     let array = |atype: u8, etype: u8, vals: &[f64]| -> Vec<u8> {
         let mut b = vec![0, 0];
@@ -1098,8 +1364,21 @@ fn component_markers(o: &Part2, numcomps: usize, out: &mut Vec<u8>) -> Result<()
             }
         }
     }
-    let tmcc = u32::from(has_t) | (1 << 8) | (u32::from(rev) << 16);
-    b.extend_from_slice(&tmcc.to_be_bytes()[1..]);
+    if let ComponentTransform::Wavelet { kernel, levels, offset } = t {
+        // Table A.39: kernel (0: 9-7, 1: 5-3, else ATK index), offsets
+        // array, levels; then Omcc.
+        let k = match kernel {
+            WaveletKernel::Irreversible9x7 => 0,
+            WaveletKernel::Reversible5x3 => 1,
+            _ => u32::from(MCT_ATK_INDEX),
+        };
+        let tmcc = k | (1 << 8) | (u32::from(*levels) << 16);
+        b.extend_from_slice(&tmcc.to_be_bytes()[1..]);
+        b.extend_from_slice(&offset.to_be_bytes());
+    } else {
+        let tmcc = u32::from(has_t) | (1 << 8) | (u32::from(rev) << 16);
+        b.extend_from_slice(&tmcc.to_be_bytes()[1..]);
+    }
     segment(out, 0xFF75, &b)?;
     segment(out, 0xFF77, &[1, 1])?;
     Ok(())
@@ -1110,9 +1389,10 @@ fn bd_byte(prec: u32, signed: bool) -> u8 {
     (prec.saturating_sub(1) as u8 & 0x7f) | if signed { 0x80 } else { 0 }
 }
 
-/// NLT marker body (Table A.41), Cnlt 65535: all components.
-fn nlt_body(nl: &Nonlinearity, bd: u8) -> Result<Vec<u8>, String> {
-    let mut b = vec![0xFF, 0xFF, bd];
+/// NLT marker body (Table A.41), Cnlt `comp` (65535: all components).
+fn nlt_body(nl: &Nonlinearity, comp: u16, bd: u8) -> Result<Vec<u8>, String> {
+    let mut b = comp.to_be_bytes().to_vec();
+    b.push(bd);
     match nl {
         Nonlinearity::Gamma { e, s, t, a, b: bb } => {
             b.push(1);
@@ -1195,7 +1475,7 @@ fn invert(m: &[f64], n: usize) -> Result<Vec<f64>, String> {
 
 /// The decoder's NLT of a component of depth `prec` / `signed`, as signalled.
 fn nlt_of(nl: &Nonlinearity, prec: u32, signed: bool) -> Result<crate::part2::Nlt, String> {
-    let body = nlt_body(nl, bd_byte(prec, signed))?;
+    let body = nlt_body(nl, 0xFFFF, bd_byte(prec, signed))?;
     let mut p2 = crate::part2::Part2Tcp::default();
     crate::part2::parse_nlt(&mut p2, &body, 0, 1).map_err(|e| format!("nonlinearity: {e}"))?;
     p2.nlt.pop().ok_or_else(|| "nonlinearity".to_string())
@@ -1209,14 +1489,28 @@ fn nlt_of(nl: &Nonlinearity, prec: u32, signed: bool) -> Result<crate::part2::Nl
 pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool) -> crate::Result<Option<crate::api::Image>> {
     let bad = |m: String| crate::Error::InvalidParameter(format!("part2: {m}"));
     opts.recon = img.components.iter().map(|c| (u32::from(c.precision), c.signed)).collect();
-    if opts.nlt.is_none() && opts.mct.is_none() {
+    if opts.nlt.is_none() && opts.mct.is_none() && opts.nlt_comp.is_empty() {
         return Ok(None);
     }
     let mut out = img.clone();
-    if let Some(nl) = &opts.nlt {
-        let (p, s) = opts.recon[0];
-        if opts.recon.iter().any(|&d| d != (p, s)) || !(1..=16).contains(&p) {
-            return Err(bad("nonlinearity: all components need the same depth, at most 16 bits".into()));
+    if let Some((c, _)) = opts.nlt_comp.iter().find(|(c, _)| usize::from(*c) >= opts.recon.len()) {
+        return Err(bad(format!("component_nonlinearity: no component {c}")));
+    }
+    let default_depths: Vec<(u32, bool)> = (0..opts.recon.len())
+        .filter(|&c| !opts.nlt_comp.iter().any(|(k, _)| usize::from(*k) == c))
+        .map(|c| opts.recon[c])
+        .collect();
+    if opts.nlt.is_some() && default_depths.windows(2).any(|w| w[0] != w[1]) {
+        return Err(bad("nonlinearity: the components it applies to need the same depth".into()));
+    }
+    for (ci, c) in out.components.iter_mut().enumerate() {
+        let Some(nl) = opts.nlt_comp.iter().find(|(k, _)| usize::from(*k) == ci).map(|(_, n)| n).or(opts.nlt.as_ref())
+        else {
+            continue;
+        };
+        let (p, s) = opts.recon[ci];
+        if !(1..=16).contains(&p) {
+            return Err(bad("nonlinearity: components of at most 16 bits".into()));
         }
         let nlt = nlt_of(nl, p, s).map_err(bad)?;
         let (lo, hi) = crate::part2::range_of(p, s);
@@ -1227,7 +1521,7 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
         if table.windows(2).any(|w| w[1] < w[0]) {
             return Err(bad("nonlinearity: the decoder mapping must be non-decreasing".into()));
         }
-        for c in &mut out.components {
+        {
             for v in &mut c.data {
                 let z = *v;
                 let i = table.partition_point(|&f| f < z);
@@ -1300,6 +1594,48 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                 }
                 for k in 0..len {
                     out.components[0].data[k] = clamp_i32((i64::from(src[0][k]) - off[0] as i64) as f64);
+                }
+            }
+            ComponentTransform::ReversibleDecorrelation(w) => {
+                let t: Vec<i128> = w.iter().map(|&v| i128::from(v)).collect();
+                if !crate::part2::decorr_rev_valid(&t, n) {
+                    return Err(bad(format!(
+                        "component_transform: {} reversible decorrelation values needed, scale entries powers of 2",
+                        (n + 1) * n
+                    )));
+                }
+                let mut p = vec![0i128; n];
+                for k in 0..len {
+                    for j in 0..n {
+                        p[j] = i128::from(src[j][k]) - off[j] as i128;
+                    }
+                    crate::part2::decorr_rev_forward(&t, &mut p);
+                    for j in 0..n {
+                        out.components[j].data[k] = clamp_i32(p[j] as f64);
+                    }
+                }
+            }
+            ComponentTransform::Wavelet { kernel, levels, offset } => {
+                if *levels > 32 {
+                    return Err(bad("component_transform: at most 32 wavelet levels".into()));
+                }
+                let a = kernel_of(kernel);
+                check_kernel(kernel, &a).map_err(bad)?;
+                let (nl, i0) = (u32::from(*levels), i64::from(*offset));
+                for k in 0..len {
+                    if a.reversible {
+                        let x: Vec<i64> = (0..n).map(|j| i64::from(src[j][k]) - off[j] as i64).collect();
+                        let c = crate::part2::fdwt_vector(&x, i0, nl, &|v, u0| p2wave::line_lift_rev(&a, v, u0, true));
+                        for j in 0..n {
+                            out.components[j].data[k] = clamp_i32(c[j] as f64);
+                        }
+                    } else {
+                        let x: Vec<f64> = (0..n).map(|j| f64::from(src[j][k]) - off[j]).collect();
+                        let c = crate::part2::fdwt_vector(&x, i0, nl, &|v, u0| p2wave::line_lift_irr(&a, v, u0, true));
+                        for j in 0..n {
+                            out.components[j].data[k] = clamp_i32(c[j].round_ties_even());
+                        }
+                    }
                 }
             }
         }

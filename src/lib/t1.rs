@@ -2265,6 +2265,9 @@ pub struct T1CblkEncodeProcessingJob {
     pub ht_all_sets: bool,
     /// T.801 Annexes C / D: deadzone adjustment and TCQ of this band.
     pub p2q: Option<(f32, bool)>,
+    /// Quantization step size: the band's, or its precinct's (T.801 QPD /
+    /// QPC, A.3.11 / A.3.12).
+    pub stepsize: f32,
     pub pret: NonNull<bool>,
     pub mutex: thread::MutexHandle,
 }
@@ -3101,19 +3104,19 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
                 let mut i: u32 = 0;
                 while i < cblk_w {
                     *t1data.add(0) = opj_includes::opj_lrintf(
-                        (*tiledp_f.add((j * tile_w + i) as usize) * (1.0f32 / (*band).stepsize))
+                        (*tiledp_f.add((j * tile_w + i) as usize) * (1.0f32 / job.stepsize))
                             * (1 << T1_NMSEDEC_FRACBITS) as f32,
                     ) as i32;
                     *t1data.add(1) = opj_includes::opj_lrintf(
-                        (*tiledp_f.add(((j + 1) * tile_w + i) as usize) * (1.0f32 / (*band).stepsize))
+                        (*tiledp_f.add(((j + 1) * tile_w + i) as usize) * (1.0f32 / job.stepsize))
                             * (1 << T1_NMSEDEC_FRACBITS) as f32,
                     ) as i32;
                     *t1data.add(2) = opj_includes::opj_lrintf(
-                        (*tiledp_f.add(((j + 2) * tile_w + i) as usize) * (1.0f32 / (*band).stepsize))
+                        (*tiledp_f.add(((j + 2) * tile_w + i) as usize) * (1.0f32 / job.stepsize))
                             * (1 << T1_NMSEDEC_FRACBITS) as f32,
                     ) as i32;
                     *t1data.add(3) = opj_includes::opj_lrintf(
-                        (*tiledp_f.add(((j + 3) * tile_w + i) as usize) * (1.0f32 / (*band).stepsize))
+                        (*tiledp_f.add(((j + 3) * tile_w + i) as usize) * (1.0f32 / job.stepsize))
                             * (1 << T1_NMSEDEC_FRACBITS) as f32,
                     ) as i32;
                     t1data = t1data.add(4);
@@ -3127,7 +3130,7 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
                     let mut k = j;
                     while k < cblk_h {
                         *t1data = opj_includes::opj_lrintf(
-                            (*tiledp_f.add((k * tile_w + i) as usize) * (1.0f32 / (*band).stepsize))
+                            (*tiledp_f.add((k * tile_w + i) as usize) * (1.0f32 / job.stepsize))
                                 * (1 << T1_NMSEDEC_FRACBITS) as f32,
                         ) as i32;
                         t1data = t1data.add(1);
@@ -3190,7 +3193,7 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
                 job.compno,
                 (*tilec).numresolutions - 1 - resno,
                 job.qmfbid,
-                (*band).stepsize as f64,
+                job.stepsize as f64,
                 job.cblksty,
                 job.tile_numcomps,
                 mct_norms,
@@ -3210,7 +3213,7 @@ pub(crate) unsafe fn opj_t1_cblk_encode_processor(payload: thread::ThreadJobPayl
                 job.compno,
                 (*tilec).numresolutions - 1 - resno,
                 job.qmfbid,
-                (*band).stepsize as f64,
+                job.stepsize as f64,
                 job.cblksty,
                 job.tile_numcomps,
                 mct_norms,
@@ -3348,6 +3351,7 @@ pub fn opj_t1_encode_cblks(
                                 mct_numcomps: mct_numcomps.min(mct_norms.len() as u32),
                                 ht_all_sets,
                                 p2q: band_p2q,
+                                stepsize: (*prc).p2_quant.map_or((*band).stepsize, |q| q.0),
                                 pret: pret_handle,
                                 mutex: mutex_handle,
                             });
