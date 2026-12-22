@@ -374,7 +374,7 @@ all. Options apply to every tile and component.
   the encoder quantizes, codes (`M_b`) and rate-allocates those code-blocks with the precinct step
   sizes. Irreversible, not with deadzone / TCQ.
 - None of the encoder options has an external oracle: Grok, the only other Part 2 decoder at hand,
-  ignores DCO/NLT and rejects MCT 2, styles 3/4/9/10, ADS, SSO and CBAP.
+  ignores DCO/NLT, rejects MCT 2 and styles 3/4/9/10, and does not decode ADS, SSO or CBAP.
 
 ### JP2 files
 
