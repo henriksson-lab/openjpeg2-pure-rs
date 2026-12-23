@@ -65,8 +65,7 @@ fn main() {
 
     let (w, h, n) = (image.width, image.height, image.components.len());
     println!("decoded {w}x{h}, {n} component(s) [{format:?}]");
-    for c in 0..n {
-        let comp = &image.components[c];
+    for (c, comp) in image.components.iter().enumerate() {
         println!(
             "  component {c}: {}x{}, {}-bit, {}, {:?}",
             comp.width,
@@ -92,8 +91,7 @@ fn main() {
         write!(f, "P6\n{cw} {ch}\n255\n").unwrap();
         let mut row = Vec::with_capacity(cw * ch * 3);
         for i in 0..cw * ch {
-            for c in 0..3usize {
-                let comp = &image.components[c];
+            for comp in &image.components[..3] {
                 row.push(to_u8(comp.data.get(i).unwrap_or(0), u32::from(comp.precision), comp.signed));
             }
         }
