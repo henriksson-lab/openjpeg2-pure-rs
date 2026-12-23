@@ -1685,14 +1685,9 @@ impl opj_j2k {
 
         cio::opj_write_bytes_be_buf(&mut encoder.m_header_tile_data_storage[..2], J2K_MS_SOC, 2);
 
-        if p_stream
+        p_stream
             .write_all(&encoder.m_header_tile_data_storage[..2])
-            .is_err()
-        {
-            return false;
-        }
-
-        true
+            .is_ok()
     }
 }
 
@@ -1867,14 +1862,9 @@ impl opj_j2k {
             offset += 1;
         }
 
-        if p_stream
+        p_stream
             .write_all(&l_header_data[..l_size_len as usize])
-            .is_err()
-        {
-            return false;
-        }
-
-        true
+            .is_ok()
     }
 }
 
@@ -2179,14 +2169,9 @@ impl opj_j2k {
         l_header_data[offset..offset + l_comment_size as usize]
             .copy_from_slice(&p_j2k.m_cp.comment_storage[..l_comment_size as usize]);
 
-        if p_stream
+        p_stream
             .write_all(&l_header_data[..l_total_com_size as usize])
-            .is_err()
-        {
-            return false;
-        }
-
-        true
+            .is_ok()
     }
 }
 
@@ -2259,14 +2244,9 @@ impl opj_j2k {
             return false;
         }
 
-        if p_stream
+        p_stream
             .write_all(&l_header_data[..l_code_size as usize])
-            .is_err()
-        {
-            return false;
-        }
-
-        true
+            .is_ok()
     }
 }
 
@@ -2664,11 +2644,7 @@ impl opj_j2k {
             return false;
         }
 
-        if p_stream.write_all(&l_header_data).is_err() {
-            return false;
-        }
-
-        true
+        p_stream.write_all(&l_header_data).is_ok()
     }
 }
 
@@ -3592,14 +3568,9 @@ impl opj_j2k {
             1,
         );
 
-        if p_stream
+        p_stream
             .write_all(&l_header_data[..l_tlm_size as usize])
-            .is_err()
-        {
-            return false;
-        }
-
-        true
+            .is_ok()
     }
 }
 
@@ -4262,14 +4233,9 @@ impl opj_j2k {
         offset += 1;
         cio::opj_write_bytes_be_buf(&mut l_header_data[offset..], roishift, 1);
 
-        if p_stream
+        p_stream
             .write_all(&l_header_data[..l_rgn_size as usize])
-            .is_err()
-        {
-            return false;
-        }
-
-        true
+            .is_ok()
     }
 }
 
@@ -4633,11 +4599,7 @@ impl opj_j2k {
             }
         }
 
-        if !p_j2k.write_mco(p_stream, p_manager) {
-            return false;
-        }
-
-        true
+        p_j2k.write_mco(p_stream, p_manager)
     }
 }
 
@@ -5095,14 +5057,9 @@ impl opj_j2k {
                 offset += 1;
             }
 
-            if p_stream
+            p_stream
                 .write_all(&l_current_data[..l_cbd_size as usize])
-                .is_err()
-            {
-                return false;
-            }
-
-            true
+                .is_ok()
         }
     }
 }
@@ -11653,11 +11610,7 @@ impl opj_j2k {
             }
         }
 
-        if !p_j2k.are_all_used_components_decoded(p_manager) {
-            return false;
-        }
-
-        true
+        p_j2k.are_all_used_components_decoded(p_manager)
     }
 }
 
@@ -11820,11 +11773,7 @@ impl opj_j2k {
             }
         }
 
-        if !p_j2k.are_all_used_components_decoded(p_manager) {
-            return false;
-        }
-
-        true
+        p_j2k.are_all_used_components_decoded(p_manager)
     }
 }
 
@@ -12373,11 +12322,7 @@ impl opj_j2k {
         let mut procedure_list = p_j2k.m_procedure_list.take().unwrap();
         let procedure_result = p_j2k.exec(&mut procedure_list, p_stream, p_manager);
         p_j2k.m_procedure_list = Some(procedure_list);
-        if procedure_result.is_err() {
-            return false;
-        }
-
-        true
+        procedure_result.is_ok()
     }
 }
 
@@ -12463,11 +12408,7 @@ impl opj_j2k {
             .unwrap();
         let procedure_result = p_j2k.exec(&mut procedure_list, p_stream, p_manager);
         p_j2k.m_procedure_list = Some(procedure_list);
-        if procedure_result.is_err() {
-            return false;
-        }
-
-        true
+        procedure_result.is_ok()
     }
 }
 
@@ -12523,11 +12464,7 @@ impl opj_j2k {
                 &mut p_j2k.m_tp,
             );
 
-            if !p_tcd.init_encode_tile(current_tile_number, p_manager) {
-                return false;
-            }
-
-            true
+            p_tcd.init_encode_tile(current_tile_number, p_manager)
         }
     }
 }

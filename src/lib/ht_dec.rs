@@ -467,7 +467,7 @@ impl<'a> rev_struct<'a> {
         self.pos -= 1;
         self.tmp = (d >> 4) as u64;
         self.bits = 4 - ((self.tmp & 7) == 7) as u32;
-        self.unstuff = ((d | 0xF) > 0x8F) as i32;
+        self.unstuff = (d > 0x8F) as i32;
 
         let num = 1 + ((self.data.as_ptr() as isize + self.pos) & 0x3) as i32;
         let tnum = if num < self.size { num } else { self.size };
