@@ -115,10 +115,15 @@ impl RoiShape {
     fn contains(&self, x: u64, y: u64) -> bool {
         let (xa, ya, xb, yb) = (u64::from(self.xa), u64::from(self.ya), u64::from(self.xb), u64::from(self.yb));
         if self.ellipse {
-            let dx = x as i128 - xa as i128;
-            let dy = y as i128 - ya as i128;
-            let (a, b) = (xb as i128, yb as i128);
-            b * b * dx * dx + a * a * dy * dy <= a * a * b * b
+            let (dx, dy) = (x.abs_diff(xa), y.abs_diff(ya));
+            if dx > xb || dy > yb {
+                return false;
+            }
+            // Rearrange L-10 to avoid summing two 128-bit products.
+            // After the bounds check every factor fits in 32 bits.
+            let (a, b) = (u128::from(xb), u128::from(yb));
+            let (dx, dy) = (u128::from(dx), u128::from(dy));
+            b * b * dx * dx <= a * a * (b * b - dy * dy)
         } else {
             x >= xa && x < xa + xb && y >= ya && y < ya + yb
         }
@@ -1867,6 +1872,30 @@ mod tests {
         assert_eq!(k.steps[1].parity, 1);
         assert_eq!(k.steps[1].off, 0);
         assert_eq!(k.steps[1].coef_f, vec![-0.5, -0.5]);
+    }
+
+    #[test]
+    fn ellipse_handles_full_reference_grid_exactly() {
+        let max = u32::MAX;
+        let r = u64::from(max);
+        let circle = RoiShape {
+            shift: 2,
+            ellipse: true,
+            xa: max,
+            ya: max,
+            xb: max,
+            yb: max,
+        };
+        assert!(circle.contains(r, r));
+        assert!(circle.contains(0, r));
+        assert!(!circle.contains(0, r - 1));
+        assert!(!circle.contains(0, 0));
+        // A 3-4-5 triangle lies exactly on this circle.
+        assert!(circle.contains(r - 3 * (r / 5), r - 4 * (r / 5)));
+        assert!(!circle.contains(r - 3 * (r / 5), r - 4 * (r / 5) - 1));
+        let segment = RoiShape { xb: 0, yb: 3, ..circle };
+        assert!(segment.contains(r, r - 3));
+        assert!(!segment.contains(r, r - 4));
     }
 
     #[test]

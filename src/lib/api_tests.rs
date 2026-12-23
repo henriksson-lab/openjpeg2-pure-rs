@@ -855,3 +855,28 @@ fn end_to_end_gray8_matches_raw_decode() {
         })
     );
 }
+
+#[test]
+fn mixed_plane_memory_counts_storage_width_and_saturates() {
+    let mut img = mk_image(4, 2, vec![(4, 2, vec![]), (2, 2, vec![])]);
+    img.comps_storage[1].prec = 32;
+    assert_eq!(crate::j2k::opj_image_sample_bytes(&img), 8 * 4 + 4 * 8);
+    img.comps_storage[1].w = u32::MAX;
+    img.comps_storage[1].h = u32::MAX;
+    assert_eq!(crate::j2k::opj_image_sample_bytes(&img), u64::MAX);
+}
+
+#[test]
+fn pack_wide_samples_clamps_before_narrowing() {
+    for dx in [1, 2] {
+        let mut img = mk_image(3 * dx, 1, vec![(3, 1, vec![])]);
+        img.comps_storage[0].prec = 38;
+        img.comps_storage[0].sgnd = 1;
+        img.comps_storage[0].data64_storage = vec![-(1 << 35), 42, 1 << 35];
+        let mut out = vec![0; (3 * dx) as usize];
+        pack(&img, &OutputFormat::Gray8 { channel: 0 }, &mut out).unwrap();
+        for (row, value) in out.chunks_exact(dx as usize).zip([0, 42, 255]) {
+            assert!(row.iter().all(|&v| v == value));
+        }
+    }
+}

@@ -759,9 +759,8 @@ mod conformance_tests {
     }
 }
 
-/// Whether the 32-bit encoder pipeline codes a `prec`-bit component with
-/// `numresolutions` resolutions exactly: its tier-1 input (coefficients
-/// with 6 fraction bits) must fit an `i32`.
+/// Nominal precision limit for the narrow encoder. Reversible coefficients
+/// near this limit also need a range check after the DWT (see `dwt_encode`).
 ///
 /// Reversible: up to 24 bits (25 without a wavelet transform). Irreversible:
 /// a quantized coefficient reaches `2^(prec - 1) * N_LL * 2^6` (the 9-7
@@ -795,16 +794,26 @@ impl opj_tcd {
             return false;
         };
         // SAFETY: `cp` is the codec's coding parameters (see `init`).
-        let reversible = unsafe { self.cp.as_ref() }
-            .and_then(|cp| cp.tcps_storage.first())
-            .and_then(|tcp| tcp.tccps_storage.first())
-            .is_none_or(|tccp| tccp.qmfbid == 1);
-        image
-            .comps_storage
-            .iter()
-            .zip(&tile.comps)
-            .take(image.numcomps as usize)
-            .any(|(c, tc)| !narrow_encode_ok(c.prec, tc.numresolutions, reversible))
+        let Some(cp) = (unsafe { self.cp.as_ref() }) else {
+            return false;
+        };
+        let Some(tcp) = cp.tcps_storage.first() else {
+            return false;
+        };
+        let reversible = tcp.tccps_storage.first().is_none_or(|c| c.qmfbid == 1);
+        // An odd singleton doubles in each direction, and RCT differences
+        // can require one extra bit before the wavelet transform. Prefer
+        // wide coding near the limit. HT and Part 2 have only the narrow
+        // path, where we check the actual coefficients before tier-1.
+        let can_widen = cp.p2enc.is_none() && tcp.mct != 2
+            && tcp.tccps_storage.iter().all(|c| c.cblksty & J2K_CCP_CBLKSTY_HT == 0);
+        image.comps_storage.iter().zip(&tile.comps).take(image.numcomps as usize)
+            .enumerate().any(|(i, (c, tc))| {
+                let rct_chroma = tcp.mct == 1 && matches!(i, 1 | 2);
+                !narrow_encode_ok(c.prec, tc.numresolutions, reversible)
+                    || (can_widen && reversible && tc.numresolutions > 1
+                        && c.prec + u32::from(rct_chroma) >= 24)
+            })
     }
 
     /// Copy the current tile's samples from the encoder image into

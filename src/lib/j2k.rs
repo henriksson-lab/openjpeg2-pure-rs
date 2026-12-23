@@ -643,9 +643,7 @@ pub fn opj_image_sample_bytes(image: &openjpeg::opj_image) -> u64 {
         .comps_storage
         .iter()
         .take(image.numcomps as usize)
-        .fold(0u64, |acc, c| {
-            acc.saturating_add((c.w as u64).saturating_mul(c.h as u64).saturating_mul(4))
-        })
+        .fold(0u64, |acc, c| acc.saturating_add(c.sample_bytes()))
 }
 
 /// Upper-bound estimate, in bytes, of what decoding tile `tileno` allocates
@@ -938,6 +936,15 @@ const COMP_MARKER_QCC: u8 = 2;
 const COMP_MARKER_QCD: u8 = 4;
 
 impl opj_j2k {
+    /// A directional decomposition changes the reference grid when the
+    /// components share the same horizontal and vertical reduction depths.
+    pub(crate) fn common_depths(&self, reduce: u32) -> Option<(u32, u32)> {
+        let tcp = self.m_specific_param.m_decoder.m_default_tcp_storage.as_deref()?;
+        let mut depths = tcp.tccps_storage.iter().map(|c| c.p2.depths(reduce));
+        let first = depths.next()?;
+        depths.all(|d| d == first).then_some(first)
+    }
+
     /// Key of the header (main or current tile) a marker read now belongs to.
     fn comp_marker_scope(&self) -> u32 {
         if self.m_specific_param.m_decoder.m_state == J2K_STATE_TPH {
@@ -4413,19 +4420,14 @@ impl opj_j2k {
                 cp.m_specific_param.m_enc.m_tp_on,
             )
         };
-        let (img_x0, img_y0, img_x1, img_y1, numcomps, l_bits_empty, l_size_pixel) = {
-            let image = p_j2k.m_private_image_storage.as_deref().unwrap();
-            let first_comp = &image.comps_storage[0];
-            (
-                image.x0,
-                image.y0,
-                image.x1,
-                image.y1,
-                image.numcomps,
-                8u32.wrapping_mul(first_comp.dx).wrapping_mul(first_comp.dy),
-                image.numcomps.wrapping_mul(first_comp.prec),
-            )
+        let image = p_j2k.m_private_image_storage.as_deref().unwrap();
+        let (img_x0, img_y0, img_x1, img_y1) = (image.x0, image.y0, image.x1, image.y1);
+        let Some(comps) = image.comps_storage.get(..image.numcomps as usize) else {
+            return false;
         };
+        if comps.iter().any(|c| c.dx == 0 || c.dy == 0) {
+            return false;
+        }
 
         let l_sot_remove =
             p_stream.stream_position().unwrap_or(0) as i64 as f32 / (th.wrapping_mul(tw)) as f32;
@@ -4447,17 +4449,23 @@ impl opj_j2k {
                 let l_x1 = (u64::from(tx0) + u64::from(j + 1) * u64::from(tdx)).min(u64::from(img_x1));
                 let l_y1 = (u64::from(ty0) + u64::from(i + 1) * u64::from(tdy)).min(u64::from(img_y1));
 
-                for k in 0..l_tcp.numlayers as usize {
-                    let l_rate = l_tcp.rates[k];
-                    if l_rate > 0.0 {
-                        l_tcp.rates[k] = ((l_size_pixel as f64
-                            * l_x1.saturating_sub(l_x0) as u32 as f64
-                            * l_y1.saturating_sub(l_y0) as u32 as f64)
-                            // C: `(*l_rates) * (OPJ_FLOAT32)l_bits_empty` is a
-                            // float product, widened only for the division.
-                            / f64::from(l_rate * l_bits_empty as f32))
-                            as f32
-                            - l_offset;
+                let rates = &mut l_tcp.rates[..l_tcp.numlayers as usize];
+                if rates.iter().all(|&r| r == 0.0) {
+                    continue;
+                }
+                // Count samples on each component grid, including clipped edge tiles.
+                let bits: f64 = comps.iter().map(|c| {
+                    let (dx, dy) = (u64::from(c.dx), u64::from(c.dy));
+                    let w = l_x1.div_ceil(dx).saturating_sub(l_x0.div_ceil(dx));
+                    let h = l_y1.div_ceil(dy).saturating_sub(l_y0.div_ceil(dy));
+                    w as f64 * h as f64 * f64::from(c.prec)
+                }).sum();
+                for rate in rates {
+                    if *rate > 0.0 {
+                        // Widen before scaling: an infinite denominator would turn
+                        // a high compression ratio into the lossless sentinel (0).
+                        let bytes = (bits / (8.0 * f64::from(*rate))) as f32;
+                        *rate = (bytes - l_offset).max(f32::MIN_POSITIVE);
                     }
                 }
             }
@@ -4495,10 +4503,6 @@ impl opj_j2k {
         }
 
         let mut l_tile_size = {
-            let image = p_j2k.m_private_image_storage.as_deref().unwrap();
-            let Some(comps) = image.comps_storage.get(..numcomps as usize) else {
-                return false;
-            };
             // C sizes this from the nominal tdx x tdy tile (`nominal`). The
             // size is also the byte budget of the tile (t2 fails beyond it,
             // and rate allocation caps a layer at it), so keep C's value
@@ -4512,9 +4516,6 @@ impl opj_j2k {
             let mut nominal = 0u64;
             let mut clamped = 0u64;
             for l_img_comp in comps {
-                if l_img_comp.dx == 0 || l_img_comp.dy == 0 {
-                    return false;
-                }
                 let comp_w = u64::from(img_x1.div_ceil(l_img_comp.dx))
                     - u64::from(img_x0.div_ceil(l_img_comp.dx));
                 let comp_h = u64::from(img_y1.div_ceil(l_img_comp.dy))
@@ -7243,6 +7244,20 @@ impl opj_j2k {
         part2::output_numcomps(self.m_cp.rsiz, p2).map(|n| n as u32)
     }
 
+    /// Only selected planes receive samples, except when Part 2 reconstructs
+    /// the complete output before applying the selection.
+    pub(crate) fn output_sample_bytes(&self, image: &openjpeg::opj_image) -> u64 {
+        let dec = &self.m_specific_param.m_decoder;
+        if dec.m_numcomps_to_decode == 0 || self.part2_output_numcomps().is_some() {
+            return opj_image_sample_bytes(image);
+        }
+        dec.m_comps_indices_to_decode_storage
+            .iter()
+            .take(dec.m_numcomps_to_decode as usize)
+            .filter_map(|&i| image.comps_storage.get(i as usize))
+            .fold(0u64, |sum, c| sum.saturating_add(c.sample_bytes()))
+    }
+
     /// Turn the image header returned by `read_header` into the header of
     /// the decoded image: with a CBD (T.801 A.3.6) the reconstructed image
     /// components (count and depths from the CBD, sample grid of the
@@ -8729,7 +8744,7 @@ impl opj_j2k {
                 let output = p_j2k
                     .m_output_image_storage
                     .as_deref()
-                    .map_or(0, opj_image_sample_bytes);
+                    .map_or(0, |output| p_j2k.output_sample_bytes(output));
                 // With a single tile, the decoded tile buffer becomes the
                 // output plane (moved, or the output is the tile window), so
                 // the two are not both live.
@@ -11861,12 +11876,9 @@ impl opj_j2k {
                 let Some(src_comp) = output.comps_storage.get_mut(src_compno as usize) else {
                     return false;
                 };
-                let mut dst_comp = src_comp.clone();
-                dst_comp.resno_decoded = src_comp.resno_decoded;
-                // Move the decoded sample buffer out of the codec's output image
-                // into the caller's component (was: transfer of the raw `data` ptr).
-                dst_comp.take_data_from(src_comp);
-                new_components.push(dst_comp);
+                // Selection indices are distinct. Move metadata and samples
+                // together so reordering never copies an entire plane.
+                new_components.push(core::mem::take(src_comp));
             }
 
             for comp in output.comps_storage[..orig_numcomps].iter_mut() {
@@ -12254,7 +12266,7 @@ impl opj_j2k {
                         &mut p_j2k.m_tp,
                     );
                     if p_tcd.wide_encode_needed() {
-                        // Samples beyond 24 bits: read straight from the
+                        // Read high-precision samples straight from the
                         // image into the wide pipeline's buffers.
                         if p_tcd.load_wide_input().is_err() {
                             p_manager.emit(

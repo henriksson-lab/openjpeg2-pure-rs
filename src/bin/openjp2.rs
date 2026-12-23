@@ -44,94 +44,68 @@ fn write_pnm(image: &openjp2::Image, output: &Path) -> Result<(), String> {
         return Err("decoded image has empty dimensions".to_string());
     }
 
-    // Decoded precision comes from the file (up to 38 from SIZ, up to 128
-    // after palette expansion); PNM samples are at most 16 bits (maxval
-    // 65535), so refuse anything wider, as the reference `imagetopnm` does.
-    if let Some(c) = comps
-        .iter()
-        .take(3)
-        .find(|c| c.precision == 0 || c.precision > 16)
-    {
+    // Only .ppm with at least three components writes RGB. Otherwise
+    // write the first plane as grayscale, ignoring unused components.
+    let rgb = comps.len() >= 3
+        && output
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("ppm"));
+    let planes = &comps[..if rgb { 3 } else { 1 }];
+    let first = &planes[0];
+    let prec = first.precision;
+    if !(1..=16).contains(&prec) {
         return Err(format!(
-            "component precision {} is not supported for PNM output (1..=16)",
-            c.precision
+            "component precision {prec} is not supported for PNM output (1..=16)"
         ));
     }
-
-    let mut file = fs::File::create(output)
-        .map_err(|err| format!("failed to create {}: {err}", output.display()))?;
-
-    // Mirror the reference `opj_decompress`: `.ppm` writes an interleaved RGB
-    // triple, any other extension (`.pgm`) writes the first component only.
-    let want_ppm = output
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("ppm"));
-
-    if image.components.len() >= 3 && want_ppm {
-        // C `imagetopnm` PPM path: full precision, 16-bit big-endian when prec > 8.
-        let prec = u32::from(comps[0].precision);
-        let max = ((1u32 << prec) - 1) as i32;
-        let two_bytes = prec > 8;
-        let chans = [&comps[0], &comps[1], &comps[2]];
-        // Components of at most 16 bits (checked above) hold `i32` samples.
-        let data: Vec<&[i32]> = chans
-            .iter()
-            .map(|c| c.data.as_i32().unwrap_or(&[]))
-            .collect();
-        let pixels = width * height;
-        if data.iter().any(|d| d.len() < pixels) {
-            return Err("decoded RGB component data is shorter than image dimensions".to_string());
-        }
-        writeln!(file, "P6\n{width} {height}\n{max}")
-            .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
-        let mut row = Vec::with_capacity(width * 3 * if two_bytes { 2 } else { 1 });
-        for y in 0..height {
-            row.clear();
-            for x in 0..width {
-                let idx = y * width + x;
-                for (c, comp) in chans.iter().enumerate() {
-                    let adjust = if comp.signed { 1i32 << (prec - 1) } else { 0 };
-                    let v = data[c][idx].saturating_add(adjust).clamp(0, max);
-                    if two_bytes {
-                        row.push((v >> 8) as u8);
-                    }
-                    row.push(v as u8);
-                }
-            }
-            file.write_all(&row)
-                .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
-        }
-    } else {
-        // Mirror the reference `imagetopnm`: full-precision samples, 16-bit
-        // big-endian when prec > 8, with the true maxval in the header.
-        let comp = &comps[0];
-        let prec = comp.precision as u32;
-        let max = ((1u32 << prec) - 1) as i32;
-        let adjust = if comp.signed { 1i32 << (prec - 1) } else { 0 };
-        let gray = comp.data.as_i32().unwrap_or(&[]);
-        let pixels = width * height;
-        if gray.len() < pixels {
+    let pixels = width.checked_mul(height).ok_or("PNM image is too large")?;
+    let mut channels = Vec::with_capacity(planes.len());
+    for c in planes {
+        if (c.width, c.height, c.dx, c.dy, c.precision)
+            != (first.width, first.height, first.dx, first.dy, prec)
+        {
             return Err(
-                "decoded grayscale component data is shorter than image dimensions".to_string(),
+                "PPM requires matching component dimensions, sampling and precision".into(),
             );
         }
-        writeln!(file, "P5\n{width} {height}\n{max}")
-            .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
-        let two_bytes = prec > 8;
-        let mut row = Vec::with_capacity(width * if two_bytes { 2 } else { 1 });
-        for y in 0..height {
-            row.clear();
-            for x in 0..width {
-                let v = gray[y * width + x].saturating_add(adjust).clamp(0, max);
-                if two_bytes {
+        let samples = c
+            .data
+            .as_i32()
+            .filter(|data| data.len() >= pixels)
+            .ok_or("invalid PNM component data for image dimensions")?;
+        let adjust = if c.signed { 1i32 << (prec - 1) } else { 0 };
+        channels.push((samples, adjust));
+    }
+
+    let max = (1i32 << prec) - 1;
+    let bytes_per_sample = if prec > 8 { 2 } else { 1 };
+    let row_bytes = width
+        .checked_mul(channels.len() * bytes_per_sample)
+        .ok_or("PNM row is too large")?;
+    let mut row = Vec::new();
+    row.try_reserve_exact(row_bytes)
+        .map_err(|_| "cannot allocate PNM row")?;
+
+    // Finish validation before opening and truncating an existing output.
+    let mut file = fs::File::create(output)
+        .map_err(|err| format!("failed to create {}: {err}", output.display()))?;
+    let magic = if rgb { "P6" } else { "P5" };
+    writeln!(file, "{magic}\n{width} {height}\n{max}")
+        .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
+    for start in (0..pixels).step_by(width) {
+        row.clear();
+        for idx in start..start + width {
+            for &(samples, adjust) in &channels {
+                let v = samples[idx].saturating_add(adjust).clamp(0, max);
+                if prec > 8 {
                     row.push((v >> 8) as u8);
                 }
                 row.push(v as u8);
             }
-            file.write_all(&row)
-                .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
         }
+        file.write_all(&row)
+            .map_err(|err| format!("failed to write {}: {err}", output.display()))?;
     }
 
     Ok(())
@@ -231,5 +205,78 @@ fn main() {
     if let Err(err) = result {
         eprintln!("error: {err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openjp2::{ColorSpace, Image, ImageComponent};
+
+    fn output_path(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("openjp2-{}-{name}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        dir.join(name)
+    }
+
+    #[test]
+    fn invalid_rgb_preserves_existing_output() {
+        let path = output_path("invalid.ppm");
+        fs::write(&path, b"existing").unwrap();
+        let plane = ImageComponent::new(2, 1, 8, false, vec![1, 2]).unwrap();
+        let mut image = Image::new(2, 1, ColorSpace::Srgb, vec![plane.clone(); 3]).unwrap();
+        let mut subsampled = plane.clone();
+        subsampled.dx = 2;
+        let mut short = plane;
+        short.data = vec![0i32].into();
+        for other in [
+            ImageComponent::new(1, 1, 8, false, vec![0]).unwrap(),
+            ImageComponent::new(1, 2, 8, false, vec![0; 2]).unwrap(),
+            ImageComponent::new(2, 1, 12, false, vec![0; 2]).unwrap(),
+            subsampled,
+            short,
+        ] {
+            image.components[1] = other;
+            assert!(write_pnm(&image, &path).is_err());
+            assert_eq!(fs::read(&path).unwrap(), b"existing");
+        }
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn grayscale_ignores_unused_wide_plane() {
+        let path = output_path("gray.pgm");
+        let gray = ImageComponent::new(2, 1, 8, false, vec![1, 255]).unwrap();
+        let wide = ImageComponent::new(2, 1, 20, false, vec![0; 2]).unwrap();
+        let image = Image::new(2, 1, ColorSpace::Unknown, vec![gray, wide]).unwrap();
+        write_pnm(&image, &path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"P5\n2 1\n255\n\x01\xff");
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn ppm_interleaves_signed_samples_in_big_endian_order() {
+        let path = output_path("rgb.PPM");
+        let plane = |values| ImageComponent::new(1, 2, 10, true, values).unwrap();
+        let image = Image::new(
+            1,
+            2,
+            ColorSpace::Srgb,
+            vec![
+                plane(vec![-512, 511]),
+                plane(vec![0, 1]),
+                plane(vec![511, -512]),
+            ],
+        )
+        .unwrap();
+        write_pnm(&image, &path).unwrap();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            b"P6\n1 2\n1023\n\x00\x00\x02\x00\x03\xff\x03\xff\x02\x01\x00\x00"
+        );
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(path.parent().unwrap()).unwrap();
     }
 }

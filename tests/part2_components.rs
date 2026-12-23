@@ -104,6 +104,13 @@ fn component_transforms_round_trip() {
         assert!(has_marker(&cs, m), "{m:x}");
     }
     assert_eq!(peak(&img, &out), 0);
+    // CBD defines the reconstructed components for inspection and selection.
+    let decoder = Decoder::new().components(&[3, 0]);
+    let header = decoder.inspect(&cs).unwrap();
+    assert_eq!(header.components.len(), 4);
+    assert!(header.components.iter().all(|c| c.precision == 8 && !c.signed));
+    let selected = decoder.decode(&cs).unwrap();
+    assert_eq!(selected.components, [img.components[3].clone(), img.components[0].clone()]);
     // Irreversible decorrelation (a Haar-like matrix) and dependency.
     let f = vec![
         0.5, 0.5, 0.0, 0.0, //
@@ -261,4 +268,77 @@ fn precinct_quantization_round_trip() {
     assert!(peak(&img, &out) <= 40);
     assert!(enc().part2(Some(Part2::new().precinct_quantization(1, 0, 2.0))).encode(&img).is_err());
     assert!(enc().irreversible(true).part2(Some(Part2::new().precinct_quantization(9, 0, 2.0))).encode(&img).is_err());
+}
+
+#[test]
+fn part2_component_transform_replaces_rgb_transform() {
+    let img = make_image(16, 16, 2);
+    let p2 = Part2::new().component_transform(Ct::ReversibleDependency(vec![1, 1]));
+    let encoder = enc().part2(Some(p2));
+    let plain = encoder.encode(&img).unwrap();
+    assert_eq!(encoder.mct(true).encode(&img).unwrap(), plain);
+}
+
+#[test]
+fn visual_masking_uses_signalled_exponents() {
+    let mut img = make_image(64, 48, 1);
+    for sample in img.components[0].data.as_i32_mut().unwrap() {
+        *sample = 120 + *sample % 16;
+    }
+    let encode = |a, b| {
+        let p2 = Part2::new().visual_masking(VisualMasking::new(a, b));
+        enc().irreversible(true).part2(Some(p2)).encode(&img).unwrap()
+    };
+    let max = 255.0 / 128.0;
+    assert!(encode(1.999, 1.999) == encode(max, max));
+}
+
+#[test]
+fn precinct_quantization_last_setting_wins_in_each_scope() {
+    let img = make_image(32, 32, 2);
+    let encode = |opts| enc().irreversible(true).part2(Some(opts)).encode(&img).unwrap();
+    let defaults = Part2::new().precinct_quantization(2, 0, 8.0);
+    let replaced = defaults.clone().precinct_quantization(2, 0, 2.0);
+    assert!(encode(replaced) == encode(Part2::new().precinct_quantization(2, 0, 2.0)));
+
+    let specific = defaults.clone().component_precinct_quantization(1, 2, 0, 4.0);
+    let replaced = specific.component_precinct_quantization(1, 2, 0, 2.0);
+    let expected = defaults.component_precinct_quantization(1, 2, 0, 2.0);
+    assert!(encode(replaced) == encode(expected));
+}
+
+#[test]
+fn precinct_quantization_rejects_missing_component() {
+    let img = make_image(32, 32, 2);
+    let opts = Part2::new().component_precinct_quantization(2, 2, 0, 2.0);
+    assert!(enc().irreversible(true).part2(Some(opts)).encode(&img).is_err());
+}
+
+#[test]
+fn signed_one_bit_identity_gamma_roundtrips() {
+    let c = ImageComponent::new(2, 1, 1, true, vec![-1, 0]).unwrap();
+    let img = Image::new(2, 1, ColorSpace::Greyscale, vec![c]).unwrap();
+    let gamma = Nonlinearity::Gamma { e: 1.0, s: 1.0, t: 1.0, a: 1.0, b: 0.0 };
+    let (_, out) = roundtrip(&img, Encoder::new().part2(Some(Part2::new().nonlinearity(gamma))));
+    assert_eq!(img.components, out.components);
+}
+
+#[test]
+fn nonlinearity_checks_table_and_coded_parameters() {
+    let c = ImageComponent::new(2, 1, 1, false, vec![0, 1]).unwrap();
+    let img = Image::new(2, 1, ColorSpace::Greyscale, vec![c]).unwrap();
+    let gamma = |e, s, a| Nonlinearity::Gamma { e, s, t: 0.5, a, b: 0.0 };
+    for nl in [
+        // Only the two endpoints are sampled at one bit.
+        Nonlinearity::Lookup { dmin: 0.0, dmax: 1.0, bits: 8, values: vec![0, 255, 0, 255] },
+        Nonlinearity::Lookup { dmin: 0.0, dmax: 1e-12, bits: 8, values: vec![0, 255] },
+        gamma(1e-10, 1.0, 1.0),
+        gamma(1.0, 1e-10, 1.0),
+        gamma(1.0, 1.0, 1e-10),
+    ] {
+        for p2 in [Part2::new().nonlinearity(nl.clone()), Part2::new().component_nonlinearity(0, nl.clone())] {
+            let result = Encoder::new().part2(Some(p2)).encode(&img);
+            assert!(matches!(result, Err(openjp2::Error::InvalidParameter(_))), "{nl:?}");
+        }
+    }
 }

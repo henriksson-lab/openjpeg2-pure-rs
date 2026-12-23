@@ -251,6 +251,7 @@ fn atk_dfs_fixtures_reduce_geometry() {
     ];
     for (reduce, dims) in want {
         let img = Decoder::new().reduce(reduce).decode(&data).unwrap();
+        assert_eq!((img.width, img.height), dims[0]);
         assert_eq!((img.components[0].width, img.components[0].height), dims[0]);
         assert_eq!((img.components[1].width, img.components[1].height), dims[1]);
     }

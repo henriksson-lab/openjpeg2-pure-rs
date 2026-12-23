@@ -282,3 +282,31 @@ fn corrupted_wide_streams_do_not_panic() {
         let _ = Decoder::new().region(5, 5, 20, 10).reduce(1).decode(&b);
     }
 }
+
+#[test]
+fn reversible_coefficients_near_tier1_limit() {
+    for prec in [23, 24, 25] {
+        let max = (1i64 << prec) - 1;
+        let planes = (0..3).map(|c| {
+            let samples = (0..256).map(|i| if (i % 16 + i / 16 + c) % 2 == 0 { 0 } else { max }).collect();
+            comp(16, 16, prec, false, samples)
+        }).collect();
+        let rgb = Image::new(16, 16, ColorSpace::Srgb, planes).unwrap();
+        let single = Image::new(1, 1, ColorSpace::Greyscale, vec![comp(1, 1, prec, false, vec![0])])
+            .unwrap().with_origin(1, 1);
+        for (img, encoder) in [
+            (&rgb, Encoder::new().mct(true)),
+            (&single, Encoder::new().tile_size(8, 8)),
+        ] {
+            let encoder = encoder.resolutions(2);
+            let cs = encoder.encode(img).unwrap();
+            assert_same(img, &Decoder::new().decode(&cs).unwrap(), "high-pass extremes");
+            let ht = encoder.high_throughput(true).encode(img);
+            if prec == 23 {
+                assert_same(img, &Decoder::new().decode(&ht.unwrap()).unwrap(), "HT high-pass extremes");
+            } else {
+                assert!(ht.is_err());
+            }
+        }
+    }
+}

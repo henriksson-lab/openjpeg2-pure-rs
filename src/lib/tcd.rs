@@ -3338,13 +3338,11 @@ impl opj_tcd {
 
         for compno in 0..numcomps {
             // Safety: self.tcp is a borrowed view into the live cp's tcps.
-            let Some((qmfbid, p2)) = (unsafe { &*tcp_ptr })
-                .tccps_storage
-                .get(compno)
-                .map(|c| (c.qmfbid, c.p2.is_active().then_some(&c.p2)))
-            else {
+            let Some(tccp) = (unsafe { &*tcp_ptr }).tccps_storage.get(compno) else {
                 return Err(TcdError::DwtEncodeFailed);
             };
+            let qmfbid = tccp.qmfbid;
+            let p2 = tccp.p2.is_active().then_some(&tccp.p2);
             let tilec = &mut tile.comps[compno];
             let res = if let Some(p2) = p2 {
                 // T.801 kernels / decompositions (p2wave).
@@ -3359,6 +3357,19 @@ impl opj_tcd {
             };
             if res.is_err() {
                 return Err(TcdError::DwtEncodeFailed);
+            }
+            // Tier-1 shifts reversible coefficients left by six and then
+            // takes their magnitude. Neither wraparound nor i32::MIN is
+            // representable. Check high precisions and custom transforms.
+            if qmfbid == 1 {
+                // The reversible LL exponent equals the component precision.
+                let prec = tccp.stepsizes_storage.first().ok_or(TcdError::DwtEncodeFailed)?.expn;
+                const MAX: u32 = (i32::MAX >> t1::T1_NMSEDEC_FRACBITS) as u32;
+                if (prec >= 20 || p2.is_some())
+                    && tilecomp_encode_samples(tilec)?.iter().any(|v| v.unsigned_abs() > MAX)
+                {
+                    return Err(TcdError::T1EncodeFailed);
+                }
             }
         }
 

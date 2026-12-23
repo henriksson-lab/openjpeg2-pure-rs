@@ -49,7 +49,9 @@ pub struct CompositingLayer {
     pub codestreams: Vec<LayerCodestream>,
     /// Registration grid size (XS, YS); (1, 1) without a registration box.
     pub grid: (u16, u16),
-    /// Channel definitions (cn, typ, asoc), T.800 I.5.3.6.
+    /// Channel definitions (cn, typ, asoc), T.800 I.5.3.6. For the first
+    /// layer using codestream 0 alone, includes JP2 header defaults unless
+    /// overridden by a layer CDEF or OPCT. Other layers report explicit entries.
     pub channels: Vec<(u16, u16, u16)>,
     pub opacity: Option<LayerOpacity>,
     /// Label box text (M.11.13).
@@ -141,7 +143,7 @@ impl Composition {
                 }
             };
             if ins.next_use > 0 {
-                if let Some(slot) = assigned.get_mut(k + ins.next_use as usize) {
+                if let Some(slot) = k.checked_add(ins.next_use as usize).and_then(|i| assigned.get_mut(i)) {
                     *slot = Some(layer);
                 }
             }
@@ -238,9 +240,57 @@ fn parse_inst(b: &[u8]) -> Option<InstructionSet> {
     Some(InstructionSet { ityp, repeat, tick, instructions })
 }
 
-fn parse_layer(body: &[u8]) -> Option<CompositingLayer> {
+// The default JP2 header describes the first layer's channels. Each
+// chroma-key field occupies a whole number of bytes at its own depth.
+fn key_fields(header: &[u8], n: usize, mut data: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let children = boxes(header)?;
+    let get = |kind: &[u8; 4]| children.iter().find(|(t, _)| t == kind).map(|(_, b)| *b);
+    let bpc = *get(b"ihdr")?.get(10)?;
+    let bpcc = get(b"bpcc");
+    let palette = get(b"pclr");
+    let component = |i| if bpc == 255 { bpcc?.get(i).copied() } else { Some(bpc) };
+    let cmap = get(b"cmap");
+    let mut fields = Vec::with_capacity(n);
+    for i in 0..n {
+        let code = if let Some(map) = cmap {
+            let entry = map.get(i * 4..i * 4 + 4)?;
+            match entry[2] {
+                0 => component(be(entry, 0, 2)? as usize)?,
+                1 => *palette?.get(3 + usize::from(entry[3]))?,
+                _ => return None,
+            }
+        } else {
+            component(i)?
+        };
+        let (field, rest) = data.split_at_checked(usize::from(code & 127) / 8 + 1)?;
+        fields.push(field.to_vec());
+        data = rest;
+    }
+    data.is_empty().then_some(fields)
+}
+
+fn parse_cdef(d: &[u8]) -> Option<Vec<(u16, u16, u16)>> {
+    let n = be(d, 0, 2)? as usize;
+    if d.len() != 2 + 6 * n {
+        return None;
+    }
+    Some(d[2..]
+        .as_chunks::<6>()
+        .0
+        .iter()
+        .map(|e| (u16::from_be_bytes([e[0], e[1]]), u16::from_be_bytes([e[2], e[3]]), u16::from_be_bytes([e[4], e[5]])))
+        .collect())
+}
+
+fn parse_layer(body: &[u8], header: Option<&[u8]>) -> Option<CompositingLayer> {
     let mut layer = CompositingLayer { grid: (1, 1), ..Default::default() };
-    for (ty, d) in boxes(body)? {
+    let children = boxes(body)?;
+    // Registration may follow OPCT. Only stream 0 alone is described by
+    // the JP2 header depths we use to split the chroma key.
+    let header = header.filter(|_| children.iter().all(|(ty, d)| {
+        ty != b"creg" || (d.len() == 10 && d[4..6] == [0, 0])
+    }));
+    for (ty, d) in children {
         match &ty {
             b"creg" => {
                 layer.grid = (be(d, 0, 2)? as u16, be(d, 2, 2)? as u16);
@@ -255,32 +305,20 @@ fn parse_layer(body: &[u8]) -> Option<CompositingLayer> {
                     });
                 }
             }
-            b"cdef" => {
-                let n = be(d, 0, 2)? as usize;
-                if d.len() != 2 + 6 * n {
-                    return None;
-                }
-                layer.channels = d[2..]
-                    .as_chunks::<6>()
-                    .0
-                    .iter()
-                    .map(|e| (u16::from_be_bytes([e[0], e[1]]), u16::from_be_bytes([e[2], e[3]]), u16::from_be_bytes([e[4], e[5]])))
-                    .collect();
-            }
+            b"cdef" => layer.channels = parse_cdef(d)?,
             b"opct" => {
                 layer.opacity = Some(match *d.first()? {
                     0 => LayerOpacity::LastChannel,
                     1 => LayerOpacity::LastChannelPremultiplied,
                     2 => {
-                        // CV sizes depend on the channel depths, which this
-                        // parse does not know: kept as one raw field when
-                        // they cannot be split evenly.
                         let n = usize::from(*d.get(1)?);
                         let rest = &d[2..];
-                        if n == 0 {
+                        if n == 0 || rest.len() < n {
                             return None;
                         }
-                        if rest.len() % n == 0 {
+                        if let Some(fields) = header.and_then(|h| key_fields(h, n, rest)) {
+                            LayerOpacity::ChromaKey(fields)
+                        } else if rest.len() % n == 0 {
                             LayerOpacity::ChromaKey(rest.chunks(rest.len() / n).map(<[u8]>::to_vec).collect())
                         } else {
                             LayerOpacity::ChromaKey(vec![rest.to_vec()])
@@ -307,11 +345,16 @@ impl JpxInfo {
         }
         let mut info = JpxInfo::default();
         let mut layers = Vec::new();
+        let mut header = None;
         for (ty, d) in &top {
             match ty {
                 b"jp2c" | b"ftbl" => info.codestreams += 1,
                 b"rreq" => info.reader_requirements = parse_rreq(d),
-                b"jplh" => layers.push(parse_layer(d).ok_or_else(|| bad("malformed Compositing Layer Header box"))?),
+                b"jp2h" => header = Some(*d),
+                b"jplh" => {
+                    let defaults = if layers.is_empty() { header } else { None };
+                    layers.push(parse_layer(d, defaults).ok_or_else(|| bad("malformed Compositing Layer Header box"))?);
+                }
                 b"comp" => {
                     let sub = boxes(d).ok_or_else(|| bad("malformed Composition box"))?;
                     let Some((b"copt", o)) = sub.first().map(|(t, b)| (t, *b)) else {
@@ -339,6 +382,16 @@ impl JpxInfo {
         for (i, l) in layers.iter_mut().enumerate() {
             if l.codestreams.is_empty() {
                 l.codestreams.push(LayerCodestream { codestream: i.min(65535) as u16, resolution: (1, 1), offset: (0, 0) });
+            }
+        }
+        if let (Some(first), Some(header)) = (layers.first_mut(), header) {
+            if first.channels.is_empty() && first.opacity.is_none()
+                && matches!(first.codestreams.as_slice(), [LayerCodestream { codestream: 0, .. }])
+            {
+                let children = boxes(header).ok_or_else(|| bad("malformed JP2 Header box"))?;
+                if let Some((_, d)) = children.iter().find(|(t, _)| t == b"cdef") {
+                    first.channels = parse_cdef(d).ok_or_else(|| bad("malformed Channel Definition box"))?;
+                }
             }
         }
         info.layers = layers;

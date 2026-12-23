@@ -72,6 +72,7 @@ pub enum ThreadError {
     NullThreadPool,
     ThreadSpawnFailed,
     WorkerStartupFailed,
+    JobPanicked,
 }
 
 /// Queued worker job with its payload.
@@ -207,10 +208,23 @@ pub fn opj_thread_pool_create(num_threads: usize) -> Result<Box<RustThreadPool>,
         return Ok(tp);
     }
 
-    // `tp` is boxed and will not move while workers are spawned; the worker
-    // records keep raw back-pointers to this allocation.
     opj_thread_pool_setup(&mut tp, num_threads)?;
     Ok(tp)
+}
+
+/// Execute a submitted job with the same unwind handling on the calling
+/// thread and pool workers. Never reuse workspace left by a failed job.
+fn run_job(job: WorkerThreadJob, tls: &mut Box<RustTls>) -> Result<(), ThreadError> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: the submitter provides the matching callback and payload,
+        // keeping all referenced buffers alive until completion.
+        unsafe { (job.job_fn)(job.payload, tls) }
+    }));
+    if result.is_err() {
+        *tls = opj_tls_new(());
+        return Err(ThreadError::JobPanicked);
+    }
+    Ok(())
 }
 
 /// Original C function: `opj_worker_thread_function` (openjpeg/src/lib/openjp2/thread.c:656).
@@ -219,25 +233,14 @@ fn opj_worker_thread_function(shared: Arc<PoolShared>, worker_threads_count: usi
     let mut job_finished = false;
     let mut marked_as_waiting = false;
 
-    while let Some(WorkerThreadJob { job_fn, payload }) = opj_thread_pool_get_next_job(
+    while let Some(job) = opj_thread_pool_get_next_job(
         &shared,
         worker_threads_count,
         &mut marked_as_waiting,
         job_finished,
     ) {
-        // Catch panics so a single faulty job cannot kill the worker and leave
-        // `pending_jobs_count` permanently non-zero (deadlocking the producer).
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            // SAFETY: the submitter built `payload` for `job_fn` and keeps the
-            // memory it references alive until pool completion (see the Send
-            // impl on `WorkerThreadJob`).
-            unsafe { job_fn(payload, &mut tls) }
-        }));
-        if result.is_err() {
+        if run_job(job, &mut tls).is_err() {
             lock_ignore_poison(&shared.mutex).job_panicked = true;
-            // The panicking job may have left the thread-local workspace in an
-            // inconsistent state; start over with a fresh one.
-            tls = opj_tls_new(());
         }
         job_finished = true;
     }
@@ -356,13 +359,9 @@ pub fn opj_thread_pool_submit_job(
 ) -> Result<(), ThreadError> {
     let tp = tp.ok_or(ThreadError::NullThreadPool)?;
 
+    let job = WorkerThreadJob { job_fn, payload };
     let Some(shared) = tp.shared.as_ref() else {
-        unsafe {
-            // Safety: direct execution preserves the submitted job callback contract;
-            // callers construct typed payloads for the matching translated T1/DWT job.
-            job_fn(payload, &mut tp.tls);
-        }
-        return Ok(());
+        return run_job(job, &mut tp.tls);
     };
     let mut state = lock_ignore_poison(&shared.mutex);
 
@@ -374,9 +373,7 @@ pub fn opj_thread_pool_submit_job(
         state = wait_ignore_poison(&shared.job_progress, state);
     }
 
-    state
-        .job_queue
-        .push_back(WorkerThreadJob { job_fn, payload });
+    state.job_queue.push_back(job);
     state.pending_jobs_count += 1;
     shared.job_available.notify_one();
     Ok(())
@@ -447,6 +444,22 @@ mod tests {
             assert_eq!(counter.load(Ordering::SeqCst), 16);
             assert!(!opj_thread_pool_take_job_panicked(Some(&tp)));
         }
+    }
+
+    #[test]
+    fn inline_job_panic_returns_error_and_pool_recovers() {
+        let mut tp = opj_thread_pool_create(0).unwrap();
+        let counter = Arc::new(AtomicUsize::new(0));
+        let mut submit = |panic| {
+            opj_thread_pool_submit_job(
+                Some(&mut tp),
+                test_job,
+                ThreadJobPayload::Test(Arc::clone(&counter), panic),
+            )
+        };
+        assert_eq!(submit(true), Err(ThreadError::JobPanicked));
+        assert_eq!(submit(false), Ok(()));
+        assert_eq!(counter.load(Ordering::SeqCst), 1);
     }
 
     #[test]

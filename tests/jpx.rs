@@ -198,6 +198,41 @@ fn chroma_key_becomes_opacity() {
 }
 
 #[test]
+fn chroma_key_preserves_wide_samples_and_opacity_precision() {
+    let key = 0x8000_0012u32;
+    let mut samples = vec![i64::from(key); 64];
+    samples[2] += 1;
+    let wide = ImageComponent::new_i64(8, 8, 32, false, samples).unwrap();
+    let mut gray = vec![7; 64];
+    gray[1] = 8;
+    let narrow = ImageComponent::new(8, 8, 8, false, gray).unwrap();
+    for wide_first in [true, false] {
+        let mut components = vec![wide.clone(), narrow.clone()];
+        let mut values = [key.to_be_bytes().to_vec(), vec![7]];
+        if !wide_first {
+            components.reverse();
+            values.reverse();
+        }
+        let a = Image::new(8, 8, ColorSpace::Greyscale, components).unwrap();
+        let fa = jp2(&a);
+        let body = [vec![2, 2], values.concat()].concat();
+        let jplh = bx(b"jplh", &bx(b"opct", &body));
+        let f = jpx(&fa, &[], &[jplh, bx(b"jp2c", &codestream(&fa))]);
+        let layers = Decoder::new().inspect(&f).unwrap().jpx.unwrap().layers;
+        assert_eq!(layers[0].opacity, Some(LayerOpacity::ChromaKey(values.to_vec())));
+        let out = Decoder::new().decode(&f).unwrap();
+        assert_eq!(out.components.len(), 3);
+        let alpha = &out.components[2];
+        assert_eq!(alpha.channel_type, ChannelType::Opacity);
+        assert_eq!(alpha.precision, a.components[0].precision);
+        assert_eq!(alpha.data.get(0), Some(0));
+        assert_eq!(alpha.data.get(1), Some((1i64 << alpha.precision) - 1));
+        let packed = Decoder::new().decode_to_u8(&f, OutputFormat::Gray8 { channel: 2 }).unwrap();
+        assert_eq!(packed.pixels[..3], [0, 255, 255]);
+    }
+}
+
+#[test]
 fn compositing_layers_and_instructions() {
     let (a, b) = (image(24, 16, 1, 1), image(24, 16, 1, 2));
     let (fa, fb) = (jp2(&a), jp2(&b));
@@ -243,4 +278,108 @@ fn compositing_layers_and_instructions() {
         let f = jpx(&fa, &[], &[comp, bx(b"jp2c", &codestream(&fa))]);
         assert!(openjp2::JpxInfo::parse(&f).is_err());
     }
+}
+
+#[test]
+fn chroma_key_uses_uniform_ihdr_precision_and_sign() {
+    for (prec, signed, value, cv) in [(16, false, 0x1234, vec![0x12, 0x34]), (8, true, -1, vec![255])] {
+        let plane = ImageComponent::new(8, 8, prec, signed, vec![value; 64]).unwrap();
+        let base = jp2(&Image::new(8, 8, ColorSpace::Greyscale, vec![plane]).unwrap());
+        let opct = [vec![2, 1], cv].concat();
+        let layer = bx(b"jplh", &bx(b"opct", &opct));
+        let f = jpx(&base, &[], &[layer, bx(b"jp2c", &codestream(&base))]);
+        assert_eq!(Decoder::new().inspect(&f).unwrap().chroma_key, Some(vec![i64::from(value)]));
+        assert_eq!(Decoder::new().decode(&f).unwrap().components[1].data, vec![0; 64]);
+    }
+}
+
+#[test]
+fn layer_channels_inherit_header_unless_overridden() {
+    let mut gray = image(16, 8, 2, 1);
+    gray.components[1].channel_type = ChannelType::Opacity;
+    let base = jp2(&gray);
+    let default = [(0, 0, 1), (1, 1, 0)];
+    let plain = openjp2::JpxInfo::parse(&base).unwrap();
+    assert_eq!(plain.layers[0].channels, default);
+    let stream = bx(b"jp2c", &codestream(&base));
+    let layer = bx(b"jplh", &bx(b"lbl ", b"gray"));
+    let file = jpx(&base, &[], &[layer, stream.clone()]);
+    assert_eq!(Decoder::new().inspect(&file).unwrap().jpx.unwrap().layers[0].channels, default);
+    let override_channels = bx(b"cdef", &[0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 2, 0, 0]);
+    let file = jpx(&base, &[], &[bx(b"jplh", &override_channels), stream.clone()]);
+    let info = openjp2::JpxInfo::parse(&file).unwrap();
+    assert_eq!(info.layers[0].channels, [(0, 0, 1), (1, 2, 0)]);
+    let other = bx(b"creg", &[0, 1, 0, 1, 0, 1, 1, 1, 0, 0]);
+    let file = jpx(&base, &[], &[bx(b"jplh", &other), stream.clone(), stream.clone()]);
+    assert!(openjp2::JpxInfo::parse(&file).unwrap().layers[0].channels.is_empty());
+    let file = jpx(&base, &[], &[bx(b"jplh", &bx(b"opct", &[0])), stream]);
+    let info = openjp2::JpxInfo::parse(&file).unwrap();
+    assert!(info.layers[0].channels.is_empty());
+}
+
+#[test]
+fn schedule_ignores_next_use_beyond_sequence() {
+    let mut composition = openjp2::Composition::default();
+    let mut set = openjp2::InstructionSet::default();
+    set.instructions.resize(3, Default::default());
+    set.instructions[1].next_use = u32::MAX;
+    composition.sets.push(set);
+    let layers: Vec<_> = composition.schedule(3).into_iter().map(|(_, i)| i).collect();
+    assert_eq!(layers, [0, 1, 2]);
+}
+
+#[test]
+fn memory_limit_includes_chroma_key_opacity_plane() {
+    let a = image(512, 512, 1, 0);
+    let fa = jp2(&a);
+    let layer = bx(b"jplh", &bx(b"opct", &[2, 1, 0]));
+    let data = jpx(&fa, &[], &[layer, bx(b"jp2c", &codestream(&fa))]);
+    // The source plane and the new opacity plane each use 1 MiB.
+    let dec = Decoder::new().max_memory(1800 * 1024);
+    assert!(matches!(dec.decode(&data), Err(openjp2::Error::ResourceExhausted(_))));
+    assert_eq!(dec.apply_chroma_key(false).decode(&data).unwrap().components, a.components);
+}
+
+#[test]
+fn fragment_lists_support_extended_lengths_and_report_memory_limits() {
+    let source = image(16, 8, 1, 3);
+    let base = jp2(&source);
+    let bytes = codestream(&base);
+    let mut prefix = jpx(&base, &[], &[]);
+    let offset = prefix.len() as u64 + 8;
+    prefix.extend(bx(b"free", &bytes));
+    let table = ftbl(&[(offset, bytes.len() as u32, 0)]);
+    let normal = [prefix.as_slice(), &table].concat();
+    for limit in [0, bytes.len() as u64 - 1] {
+        let dec = Decoder::new().max_memory(limit);
+        assert!(matches!(dec.inspect(&normal), Err(openjp2::Error::ResourceExhausted(_))));
+        assert!(matches!(dec.decode(&normal), Err(openjp2::Error::ResourceExhausted(_))));
+    }
+    assert!(Decoder::new().max_memory(bytes.len() as u64).inspect(&normal).is_ok());
+
+    // Find the contiguous decode budget without assuming platform-specific
+    // structure sizes. Fragment assembly needs the codestream in addition.
+    let (mut low, mut high) = (0, 1 << 20);
+    while low + 1 < high {
+        let mid = (low + high) / 2;
+        match Decoder::new().max_memory(mid).decode(&base) {
+            Ok(_) => high = mid,
+            Err(openjp2::Error::ResourceExhausted(_)) => low = mid,
+            Err(e) => panic!("unexpected contiguous decode failure: {e}"),
+        }
+    }
+    let required = high + bytes.len() as u64;
+    assert!(matches!(Decoder::new().max_memory(required - 1).decode(&normal), Err(openjp2::Error::ResourceExhausted(_))));
+    assert!(Decoder::new().max_memory(required).decode(&normal).is_ok());
+
+    // The extended FLST header adds eight bytes to the child box.
+    let mut extended = 1u32.to_be_bytes().to_vec();
+    extended.extend_from_slice(b"flst");
+    extended.extend_from_slice(&(table.len() as u64).to_be_bytes());
+    extended.extend_from_slice(&table[16..]);
+    let file = [prefix.as_slice(), &bx(b"ftbl", &extended)].concat();
+    assert_eq!(Decoder::new().decode(&file).unwrap().components, source.components);
+
+    let invalid = [prefix.as_slice(), &ftbl(&[(offset + 1, bytes.len() as u32 + 64, 0)])].concat();
+    assert!(matches!(Decoder::new().inspect(&invalid), Err(openjp2::Error::InvalidData(_))));
 }

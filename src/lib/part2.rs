@@ -1226,9 +1226,11 @@ pub fn run_mct(
 // ---------------------------------------------------------------------------
 
 /// Normalisation scale of a component of depth `prec` (Equation K-3).
-fn nlt_scale(prec: u32, signed: bool) -> f64 {
+pub(crate) fn nlt_scale(prec: u32, signed: bool) -> f64 {
     if signed {
-        (2f64).powi(prec as i32 - 1) - 1.0
+        // The signed one-bit range is [-1, 0]. Use a unit scale so
+        // both values survive normalization and the inverse mapping.
+        ((2f64).powi(prec as i32 - 1) - 1.0).max(1.0)
     } else {
         (2f64).powi(prec as i32) - 1.0
     }

@@ -183,6 +183,10 @@ fn custom_kernels_round_trip() {
     let p2 = Part2::new().kernel(WaveletKernel::Custom(k.clone()));
     let (_, out) = roundtrip(&img, Encoder::new().resolutions(3).part2(Some(p2)));
     assert_eq!(peak(&img, &out), 0);
+    let mut invalid = k.clone();
+    invalid.steps[0].beta = i64::MIN;
+    let p2 = Part2::new().kernel(WaveletKernel::Custom(invalid));
+    assert!(Encoder::new().part2(Some(p2)).encode(&img).is_err());
     // Parities must alternate.
     let mut bad = k;
     bad.steps[1].odd = false;
@@ -259,4 +263,83 @@ fn region_of_interest_is_coded_first() {
     let without = enc(None);
     assert!(err(&with, true) < err(&without, true) / 2.0, "{} {}", err(&with, true), err(&without, true));
     assert!(err(&with, true) < err(&with, false));
+}
+
+#[test]
+fn component_transform_validates_the_original_planes() {
+    use openjp2::{ComponentTransform, Error};
+    let p2 = Part2::new().component_transform(ComponentTransform::Dependency(vec![0.0]));
+    let enc = Encoder::new().part2(Some(p2));
+    let mut img = make_image(8, 8, 2);
+    img.components[1].data.as_i32_mut().unwrap().pop();
+    assert!(matches!(enc.encode(&img), Err(Error::InvalidImage(_))));
+    img.components.clear();
+    assert!(matches!(enc.encode(&img), Err(Error::InvalidImage(_))));
+
+    let mut img = make_image(8, 8, 2);
+    img.components[0].data.as_i32_mut().unwrap()[0] = 256;
+    assert!(matches!(enc.encode(&img), Err(Error::InvalidImage(_))));
+}
+
+#[test]
+fn component_transform_uses_declared_precision() {
+    use openjp2::{ComponentTransform, Error};
+    let p2 = Part2::new().component_transform(ComponentTransform::ReversibleDependency(vec![1, 1]));
+    let enc = Encoder::new().part2(Some(p2));
+    let mut img = make_image(8, 8, 2);
+    img.components[0].data = img.components[0].data.to_i64().into();
+    let (_, out) = roundtrip(&img, enc.clone());
+    assert_eq!(img.components, out.components);
+    img.components[1].precision = 38;
+    assert!(matches!(enc.encode(&img), Err(Error::InvalidParameter(_))));
+}
+
+#[test]
+fn component_transform_rejects_unrepresentable_samples() {
+    use openjp2::{ComponentTransform, Error};
+    let mut img = make_image(1, 1, 4);
+    for c in &mut img.components {
+        c.precision = 31;
+        c.data.as_i32_mut().unwrap()[0] = i32::MAX;
+    }
+    // The last predictor sums three products whose total exceeds i64.
+    let m = i32::MAX;
+    for transform in [
+        ComponentTransform::ReversibleDependency(vec![0, 1, 0, 0, 1, m, m, m, 1]),
+        ComponentTransform::Dependency(vec![0., 0., 0., 2., 0., 0.]),
+    ] {
+        let p2 = Part2::new().component_transform(transform);
+        let result = Encoder::new().part2(Some(p2)).encode(&img);
+        assert!(matches!(result, Err(Error::InvalidParameter(m)) if m.contains("exceed 31 bits")));
+    }
+}
+
+#[test]
+fn directional_reduction_preserves_the_unsplit_axis() {
+    use openjp2::{ExpectedImage, OutputFormat};
+    let img = make_image(41, 23, 1);
+    for (split, w, h) in [(S::Hor, 21, 23), (S::Ver, 41, 12)] {
+        let options = Part2::new().decomposition(&[split]);
+        let bytes = Encoder::new().resolutions(3).part2(Some(options)).encode(&img).unwrap();
+        let decoder = Decoder::new().reduce(1)
+            .expect_image(ExpectedImage::new().with_width(w).with_height(h));
+        let out = decoder.decode(&bytes).unwrap();
+        assert_eq!((out.width, out.height), (w, h));
+        let plane = &out.components[0];
+        assert_eq!((plane.width, plane.height), (w, h));
+        let fmt = OutputFormat::Gray8 { channel: 0 };
+        let packed = decoder.decode_to_u8(&bytes, fmt).unwrap();
+        assert_eq!((packed.width, packed.height), (w, h));
+        assert!(plane.data.iter().eq(packed.pixels.iter().copied().map(i64::from)));
+        let mut buf = vec![0; (w * h) as usize];
+        decoder.decode_into_u8(&bytes, fmt, &mut buf).unwrap();
+        assert_eq!(packed.pixels, buf);
+
+        let crop = Decoder::new().reduce(1).region(3, 5, 20, 12);
+        let region = crop.decode(&bytes).unwrap();
+        let bounds = if split == S::Hor { (2, 5, 10, 12) } else { (3, 3, 20, 6) };
+        assert_eq!((region.x0, region.y0, region.width, region.height), bounds);
+        let packed = crop.decode_to_u8(&bytes, fmt).unwrap();
+        assert_eq!((packed.width, packed.height), (bounds.2, bounds.3));
+    }
 }

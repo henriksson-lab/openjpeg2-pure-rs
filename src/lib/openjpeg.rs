@@ -439,6 +439,16 @@ impl opj_image_comp {
         self.prec > 31
     }
 
+    /// Storage required for this plane, even before samples are allocated.
+    pub fn sample_bytes(&self) -> u64 {
+        self.sample_bytes_at_precision(self.prec)
+    }
+
+    pub(crate) fn sample_bytes_at_precision(&self, precision: u32) -> u64 {
+        let bytes = if precision > 31 { 8 } else { 4 };
+        (u64::from(self.w) * u64::from(self.h)).saturating_mul(bytes)
+    }
+
     /// Whether the component holds samples (in either storage).
     pub fn has_data(&self) -> bool {
         !self.data_storage.is_empty() || !self.data64_storage.is_empty()
@@ -849,7 +859,11 @@ pub fn opj_read_header(
         CodecPayload::None => return Err(OpenJpegError::MissingCodec),
     };
 
-    image.map(Some).ok_or(OpenJpegError::HeaderReadFailed)
+    match image {
+        Some(image) => Ok(Some(image)),
+        None if decoder_memory_limit_hit(l_codec) => Err(OpenJpegError::MemoryLimitExceeded),
+        None => Err(OpenJpegError::HeaderReadFailed),
+    }
 }
 
 /// For a JP2 decoder whose header declared a palette (PCLR + CMAP) that the
@@ -960,7 +974,7 @@ pub fn opj_set_jpx_options(
     p_codec: &mut opj_codec_private,
     codestream: u32,
     data_refs: &[(u16, std::path::PathBuf)],
-    max_bytes: u64,
+    max_bytes: Option<u64>,
 ) -> Result<(), OpenJpegError> {
     if !p_codec.is_decompressor {
         return Err(OpenJpegError::NotADecompressor);
@@ -981,23 +995,40 @@ pub fn opj_jpx_state(p_codec: &opj_codec_private) -> Option<&crate::jp2::JpxStat
     }
 }
 
-/// Number of tiles declared by the main header (after `opj_read_header`).
-pub fn opj_tile_count(p_codec: &opj_codec_private) -> Option<u64> {
-    let j2k = match &p_codec.codec {
+/// Fragment assembly owns a second copy of the encoded bytes until the
+/// codec is dropped. A contiguous codestream borrows its input instead.
+pub(crate) fn fragment_bytes(codec: &opj_codec_private) -> u64 {
+    match &codec.codec {
+        CodecPayload::Jp2(jp2) => jp2.fragment_stream.as_ref().map_or(0, |s| s.get_ref().len() as u64),
+        _ => 0,
+    }
+}
+
+pub(crate) fn codestream(codec: &opj_codec_private) -> Option<&j2k::opj_j2k> {
+    match &codec.codec {
         CodecPayload::J2k(j2k) => Some(j2k.as_ref()),
         CodecPayload::Jp2(jp2) => jp2.j2k.as_deref(),
         CodecPayload::None => None,
-    }?;
+    }
+}
+
+pub(crate) fn reduction_depths(codec: &opj_codec_private, reduce: u32) -> (u32, u32) {
+    if reduce == 0 {
+        return (0, 0);
+    }
+    codestream(codec)
+        .and_then(|j| j.common_depths(reduce))
+        .unwrap_or((reduce, reduce))
+}
+
+/// Number of tiles declared by the main header (after `opj_read_header`).
+pub fn opj_tile_count(p_codec: &opj_codec_private) -> Option<u64> {
+    let j2k = codestream(p_codec)?;
     Some(u64::from(j2k.m_cp.tw) * u64::from(j2k.m_cp.th))
 }
 
 fn decoder_memory_limit_hit(p_codec: &opj_codec_private) -> bool {
-    let j2k = match &p_codec.codec {
-        CodecPayload::J2k(j2k) => Some(j2k.as_ref()),
-        CodecPayload::Jp2(jp2) => jp2.j2k.as_deref(),
-        CodecPayload::None => None,
-    };
-    j2k.is_some_and(|j| j.m_cp.m_specific_param.m_dec.m_memory_limit_hit)
+    codestream(p_codec).is_some_and(|j| j.m_cp.m_specific_param.m_dec.m_memory_limit_hit)
 }
 
 /// Original C function: `opj_set_decode_area` (openjpeg/src/lib/openjp2/openjpeg.c:535).

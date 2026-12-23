@@ -330,8 +330,9 @@ pub struct ImageInfo {
     pub y0: u32,
     /// Signalled colour space.
     pub color_space: ColorSpace,
-    /// The codestream components, in codestream order. For a JP2 file with a
-    /// palette, decoding replaces these by the palette's output channels.
+    /// Components in header order, including reconstructed depths and count
+    /// when a Part 2 CBD marker defines them. A JP2 palette replaces these
+    /// components with its output channels during decoding.
     pub components: Vec<ComponentInfo>,
     /// Number of resolution levels, the minimum over all components in the
     /// main header. [`Decoder::reduce`] accepts `0..num_resolutions` (tile
@@ -1024,8 +1025,8 @@ impl Image {
         unspecified_before(colour_channels)
     }
 
+    /// Convert an image already checked by validate_for_encode.
     fn to_opj(&self, jp2: bool) -> Result<Box<opj_image>> {
-        self.validate_for_encode()?;
         if jp2 {
             self.validate_jp2_metadata()?;
         }
@@ -1297,6 +1298,7 @@ pub struct Decoder {
 /// One decode in progress: codec with the header read and every request
 /// applied, ready for `opj_decode`.
 struct Session<'a> {
+    depths: (u32, u32),
     codec: Box<opj_codec_private>,
     stream: ReadOnlyCursor<'a>,
     image: Box<opj_image>,
@@ -1327,11 +1329,11 @@ impl Decoder {
         self
     }
 
-    /// Discard the `reduce` highest resolution levels: each level halves the
-    /// output width and height (rounding up). Must be lower than the
+    /// Discard the `reduce` highest resolution levels. Must be lower than the
     /// codestream's [`ImageInfo::num_resolutions`]. Output coordinates are on
     /// the reduced grid: `ceil(c / 2^reduce)` for every reference-grid
-    /// coordinate `c`.
+    /// coordinate `c`. For a shared Part 2 directional decomposition, each
+    /// axis uses its own number of splits in the discarded levels.
     pub fn reduce(mut self, reduce: u32) -> Self {
         self.reduce = reduce;
         self
@@ -1356,15 +1358,15 @@ impl Decoder {
         self
     }
 
-    /// Decode only the listed codestream components, in the given order
+    /// Select components from [`ImageInfo::components`] in the given order
     /// (an empty list restores the default: all components). Indices must be
     /// distinct and in range.
     ///
-    /// With a selection no colour post-processing is applied, as in
-    /// OpenJPEG's `opj_set_decoded_components`: JP2 palette and channel
-    /// definitions are ignored, and the codestream's multi-component
-    /// transform is not inverted, so for an MCT-coded RGB image the samples
-    /// are the transformed (YCbCr-like) components.
+    /// A selection skips JP2 palette and channel definitions, JPX chroma
+    /// keys and the inverse Part 1 multi-component transform. For a Part 1
+    /// MCT-coded RGB image the samples are the transformed (YCbCr-like)
+    /// components. When a Part 2 CBD marker defines reconstructed components,
+    /// the decoder processes all transform inputs before selecting outputs.
     pub fn components(mut self, components: &[u16]) -> Self {
         self.components = (!components.is_empty()).then(|| components.to_vec());
         self
@@ -1384,23 +1386,22 @@ impl Decoder {
         self
     }
 
-    /// Bound the decoder's working memory to about `bytes`: the decoded
-    /// component planes plus, for each tile, its code-block structures and
-    /// sample buffers. The bound is checked against conservative estimates
-    /// before the memory is allocated — once against the output planes and
-    /// per-tile parameters after the header is read, then before each tile —
-    /// and a decode that would exceed it fails with
-    /// [`Error::ResourceExhausted`]. Not counted: the input bytes, the packed
-    /// output of [`Decoder::decode_to_u8`] (whose size `width * height *
-    /// channels` is known from [`Decoder::inspect`]), thread stacks and small
-    /// per-thread scratch buffers.
+    /// Set an approximate working memory limit in bytes. This includes any
+    /// assembled JPX fragment stream, output planes, tile parameters, code-block
+    /// structures and tile sample buffers. The decoder also checks the limit
+    /// before palette expansion and chroma-key opacity allocation.
+    /// A request exceeding the estimate fails with [`Error::ResourceExhausted`].
+    ///
+    /// The estimate excludes caller-owned input bytes, packed output from
+    /// [`Decoder::decode_to_u8`], thread stacks and small per-thread scratch
+    /// buffers.
     ///
     /// No bound is set by default, so every valid file decodes. A JPEG 2000
     /// header can declare an image far larger than the file (gigapixels from a
     /// few hundred bytes), so **set a bound when decoding untrusted input**.
-    /// The estimates run about 10–20% above the real peak; valid images need
-    /// roughly 4 bytes per decoded sample plus the compressed tile data and
-    /// code-block bookkeeping.
+    /// Output planes use 4 bytes per sample through 31 bits of precision and
+    /// 8 bytes above that. Tile buffers, compressed tile data and code-block
+    /// bookkeeping require additional memory.
     pub fn max_memory(mut self, bytes: u64) -> Self {
         self.max_memory = Some(bytes);
         self
@@ -1449,8 +1450,10 @@ impl Decoder {
     }
 
     /// Read the header only and report the image properties, without
-    /// decoding pixel data. Uses only [`Decoder::format`] and
-    /// [`Decoder::threads`]; the other settings do not affect the result.
+    /// decoding pixel data. Honors [`Decoder::format`], validates [`Decoder::threads`]
+    /// and uses [`Decoder::codestream`] to select the header. JPX fragments use
+    /// [`Decoder::data_reference`] and [`Decoder::max_memory`]. Pixel decode
+    /// settings such as reduction and region selection are ignored.
     pub fn inspect(&self, data: &[u8]) -> Result<ImageInfo> {
         let mut s = self.open(data, false)?;
         let mut info = ImageInfo::from_header(&mut s.codec, &s.image)?;
@@ -1467,7 +1470,7 @@ impl Decoder {
     /// Decode into component planes.
     pub fn decode(&self, data: &[u8]) -> Result<Image> {
         let s = self.open(data, true)?;
-        let (width, height) = self.output_dims(&s.image)?;
+        let (width, height) = Self::output_dims(&s)?;
         let ncomps = self.output_geometry(&s).len();
         self.check_expected(width, height, ncomps)?;
         Image::from_opj(*self.finish(s)?)
@@ -1554,7 +1557,7 @@ impl Decoder {
                 self.codestream
             )));
         }
-        openjpeg::opj_set_jpx_options(&mut codec, self.codestream, &self.data_refs, self.max_memory.unwrap_or(0))
+        openjpeg::opj_set_jpx_options(&mut codec, self.codestream, &self.data_refs, self.max_memory)
             .map_err(err)?;
         // Always set for a decode: the requested count is authoritative. The
         // pool spawns its workers immediately, so a header-only `inspect`
@@ -1606,6 +1609,7 @@ impl Decoder {
             }
         }
         Ok(Session {
+            depths: openjpeg::reduction_depths(&codec, parameters.cp_reduce),
             codec,
             stream,
             image,
@@ -1624,23 +1628,21 @@ impl Decoder {
         diag: &Diagnostics,
     ) -> Result<()> {
         let n = (image.numcomps as usize).min(image.comps_storage.len());
-        let planes: u64 = match &self.components {
-            Some(sel) => sel
-                .iter()
-                .filter_map(|&i| image.comps_storage.get(usize::from(i)))
-                .fold(0, |a, c| a.saturating_add(u64::from(c.w) * u64::from(c.h) * 4)),
-            None => crate::j2k::opj_image_sample_bytes(image),
-        };
+        let planes = openjpeg::codestream(codec).map_or_else(
+            || crate::j2k::opj_image_sample_bytes(image),
+            |j2k| j2k.output_sample_bytes(image),
+        );
         let tiles = openjpeg::opj_tile_count(codec).unwrap_or(1);
         let per_tile = core::mem::size_of::<crate::j2k::opj_tcp>() as u64
             + n as u64 * core::mem::size_of::<crate::j2k::opj_tccp>() as u64;
-        let need = planes.saturating_add(tiles.saturating_mul(per_tile));
+        let fragments = openjpeg::fragment_bytes(codec);
+        let need = fragments.saturating_add(planes).saturating_add(tiles.saturating_mul(per_tile));
         if need > limit {
             return Err(Error::ResourceExhausted(format!(
                 "decoding needs at least about {need} bytes, over the memory limit of {limit} bytes"
             )));
         }
-        openjpeg::opj_set_decoder_memory_limit(codec, limit.max(1))
+        openjpeg::opj_set_decoder_memory_limit(codec, (limit - fragments).max(1))
             .map_err(|e| from_codec(e, Stage::Decode, diag))
     }
 
@@ -1705,26 +1707,28 @@ impl Decoder {
         openjpeg::opj_decode(&mut s.codec, &mut s.stream, &mut s.image).map_err(err)?;
         openjpeg::opj_end_decompress(&mut s.codec, &mut s.stream).map_err(err)?;
         let key = self.chroma_key(&s.codec);
+        // Release tile workspace and assembled JPX fragments before allocating alpha.
+        drop(s.codec);
         let mut image = s.image;
         if let Some(key) = key {
-            apply_chroma_key(&mut image, &key)?;
+            apply_chroma_key(&mut image, &key, self.max_memory)?;
         }
-        let reduce = |v: u32| reduce_coord(v, self.reduce);
-        image.x0 = reduce(image.x0);
-        image.y0 = reduce(image.y0);
-        image.x1 = reduce(image.x1);
-        image.y1 = reduce(image.y1);
+        let (rx, ry) = s.depths;
+        image.x0 = reduce_coord(image.x0, rx);
+        image.y0 = reduce_coord(image.y0, ry);
+        image.x1 = reduce_coord(image.x1, rx);
+        image.y1 = reduce_coord(image.y1, ry);
         Ok(image)
     }
 
     /// Output width/height (reduced grid) as known after the header.
-    fn output_dims(&self, image: &opj_image) -> Result<(u32, u32)> {
-        let r = |v: u32| reduce_coord(v, self.reduce);
+    fn output_dims(s: &Session<'_>) -> Result<(u32, u32)> {
+        let (rx, ry) = s.depths;
         let reduced = opj_image {
-            x0: r(image.x0),
-            y0: r(image.y0),
-            x1: r(image.x1),
-            y1: r(image.y1),
+            x0: reduce_coord(s.image.x0, rx),
+            y0: reduce_coord(s.image.y0, ry),
+            x1: reduce_coord(s.image.x1, rx),
+            y1: reduce_coord(s.image.y1, ry),
             ..Default::default()
         };
         image_dims(&reduced)
@@ -1774,12 +1778,12 @@ impl Decoder {
     /// component availability/sub-sampling for `output`, and the packed
     /// buffer length.
     fn validate_packed(&self, s: &Session<'_>, output: &OutputFormat) -> Result<(u32, u32, usize)> {
-        let (width, height) = self.output_dims(&s.image)?;
+        let (width, height) = Self::output_dims(s)?;
         let comps = self.output_geometry(s);
         self.check_expected(width, height, comps.len())?;
         let area = Area {
-            x0: reduce_coord(s.image.x0, self.reduce),
-            y0: reduce_coord(s.image.y0, self.reduce),
+            x0: reduce_coord(s.image.x0, s.depths.0),
+            y0: reduce_coord(s.image.y0, s.depths.1),
             width,
             height,
         };
@@ -1794,7 +1798,7 @@ impl Decoder {
 /// T.801 M.11.7.6: append an opacity plane, transparent (0) where every
 /// channel equals the chroma key. Skipped unless the key has one value
 /// per channel and the channels share their size.
-fn apply_chroma_key(image: &mut opj_image, key: &[i64]) -> Result<()> {
+fn apply_chroma_key(image: &mut opj_image, key: &[i64], limit: Option<u64>) -> Result<()> {
     let n = (image.numcomps as usize).min(image.comps_storage.len());
     let comps = &image.comps_storage[..n];
     let Some(c0) = comps.first() else {
@@ -1803,23 +1807,51 @@ fn apply_chroma_key(image: &mut opj_image, key: &[i64]) -> Result<()> {
     if key.len() != n || comps.iter().any(|c| (c.w, c.h, c.dx, c.dy) != (c0.w, c0.h, c0.dx, c0.dy)) {
         return Ok(());
     }
-    let len = c0.data_storage.len();
-    if comps.iter().any(|c| c.data_storage.len() != len) {
-        return Ok(());
+    let sample_count = |c: &opj_image_comp| {
+        if c.is_wide() { c.data64_storage.len() } else { c.data_storage.len() }
+    };
+    let len = sample_count(c0);
+    if comps.iter().any(|c| sample_count(c) != len) {
+        return Err(Error::InvalidData("inconsistent chroma-key sample counts".into()));
     }
-    let prec = c0.prec.clamp(1, 31);
-    let opaque = ((1u64 << prec) - 1) as i32;
-    let mut data = Vec::new();
-    data.try_reserve_exact(len)
-        .map_err(|_| Error::ResourceExhausted("cannot allocate the chroma-key opacity plane".into()))?;
-    data.extend((0..len).map(|i| {
-        if comps.iter().zip(key).all(|(c, &k)| i64::from(c.data_storage[i]) == k) {
-            0
-        } else {
-            opaque
+    if let Some(limit) = limit {
+        let need = crate::j2k::opj_image_sample_bytes(image).saturating_add(c0.sample_bytes());
+        if need > limit {
+            return Err(Error::ResourceExhausted(format!(
+                "chroma-key output needs {need} bytes, over the memory limit of {limit} bytes"
+            )));
         }
-    }));
-    let alpha = opj_image_comp { data_storage: data, prec, bpp: prec, sgnd: 0, alpha: 1, ..c0.clone() };
+    }
+    let opaque = (1i64 << c0.prec) - 1;
+    let opacity = (0..len).map(|i| {
+        let keyed = comps.iter().zip(key).all(|(c, &k)| {
+            let value = if c.is_wide() { c.data64_storage[i] } else { i64::from(c.data_storage[i]) };
+            value == k
+        });
+        if keyed { 0 } else { opaque }
+    });
+    let mut alpha = opj_image_comp {
+        dx: c0.dx,
+        dy: c0.dy,
+        w: c0.w,
+        h: c0.h,
+        x0: c0.x0,
+        y0: c0.y0,
+        prec: c0.prec,
+        bpp: c0.prec,
+        resno_decoded: c0.resno_decoded,
+        factor: c0.factor,
+        alpha: 1,
+        ..Default::default()
+    };
+    let alloc_error = |_| Error::ResourceExhausted("cannot allocate the chroma-key opacity plane".into());
+    if alpha.is_wide() {
+        alpha.data64_storage.try_reserve_exact(len).map_err(alloc_error)?;
+        alpha.data64_storage.extend(opacity);
+    } else {
+        alpha.data_storage.try_reserve_exact(len).map_err(alloc_error)?;
+        alpha.data_storage.extend(opacity.map(|v| v as i32));
+    }
     image.comps_storage.truncate(n);
     image.comps_storage.push(alpha);
     image.numcomps = n as u32 + 1;
@@ -1946,8 +1978,8 @@ fn validate_packing(area: Area, comps: &[CompGeom], output: &OutputFormat) -> Re
 }
 
 #[inline]
-fn clamp_u8(v: i32) -> u8 {
-    v.clamp(0, 255) as u8
+fn clamp_u8(v: impl Into<i64>) -> u8 {
+    v.into().clamp(0, 255) as u8
 }
 
 /// Pack component `idx` into output channel `chan` (byte stride `stride`),
@@ -1973,20 +2005,25 @@ fn pack_channel(
         .ok_or_else(|| missing_component(idx, comps.len()))?;
     let g = CompGeom::of(comp);
     check_component_geometry(idx, g, area)?;
-    let (cw, ch) = (g.w as usize, g.h as usize);
-    // Wide (32- to 38-bit) samples clamp to 8 bits like the others.
-    let narrowed;
-    let data: &[i32] = if comp.is_wide() {
-        narrowed = comp
-            .data64_storage
-            .iter()
-            .map(|&v| v.clamp(-1, 256) as i32)
-            .collect::<Vec<i32>>();
-        &narrowed
+    if comp.is_wide() {
+        pack_plane(&comp.data64_storage, idx, g, area, out, chan, stride)
     } else {
-        &comp.data_storage
-    };
-    if data.len() < cw * ch {
+        pack_plane(&comp.data_storage, idx, g, area, out, chan, stride)
+    }
+}
+
+// Read either sample width directly, without allocating a narrowed plane.
+fn pack_plane<T: Copy + Into<i64>>(
+    data: &[T],
+    idx: usize,
+    g: CompGeom,
+    area: Area,
+    out: &mut [u8],
+    chan: usize,
+    stride: usize,
+) -> Result<()> {
+    let (cw, ch) = (g.w as usize, g.h as usize);
+    if data.len() < packed_len(g.w, g.h, 1)? {
         return Err(Error::InvalidData(format!(
             "component {idx} holds {} samples, expected {cw}x{ch}",
             data.len()
@@ -2175,6 +2212,7 @@ impl Encoder {
     /// Apply the multi-component (RGB → YCbCr) transform to components 0, 1
     /// and 2 (default `false`). Requires at least three components, the
     /// first three with identical size, sub-sampling and precision.
+    /// [`crate::Part2::component_transform`] overrides this setting.
     pub fn mct(mut self, mct: bool) -> Self {
         self.mct = mct;
         self
@@ -2192,12 +2230,14 @@ impl Encoder {
         self
     }
 
-    /// One compression ratio per quality layer, at most 100 layers, each
-    /// finite and `>= 0`; 0 means lossless for that layer. Ratios are
-    /// relative to the uncompressed size, so `[40.0, 20.0, 10.0]` gives
-    /// three increasingly better layers. An empty list (like the default
-    /// `[0.0]`) gives one lossless layer. Truly lossless output also needs
-    /// `irreversible(false)`.
+    /// One finite, nonnegative compression ratio per quality layer, up to 100
+    /// layers. Each layer includes the preceding layers, so effective ratios
+    /// must be nonincreasing. For example, `[40.0, 20.0, 10.0]` requests
+    /// progressively larger byte budgets relative to the uncompressed size.
+    ///
+    /// Ratios from 0 through 1 all request an unrestricted layer. An empty
+    /// list is equivalent to the default `[0.0]`. Lossless output also
+    /// requires reversible transforms.
     pub fn quality_layers(mut self, ratios: &[f32]) -> Self {
         self.quality_layers = ratios.to_vec();
         self
@@ -2287,7 +2327,8 @@ impl Encoder {
         // and precision. C silently disables MCT for differing sizes and does
         // not check precision at all, which makes a "lossless" encode lossy
         // (the transformed luma no longer fits component 0's bit budget).
-        if self.mct {
+        let use_mct = self.mct && !self.part2.as_ref().is_some_and(|p| p.mct.is_some());
+        if use_mct {
             let c = &image.components;
             if c.len() < 3
                 || c[1..3].iter().any(|k| {
@@ -2301,12 +2342,17 @@ impl Encoder {
             }
         }
 
+        // Part 2 transforms index the original planes and use their declared depths.
+        image.validate_for_encode()?;
         // T.801 component / sample options: the codestream components.
         let mut part2 = self.part2.clone();
         let transformed = match part2.as_mut() {
             Some(p) => crate::p2enc::forward_image(p, image, jp2)?,
             None => None,
         };
+        if let Some(coded) = &transformed {
+            coded.validate_for_encode()?;
+        }
         let image = transformed.as_ref().unwrap_or(image);
         let mut opj_image = image.to_opj(jp2)?;
 
@@ -2346,7 +2392,7 @@ impl Encoder {
         params.mode |= self.mode_bits;
         params.part2 = part2.map(Box::new);
         params.irreversible = self.irreversible;
-        params.tcp_mct = i8::from(self.mct);
+        params.tcp_mct = i8::from(use_mct);
         params.numresolution = match self.resolutions {
             Some(n) => n as i32,
             None => {
@@ -2377,6 +2423,12 @@ impl Encoder {
         }
         if let Some(r) = rates.iter().find(|r| !r.is_finite() || **r < 0.0) {
             return bad(format!("quality_layers: ratio {r} must be finite and >= 0"));
+        }
+        if let Some(pair) = rates.windows(2).find(|r| r[1].max(1.0) > r[0].max(1.0)) {
+            return bad(format!(
+                "quality_layers: ratio {} requests a smaller byte budget than the preceding ratio {}",
+                pair[1], pair[0]
+            ));
         }
         if let Some(n) = self.resolutions {
             if !(1..=MAX_RESOLUTIONS).contains(&n) {

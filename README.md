@@ -2,6 +2,7 @@
 
 Pure Rust translation of OpenJPEG `libopenjp2` for JPEG 2000 / HTJ2K.
 
+* 2026-12-23 — **Breaking API changes since 0.1**. Encoder and decoder builders replace options structs. `ImageComponent::data` now uses `Samples` for up to 38 bits per sample. See the [migration guide](CHANGELOG.md).
 * 2026-08-15: Faster API added
 * 2026-08-01: CI added
 * 2026-07-29: after many iterations, consider this crate ready for early adoption.
@@ -95,6 +96,10 @@ fn example(bytes: &[u8]) -> Result<(), openjp2::Error> {
 }
 ```
 
+Quality layers accumulate. Supply compression ratios in decreasing or equal order, for example
+`[40.0, 10.0, 0.0]`. Ratios from 0 through 1 all request an unrestricted byte budget.
+The encoder rejects a later layer that requests a smaller cumulative budget.
+
 Decoded images carry the JP2 ICC profile (`Image::icc_profile`) and per-component channel types from the `cdef` box (`ImageComponent::channel_type`, e.g. `ChannelType::Opacity` for alpha); the JP2 encoder writes both back (ICC profile, or one opacity channel after the colour channels of an sRGB/sYCC/greyscale image; layouts it cannot signal are rejected with `Error::Unsupported`). All errors are `openjp2::Error`, whose message includes the codec's diagnostics.
 
 Runnable examples:
@@ -181,10 +186,12 @@ through a separate 64-bit pipeline (tier-1 on `i64` coefficients with up to 62 b
 dequantization, Annex E; 5-3 DWT on `i64` and 9-7 on `f64`, Annex F; RCT / ICT and DC level shift,
 Annex G); every other tile is decoded and encoded exactly as before. Decoding selects it for
 components wider than 31 bits and for code-blocks with 31 or more bit-planes (e.g. reversibly coded
-28- to 31-bit samples); encoding for components above 24 bits reversible (25 without a wavelet
-transform) and, irreversible, above `prec - 1 + log2(N_LL) + 6 < 31` (20 bits at the default 5
-decomposition levels). The wide pipeline decodes a tile-component whole and then cuts the requested
-region; threads are not used inside it.
+28- to 31-bit samples). Reversible Part 1 encoding with a wavelet transform uses the wide pipeline
+from 24 bits, or 23 bits with the reversible colour transform. Without a wavelet transform it switches
+above 25 bits. HT and Part 2 encoding reject reversible coefficients that would overflow the 32-bit
+tier-1 input. Irreversible encoding uses the wide pipeline when `prec - 1 + log2(N_LL) + 6 >= 31`
+(above 20 bits at the default 5 decomposition levels). The wide pipeline decodes a whole
+tile-component before cropping the requested region and runs single-threaded.
 
 - **Representable range**: Mb = G + εb − 1 is at most 7 + 31 − 1 = 37 bit-planes (Table A.30, the 5-bit
   exponent and 3-bit guard-bit fields). The encoder clamps exponents to 31 and moves the excess into
@@ -424,8 +431,10 @@ all. Options apply to every tile and component.
   caller maps with `Decoder::data_reference(index, path)` (URLs in the Data Reference box are never
   opened; an unmapped reference is an error naming its URL). The Reader Requirements box (M.11.1) is
   reported in `ImageInfo::reader_requirements` (malformed: ignored with a warning). In the first
-  Compositing Layer Header box (codestream 0 only), an Opacity box (M.11.7.6) with Otyp 0/1 marks the
-  last channel as (premultiplied) opacity, and a Channel Definition box replaces the JP2 header's.
+  Compositing Layer Header box, channel roles apply when the selected codestream alone makes up
+  the layer (codestream 0 by default, or the stream specified by `creg`). An Opacity box or Channel
+  Definition box replaces the JP2 header's channel definitions. Otyp 0/1 marks the last channel as
+  (premultiplied) opacity.
   Otyp 2 (chroma key) is reported as `ImageInfo::chroma_key` and applied: the decoded image gets an
   extra `ChannelType::Opacity` component (precision of the first channel; 0 where every channel
   equals the key, the maximum elsewhere), which the packed outputs see like any component (e.g.
@@ -448,14 +457,15 @@ all. Options apply to every tile and component.
   M.38 puts the LIFE/PERSIST/NEXT-USE flag at Ityp bit 2 and Table M.40 at bit 3; bit 2 is used.
 
 - **Component mapping (`cmap`)**: every entry is an output channel, so direct-mapped channels (e.g. an
-  alpha channel, or a component mapped more than once) after the palette columns are kept; upstream
-  reads only as many entries as there are palette columns and drops the rest. More than 16384 output
+  alpha channel, or a component mapped more than once) can appear anywhere in the output.
+  Palette columns follow the order specified by `cmap`. Upstream reads only as many entries as
+  there are palette columns and drops the rest. More than 16384 output
   channels is an error.
 - **Direct-mapped channels in palette images** keep their component's precision and sign; upstream
   labels them with the bit depth and sign of the palette column with the same index.
-- **Palette (`pclr`) entries wider than 32 bits** are parsed correctly, and decoding a palette column
-  wider than 32 bits is an error (samples are 32-bit); upstream reads 4 bytes per entry and misreads
-  the rest of the palette.
+- **Palette (`pclr`) entries** support 1 to 38 bits. Columns wider than 31 bits decode to
+  `Samples::I64`. Upstream reads at most 4 bytes per entry and misreads the rest of the
+  palette when entries exceed 32 bits.
 - **Signed palette entries** are sign-extended; upstream copies the raw bits (`0xFF` decodes as 255
   instead of -1).
 - **An empty ICC profile** in a `colr` box decodes as "no profile"; upstream rejects the file.

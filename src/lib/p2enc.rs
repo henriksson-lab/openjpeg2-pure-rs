@@ -115,6 +115,8 @@ pub struct Part2 {
 pub enum Nonlinearity {
     /// Gamma-style curve (Tnlt 1, Table A.45, Equation K-2). Each
     /// parameter is coded as an 8.16 fixed point number (0 to 255.99998).
+    /// The coded slope `s` must be positive, as must `e` and `a` when
+    /// the sample range extends beyond the linear interval.
     Gamma { e: f64, s: f64, t: f64, a: f64, b: f64 },
     /// Look-up table (Tnlt 2, Table A.46, Equations K-6 to K-9): 2 to 8192
     /// `values` of `bits` (1..=32) bits each over the normalised input
@@ -329,22 +331,30 @@ impl Part2 {
         self
     }
 
+    fn set_qp(&mut self, component: Option<u16>, resolution: u8, precinct: u16, scale: f32) {
+        // Match the decoder's replacement rule for repeated QPD / QPC markers.
+        self.qp.retain(|&(c, r, p, _)| (c, r, p) != (component, resolution, precinct));
+        self.qp.push((component, resolution, precinct, scale));
+    }
+
     /// Precinct-dependent quantization (QPD marker, A.3.11): the sub-bands
     /// of `resolution` within precinct `precinct` use the default step
     /// sizes times `scale` (all components; irreversible kernels).
+    /// Repeating the same resolution and precinct replaces the previous scale.
     pub fn precinct_quantization(mut self, resolution: u8, precinct: u16, scale: f32) -> Self {
-        self.qp.push((None, resolution, precinct, scale));
+        self.set_qp(None, resolution, precinct, scale);
         self
     }
 
     /// As [`Part2::precinct_quantization`] for one component (QPC marker,
     /// A.3.12), taking precedence over a QPD entry.
     pub fn component_precinct_quantization(mut self, component: u16, resolution: u8, precinct: u16, scale: f32) -> Self {
-        self.qp.push((Some(component), resolution, precinct, scale));
+        self.set_qp(Some(component), resolution, precinct, scale);
         self
     }
 
     /// Multiple component transform (MCT / MCC / MCO / CBD markers).
+    /// Replaces the RGB transform configured by [`crate::Encoder::mct`].
     pub fn component_transform(mut self, transform: ComponentTransform) -> Self {
         self.mct = Some(transform);
         self
@@ -459,7 +469,7 @@ fn check_kernel(k: &WaveletKernel, kernel: &AtkKernel) -> Result<(), String> {
                 if s.coefficients.iter().any(|a| a.fract() != 0.0 || a.abs() > 32767.0) {
                     return Err("kernel: reversible coefficients must be 16-bit integers".into());
                 }
-                if s.epsilon > 48 || s.beta.abs() > 32767 {
+                if s.epsilon > 48 || s.beta.unsigned_abs() > 32767 {
                     return Err("kernel: reversible epsilon <= 48 and 16-bit beta".into());
                 }
             }
@@ -734,7 +744,7 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
                 && (0.0..2.0).contains(&v.beta)
                 && v.min_level <= 32
                 && v.window <= 8
-                && (v.alpha * 128.0).round() >= 1.0;
+                && vms_code(v.alpha) != 0;
             if !ok {
                 return Err("visual_masking: 0 < alpha < 2, 0 <= beta < 2, min_level <= 32, window <= 8".into());
             }
@@ -747,8 +757,8 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
                 respect_block_boundaries: v.respect_block_boundaries,
                 win_width: v.window,
                 bits_retained: v.bits_retained,
-                alpha: (v.alpha * 128.0).round() / 128.0,
-                beta: (v.beta * 128.0).round() / 128.0,
+                alpha: f64::from(vms_code(v.alpha)) / 128.0,
+                beta: f64::from(vms_code(v.beta)) / 128.0,
                 tag: 0,
             })
         }
@@ -756,6 +766,9 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
     };
     if !opts.qp.is_empty() && opts.quant.is_some() {
         return Err("precinct_quantization: not with deadzone / trellis quantization".into());
+    }
+    if opts.qp.iter().any(|q| q.0.is_some_and(|c| usize::from(c) >= numcomps)) {
+        return Err("precinct_quantization: no such component".into());
     }
     for tcp in cp.tcps_storage.iter_mut() {
         if opts.mct.is_some() {
@@ -859,8 +872,8 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
                     if comp.is_some_and(|c| usize::from(c) != compno) {
                         continue;
                     }
-                    if comp.is_some_and(|c| usize::from(c) >= numcomps) || u32::from(r) >= tccp.numresolutions {
-                        return Err("precinct_quantization: no such component or resolution".into());
+                    if u32::from(r) >= tccp.numresolutions {
+                        return Err("precinct_quantization: no such resolution".into());
                     }
                     if !(scale.is_finite() && scale > 0.0) {
                         return Err("precinct_quantization: scale must be positive".into());
@@ -872,17 +885,17 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
         }
     }
     if let Some((h, v)) = opts.tsso {
-        // I-50 / I-51 with Rx, Ry the lcm of the sub-sampling factors.
-        let lcm = |a: u64, b: u64| {
-            let (mut x, mut y) = (a, b);
+        // I-50 / I-51 use the LCM of the sub-sampling factors. Once
+        // it exceeds the tile size no larger common multiple can fit.
+        let alignment = |multiple: u64, factor: u64, size: u32| {
+            let (mut x, mut y) = (multiple, factor);
             while y != 0 {
                 (x, y) = (y, x % y);
             }
-            a / x.max(1) * b
+            let multiple = multiple / x * factor;
+            (multiple <= u64::from(size)).then_some(multiple)
         };
         let comps = &image.comps_storage[..numcomps.min(image.comps_storage.len())];
-        let rx = comps.iter().fold(1u64, |a, c| lcm(a, u64::from(c.dx.max(1))));
-        let ry = comps.iter().fold(1u64, |a, c| lcm(a, u64::from(c.dy.max(1))));
         let nl = cp
             .tcps_storage
             .iter()
@@ -890,7 +903,16 @@ fn setup_inner(cp: &mut opj_cp, image: &openjpeg::opj_image, opts: &Part2) -> Re
             .map(|t| t.numresolutions.saturating_sub(1))
             .max()
             .unwrap_or(0);
-        let (mx, my) = (rx << nl, ry << nl);
+        let scale = 1u64 << nl;
+        let mut mx = 1;
+        let mut my = 1;
+        for c in comps {
+            mx = alignment(mx, u64::from(c.dx.max(1)), cp.tdx)
+                .ok_or("tile_overlap: horizontal alignment exceeds tile width")?;
+            my = alignment(my, u64::from(c.dy.max(1)), cp.tdy)
+                .ok_or("tile_overlap: vertical alignment exceeds tile height")?;
+        }
+        let (mx, my) = (mx * scale, my * scale);
         let ok = u64::from(cp.tdx) % mx == 0
             && u64::from(cp.tdy) % my == 0
             && u64::from(cp.tx0) % mx == u64::from(!h)
@@ -1120,6 +1142,12 @@ fn tsso_bits(cp: &opj_cp) -> u32 {
     cp.p2.tsso.map_or(0, |(h, v)| 0x4000 | (u32::from(v) << 13) | (u32::from(h) << 12))
 }
 
+// Table A.22 encodes each exponent in one byte. Use the same rounded
+// value for coefficient processing and marker emission, even near 2.0.
+fn vms_code(value: f64) -> u8 {
+    (value * 128.0).round() as u8
+}
+
 /// The 16-bit deadzone adjustment (Table A.13: nz times 2^15).
 fn nz_code(nz: f32) -> i16 {
     (f64::from(nz) * 32768.0).round().clamp(-32768.0, 32767.0) as i16
@@ -1311,8 +1339,8 @@ fn component_markers(o: &Part2, numcomps: usize, out: &mut Vec<u8>) -> Result<()
             v.min_level | if v.respect_block_boundaries { 0x80 } else { 0 },
             v.window,
             v.bits_retained,
-            (v.alpha * 128.0).round() as u8,
-            (v.beta * 128.0).round() as u8,
+            vms_code(v.alpha),
+            vms_code(v.beta),
         ];
         segment(out, 0xFF71, &b)?;
     }
@@ -1417,10 +1445,16 @@ fn nlt_body(nl: &Nonlinearity, comp: u16, bd: u8) -> Result<Vec<u8>, String> {
             if !(1..=32).contains(bits) || values.iter().any(|&v| *bits < 32 && v >> bits != 0) {
                 return Err("nonlinearity: table values must fit 1..=32 bits".into());
             }
-            put16(&mut b, values.len() as u32 - 1);
-            for d in [*dmin, *dmax] {
-                b.extend_from_slice(&((d * 4294967295.0).round() as u32).to_be_bytes());
+            if !values.is_sorted() {
+                return Err("nonlinearity: table values must be non-decreasing".into());
             }
+            put16(&mut b, values.len() as u32 - 1);
+            let [lo, hi] = [*dmin, *dmax].map(|d| (d * f64::from(u32::MAX)).round() as u32);
+            if lo == hi {
+                return Err("nonlinearity: dmin and dmax coincide at marker precision".into());
+            }
+            b.extend_from_slice(&lo.to_be_bytes());
+            b.extend_from_slice(&hi.to_be_bytes());
             b.push(*bits);
             let size = match bits {
                 1..=8 => 1,
@@ -1478,7 +1512,16 @@ fn nlt_of(nl: &Nonlinearity, prec: u32, signed: bool) -> Result<crate::part2::Nl
     let body = nlt_body(nl, 0xFFFF, bd_byte(prec, signed))?;
     let mut p2 = crate::part2::Part2Tcp::default();
     crate::part2::parse_nlt(&mut p2, &body, 0, 1).map_err(|e| format!("nonlinearity: {e}"))?;
-    p2.nlt.pop().ok_or_else(|| "nonlinearity".to_string())
+    let nlt = p2.nlt.pop().ok_or("nonlinearity")?;
+    // Check K-2 divisors after rounding to the marker's fixed point format.
+    if let crate::part2::NltKind::Gamma { e, s, t, a, .. } = nlt.kind {
+        let (lo, hi) = crate::part2::range_of(prec, signed);
+        let peak = (-lo).max(hi) / crate::part2::nlt_scale(prec, signed);
+        if s == 0.0 || (peak > t && (e == 0.0 || a == 0.0)) {
+            return Err("nonlinearity: gamma divisor rounds to zero".into());
+        }
+    }
+    Ok(nlt)
 }
 
 /// Component and sample transforms applied to the input image before
@@ -1492,14 +1535,17 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
     if opts.nlt.is_none() && opts.mct.is_none() && opts.nlt_comp.is_empty() {
         return Ok(None);
     }
+    // The original samples have already been validated against their declared
+    // precision. Either storage width is fine when those values fit in i32.
+    if img.components.iter().any(|c| c.precision > 31) {
+        return Err(bad("component and sample transforms of components above 31 bits are not supported".into()));
+    }
     let mut out = img.clone();
-    // The transforms work on 32-bit samples (components of at most 31 bits).
     let mut planes: Vec<Vec<i32>> = out
         .components
         .iter()
-        .map(|c| c.data.as_i32().map(<[i32]>::to_vec))
-        .collect::<Option<_>>()
-        .ok_or_else(|| bad("component and sample transforms of components above 31 bits are not supported".into()))?;
+        .map(|c| c.data.iter().map(|v| v as i32).collect())
+        .collect();
     if let Some((c, _)) = opts.nlt_comp.iter().find(|(c, _)| usize::from(*c) >= opts.recon.len()) {
         return Err(bad(format!("component_nonlinearity: no component {c}")));
     }
@@ -1562,7 +1608,7 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                     let row = &f[i * n..(i + 1) * n];
                     for k in 0..len {
                         let v: f64 = (0..n).map(|j| row[j] * (f64::from(src[j][k]) - off[j])).sum();
-                        plane[k] = clamp_i32(v.round_ties_even());
+                        plane[k] = transformed_sample(v.round_ties_even())?;
                     }
                 }
             }
@@ -1576,7 +1622,7 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                     kk += i;
                     for k in 0..len {
                         let pred: f64 = (0..i).map(|j| row[j] * f64::from(src[j][k])).sum();
-                        planes[i][k] = clamp_i32((f64::from(src[i][k]) - off[i] - pred).round_ties_even());
+                        planes[i][k] = transformed_sample((f64::from(src[i][k]) - off[i] - pred).round_ties_even())?;
                     }
                 }
             }
@@ -1588,19 +1634,20 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                 let mut kk = 0;
                 for i in 1..n {
                     let row = &w[kk..kk + i];
-                    let d = i64::from(w[kk + i]);
+                    let d = i128::from(w[kk + i]);
                     kk += i + 1;
                     if d <= 0 || !(d as u64).is_power_of_two() {
                         return Err(bad("component_transform: reversible divisors must be powers of 2".into()));
                     }
                     for k in 0..len {
-                        let s: i64 = (0..i).map(|j| i64::from(row[j]) * i64::from(src[j][k])).sum();
+                        // The sum of several 31-bit samples times i32 weights can exceed i64.
+                        let s: i128 = (0..i).map(|j| i128::from(row[j]) * i128::from(src[j][k])).sum();
                         let pred = (s + d.div_euclid(2)).div_euclid(d);
-                        planes[i][k] = clamp_i32((i64::from(src[i][k]) - off[i] as i64 - pred) as f64);
+                        planes[i][k] = transformed_sample((i128::from(src[i][k]) - off[i] as i128 - pred) as f64)?;
                     }
                 }
                 for k in 0..len {
-                    planes[0][k] = clamp_i32((i64::from(src[0][k]) - off[0] as i64) as f64);
+                    planes[0][k] = transformed_sample((i128::from(src[0][k]) - off[0] as i128) as f64)?;
                 }
             }
             ComponentTransform::ReversibleDecorrelation(w) => {
@@ -1618,7 +1665,7 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                     }
                     crate::part2::decorr_rev_forward(&t, &mut p);
                     for j in 0..n {
-                        planes[j][k] = clamp_i32(p[j] as f64);
+                        planes[j][k] = transformed_sample(p[j] as f64)?;
                     }
                 }
             }
@@ -1634,13 +1681,13 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
                         let x: Vec<i64> = (0..n).map(|j| i64::from(src[j][k]) - off[j] as i64).collect();
                         let c = crate::part2::fdwt_vector(&x, i0, nl, &|v, u0| p2wave::line_lift_rev(&a, v, u0, true));
                         for j in 0..n {
-                            planes[j][k] = clamp_i32(c[j] as f64);
+                            planes[j][k] = transformed_sample(c[j] as f64)?;
                         }
                     } else {
                         let x: Vec<f64> = (0..n).map(|j| f64::from(src[j][k]) - off[j]).collect();
                         let c = crate::part2::fdwt_vector(&x, i0, nl, &|v, u0| p2wave::line_lift_irr(&a, v, u0, true));
                         for j in 0..n {
-                            planes[j][k] = clamp_i32(c[j].round_ties_even());
+                            planes[j][k] = transformed_sample(c[j].round_ties_even())?;
                         }
                     }
                 }
@@ -1654,9 +1701,6 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
             while p < 31 && (mn < -(1i64 << (p - 1)) || mx > (1i64 << (p - 1)) - 1) {
                 p += 1;
             }
-            if mn < -(1i64 << (p - 1)) || mx > (1i64 << (p - 1)) - 1 {
-                return Err(bad("component_transform: transformed samples exceed 31 bits".into()));
-            }
             c.precision = p as u8;
             c.signed = true;
         }
@@ -1667,8 +1711,14 @@ pub(crate) fn forward_image(opts: &mut Part2, img: &crate::api::Image, jp2: bool
     Ok(Some(out))
 }
 
-fn clamp_i32(v: f64) -> i32 {
-    v.clamp(-((1u64 << 30) as f64), ((1u64 << 30) - 1) as f64) as i32
+fn transformed_sample(v: f64) -> crate::Result<i32> {
+    const LIMIT: f64 = (1u32 << 30) as f64;
+    if !(-LIMIT..LIMIT).contains(&v) {
+        return Err(crate::Error::InvalidParameter(
+            "part2: component_transform: transformed samples exceed 31 bits".into(),
+        ));
+    }
+    Ok(v as i32)
 }
 
 /// Marker segments of a tile's first tile-part header: a COC per

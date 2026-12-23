@@ -34,6 +34,7 @@ const JP2_FLST: u32 = 0x666c_7374;
 const JPX_RREQ: u32 = 0x7272_6571;
 const JPX_DTBL: u32 = 0x6474_626c;
 const JPX_JPLH: u32 = 0x6a70_6c68;
+const JPX_CREG: u32 = u32::from_be_bytes(*b"creg");
 const JPX_OPCT: u32 = 0x6f70_6374;
 const JP2_URL: u32 = 0x7572_6c20;
 const JPIP_IPTR: u32 = 0x6970_7472;
@@ -173,8 +174,8 @@ pub struct JpxState {
     /// Local files standing for Data Reference box entries (1-based
     /// indices), supplied by the caller; URLs in the file are never opened.
     pub data_refs: Vec<(u16, std::path::PathBuf)>,
-    /// Upper bound on the bytes read from external fragment files (0: none).
-    pub max_bytes: u64,
+    /// Upper bound on the assembled codestream, including in-file fragments.
+    pub max_bytes: Option<u64>,
     /// The Reader Requirements box (M.11.1), if any.
     pub rreq: Option<ReaderRequirements>,
     /// Data Reference box URLs (M.11.2).
@@ -248,11 +249,11 @@ fn sub_boxes(body: &[u8]) -> Vec<(u32, &[u8])> {
                 let Some(x) = body.get(pos + 8..pos + 16) else { break };
                 let l = u64::from_be_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]);
                 match usize::try_from(l) {
-                    Ok(l) if l >= 16 && pos + l <= body.len() => (pos + 16, pos + l),
+                    Ok(l) if l >= 16 && l <= body.len() - pos => (pos + 16, pos + l),
                     _ => break,
                 }
             }
-            l if l >= 8 && pos + l <= body.len() => (pos + 8, pos + l),
+            l if l >= 8 && l <= body.len() - pos => (pos + 8, pos + l),
             _ => break,
         };
         out.push((ty, &body[start..end]));
@@ -694,15 +695,13 @@ pub fn opj_jp2_check_color(
         }
     }
 
-    if let Some(pclr) = color.jp2_pclr.as_mut() {
+    if let Some(pclr) = color.jp2_pclr.as_ref() {
         if pclr.cmap_storage.is_empty() {
             return true;
         }
         // `nr_channels` is the palette column count (NPC); `nr_outputs` the
         // CMAP entry count, one per output channel (ISO 15444-1 I.5.3.5).
-        // C reads exactly NPC entries, dropping the direct-mapped (MTYP 0)
-        // channels that follow the palette columns; for NPC entries the
-        // checks below are C's.
+        // A direct channel can precede, follow or separate palette channels.
         let nr_channels = pclr.nr_channels as usize;
         let nr_outputs = pclr.cmap_storage.len();
         let mut is_sane = true;
@@ -745,35 +744,8 @@ pub fn opj_jp2_check_color(
             } else if mtyp == 0 && pcol != 0 {
                 p_manager.emit(event::EventKind::Error, "Direct use has non-zero pcol.");
                 is_sane = false;
-            } else if mtyp == 1 && pcol as usize != i {
-                p_manager.emit(
-                    event::EventKind::Error,
-                    "Implementation limitation: palette pcol should equal channel index.",
-                );
-                is_sane = false;
-            } else {
+            } else if mtyp == 1 {
                 pcol_usage[pcol as usize] = true;
-            }
-        }
-
-        for i in 0..nr_channels {
-            if !pcol_usage[i] && pclr.cmap_storage[i].mtyp != 0 {
-                p_manager.emit(event::EventKind::Error, "Component doesn't have a mapping.");
-                is_sane = false;
-            }
-        }
-
-        if is_sane && image.numcomps == 1 {
-            let all_used = pcol_usage.iter().all(|&used| used);
-            if !all_used {
-                p_manager.emit(
-                    event::EventKind::Warning,
-                    "Component mapping seems wrong. Trying to correct.",
-                );
-                for i in 0..nr_channels {
-                    pclr.cmap_storage[i].mtyp = 1;
-                    pclr.cmap_storage[i].pcol = i as u8;
-                }
             }
         }
 
@@ -783,6 +755,21 @@ pub fn opj_jp2_check_color(
     }
 
     true
+}
+
+/// Source planes remain live while every CMAP output is materialized.
+/// Called after component and column indices have been validated.
+fn palette_peak_bytes(image: &openjpeg::opj_image, palette: &opj_jp2_pclr) -> Option<u64> {
+    let source = j2k::opj_image_sample_bytes(image);
+    palette.cmap_storage.iter().try_fold(source, |total, map| {
+        let c = image.comps_storage.get(usize::from(map.cmp))?;
+        let precision = if map.mtyp == 0 {
+            c.prec
+        } else {
+            u32::from(*palette.channel_size_storage.get(usize::from(map.pcol))?)
+        };
+        Some(total.saturating_add(c.sample_bytes_at_precision(precision)))
+    })
 }
 
 /// Original C function: `opj_jp2_apply_pclr` (openjpeg/src/lib/openjp2/jp2.c:1036).
@@ -821,15 +808,13 @@ pub fn opj_jp2_apply_pclr(
         return false;
     }
 
-    // One output channel per CMAP entry (ISO 15444-1 I.5.3.5), palette
-    // columns first (`pcol == i`, an OpenJPEG limitation), then any
-    // direct-mapped channels.
-    for (i, map) in cmap.iter().enumerate() {
+    // CMAP order determines output order. PCOL selects the palette column.
+    for map in cmap {
         let cmp = map.cmp as usize;
         let pcol = map.pcol as usize;
         let valid_mapping = match map.mtyp {
             0 => pcol == 0,
-            1 => pcol == i && pcol < nr_channels,
+            1 => pcol < nr_channels,
             _ => false,
         };
         if cmp >= numcomps || !valid_mapping {
@@ -867,9 +852,6 @@ pub fn opj_jp2_apply_pclr(
     let mut new_components = Vec::with_capacity(cmap.len());
     let top_k = nr_entries - 1;
 
-    // Validated above: mtyp == 0 implies pcol == 0 (direct use, output
-    // channel i), mtyp == 1 implies pcol == i, so output channel i is always
-    // built from cmap[i] and only `pcol` selects the palette column.
     for map in cmap {
         let src = &old_components[map.cmp as usize];
         let max = src.w as usize * src.h as usize;
@@ -915,7 +897,8 @@ pub fn opj_jp2_apply_pclr(
             let size = u32::from(channel_size[pcol]).min(64);
             let ext = if channel_sign[pcol] != 0 { 64 - size } else { 0 };
             let value = |k: i64| -> i64 {
-                let k = (k.max(0) as usize).min(top_k);
+                // Wide indices may exceed usize on 32-bit targets.
+                let k = k.clamp(0, top_k as i64) as usize;
                 ((entries[k * nr_channels + pcol] << ext) as i64) >> ext
             };
             if src.is_wide() {
@@ -1141,6 +1124,9 @@ pub fn opj_jp2_apply_cdef(
             continue;
         }
 
+        // The channel type travels with its plane. Writing it after the swap
+        // would overwrite the type of the plane displaced from acn.
+        image.comps_storage[cn as usize].alpha = cdef.info_storage[i].typ;
         if cn != acn && cdef.info_storage[i].typ == 0 {
             image.comps_storage.swap(cn as usize, acn as usize);
 
@@ -1152,8 +1138,6 @@ pub fn opj_jp2_apply_cdef(
                 }
             }
         }
-
-        image.comps_storage[cn as usize].alpha = cdef.info_storage[i].typ;
     }
 
     color.jp2_cdef.take();
@@ -1373,6 +1357,15 @@ impl opj_jp2 {
                 if pclr.cmap_storage.is_empty() {
                     jp2.color.jp2_pclr.take();
                 } else {
+                    if let Some(j2k) = jp2.j2k.as_mut() {
+                        let dec = &mut j2k.m_cp.m_specific_param.m_dec;
+                        let limit = dec.m_max_memory;
+                        if limit != 0 && palette_peak_bytes(p_image, pclr).is_some_and(|need| need > limit) {
+                            dec.m_memory_limit_hit = true;
+                            p_manager.emit(event::EventKind::Error, "Palette expansion exceeds the decoder memory limit.");
+                            return false;
+                        }
+                    }
                     let ok = opj_jp2_apply_pclr(p_image, &mut jp2.color, p_manager);
                     if !ok {
                         return false;
@@ -2025,8 +2018,7 @@ impl opj_jp2 {
                         cs_seen += 1;
                         cs_seen <= jp2.jpx.codestream
                     }
-                    // The first compositing layer goes with codestream 0.
-                    JPX_JPLH => jplh_seen || jp2.jpx.codestream != 0,
+                    JPX_JPLH => jplh_seen,
                     _ => false,
                 };
                 if skip {
@@ -2193,7 +2185,19 @@ impl opj_jp2 {
     /// (M.11.7.6) gives the channel roles; they replace those of the JP2
     /// Header box.
     fn read_jplh(&mut self, body: &[u8], p_manager: &mut dyn event::EventReporter) -> bool {
-        for (ty, d) in sub_boxes(body) {
+        // M.11.7.7: registration may follow the channel boxes. Without
+        // CREG the first layer uses codestream 0. A layer assembled from
+        // several codestreams has no single-stream channel assignment.
+        let children = sub_boxes(body);
+        let stream = match children.iter().find(|(ty, _)| *ty == JPX_CREG) {
+            None => 0,
+            Some((_, d)) if d.len() == 10 => u32::from(u16::from_be_bytes([d[4], d[5]])),
+            Some(_) => return true,
+        };
+        if stream != self.jpx.codestream {
+            return true;
+        }
+        for (ty, d) in children {
             match ty {
                 JP2_CDEF => {
                     let saved = self.color.jp2_cdef.take();
@@ -2209,8 +2213,8 @@ impl opj_jp2 {
                         return false;
                     };
                     let nch = match self.color.jp2_pclr.as_ref() {
-                        Some(p) => u32::from(p.nr_channels),
-                        None => self.numcomps,
+                        Some(p) if !p.cmap_storage.is_empty() => p.cmap_storage.len() as u32,
+                        _ => self.numcomps,
                     };
                     match otyp {
                         0 | 1 if d.len() == 1 && nch >= 1 => {
@@ -2256,6 +2260,9 @@ impl opj_jp2 {
                                 p_manager.emit(event::EventKind::Error, "Malformed JPX Opacity box");
                                 return false;
                             }
+                            // OPCT replaces the inherited JP2 channel roles,
+                            // including any alpha channel and colour swaps.
+                            self.color.jp2_cdef = None;
                             self.jpx.chroma_key = Some(key);
                         }
                         _ => {
@@ -2270,16 +2277,24 @@ impl opj_jp2 {
         true
     }
 
-    /// Bit depth and signedness of output channel `i` (ihdr / bpcc, or the
-    /// palette's columns).
-    fn channel_depth(&self, i: usize) -> (u32, bool) {
+    /// CMAP chooses either a palette column or a direct codestream component.
+    fn channel_depth(&self, mut i: usize) -> (u32, bool) {
         if let Some(p) = self.color.jp2_pclr.as_ref() {
-            let s = p.channel_size_storage.get(i).copied().unwrap_or(8);
-            let g = p.channel_sign_storage.get(i).copied().unwrap_or(0);
-            return (u32::from(s), g != 0);
+            if let Some(map) = p.cmap_storage.get(i) {
+                if map.mtyp == 1 {
+                    let col = usize::from(map.pcol);
+                    let depth = p.channel_size_storage.get(col).copied().unwrap_or(8);
+                    let sign = p.channel_sign_storage.get(col).copied().unwrap_or(0);
+                    return (u32::from(depth), sign != 0);
+                }
+                i = usize::from(map.cmp);
+            }
         }
-        let bpcc = self.comps_storage.get(i).map_or(self.bpc, |c| c.bpcc);
-        let bpcc = if bpcc == 255 { self.bpc } else { bpcc };
+        let bpcc = if self.bpc == 255 {
+            self.comps_storage.get(i).map_or(7, |c| c.bpcc)
+        } else {
+            self.bpc
+        };
         ((bpcc & 0x7f) + 1, bpcc & 0x80 != 0)
     }
 
@@ -2289,15 +2304,8 @@ impl opj_jp2 {
     /// (data reference > 0) are read only from local files the caller
     /// supplied for that data reference (`JpxState::data_refs`).
     fn read_ftbl(&mut self, body: &[u8], p_manager: &mut dyn event::EventReporter) -> bool {
-        let mut pos = 0usize;
-        while pos + 8 <= body.len() {
-            let len = u32::from_be_bytes([body[pos], body[pos + 1], body[pos + 2], body[pos + 3]]) as usize;
-            let ty = u32::from_be_bytes([body[pos + 4], body[pos + 5], body[pos + 6], body[pos + 7]]);
-            if len < 8 || pos + len > body.len() {
-                break;
-            }
+        for (ty, d) in sub_boxes(body) {
             if ty == JP2_FLST {
-                let d = &body[pos + 8..pos + len];
                 if d.len() < 2 {
                     break;
                 }
@@ -2316,7 +2324,6 @@ impl opj_jp2 {
                 self.fragments = frags;
                 return true;
             }
-            pos += len;
         }
         p_manager.emit(event::EventKind::Error, "Malformed JPX Fragment Table box");
         false
@@ -2363,27 +2370,41 @@ impl opj_jp2 {
                 }
             }
         }
+        // Validate every range before reserving the assembled stream.
+        let in_bounds = self.fragments.iter().all(|&(off, len, dr)| {
+            let size = if dr == 0 {
+                Some(end)
+            } else {
+                files.iter().find(|f| f.0 == dr).map(|f| f.2)
+            };
+            size.is_some_and(|size| off.checked_add(u64::from(len)).is_some_and(|e| e <= size))
+        });
+        if local > end || !in_bounds {
+            p_manager.emit(event::EventKind::Error, "JPX codestream fragment outside its file");
+            return false;
+        }
         let mut data = Vec::new();
-        if local > end
-            || (self.jpx.max_bytes != 0 && total > self.jpx.max_bytes)
-            || data.try_reserve_exact(total as usize).is_err()
+        if self.jpx.max_bytes.is_some_and(|limit| total > limit)
+            || !usize::try_from(total).is_ok_and(|n| data.try_reserve_exact(n).is_ok())
         {
-            p_manager.emit(event::EventKind::Error, "JPX codestream fragments exceed the file or the memory limit");
+            if let Some(j2k) = self.j2k.as_mut() {
+                j2k.m_cp.m_specific_param.m_dec.m_memory_limit_hit = true;
+            }
+            p_manager.emit(event::EventKind::Error, "Insufficient memory for JPX codestream fragments");
             return false;
         }
         for &(off, len, dr) in &self.fragments {
             let start = data.len();
+            // The total was checked and reserved above, including on 32-bit hosts.
             data.resize(start + len as usize, 0);
             let ok = if dr == 0 {
-                off.checked_add(u64::from(len)).is_some_and(|e| e <= end)
-                    && stream.seek(SeekFrom::Start(off)).is_ok()
+                stream.seek(SeekFrom::Start(off)).is_ok()
                     && stream.read_exact(&mut data[start..]).is_ok()
             } else {
-                let Some((_, f, flen)) = files.iter_mut().find(|f| f.0 == dr) else {
+                let Some((_, f, _)) = files.iter_mut().find(|f| f.0 == dr) else {
                     return false;
                 };
-                off.checked_add(u64::from(len)).is_some_and(|e| e <= *flen)
-                    && f.seek(SeekFrom::Start(off)).is_ok()
+                f.seek(SeekFrom::Start(off)).is_ok()
                     && f.read_exact(&mut data[start..]).is_ok()
             };
             if !ok {

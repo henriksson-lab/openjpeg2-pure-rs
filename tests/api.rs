@@ -233,6 +233,42 @@ fn jp2_palette_is_applied() {
 }
 
 #[test]
+fn jp2_palette_respects_channel_order_and_direct_use() {
+    let (indices, base) = index_jp2();
+    let data = rewrite_jp2(
+        &base,
+        append_children(vec![
+            pclr_box(),
+            cmap_box(&[(0, 0, 0), (0, 1, 2), (0, 1, 1), (0, 1, 0)]),
+        ]),
+        &[],
+    );
+    let image = decode_jp2(&data).unwrap();
+    assert_eq!(image.components[0].data, indices);
+    for (i, column) in [2, 1, 0].into_iter().enumerate() {
+        let expected: Vec<i32> = indices.iter().map(|&k| i32::from(PALETTE[k as usize][column])).collect();
+        assert_eq!(image.components[i + 1].data, expected);
+    }
+}
+
+#[test]
+fn jp2_palette_counts_source_and_expanded_planes_against_limit() {
+    let image = Image::from_interleaved_u8(256, 256, ColorSpace::Greyscale, 1, &vec![1; 256 * 256]).unwrap();
+    let base = Encoder::new().format(Format::Jp2).encode(&image).unwrap();
+    let data = rewrite_jp2(
+        &base,
+        append_children(vec![pclr_box(), cmap_box(&[(0, 1, 0), (0, 1, 1), (0, 1, 2)])]),
+        &[],
+    );
+    // Each plane needs 256 KiB. The index plane stays live until all three
+    // output planes have been filled.
+    let limited = Decoder::new().max_memory(900 * 1024);
+    assert!(matches!(limited.decode(&data), Err(Error::ResourceExhausted(_))));
+    assert_eq!(limited.components(&[0]).decode(&data).unwrap().components, image.components);
+    assert_eq!(Decoder::new().max_memory(2 << 20).decode(&data).unwrap().components.len(), 3);
+}
+
+#[test]
 fn jp2_palette_rejects_bad_component_mapping() {
     let (_, base) = index_jp2();
     for cmap in [
@@ -264,6 +300,43 @@ fn jp2_palette_rejects_bad_component_mapping() {
         &[],
     );
     assert!(decode_jp2(&data).is_err());
+}
+
+#[test]
+fn jp2_palette_clamps_wide_indices_before_narrowing() {
+    let plane = ImageComponent::new_i64(8, 4, 33, false, vec![1i64 << 32; 32]).unwrap();
+    let image = Image::new(8, 4, ColorSpace::Greyscale, vec![plane]).unwrap();
+    let base = Encoder::new().format(Format::Jp2).encode(&image).unwrap();
+    let data = rewrite_jp2(
+        &base,
+        append_children(vec![
+            pclr_box(),
+            cmap_box(&[(0, 1, 0), (0, 1, 1), (0, 1, 2)]),
+        ]),
+        &[],
+    );
+    let decoded = decode_jp2(&data).unwrap();
+    assert_eq!(decoded.components.len(), 3);
+    for (plane, v) in decoded.components.iter().zip(PALETTE[3]) {
+        assert_eq!(plane.data, vec![i32::from(v); 32]);
+    }
+}
+
+#[test]
+fn jp2_cdef_preserves_opacity_across_color_swaps() {
+    use openjp2::ChannelType;
+    let image = make_image(16, 8, 2, 8);
+    let base = Encoder::new().format(Format::Jp2).encode(&image).unwrap();
+    let alpha = (0, 1, 0);
+    let gray = (1, 0, 1);
+    for entries in [[alpha, gray], [gray, alpha]] {
+        let data = rewrite_jp2(&base, append_children(vec![cdef_box(&entries)]), &[]);
+        let decoded = decode_jp2(&data).unwrap();
+        assert_eq!(decoded.components[0].data, image.components[1].data);
+        assert_eq!(decoded.components[0].channel_type, ChannelType::Color);
+        assert_eq!(decoded.components[1].data, image.components[0].data);
+        assert_eq!(decoded.components[1].channel_type, ChannelType::Opacity);
+    }
 }
 
 #[test]
@@ -871,4 +944,104 @@ fn max_memory_counts_declared_tiles() {
     let e = Decoder::new().max_memory(16 << 20).decode(&bytes).unwrap_err();
     assert!(matches!(e, Error::ResourceExhausted(_)), "{e:?}");
     assert!(Decoder::new().max_memory(16 << 20).inspect(&bytes).is_ok());
+}
+
+#[test]
+fn jpx_opacity_uses_mapped_channels_and_direct_depth() {
+    use openjp2::ChannelType;
+    let index = ImageComponent::new(8, 8, 8, false, vec![0; 64]).unwrap();
+    let direct = ImageComponent::new(8, 8, 16, false, vec![0x1234; 64]).unwrap();
+    let image = Image::new(8, 8, ColorSpace::Unknown, vec![index, direct]).unwrap();
+    let base = Encoder::new().format(Format::Jp2).encode(&image).unwrap();
+    let file = |opct: &[u8]| rewrite_jp2(
+        &base,
+        append_children(vec![
+            pclr_box(),
+            cmap_box(&[(0, 1, 0), (0, 1, 1), (0, 1, 2), (1, 0, 0)]),
+        ]),
+        &[jp2_box(b"jplh", &jp2_box(b"opct", opct))],
+    );
+    let alpha = decode_jp2(&file(&[0])).unwrap();
+    assert_eq!(alpha.components[3].channel_type, ChannelType::Opacity);
+    let keyed = decode_jp2(&file(&[2, 4, 10, 20, 30, 0x12, 0x34])).unwrap();
+    assert_eq!(keyed.components[4].data, vec![0; 64]);
+}
+
+#[test]
+fn jpx_chroma_key_replaces_inherited_channel_definitions() {
+    use openjp2::ChannelType;
+    let mut image = make_image(8, 8, 4, 8);
+    image.color_space = ColorSpace::Srgb;
+    image.components[3].channel_type = ChannelType::Opacity;
+    let base = Encoder::new().format(Format::Jp2).encode(&image).unwrap();
+    let layer = jp2_box(b"jplh", &jp2_box(b"opct", &[2, 4, 1, 2, 3, 4]));
+    let file = rewrite_jp2(&base, <[u8]>::to_vec, &[layer]);
+    for apply in [false, true] {
+        let out = Decoder::new().apply_chroma_key(apply).decode(&file).unwrap();
+        assert_eq!(out.components.len(), 4 + usize::from(apply));
+        assert!(out.components[..4].iter().all(|c| c.channel_type == ChannelType::Color));
+        if apply {
+            assert_eq!(out.components[4].channel_type, ChannelType::Opacity);
+        }
+    }
+}
+
+#[test]
+fn jpx_opacity_follows_first_layer_registration() {
+    let (_, base) = index_jp2();
+    let stream = top_level_boxes(&base).into_iter().find(|(t, _)| t == b"jp2c").unwrap().1;
+    for (refs, selected) in [(vec![], Some(0)), (vec![1], Some(1)), (vec![0, 1], None)] {
+        let mut layer = jp2_box(b"opct", &[2, 1, 0]);
+        if !refs.is_empty() {
+            let mut registration = vec![0, 1, 0, 1];
+            for index in refs {
+                registration.extend([0, index, 1, 1, 0, 0]);
+            }
+            layer.extend(jp2_box(b"creg", &registration));
+        }
+        let file = rewrite_jp2(&base, <[u8]>::to_vec, &[jp2_box(b"jplh", &layer), stream.clone()]);
+        for i in [0, 1] {
+            let decoder = Decoder::new().codestream(i);
+            let applies = Some(i) == selected;
+            assert_eq!(decoder.inspect(&file).unwrap().chroma_key.is_some(), applies);
+            assert_eq!(decoder.decode(&file).unwrap().components.len(), 1 + usize::from(applies));
+        }
+    }
+}
+
+#[test]
+fn max_memory_counts_only_materialized_output_planes() {
+    // Each plane needs 1 MiB. The limit fits one plane and tile bookkeeping.
+    let planes = (0..3)
+        .map(|v| ImageComponent::new(512, 512, 8, false, vec![v; 512 * 512]).unwrap())
+        .collect();
+    let img = Image::new(512, 512, ColorSpace::Srgb, planes).unwrap();
+    let dec = Decoder::new().max_memory(2 << 20);
+    for enc in [Encoder::new(), Encoder::new().format(Format::Jp2).tile_size(256, 256)] {
+        let data = enc.encode(&img).unwrap();
+        assert!(matches!(dec.decode(&data), Err(Error::ResourceExhausted(_))));
+        let selected = dec.clone().components(&[1]).decode(&data).unwrap();
+        assert_eq!(selected.components, img.components[1..2]);
+    }
+}
+
+#[test]
+fn max_memory_selection_distinguishes_wide_and_reconstructed_planes() {
+    // Five wide output planes require 2.5 MiB. Independent decoding only
+    // allocates one, even when the tile uses 64-bit arithmetic.
+    let plane = ImageComponent::new_i64(256, 256, 32, false, vec![1 << 31; 256 * 256]).unwrap();
+    let wide = Image::new(256, 256, ColorSpace::Unknown, vec![plane; 5]).unwrap();
+    let bytes = Encoder::new().tile_size(128, 128).encode(&wide).unwrap();
+    let dec = Decoder::new().components(&[3]).max_memory(2 << 20);
+    assert_eq!(dec.decode(&bytes).unwrap().components, wide.components[3..4]);
+
+    // A Part 2 dependency transform materializes all reconstructed planes
+    // before selection. Check the header-stage rejection.
+    let c = ImageComponent::new(256, 256, 8, false, vec![128; 256 * 256]).unwrap();
+    let img = Image::new(256, 256, ColorSpace::Unknown, vec![c; 5]).unwrap();
+    let p2 = openjp2::Part2::new()
+        .component_transform(openjp2::ComponentTransform::Dependency(vec![0.0; 10]));
+    let bytes = Encoder::new().part2(Some(p2)).encode(&img).unwrap();
+    let err = dec.max_memory(1 << 20).decode(&bytes).unwrap_err();
+    assert!(matches!(err, Error::ResourceExhausted(ref msg) if msg.contains("decoding needs at least")), "{err}");
 }

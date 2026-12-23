@@ -64,3 +64,20 @@ fn overlapping_tiles_need_aligned_tiles() {
     // Hovlp = 0 needs x0 = 1 mod 4.
     assert!(enc.tile_size(16, 16).part2(Some(Part2::new().tile_overlap(false, true))).encode(&img).is_err());
 }
+
+#[test]
+fn overlapping_tiles_reject_incompatible_component_grids() {
+    // All planes cover the same reference area but have no common
+    // alignment that can fit in a JPEG 2000 tile dimension.
+    let components = [251, 241, 239, 233, 229, 227, 223, 211, 199]
+        .into_iter()
+        .map(|dx| ImageComponent::new(1, 8, 8, false, vec![0; 8]).unwrap().with_subsampling(dx, 1))
+        .collect();
+    let img = Image::new(128, 8, ColorSpace::Unknown, components).unwrap();
+    let result = Encoder::new()
+        .resolutions(1)
+        .tile_size(256, 8)
+        .part2(Some(Part2::new().tile_overlap(true, true)))
+        .encode(&img);
+    assert!(matches!(result, Err(openjp2::Error::InvalidParameter(_))));
+}

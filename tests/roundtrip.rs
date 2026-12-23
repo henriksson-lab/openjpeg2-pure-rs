@@ -141,3 +141,41 @@ fn rate_allocation_pass_selection() {
     assert_eq!(decoded.height, 64);
     assert_eq!(decoded.components.len(), 3);
 }
+
+#[test]
+fn rate_extreme_finite_ratio_uses_minimum_budget() {
+    let image = make_image(128, 128, 1, 8);
+    let tiny = encode_rate(&image, &[1e20]);
+    assert!(tiny.len() < 512);
+    assert_eq!(encode_rate(&image, &[f32::MAX]).len(), tiny.len());
+}
+
+#[test]
+fn rate_counts_each_component_at_its_own_sampling_and_precision() {
+    let mut image = make_image(256, 256, 1, 8);
+    let other = make_image(128, 128, 1, 12).components.remove(0);
+    image.components.push(other.with_subsampling(2, 2));
+    let target = (256 * 256 + 128 * 128 * 12 / 8) / 8;
+    for _ in 0..2 {
+        let bytes = encode_rate(&image, &[8.0]);
+        assert!((target * 8 / 10..=target + 64).contains(&bytes.len()), "{}", bytes.len());
+        image.components.reverse();
+    }
+}
+
+#[test]
+fn quality_layers_require_nonincreasing_effective_ratios() {
+    let image = make_image(32, 32, 1, 8);
+    for ratios in [[5.0, 20.0], [0.0, 10.0], [1.0, 2.0]] {
+        let result = Encoder::new().quality_layers(&ratios).encode(&image);
+        assert!(matches!(result, Err(openjp2::Error::InvalidParameter(_))), "{ratios:?}");
+    }
+    // Values through 1 all select the same unrestricted byte budget.
+    let bytes = Encoder::new()
+        .quality_layers(&[8.0, 8.0, 0.0, 0.5, 1.0])
+        .encode(&image)
+        .unwrap();
+    let decoder = Decoder::new();
+    assert_eq!(decoder.inspect(&bytes).unwrap().num_layers, 5);
+    assert_eq!(decoder.decode(&bytes).unwrap().components, image.components);
+}
