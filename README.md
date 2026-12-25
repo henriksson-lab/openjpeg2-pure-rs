@@ -7,6 +7,18 @@ Pure Rust translation of OpenJPEG `libopenjp2` for JPEG 2000 / HTJ2K.
 * 2026-08-01: CI added
 * 2026-07-29: after many iterations, consider this crate ready for early adoption.
 
+## This is an LLM-mediated faithful translation, not the original code
+
+* You can [see how we approach translations here](https://github.com/henriksson-lab/rustification)
+* In short, we mostly agree with [this manifesto](https://rewrites.bio/)
+* **Check the original GitHub pages for information about the package**. This README is kept sparse on purpose. It is not meant to be the primary source of information.
+* Translations are not endorsed by the original authors unless otherwise noted. **Do not send bug
+  reports to the original developers**. Use the Rust translation GitHub issues page instead.
+* If this is scientific code and you use it for your research:
+  * Please cite the original authors
+  * Behavior is not guaranteed to be the same as the original version. Be sure to specify the git commit hash of the Rust translation
+  * If you like our translations, feel free to also cite [our preprint](https://doi.org/10.48550/arXiv.2608.13029)
+
 ## Status
 
 - Decodes and encodes J2K codestreams and JP2/JPH files.
